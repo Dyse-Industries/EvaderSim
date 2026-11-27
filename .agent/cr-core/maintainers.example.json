@@ -1,0 +1,16 @@
+{
+  "people": [
+    {
+      "handle": "@ExampleLead",
+      "role": "lead",
+      "emails": ["lead@example.com"],
+      "names": ["Example Lead"]
+    },
+    {
+      "handle": "@ExampleReviewer",
+      "role": "contributor",
+      "emails": [],
+      "names": []
+    }
+  ]
+}

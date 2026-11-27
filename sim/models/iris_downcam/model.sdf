@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <model name="iris_downcam">
+    <include>
+      <uri>model://iris_with_ardupilot</uri>
+    </include>
+
+    <!-- Downward tracking camera. Resolution and lens from the architecture proposal
+         (OV9281, 1280x800 mono, 60 deg HFOV). Rate reduced to 30 Hz for software rendering.
+         Link pitched +90 deg so the optical axis points down (body -Z). -->
+    <link name="downcam_link">
+      <pose>0 0 -0.05 0 1.5707963 0</pose>
+      <inertial>
+        <mass>0.01</mass>
+        <inertia><ixx>1e-6</ixx><iyy>1e-6</iyy><izz>1e-6</izz></inertia>
+      </inertial>
+      <sensor name="downcam" type="camera">
+        <always_on>1</always_on>
+        <update_rate>30</update_rate>
+        <topic>downcam/image</topic>
+        <camera>
+          <horizontal_fov>1.0471976</horizontal_fov>
+          <image>
+            <width>1280</width>
+            <height>800</height>
+            <format>L8</format>
+          </image>
+          <clip><near>0.1</near><far>200</far></clip>
+          <noise>
+            <type>gaussian</type>
+            <mean>0.0</mean>
+            <stddev>0.007</stddev>
+          </noise>
+        </camera>
+      </sensor>
+    </link>
+    <joint name="downcam_joint" type="fixed">
+      <parent>iris_with_ardupilot::iris_with_standoffs::base_link</parent>
+      <child>downcam_link</child>
+    </joint>
+  </model>
+</sdf>

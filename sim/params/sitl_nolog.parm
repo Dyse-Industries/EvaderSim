@@ -1,0 +1,2 @@
+# SITL only: file logging disabled; the logger aborts this SITL build with SIGFPE (open issue)
+LOG_BACKEND_TYPE 0

@@ -1,0 +1,206 @@
+# Simulation runs. Run from the sim/ directory, one profile at a time:
+#   docker compose --profile probe up --abort-on-container-exit --exit-code-from probe
+#   docker compose --profile smoke up --abort-on-container-exit --exit-code-from smoke
+#   docker compose --profile viz up
+#   CASE=P1 docker compose --profile find-car up --abort-on-container-exit --exit-code-from scenario
+#   ./find_car_set.sh
+#   CASE=P1 docker compose --profile viz-find-car up
+# Every service in a run shares one network namespace, so Gazebo transport, the
+# ArduPilot JSON link (9002 / 9012) and MAVLink (5760 + 10*I) stay on localhost.
+# Each service tees its output to <service>.log in its run's results directory.
+
+x-sitl: &sitl
+  image: evasive-sim:sitl
+  build: { context: docker, target: sitl }
+  volumes: [".:/sim"]
+  environment: { PYTHONPATH: /sim, PYTHONUNBUFFERED: "1" }
+  init: true
+
+x-gazebo: &gazebo
+  image: evasive-sim:gazebo
+  build: { context: docker, target: gazebo }
+  volumes: [".:/sim"]
+  environment: { PYTHONPATH: /sim, PYTHONUNBUFFERED: "1" }
+  init: true
+
+x-viz: &viz
+  image: evasive-sim:viz
+  build: { context: docker, target: viz }
+  volumes: [".:/sim"]
+  environment: { PYTHONPATH: /sim, PYTHONUNBUFFERED: "1" }
+  init: true
+
+services:
+  # --- probe: ArduRover GUIDED without a position estimate (no Gazebo) -------------
+  rover-probe:
+    <<: *sitl
+    profiles: [probe]
+    working_dir: /sim/results/probe_guided_nogps
+    command: >
+      bash -o pipefail -c "mkdir -p /sim/results/probe_guided_nogps && { /ardupilot/build/sitl/bin/ardurover --model rover -I0 --wipe
+      --defaults /ardupilot/Tools/autotest/default_params/rover.parm,/sim/params/ugv_nogps.parm,/sim/params/sitl_nolog.parm; } 2>&1 | tee /sim/results/probe_guided_nogps/rover.log"
+  probe:
+    <<: *sitl
+    profiles: [probe]
+    network_mode: service:rover-probe
+    depends_on: [rover-probe]
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p /sim/results/probe_guided_nogps && { python3 -m harness.wait tcp --port 5760 &&
+      python3 -m scenarios.probe_guided_nogps --url tcp:127.0.0.1:5760 --out results/probe_guided_nogps/run.json; } 2>&1 | tee /sim/results/probe_guided_nogps/probe.log"
+
+  # --- smoke: Gazebo iris_runway + ArduCopter, takeoff to 5 m (headless) ------------
+  gz-smoke:
+    <<: *gazebo
+    profiles: [smoke]
+    command: >
+      bash -o pipefail -c "mkdir -p /sim/results/smoke_gazebo_copter && { gz sim -s -r -v2 --headless-rendering iris_runway.sdf; } 2>&1 | tee /sim/results/smoke_gazebo_copter/gz.log"
+  copter-smoke:
+    <<: *gazebo
+    profiles: [smoke]
+    network_mode: service:gz-smoke
+    depends_on: [gz-smoke]
+    working_dir: /sim/results/smoke_gazebo_copter
+    command: &copter-runway >
+      bash -o pipefail -c "mkdir -p /sim/results/smoke_gazebo_copter && { python3 -m harness.wait gz --world iris_runway &&
+      /ardupilot/build/sitl/bin/arducopter --model JSON -I0 --wipe
+      --defaults /ardupilot/Tools/autotest/default_params/copter.parm,/ardupilot/Tools/autotest/default_params/gazebo-iris.parm,/sim/params/sitl_nolog.parm; } 2>&1 | tee /sim/results/smoke_gazebo_copter/copter.log"
+  smoke:
+    <<: *gazebo
+    profiles: [smoke]
+    network_mode: service:gz-smoke
+    depends_on: [copter-smoke]
+    working_dir: /sim
+    command: &smoke-cmd >
+      bash -o pipefail -c "mkdir -p /sim/results/smoke_gazebo_copter && { python3 -m harness.wait tcp --port 5760 &&
+      python3 -m scenarios.smoke_gazebo_copter --url tcp:127.0.0.1:5760 --out results/smoke_gazebo_copter/run.json; } 2>&1 | tee /sim/results/smoke_gazebo_copter/smoke.log"
+
+  # --- viz: same as smoke with the Gazebo GUI on noVNC (http://localhost:6080) -------
+  gz-viz:
+    <<: *viz
+    profiles: [viz]
+    ports: ["127.0.0.1:6080:6080"]
+    command: >
+      viz-desktop bash -o pipefail -c "mkdir -p /sim/results/smoke_gazebo_copter && { gz sim -r -v2 iris_runway.sdf; } 2>&1 | tee /sim/results/smoke_gazebo_copter/gz.log"
+  copter-viz:
+    <<: *viz
+    profiles: [viz]
+    network_mode: service:gz-viz
+    depends_on: [gz-viz]
+    working_dir: /sim/results/smoke_gazebo_copter
+    command: *copter-runway
+  smoke-viz:
+    <<: *viz
+    profiles: [viz]
+    network_mode: service:gz-viz
+    depends_on: [copter-viz]
+    working_dir: /sim
+    command: *smoke-cmd
+
+  # --- find-car: one placement per run, CASE=P1..P4 ---------------------------------
+  # Shared service bodies; RUN is the run's results directory, OUT its parent.
+  gz-find:
+    <<: *gazebo
+    profiles: [find-car]
+    environment: &find-env { PYTHONPATH: /sim, PYTHONUNBUFFERED: "1", OUT: results/find_car, RUN: "/sim/results/find_car/${CASE:-P1}" }
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { gz sim -s -r -v2 --headless-rendering /sim/worlds/air_ground.sdf; } 2>&1 | tee $$RUN/gz.log"
+  copter-find: &copter-find
+    <<: *gazebo
+    profiles: [find-car]
+    environment: *find-env
+    network_mode: service:gz-find
+    depends_on: [gz-find]
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && cd $$RUN && { python3 -m harness.wait gz --world air_ground &&
+      /ardupilot/build/sitl/bin/arducopter --model JSON -I0 --wipe
+      --defaults /ardupilot/Tools/autotest/default_params/copter.parm,/ardupilot/Tools/autotest/default_params/gazebo-iris.parm,/sim/params/sitl_nolog.parm; } 2>&1 | tee $$RUN/copter.log"
+  rover-find: &rover-find
+    <<: *gazebo
+    profiles: [find-car]
+    environment: *find-env
+    network_mode: service:gz-find
+    depends_on: [gz-find]
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && cd $$RUN && { python3 -m harness.wait gz --world air_ground &&
+      /ardupilot/build/sitl/bin/ardurover --model JSON -I1 --wipe
+      --defaults /ardupilot/Tools/autotest/default_params/rover.parm,/sim/params/ugv_nogps.parm,/sim/params/ugv_gazebo.parm,/sim/params/sitl_nolog.parm; } 2>&1 | tee $$RUN/rover.log"
+  truth: &truth
+    <<: *gazebo
+    profiles: [find-car]
+    environment: *find-env
+    network_mode: service:gz-find
+    depends_on: [gz-find]
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { rm -f $$RUN/truth.jsonl &&
+      python3 -m harness.wait gz --world air_ground &&
+      python3 -m harness.truth_logger --world air_ground --out $$RUN/truth.jsonl; } 2>&1 | tee $$RUN/truth.log"
+  companion: &companion
+    <<: *gazebo
+    profiles: [find-car]
+    environment: *find-env
+    network_mode: service:gz-find
+    depends_on: [copter-find]
+    working_dir: /sim/companion
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { rm -f $$RUN/estimates.jsonl &&
+      python3 -m harness.wait tcp --port 5762 &&
+      python3 companion_sim.py --mav tcp:127.0.0.1:5762 --out $$RUN/estimates.jsonl; } 2>&1 | tee $$RUN/companion.log"
+  scenario: &scenario
+    <<: *gazebo
+    profiles: [find-car]
+    environment: *find-env
+    network_mode: service:gz-find
+    depends_on: [copter-find, rover-find, truth, companion]
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m scenarios.find_car --case ${CASE:-P1} --out $$OUT; } 2>&1 | tee $$RUN/scenario.log"
+
+  # --- viz-find-car: the same run with the Gazebo GUI on noVNC (http://localhost:6080) -
+  # Results go to results/find_car_viz/<CASE>/.
+  gz-viz-find:
+    <<: *viz
+    profiles: [viz-find-car]
+    ports: ["127.0.0.1:6080:6080"]
+    environment: &viz-find-env { PYTHONPATH: /sim, PYTHONUNBUFFERED: "1", OUT: results/find_car_viz, RUN: "/sim/results/find_car_viz/${CASE:-P1}" }
+    command: >
+      viz-desktop bash -o pipefail -c "mkdir -p $$RUN && { gz sim -r -v2 /sim/worlds/air_ground.sdf; } 2>&1 | tee $$RUN/gz.log"
+  copter-viz-find:
+    <<: *copter-find
+    profiles: [viz-find-car]
+    environment: *viz-find-env
+    network_mode: service:gz-viz-find
+    depends_on: [gz-viz-find]
+  rover-viz-find:
+    <<: *rover-find
+    profiles: [viz-find-car]
+    environment: *viz-find-env
+    network_mode: service:gz-viz-find
+    depends_on: [gz-viz-find]
+  truth-viz-find:
+    <<: *truth
+    profiles: [viz-find-car]
+    environment: *viz-find-env
+    network_mode: service:gz-viz-find
+    depends_on: [gz-viz-find]
+  companion-viz-find:
+    <<: *companion
+    profiles: [viz-find-car]
+    environment: *viz-find-env
+    network_mode: service:gz-viz-find
+    depends_on: [copter-viz-find]
+  scenario-viz-find:
+    <<: *scenario
+    profiles: [viz-find-car]
+    environment: *viz-find-env
+    network_mode: service:gz-viz-find
+    depends_on: [copter-viz-find, rover-viz-find, truth-viz-find, companion-viz-find]
+
+  # --- find-car set summary (run with --no-deps after the cases) ----------------------
+  summary:
+    <<: *sitl
+    profiles: [find-car-summary]
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p /sim/results/find_car && { python3 -m eval.find_car --summary results/find_car; } 2>&1 | tee /sim/results/find_car/summary.log"
