@@ -71,7 +71,16 @@ The full placement set, fresh stack per case, then `results/find_car/summary.jso
 
 ### Watching the find-the-car run
 
-Same stack as `find-car` with the Gazebo GUI; open http://localhost:6080/vnc.html?autoconnect=1&resize=scale. Results go to `results/find_car_viz/<CASE>/`. In the GUI, add the Image Display plugin (⋮ menu) and select `/downcam/image` to see the quad's camera.
+Same stack as `find-car` with the Gazebo GUI; open http://localhost:6080/vnc.html?autoconnect=1&resize=scale. Results go to `results/find_car_viz/<CASE>/`. The GUI opens with `gui/drone_views.config`: the 3D scene plus one panel per quad camera.
+
+| Panel | Topic | Image | Mount |
+| :--- | :--- | :--- | :--- |
+| Bore IR | `/downcam/image` | 640x400 L8 | Nadir; read by the companion |
+| Bore RGB | `/borecam_rgb/image` | 640x360 RGB | Nadir, beside the bore IR |
+| Forward IR | `/fwdcam_ir/image` | 640x400 L8 | Body +X, no pitch |
+| Forward RGB | `/fwdcam_rgb/image` | 640x360 RGB | Body +X, no pitch |
+
+All four use the bore IR lens (60° HFOV) at 30 Hz. Gazebo renders a camera only while something subscribes to its topic, so the three viewing cameras cost nothing in headless runs. Rebuild the `viz` image after changing `docker/viz-desktop.sh`.
 
 ```bash
 CASE=P1 docker compose --profile viz-find-car up

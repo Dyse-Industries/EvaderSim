@@ -1,0 +1,73 @@
+companion: writing /sim/results/find_car_viz/P1/estimates.jsonl
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=0 fixes=0 last=None
+companion: images=19 fixes=0 last=None
+companion: images=61 fixes=0 last=None
+companion: images=103 fixes=0 last=None
+companion: images=149 fixes=0 last=None
+companion: images=195 fixes=0 last=None
+companion: images=237 fixes=14 last={'sim_time': 49.867, 'n': 2.0687, 'e': -0.0156, 'd': -0.0541, 'reproj_px': 0.085}
+companion: images=273 fixes=50 last={'sim_time': 51.067, 'n': 2.0165, 'e': -0.0664, 'd': -0.4392, 'reproj_px': 0.08}
+companion: images=310 fixes=87 last={'sim_time': 52.3, 'n': 1.1801, 'e': -0.0409, 'd': -5.455, 'reproj_px': 0.286}
+companion: images=346 fixes=120 last={'sim_time': 53.467, 'n': 2.0106, 'e': -0.1077, 'd': -0.9043, 'reproj_px': 0.038}
+companion: images=383 fixes=152 last={'sim_time': 54.734, 'n': 2.0048, 'e': -0.0243, 'd': -1.1023, 'reproj_px': 0.211}
+companion: images=421 fixes=190 last={'sim_time': 56.0, 'n': 1.9991, 'e': -0.0206, 'd': -1.0852, 'reproj_px': 0.211}
+companion: images=457 fixes=221 last={'sim_time': 57.2, 'n': 1.9137, 'e': -0.0436, 'd': -1.682, 'reproj_px': 0.234}
+companion: images=489 fixes=235 last={'sim_time': 58.234, 'n': 1.1862, 'e': 0.0503, 'd': -6.5186, 'reproj_px': 0.079}
+companion: images=524 fixes=266 last={'sim_time': 59.434, 'n': 1.9839, 'e': 0.0276, 'd': -1.1096, 'reproj_px': 0.051}
+companion: images=561 fixes=287 last={'sim_time': 60.667, 'n': 1.9301, 'e': -0.0405, 'd': -1.5723, 'reproj_px': 0.095}
+companion: images=598 fixes=317 last={'sim_time': 61.8, 'n': 1.1051, 'e': -0.024, 'd': -7.0973, 'reproj_px': 0.137}
+companion: images=635 fixes=338 last={'sim_time': 63.134, 'n': 1.988, 'e': 0.1096, 'd': -1.0896, 'reproj_px': 0.211}
+companion: images=672 fixes=374 last={'sim_time': 64.367, 'n': 1.905, 'e': -0.0821, 'd': -1.6956, 'reproj_px': 0.234}
+companion: images=705 fixes=401 last={'sim_time': 65.467, 'n': 2.0162, 'e': -0.1125, 'd': -0.9054, 'reproj_px': 0.135}
+companion: images=740 fixes=431 last={'sim_time': 66.634, 'n': 1.9879, 'e': -0.1397, 'd': -1.0973, 'reproj_px': 0.211}
+companion: images=774 fixes=453 last={'sim_time': 67.7, 'n': 1.1359, 'e': 0.0146, 'd': -6.8058, 'reproj_px': 0.118}
+companion: images=810 fixes=473 last={'sim_time': 68.9, 'n': 1.1348, 'e': -0.0303, 'd': -6.8056, 'reproj_px': 0.118}
+companion: images=848 fixes=492 last={'sim_time': 70.2, 'n': 1.8856, 'e': -0.0471, 'd': -1.664, 'reproj_px': 0.083}
+companion: images=885 fixes=510 last={'sim_time': 71.434, 'n': 1.8846, 'e': -0.1714, 'd': -1.6543, 'reproj_px': 0.083}
+companion: images=923 fixes=527 last={'sim_time': 72.7, 'n': 1.9576, 'e': -0.1811, 'd': -1.1305, 'reproj_px': 0.051}
+companion: images=959 fixes=555 last={'sim_time': 73.934, 'n': 1.956, 'e': 0.0373, 'd': -1.1285, 'reproj_px': 0.051}
+companion: images=996 fixes=585 last={'sim_time': 75.167, 'n': 1.9572, 'e': -0.0279, 'd': -1.1083, 'reproj_px': 0.211}
+companion: images=1035 fixes=623 last={'sim_time': 76.467, 'n': 1.921, 'e': -0.0122, 'd': -1.3629, 'reproj_px': 0.248}
+companion: images=1073 fixes=659 last={'sim_time': 77.734, 'n': 1.9863, 'e': -0.0499, 'd': -0.8748, 'reproj_px': 0.127}
+companion: images=1112 fixes=698 last={'sim_time': 79.034, 'n': 1.9823, 'e': -0.0188, 'd': -0.9132, 'reproj_px': 0.135}
+companion: images=1152 fixes=729 last={'sim_time': 80.367, 'n': 1.9204, 'e': 0.0277, 'd': -1.3545, 'reproj_px': 0.106}
+companion: images=1190 fixes=767 last={'sim_time': 81.634, 'n': 1.9714, 'e': 0.0641, 'd': -0.9138, 'reproj_px': 0.236}
+companion: images=1228 fixes=805 last={'sim_time': 82.9, 'n': 1.9825, 'e': 0.0166, 'd': -0.7001, 'reproj_px': 0.007}
+companion: images=1266 fixes=843 last={'sim_time': 84.167, 'n': 1.9285, 'e': -0.001, 'd': -0.897, 'reproj_px': 0.077}
+companion: images=1302 fixes=879 last={'sim_time': 85.367, 'n': 2.0002, 'e': -0.0511, 'd': -0.5265, 'reproj_px': 0.057}
+companion: images=1340 fixes=917 last={'sim_time': 86.634, 'n': 1.962, 'e': -0.0734, 'd': -0.6756, 'reproj_px': 0.179}
+companion: images=1378 fixes=955 last={'sim_time': 87.9, 'n': 1.9516, 'e': 0.0104, 'd': -0.6788, 'reproj_px': 0.173}
+companion: images=1417 fixes=994 last={'sim_time': 89.2, 'n': 2.026, 'e': -0.0921, 'd': -0.3391, 'reproj_px': 0.107}
+companion: images=1454 fixes=1031 last={'sim_time': 90.434, 'n': 1.9709, 'e': 0.0127, 'd': -0.5536, 'reproj_px': 0.242}
+companion: images=1489 fixes=1066 last={'sim_time': 91.6, 'n': 2.0053, 'e': 0.0621, 'd': -0.4074, 'reproj_px': 0.16}
+companion: images=1522 fixes=1099 last={'sim_time': 92.7, 'n': 1.9657, 'e': 0.0374, 'd': -0.5402, 'reproj_px': 0.086}
+companion: images=1559 fixes=1136 last={'sim_time': 93.934, 'n': 1.9662, 'e': -0.0533, 'd': -0.5287, 'reproj_px': 0.113}
+companion: images=1595 fixes=1172 last={'sim_time': 95.134, 'n': 1.972, 'e': -0.0165, 'd': -0.4882, 'reproj_px': 0.102}
+companion: images=1629 fixes=1206 last={'sim_time': 96.267, 'n': 2.0198, 'e': -0.0092, 'd': -0.3138, 'reproj_px': 0.195}

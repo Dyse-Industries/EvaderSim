@@ -1,7 +1,7 @@
 #!/bin/bash
 # Start a virtual display and serve it over noVNC on port 6080, then run "$@".
 set -e
-Xvfb :1 -screen 0 1600x900x24 >/tmp/xvfb.log 2>&1 &
+Xvfb :1 -screen 0 1920x1080x24 >/tmp/xvfb.log 2>&1 &
 sleep 1
 fluxbox >/tmp/fluxbox.log 2>&1 &
 x11vnc -display :1 -forever -shared -nopw -quiet >/tmp/x11vnc.log 2>&1 &

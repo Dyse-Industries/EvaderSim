@@ -165,7 +165,7 @@ services:
     ports: ["127.0.0.1:6080:6080"]
     environment: &viz-find-env { PYTHONPATH: /sim, PYTHONUNBUFFERED: "1", OUT: results/find_car_viz, RUN: "/sim/results/find_car_viz/${CASE:-P1}" }
     command: >
-      viz-desktop bash -o pipefail -c "mkdir -p $$RUN && { gz sim -r -v2 /sim/worlds/air_ground.sdf; } 2>&1 | tee $$RUN/gz.log"
+      viz-desktop bash -o pipefail -c "mkdir -p $$RUN && { gz sim -r -v2 --gui-config /sim/gui/drone_views.config /sim/worlds/air_ground.sdf; } 2>&1 | tee $$RUN/gz.log"
   copter-viz-find:
     <<: *copter-find
     profiles: [viz-find-car]
