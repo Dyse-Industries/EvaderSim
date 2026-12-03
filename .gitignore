@@ -1,0 +1,31 @@
+# Agent instructions and local tooling
+/.agent/
+/AGENTS.md
+/CLAUDE.md
+/GEMINI.md
+
+# Research notes. The sim and ROS packages do not read these.
+/documentation/**/research/
+
+# Generated runs and session scratch
+/sim/results/
+/target/
+
+# Python
+/.venv/
+/venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# colcon workspace output (also ros/.gitignore)
+/ros/build/
+/ros/install/
+/ros/log/
+
+# OS
+.DS_Store
