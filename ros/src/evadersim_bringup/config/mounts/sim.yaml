@@ -1,0 +1,8 @@
+# Camera mounts on the UAV, simulation. Taken from sim/models/iris_downcam/model.sdf
+# (downcam_link pose 0 0 -0.05, pitched 90 deg down). Optical frame: x image right,
+# y image down, z along the view. Quaternion is optical -> uav/base_link (FLU).
+bore_ir:
+  parent: uav/base_link
+  child: uav/bore_ir_optical
+  xyz: [0.0, 0.0, -0.05]
+  quat_xyzw: [0.70710678, -0.70710678, 0.0, 0.0]

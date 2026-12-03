@@ -1,0 +1,28 @@
+# Companion image and workspace. Run from this ros/ directory.
+#   docker compose build companion
+#   docker compose run --rm companion ros2 launch evadersim_bringup companion.launch.py config:=sim
+#   docker compose run --rm dev colcon build --merge-install
+# `dev` mounts src/ and keeps build output in named volumes, so edits rebuild
+# without rebuilding the image; its /ws/install overlays the image's /opt/evadersim.
+
+x-companion: &companion
+  image: evadersim-companion:dev
+  build: { context: ., dockerfile: docker/Dockerfile, target: companion }
+  init: true
+
+services:
+  companion:
+    <<: *companion
+
+  dev:
+    <<: *companion
+    volumes:
+      - ./src:/ws/src
+      - ws-build:/ws/build
+      - ws-install:/ws/install
+      - ws-log:/ws/log
+
+volumes:
+  ws-build:
+  ws-install:
+  ws-log:

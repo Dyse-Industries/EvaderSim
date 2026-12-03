@@ -1,0 +1,28 @@
+# Car (ArduRover SITL, instance 1). Channel layout follows ArduPilot's defaults
+# until the field transmitter's layout is known.
+vehicle = "car"
+sitl_rc_port = 5511          # 5501 + 10 x instance
+# Second MAVLink port (SERIAL1). The page reads arm state and MODE1..MODE6 here.
+# It sends no mode change, arm command, or RC override.
+mavlink_port = 5772
+mode_set = "rover"
+
+[channels]
+1 = { axis = "left_x" }                                        # steering
+3 = { forward = "right_trigger", reverse = "left_trigger" }    # throttle, 1500 = stop
+
+[mode]
+channel = 8                  # Rover's default mode channel
+start = 1165                 # mode-switch position 1 at start-up
+# Button -> mode-switch position pulse width. Which mode each position selects
+# is set on the vehicle (MODE1..MODE6), as on the field car.
+buttons = { a = 1165, b = 1295, x = 1425, y = 1555, left_bumper = 1685, right_bumper = 1815 }
+
+[keyboard]
+ramp_seconds = 0.3           # time for a held key to reach full deflection
+buttons = { a = "1", b = "2", x = "3", y = "4", left_bumper = "5", right_bumper = "6" }
+
+[keyboard.axes]
+left_x = { negative = "a", positive = "d" }
+right_trigger = { negative = "", positive = "w" }
+left_trigger = { negative = "", positive = "s" }

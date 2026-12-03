@@ -1,0 +1,11 @@
+# Launch the UAV and hold it at a pose, then land.
+# target: map frame (ENU, EKF origin); position.z is height above the origin. Orientation
+# sets the hold yaw; an all-zero quaternion holds the yaw at launch.
+geometry_msgs/PoseStamped target
+float64 hold_s                 # seconds on the ROS clock to hold after arrival
+---
+bool success
+string message                 # phase reached and why it stopped
+---
+string phase                   # CONNECT, ARM, TAKEOFF, GOTO, HOLD, LAND
+float64 distance_m             # current distance to target

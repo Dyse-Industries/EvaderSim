@@ -1,0 +1,62 @@
+"""Companion graph. Sim and field differ only by the config file."""
+import os
+
+import yaml
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, LogInfo, OpaqueFunction
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch_ros.actions import Node
+from launch_ros.substitutions import FindPackageShare
+
+
+def mounts(context):
+    """Static camera mounts for this config. The field mounts are not measured yet."""
+    name = context.launch_configurations["config"]
+    path = os.path.join(get_package_share_directory("evadersim_bringup"), "config", "mounts", f"{name}.yaml")
+    if not os.path.exists(path):
+        raise RuntimeError(f"no camera mount calibration for config:={name} ({path})")
+    with open(path) as f:
+        cams = yaml.safe_load(f)
+    out = []
+    for cam in cams.values():
+        x, y, z = cam["xyz"]
+        qx, qy, qz, qw = cam["quat_xyzw"]
+        out.append(Node(package="tf2_ros", executable="static_transform_publisher", output="screen",
+                        arguments=["--x", str(x), "--y", str(y), "--z", str(z), "--qx", str(qx), "--qy", str(qy),
+                                   "--qz", str(qz), "--qw", str(qw), "--frame-id", cam["parent"],
+                                   "--child-frame-id", cam["child"]],
+                        parameters=[context.perform_substitution(PathJoinSubstitution(
+                            [FindPackageShare("evadersim_bringup"), "config", [name, ".yaml"]]))]))
+    return out
+
+
+def generate_launch_description():
+    config = LaunchConfiguration("config")
+    share = FindPackageShare("evadersim_bringup")
+    params = PathJoinSubstitution([share, "config", [config, ".yaml"]])
+    router = PathJoinSubstitution([share, "config", "mavlink-router", [config, ".conf"]])
+
+    def mavros(vehicle):
+        return Node(package="mavros", executable="mavros_node", name="mavros", namespace=vehicle,
+                    output="screen",
+                    parameters=[params, PathJoinSubstitution([share, "config", "mavros", f"{vehicle}.yaml"])])
+
+    # Every node added here takes `parameters=[params]`.
+    return LaunchDescription([
+        DeclareLaunchArgument("config", choices=["sim", "field"],
+                              description="Environment config: sim or field"),
+        LogInfo(msg=["companion: params ", params]),
+        ExecuteProcess(cmd=["mavlink-routerd", "-c", router], output="screen"),
+        mavros("uav"),
+        mavros("ugv"),
+        OpaqueFunction(function=mounts),
+        Node(package="evadersim_perception", executable="beacon_detector", name="beacon_detector",
+             namespace="uav", output="screen", parameters=[params],
+             remappings=[("image_raw", "/uav/bore_ir/image_raw"), ("camera_info", "/uav/bore_ir/camera_info"),
+                         ("observation", "/uav/beacon/observation")]),
+        Node(package="evadersim_estimation", executable="ugv_estimator", name="ugv_estimator",
+             namespace="ugv", output="screen", parameters=[params]),
+        Node(package="evadersim_planning", executable="uav_goal_server", name="goal_server",
+             namespace="uav", output="screen", parameters=[params]),
+    ])

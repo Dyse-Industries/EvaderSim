@@ -1,0 +1,4 @@
+# Parameters shared by every companion node in the simulation.
+/**:
+  ros__parameters:
+    use_sim_time: true    # Gazebo /clock through ros_gz_bridge

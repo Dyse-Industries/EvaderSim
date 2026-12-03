@@ -65,13 +65,11 @@ ENV GZ_VERSION=harmonic \
     GZ_SIM_RESOURCE_PATH=/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds:/sim/models:/sim/worlds
 
 
-FROM gazebo AS viz
-# Browser-viewable desktop (Xvfb + x11vnc + noVNC) for the Gazebo GUI.
+# bridge: Gazebo /clock onto the ROS graph for the companion (ROS 2 Jazzy pairs with
+# Harmonic). Kept apart from the gazebo image so it carries no ROS. Same base digest as
+# the companion image.
+FROM ros:jazzy-ros-base@sha256:5147d3ae250ce754afd399f6bfec15b33dd4e473ca357e30432a3182031bfad6 AS bridge
 ARG DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        x11vnc novnc websockify fluxbox procps \
+RUN apt-get update && apt-get install -y --no-install-recommends ros-jazzy-ros-gz-bridge \
     && rm -rf /var/lib/apt/lists/*
-ENV DISPLAY=:1 LIBGL_ALWAYS_SOFTWARE=1
-COPY viz-desktop.sh /usr/local/bin/viz-desktop
-RUN chmod +x /usr/local/bin/viz-desktop
-EXPOSE 6080
+ENV RMW_IMPLEMENTATION=rmw_fastrtps_cpp

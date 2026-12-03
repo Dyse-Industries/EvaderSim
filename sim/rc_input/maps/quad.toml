@@ -1,0 +1,34 @@
+# Quad (ArduCopter SITL, instance 0). Mode 2 sticks and ArduPilot's default
+# channel layout until the field transmitter's layout is known.
+# Arm with throttle low and yaw right, as on a field transmitter.
+vehicle = "quad"
+sitl_rc_port = 5501          # 5501 + 10 x instance
+# Second MAVLink port (SERIAL1). The page reads arm state and FLTMODE1..FLTMODE6 here.
+# It sends no mode change, arm command, or RC override.
+mavlink_port = 5762
+mode_set = "copter"
+
+[channels]
+1 = { axis = "right_x" }                    # roll
+2 = { axis = "right_y" }                    # pitch (stick forward = pitch down)
+3 = { axis = "left_y", invert = true }      # throttle (stick up = more)
+4 = { axis = "left_x" }                     # yaw
+
+[mode]
+channel = 5                  # Copter's default flight mode channel
+start = 1165
+buttons = { a = 1165, b = 1295, x = 1425, y = 1555, left_bumper = 1685, right_bumper = 1815 }
+
+[keyboard]
+ramp_seconds = 0.3
+buttons = { a = "1", b = "2", x = "3", y = "4", left_bumper = "5", right_bumper = "6" }
+
+[keyboard.axes]
+# Up on a stick is negative, as in the browser Gamepad API.
+left_y  = { negative = "w", positive = "s", holds = true }   # throttle keeps its value
+left_x  = { negative = "a", positive = "d" }
+right_y = { negative = "i", positive = "k" }
+right_x = { negative = "j", positive = "l" }
+
+[keyboard.hold_start]
+left_y = 1.0                 # throttle starts fully low

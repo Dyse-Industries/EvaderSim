@@ -1,0 +1,4 @@
+# Parameters shared by every companion node on the Raspberry Pi 5.
+/**:
+  ros__parameters:
+    use_sim_time: false   # system clock

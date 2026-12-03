@@ -1,0 +1,133 @@
+# ROS companion overlay: the companion image on the shared stack, mavlink-router and mavros
+# to both SITLs, Gazebo /clock and the bore camera bridged onto the ROS graph. Use its own project name so it
+# never recreates a scored-tier stack. Results in results/<TEST>/<CASE>/.
+#   link     plumbing check:
+#     TEST=link docker compose -p sim-link -f compose.yaml -f compose.link.yaml --profile link up --abort-on-container-exit --exit-code-from link
+#   ros-find-car  find the parked car with the goal server flying the quad:
+#     TEST=ros-find-car CASE=2m_north docker compose -p sim-link -f compose.yaml -f compose.link.yaml --profile ros-find-car up --abort-on-container-exit --exit-code-from ros-find-car
+#   ros-track-car  drive the car along a route under the quad holding at 20 m (routes in eval/track_car.py):
+#     TEST=ros-track-car CASE=square_slow docker compose -p sim-link -f compose.yaml -f compose.link.yaml --profile ros-track-car up --abort-on-container-exit --exit-code-from ros-track-car
+# ROS services share the gz IPC namespace so Fast DDS shared memory works between
+# containers, as with --ipc host on the Pi.
+
+x-ros-env: &ros-env
+  PYTHONPATH: /sim
+  PYTHONUNBUFFERED: "1"
+  RUN: "/sim/${RESULTS:-results}/${TEST:-link}/${CASE:-2m_north}"
+  ROS_DOMAIN_ID: "11"
+
+x-ros: &ros
+  image: evadersim-companion:dev
+  init: true
+  volumes: [".:/sim"]
+  environment: *ros-env
+  network_mode: service:gz
+  ipc: service:gz
+
+services:
+  gz:
+    profiles: [smoke, find_car, link, ros-find-car, ros-track-car]
+    ipc: shareable
+  copter:
+    profiles: [smoke, find_car, link, ros-find-car, ros-track-car]
+  rover:
+    profiles: [smoke, find_car, link, ros-find-car, ros-track-car]
+  truth:
+    profiles: [smoke, find_car, ros-find-car, ros-track-car]
+  # The estimator reaches the copter through the companion's mavlink-router, as on the Pi.
+  companion:
+    profiles: [smoke, find_car]
+    depends_on: [copter, companion-ros]
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { rm -f $$RUN/estimates.jsonl &&
+      python3 -m harness.wait tcp --port 5790 &&
+      python3 companion_sim.py --mav tcp:127.0.0.1:5790 --out $$RUN/estimates.jsonl; } 2>&1 | tee $$RUN/companion.log"
+
+  link-gcs:
+    image: evadersim:gazebo
+    init: true
+    volumes: [".:/sim"]
+    environment: *ros-env
+    profiles: [link]
+    network_mode: service:gz
+    depends_on: [copter, rover]
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m scenarios.link_gcs --case ${CASE:-2m_north}; } 2>&1 | tee $$RUN/link_gcs.log"
+  clock-bridge:
+    <<: *ros
+    image: evadersim:bridge
+    build: { context: docker, target: bridge }
+    profiles: [link, ros-find-car, ros-track-car]
+    depends_on: [gz]
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { ros2 run ros_gz_bridge parameter_bridge /clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock
+      /downcam/image@sensor_msgs/msg/Image[gz.msgs.Image /downcam/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo
+      --ros-args -r /downcam/image:=/uav/bore_ir/image_raw -r /downcam/camera_info:=/uav/bore_ir/camera_info; } 2>&1 | tee $$RUN/clock.log"
+  companion-ros:
+    <<: *ros
+    profiles: [link, ros-find-car, ros-track-car]
+    depends_on: [copter, rover, clock-bridge]
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { ros2 launch evadersim_bringup companion.launch.py config:=sim; } 2>&1 | tee $$RUN/companion_ros.log"
+  link:
+    <<: *ros
+    profiles: [link]
+    depends_on: [companion-ros, link-gcs]
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m scenarios.link_check --out $$RUN/run.json; } 2>&1 | tee $$RUN/link.log"
+
+  # The car estimate in ros-find-car comes from the ROS nodes (beacon_detector, ugv_estimator);
+  # this harness service only records it in the shape the find-car evaluator reads.
+  estimate-recorder:
+    <<: *ros
+    profiles: [ros-find-car, ros-track-car]
+    depends_on: [companion-ros]
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { rm -f $$RUN/estimates.jsonl &&
+      python3 -m harness.ros_estimates --out $$RUN/estimates.jsonl; } 2>&1 | tee $$RUN/estimate_recorder.log"
+
+  # --- ros-find-car: the operator sends one HoverAt goal; the scenario observes and scores ---
+  operator:
+    <<: *ros
+    profiles: [ros-find-car]
+    depends_on: [companion-ros]
+    # Hover over the launch point at the find-car hover altitude (15 m), launch yaw (zero quaternion),
+    # and hold 40 s, which covers the evaluator's settle plus window (25 s) with margin.
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { ros2 action send_goal --feedback /uav/goal_server/hover_at evadersim_interfaces/action/HoverAt
+      '{target: {header: {frame_id: map}, pose: {position: {x: 0.0, y: 0.0, z: 15.0}, orientation: {w: 0.0}}}, hold_s: 40.0}'; sleep infinity; } 2>&1 | tee $$RUN/operator.log"
+  ros-find-car:
+    image: evadersim:gazebo
+    init: true
+    volumes: [".:/sim"]
+    environment: *ros-env
+    profiles: [ros-find-car]
+    network_mode: service:gz
+    depends_on: [copter, rover, truth, estimate-recorder, operator]
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m scenarios.find_car_ros --case ${CASE:-2m_north} --out ${RESULTS:-results}/${TEST:-ros-find-car}; } 2>&1 | tee $$RUN/scenario.log"
+
+  # --- ros-track-car: hold the quad at 20 m over the launch point while the scenario drives the car ---
+  track-operator:
+    <<: *ros
+    profiles: [ros-track-car]
+    depends_on: [companion-ros]
+    # 20 m is the follow height; the hold (sim seconds) covers settle, arming and either route with margin.
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { ros2 action send_goal --feedback /uav/goal_server/hover_at evadersim_interfaces/action/HoverAt
+      '{target: {header: {frame_id: map}, pose: {position: {x: 0.0, y: 0.0, z: 20.0}, orientation: {w: 0.0}}}, hold_s: 150.0}'; sleep infinity; } 2>&1 | tee $$RUN/operator.log"
+  ros-track-car:
+    image: evadersim:gazebo
+    init: true
+    volumes: [".:/sim"]
+    environment: *ros-env
+    profiles: [ros-track-car]
+    network_mode: service:gz
+    depends_on: [copter, rover, truth, estimate-recorder, track-operator]
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m scenarios.track_car_ros --case ${CASE:-square_slow} --out ${RESULTS:-results}/${TEST:-ros-track-car}; } 2>&1 | tee $$RUN/scenario.log"

@@ -4,7 +4,7 @@
        Beacon LED layout from the simulation guide; LEDs lie in one plane 0.25 m above ground,
        layout origin directly above the model origin. Emissive white spheres stand in for 850 nm LEDs
        seen through a bandpass filter. -->
-  <model name="evasive_car">
+  <model name="evadersim_car">
     <link name="base_link">
       <pose>0 0 0.13 0 0 0</pose>
       <inertial><mass>3.0</mass><inertia><ixx>0.03</ixx><iyy>0.08</iyy><izz>0.1</izz></inertia></inertial>
@@ -104,7 +104,10 @@
     <joint name="rear_right_wheel_joint" type="revolute"><parent>base_link</parent><child>rear_right_wheel</child>
       <axis><xyz expressed_in="__model__">0 1 0</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis></joint>
 
-    <!-- Actuator mapping and joint gains from the simulation guide (section 4.1). -->
+    <!-- Actuator mapping and joint gains: starting values from the simulation guide (section 4.1).
+         Not tuned or measured for this model; uncertainty unknown. -->
+    <!-- ArduPilotPlugin POSITION+useForce control only acts on joints that have a JointPosition component; this system creates it. Without it the steering joints never move. -->
+    <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher"/>
     <plugin name="ArduPilotPlugin" filename="ArduPilotPlugin">
       <fdm_addr>127.0.0.1</fdm_addr>
       <fdm_port_in>9012</fdm_port_in>

@@ -1,5 +1,7 @@
 # Simulation Architecture & Setup: Multi-Vehicle ArduPilot SITL + Gazebo
 
+> **Status against the repository.** This guide is the original simulation plan. The implementation in `sim/` differs: there is no LiDAR or rangefinder (height comes from barometer and PnP), there is no Pure Pursuit controller yet (the car is driven by RC override), and MAVLink runs over SITL TCP ports 5760/5762 (copter) and 5770 (rover), not UDP 14550/14551/14560/14561. Acceptance lines are set in `sim/eval/`, not by the criteria in section 8. The car's actuator gains in section 4.1 are carried into `sim/models/evadersim_car/model.sdf` as untuned starting values.
+
 ## 1. Simulation Objectives
 Before risking physical hardware on an off-road course, we can validate the entire software stack—vision detection, ray-plane projection, MAVLink routing, and ArduRover guidance—inside a physics-based **Gazebo (Harmonic/Garden) + ArduPilot SITL (Software-In-The-Loop)** environment.
 

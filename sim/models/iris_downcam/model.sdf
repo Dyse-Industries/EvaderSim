@@ -6,8 +6,8 @@
     </include>
 
     <!-- Downward tracking camera. Resolution and lens from the architecture proposal
-         (OV9281, 1280x800 mono, 60 deg HFOV); sim image reduced to 640x400 for software rendering.
-         Rate reduced to 30 Hz for software rendering.
+         (OV9281, 1280x800 mono, 60 deg HFOV). Full sensor resolution, the declared camera for
+         verdicts (choice of 2026-11-30). Rate reduced from 60 to 30 Hz for software rendering.
          Link pitched +90 deg so the optical axis points down (body -Z). -->
     <link name="downcam_link">
       <pose>0 0 -0.05 0 1.5707963 0</pose>
@@ -22,8 +22,8 @@
         <camera>
           <horizontal_fov>1.0471976</horizontal_fov>
           <image>
-            <width>640</width>
-            <height>400</height>
+            <width>1280</width>
+            <height>800</height>
             <format>L8</format>
           </image>
           <clip><near>0.1</near><far>200</far></clip>

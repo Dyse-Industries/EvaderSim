@@ -1,6 +1,6 @@
 """Record Gazebo ground-truth poses of named models as local-NED JSON lines.
 
-    python3 -m harness.truth_logger --world air_ground --out results/find_car/P1/truth.jsonl
+    python3 -m harness.truth_logger --world air_ground --out results/find_car/2m_north/truth.jsonl
 """
 import argparse
 import threading

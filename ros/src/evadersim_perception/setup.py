@@ -1,0 +1,11 @@
+from setuptools import setup
+
+setup(
+    name="evadersim_perception",
+    version="0.1.0",
+    packages=["evadersim_perception"],
+    data_files=[("share/ament_index/resource_index/packages", ["resource/evadersim_perception"]),
+                ("share/evadersim_perception", ["package.xml"])],
+    install_requires=["setuptools"],
+    entry_points={"console_scripts": ["beacon_detector = evadersim_perception.beacon_detector:main"]},
+)

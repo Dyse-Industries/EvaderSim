@@ -1,4 +1,4 @@
-# Evasive RC System
+# EvaderSim
 
 ![Status: Prototype](https://img.shields.io/badge/status-prototype-orange)
 ![Layer: 3](https://img.shields.io/badge/layer-3-blue)
@@ -66,16 +66,17 @@ Each topic moves through research, then design, then implementation, with review
 
 ## Getting started
 
-Start in simulation. The SITL guide covers the toolchain (Ubuntu, Gazebo Harmonic, ArduPilot built from source, Python with OpenCV and pymavlink), launching both vehicles, the no-GPS rover parameters, and tests SIM-1 to SIM-4.
+Start in simulation: `sim/README.md` runs everything in Docker. The SITL guide is the original plan (toolchain, both vehicles, no-GPS rover parameters, tests SIM-1 to SIM-4); where it differs from `sim/`, `sim/` is current.
 
 ## Current status and open items
 
-- Documents only. No code, models or parameter files are checked in yet.
-- **Next check:** run SIM-3 to confirm whether ArduRover accepts GUIDED mode without a position estimate. The choice between guidance Option A and Option B depends on it.
+- The simulation (Docker Compose, Gazebo Harmonic, ArduCopter and ArduRover SITL, beacon companion) is in `sim/`; see `sim/README.md`.
+- Simulation has two tests, a smoke test and find the parked car (`sim/run_set.sh`). The GUIDED-without-position probe is done (GUIDED accepted only while disarmed); the car is driven by RC override.
+- File logging is off in SITL: this ArduPilot build raises SIGFPE in the file logger (open).
 - The ConOps and the SITL guide still describe a LiDAR / altimeter. Bring them in line with the architecture, which has removed it.
 - Camera parts, lens field of view and operating altitude need to be fixed together, along with a top-speed requirement.
 - The documents disagree on altitude band, guidance update rate and LED wavelength (850 vs 940 nm).
-- The "evasive" behaviour the project is named for is not yet defined in any document.
+- The evasive behaviour is not yet defined in any document.
 
 ## Safety
 
