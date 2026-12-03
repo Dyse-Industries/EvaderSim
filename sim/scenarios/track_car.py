@@ -4,7 +4,7 @@ car with the sticks and drives it along a declared route through the car's SITL 
 port, the input path of the drive session (never RC override). Scored with eval/track_car.py,
 which reports errors and gaps and has no pass line.
 
-    python3 -m scenarios.track_car_ros --case square_slow --out results/ros-track-car
+    python3 -m scenarios.track_car --case square_slow --out results/track-car
 
 The driver steers from Gazebo ground truth, standing in for a person watching the car; the
 estimate under test never reaches the driver. Every step has a harness timeout; a step that
@@ -28,7 +28,7 @@ from harness.frames import enu_pose_to_ned
 from harness.record import load, write_json
 from harness.wait import gz_world_up, tcp_up
 from rc_input.channel_map import CHANNEL_COUNT, PWM_UNSET, axis_to_pwm, rc_packet
-from scenarios.find_car import spawn_car, wait_for
+from harness.world import spawn_car, wait_for
 
 CAR_RC = ("127.0.0.1", 5511)       # rc_input/maps/car.toml sitl_rc_port
 STEER_CH, THROTTLE_CH, MODE_CH, MODE_POS1 = 1, 3, 8, 1165   # car.toml; switch position 1 selects MODE1
@@ -227,7 +227,7 @@ def run(route, est, tru, log):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--case", required=True, choices=[r["id"] for r in ROUTES])
-    ap.add_argument("--out", default="results/ros-track-car")
+    ap.add_argument("--out", default="results/track-car")
     a = ap.parse_args()
     route = next(r for r in ROUTES if r["id"] == a.case)
     d = f"{a.out}/{route['id']}"
@@ -241,7 +241,7 @@ def main():
     estimates, truth = load(est), load(tru)
     res = {"case": route, "stopped_at": stopped_at, "n_records_logged": len(estimates),
            "flown_by": "companion goal server (hold at 20 m over the launch point)",
-           "driven_by": "scenarios/track_car_ros.py over the car's SITL RC receiver port, steering from truth",
+           "driven_by": "scenarios.track_car.py over the car's SITL RC receiver port, steering from truth",
            "estimated_by": "ROS nodes beacon_detector and ugv_estimator, recorded by harness/ros_estimates.py",
            "log": log, "mission": mission(log), "metrics": evaluate(estimates, truth, log),
            "controls": controls(truth, log),

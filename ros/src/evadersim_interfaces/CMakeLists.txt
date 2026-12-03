@@ -11,10 +11,6 @@ find_package(action_msgs REQUIRED)
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/BeaconObservation.msg"
   "msg/TrackStatus.msg"
-  "msg/Obstacle.msg"
-  "msg/ObstacleArray.msg"
-  "msg/TrajectoryPoint.msg"
-  "msg/Trajectory.msg"
   "action/HoverAt.action"
   DEPENDENCIES action_msgs builtin_interfaces geometry_msgs std_msgs
 )

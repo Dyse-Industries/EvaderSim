@@ -10,7 +10,7 @@ import time
 from eval.find_car import PLACEMENTS
 from harness import mav
 from harness.wait import gz_world_up, tcp_up
-from scenarios.find_car import spawn_car, wait_for
+from harness.world import spawn_car, wait_for
 
 
 def main():

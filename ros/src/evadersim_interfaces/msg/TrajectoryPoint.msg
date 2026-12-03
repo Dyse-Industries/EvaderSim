@@ -1,3 +1,0 @@
-geometry_msgs/Pose pose
-float64 speed_mps
-builtin_interfaces/Duration time_from_start

@@ -43,14 +43,14 @@ python3 -m unittest discover -s rc_input/tests -t .
 Drive the car from the browser while watching the drone's camera. From `sim/`:
 
 ```bash
-docker compose -f compose.drive.yaml -p sim-drive up
+docker compose -p sim-drive --profile drive up
 ```
 
 Then open http://localhost:8090/. The page shows four drone camera views
 (`/camera/<name>.mjpg`): straight-down RGB, straight-down IR, forward RGB and
 forward IR. The straight-down RGB view is the companion FPV picture: the crop stays
 centered on the car, so the quad's bounce does not move it. Logs go to
-`sim/results/drive_session/`; nothing else is written.
+`sim/results/drive/session/`; nothing else is written.
 
 `session.py` spawns the car 3 m north and connects to the car's autopilot on
 MAVLink TCP 5770 first, because the car's SITL does not boot until something

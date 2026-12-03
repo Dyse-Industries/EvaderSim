@@ -1,12 +1,11 @@
 """Sim harness, not production: record the ROS car estimate as estimates.jsonl.
 
-Writes the same record shape as companion/companion_sim.py so eval/find_car.py scores
-the ROS nodes unchanged: local NED (north, east, down) from the map frame (ENU), heading
-from north, and the quad's NED position at the fix stamp from TF. Runs in the companion
+Writes the record shape that eval/find_car.py scores: local NED (north, east, down)
+from the map frame (ENU), heading from north, and the quad's NED position at the fix stamp from TF. Runs in the companion
 image with /sim mounted. Callbacks never block on TF; fixes wait until the quad pose at
 their stamp has arrived.
 
-    python3 -m harness.ros_estimates --out results/ros-find-car/2m_north/estimates.jsonl
+    python3 -m harness.ros_estimates --out results/find-car/2m_north/estimates.jsonl
 """
 import argparse
 import json

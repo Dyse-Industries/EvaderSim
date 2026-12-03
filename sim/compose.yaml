@@ -1,102 +1,190 @@
-# Simulation tests. Run from the sim/ directory through the set runner:
-#   ./run_set.sh smoke                   smoke test (one placement)
-#   ./run_set.sh find_car [placements]   launch and find the parked car (all four placements)
-# One placement by hand:
-#   TEST=find_car CASE=3m_east docker compose -p sim-tests --profile find_car up --abort-on-container-exit --exit-code-from find_car
-# Every service in a run shares one network namespace, so Gazebo transport, the
-# ArduPilot JSON link (9002 / 9012) and MAVLink (5760 + 10*I) stay on localhost.
-# Each service tees its output to <service>.log in its run's results directory
-# ($RUN = results/<test>/<placement>).
+# Every simulation run, one profile each. Run from sim/.
+#   ./run_set.sh smoke                     stack and companion link check (records, no verdict)
+#   ./run_set.sh find-car [placements]     find the parked car, all four placements, set verdict
+#   ./run_set.sh track-car [routes]        drive the car under the quad holding at 20 m (no pass line)
+#   docker compose -p sim-drive --profile drive up     drive session, then open http://localhost:8090/
+# Every service shares the gz network namespace, so Gazebo transport, the ArduPilot JSON
+# link (9002 / 9012), MAVLink (5760 + 10*I) and the RC ports (5501, 5511) stay on localhost.
+# ROS services also share its IPC namespace so Fast DDS shared memory works, as with
+# --ipc host on the Pi. Each service tees its output to <service>.log in $RUN.
 
-x-sitl: &sitl
-  image: evadersim:sitl
-  build: { context: docker, target: sitl }
-  volumes: [".:/sim"]
-  environment: { PYTHONPATH: /sim, PYTHONUNBUFFERED: "1" }
-  init: true
+x-env: &env
+  PYTHONPATH: /sim
+  PYTHONUNBUFFERED: "1"
+  RUN: "/sim/results/${TEST:-drive}/${CASE:-session}"
+  ROS_DOMAIN_ID: "11"
 
-x-gazebo: &gazebo
+x-gazebo-base: &gazebo-base
   image: evadersim:gazebo
   build: { context: docker, target: gazebo }
   volumes: [".:/sim"]
-  environment: &env
-    PYTHONPATH: /sim
-    PYTHONUNBUFFERED: "1"
-    OUT: "${RESULTS:-results}/${TEST:-find_car}"
-    RUN: "/sim/${RESULTS:-results}/${TEST:-find_car}/${CASE:-2m_north}"
+  environment: *env
   init: true
 
+x-gazebo: &gazebo
+  <<: *gazebo-base
+  network_mode: service:gz
+
+x-ros: &ros
+  image: evadersim-companion:dev
+  volumes: [".:/sim"]
+  environment: *env
+  init: true
+  network_mode: service:gz
+  ipc: service:gz
+
+x-all: &all [smoke, find-car, track-car, drive]
+x-ros-runs: &ros-runs [smoke, find-car, track-car]
+x-scored: &scored [find-car, track-car]
+
 services:
-  # --- the stack shared by both tests ------------------------------------------------
+  # --- simulator and both autopilots, every profile ----------------------------------
   gz:
-    <<: *gazebo
-    profiles: [smoke, find_car]
+    <<: *gazebo-base
+    ipc: shareable
+    ports: ["127.0.0.1:8090:8090"]
+    profiles: *all
     command: >
       bash -o pipefail -c "mkdir -p $$RUN && { gz sim -s -r -v2 --headless-rendering /sim/worlds/air_ground.sdf; } 2>&1 | tee $$RUN/gz.log"
   copter:
     <<: *gazebo
-    profiles: [smoke, find_car]
-    network_mode: service:gz
+    profiles: *all
     depends_on: [gz]
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && cd $$RUN && { python3 -m harness.wait gz --world air_ground &&
+      bash -o pipefail -c "mkdir -p $$RUN/copter && cd $$RUN/copter && { python3 -m harness.wait gz --world air_ground &&
       /ardupilot/build/sitl/bin/arducopter --model JSON -I0 --wipe
       --defaults /ardupilot/Tools/autotest/default_params/copter.parm,/ardupilot/Tools/autotest/default_params/gazebo-iris.parm,/sim/params/sitl_nolog.parm; } 2>&1 | tee $$RUN/copter.log"
   rover:
     <<: *gazebo
-    profiles: [smoke, find_car]
-    network_mode: service:gz
+    profiles: *all
     depends_on: [gz]
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && cd $$RUN && { python3 -m harness.wait gz --world air_ground &&
+      bash -o pipefail -c "mkdir -p $$RUN/rover && cd $$RUN/rover && { python3 -m harness.wait gz --world air_ground &&
       /ardupilot/build/sitl/bin/ardurover --model JSON -I1 --wipe
       --defaults /ardupilot/Tools/autotest/default_params/rover.parm,/sim/params/ugv_nogps.parm,/sim/params/ugv_gazebo.parm,/sim/params/sitl_nolog.parm; } 2>&1 | tee $$RUN/rover.log"
+
+  # --- the companion: the field image, with Gazebo /clock and the bore camera bridged in ---
+  clock-bridge:
+    <<: *ros
+    image: evadersim:bridge
+    build: { context: docker, target: bridge }
+    profiles: *ros-runs
+    depends_on: [gz]
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { ros2 run ros_gz_bridge parameter_bridge /clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock
+      /downcam/image@sensor_msgs/msg/Image[gz.msgs.Image /downcam/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo
+      --ros-args -r /downcam/image:=/uav/bore_ir/image_raw -r /downcam/camera_info:=/uav/bore_ir/camera_info; } 2>&1 | tee $$RUN/clock.log"
+  companion:
+    <<: *ros
+    build: { context: ../ros, dockerfile: docker/Dockerfile, target: companion }
+    profiles: *ros-runs
+    depends_on: [copter, rover, clock-bridge]
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { ros2 launch evadersim_bringup companion.launch.py config:=sim; } 2>&1 | tee $$RUN/companion.log"
+
+  # --- harness for the scored runs: ground truth and the companion's car estimate --------
   truth:
     <<: *gazebo
-    profiles: [smoke, find_car]
-    network_mode: service:gz
+    profiles: *scored
     depends_on: [gz]
     working_dir: /sim
     command: >
       bash -o pipefail -c "mkdir -p $$RUN && { rm -f $$RUN/truth.jsonl &&
       python3 -m harness.wait gz --world air_ground &&
       python3 -m harness.truth_logger --world air_ground --out $$RUN/truth.jsonl; } 2>&1 | tee $$RUN/truth.log"
-  companion:
+  estimate-recorder:
+    <<: *ros
+    profiles: *scored
+    depends_on: [companion]
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { rm -f $$RUN/estimates.jsonl &&
+      python3 -m harness.ros_estimates --out $$RUN/estimates.jsonl; } 2>&1 | tee $$RUN/estimate_recorder.log"
+
+  # --- smoke: the link check records what it saw; it has no pass line -----------------
+  smoke-gcs:
     <<: *gazebo
-    profiles: [smoke, find_car]
-    network_mode: service:gz
+    profiles: [smoke]
+    depends_on: [copter, rover]
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m scenarios.link_gcs --case ${CASE:-2m_north}; } 2>&1 | tee $$RUN/link_gcs.log"
+  smoke:
+    <<: *ros
+    profiles: [smoke]
+    depends_on: [companion, smoke-gcs]
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m scenarios.link_check --out $$RUN/run.json; } 2>&1 | tee $$RUN/link.log"
+
+  # --- find-car: the operator sends one HoverAt goal; the scenario observes and scores ---
+  operator:
+    <<: *ros
+    profiles: [find-car]
+    depends_on: [companion]
+    # Hover over the launch point at the find-car hover altitude (15 m), launch yaw (zero quaternion),
+    # and hold 40 s, which covers the evaluator's settle plus window (25 s) with margin.
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { ros2 action send_goal --feedback /uav/goal_server/hover_at evadersim_interfaces/action/HoverAt
+      '{target: {header: {frame_id: map}, pose: {position: {x: 0.0, y: 0.0, z: 15.0}, orientation: {w: 0.0}}}, hold_s: 40.0}'; sleep infinity; } 2>&1 | tee $$RUN/operator.log"
+  find-car:
+    <<: *gazebo
+    profiles: [find-car]
+    depends_on: [copter, rover, truth, estimate-recorder, operator]
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m scenarios.find_car --case ${CASE:-2m_north} --out results/find-car; } 2>&1 | tee $$RUN/scenario.log"
+
+  # --- track-car: hold the quad at 20 m over the launch point while the scenario drives the car ---
+  track-operator:
+    <<: *ros
+    profiles: [track-car]
+    depends_on: [companion]
+    # 20 m is the follow height; the hold (sim seconds) covers settle, arming and either route with margin.
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { ros2 action send_goal --feedback /uav/goal_server/hover_at evadersim_interfaces/action/HoverAt
+      '{target: {header: {frame_id: map}, pose: {position: {x: 0.0, y: 0.0, z: 20.0}, orientation: {w: 0.0}}}, hold_s: 150.0}'; sleep infinity; } 2>&1 | tee $$RUN/operator.log"
+  track-car:
+    <<: *gazebo
+    profiles: [track-car]
+    depends_on: [copter, rover, truth, estimate-recorder, track-operator]
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m scenarios.track_car --case ${CASE:-square_slow} --out results/track-car; } 2>&1 | tee $$RUN/scenario.log"
+
+  # --- drive session: a live training session, not a test; it writes logs only ---------
+  rc-bridge:
+    <<: *gazebo
+    profiles: [drive]
+    depends_on: [gz]
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m rc_input.bridge --port 8090
+      --map rc_input/maps/car.toml --map rc_input/maps/quad.toml --world air_ground; } 2>&1 | tee $$RUN/rc_bridge.log"
+  fpv:
+    <<: *gazebo
+    profiles: [drive]
     depends_on: [copter]
     working_dir: /sim/companion
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { rm -f $$RUN/estimates.jsonl &&
-      python3 -m harness.wait tcp --port 5762 &&
-      python3 companion_sim.py --mav tcp:127.0.0.1:5762 --out $$RUN/estimates.jsonl; } 2>&1 | tee $$RUN/companion.log"
-
-  # --- smoke test: hop, fix, drive the car, land --------------------------------------
-  smoke:
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m harness.wait tcp --port 5762 &&
+      python3 fpv.py --mav tcp:127.0.0.1:5762; } 2>&1 | tee $$RUN/fpv.log"
+  session:
     <<: *gazebo
-    profiles: [smoke]
-    network_mode: service:gz
-    depends_on: [copter, rover, truth, companion]
+    profiles: [drive]
+    depends_on: [copter, rover]
     working_dir: /sim
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m scenarios.smoke --out $$OUT; } 2>&1 | tee $$RUN/scenario.log"
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m rc_input.session --car-north 3 --altitude 20; } 2>&1 | tee $$RUN/session.log"
 
-  # --- find the car: climb to 15 m, hold over the parked car, one placement per run ---
-  find_car:
-    <<: *gazebo
-    profiles: [find_car]
-    network_mode: service:gz
-    depends_on: [copter, rover, truth, companion]
-    working_dir: /sim
-    command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m scenarios.find_car --case ${CASE:-2m_north} --out $$OUT; } 2>&1 | tee $$RUN/scenario.log"
-
-  # --- set verdict (run with --no-deps after the cases) ------------------------------
+  # --- set verdict for find-car (run with --no-deps after the placements) --------------
   summary:
-    <<: *sitl
-    profiles: [summary]
+    image: evadersim:sitl
+    build: { context: docker, target: sitl }
+    volumes: [".:/sim"]
     environment: *env
+    init: true
+    profiles: [summary]
     working_dir: /sim
     command: >
-      bash -o pipefail -c "python3 -m eval.sets ${TEST:-find_car} $$OUT 2>&1 | tee $$OUT/summary.log"
+      bash -o pipefail -c "python3 -m eval.sets ${TEST:-find-car} results/${TEST:-find-car} 2>&1 | tee results/${TEST:-find-car}/summary.log"

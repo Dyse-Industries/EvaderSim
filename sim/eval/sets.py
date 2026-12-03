@@ -1,6 +1,6 @@
 """Set verdict for a test: one verdict per result over the full declared set of placements.
 
-    python3 -m eval.sets find_car results/find_car
+    python3 -m eval.sets find-car results/find-car
 
 A result is PASS only when every declared case is present, every case's evaluator controls
 behave (positive passes, negative fails) and every case passes it. Any NO VERDICT
@@ -12,7 +12,7 @@ import sys
 
 from eval.find_car import PLACEMENTS
 
-CASE_SETS = {"smoke": [PLACEMENTS[0]["id"]], "find_car": [p["id"] for p in PLACEMENTS]}
+CASE_SETS = {"find-car": [p["id"] for p in PLACEMENTS]}
 GOOD_CONTROLS = {"positive_control": "PASS", "negative_control": "FAIL"}
 
 
@@ -45,8 +45,6 @@ def report(s, cases):
             out.append(f"  {i:<20} not run")
             continue
         parts = [f"{k} {v}" for k, v in c["verdicts"].items()]
-        if c.get("computer_asleep_s"):
-            parts.append(f"(computer asleep {c['computer_asleep_s']} s, run resumed)")
         out.append(f"  {i:<20} " + ", ".join(parts))
     out.append("Overall: " + ", ".join(f"{k} {v}" for k, v in s["set_verdicts"].items()))
     return "\n".join(out)

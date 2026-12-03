@@ -6,8 +6,11 @@ ROS 2 Jazzy workspace for the UAV companion computer. One image, `evadersim-comp
 
 | Path | Contents |
 | :--- | :--- |
-| `src/evadersim_interfaces/` | Messages: `BeaconObservation`, `TrackStatus`, `Obstacle`, `ObstacleArray`, `TrajectoryPoint`, `Trajectory` |
+| `src/evadersim_interfaces/` | Messages `BeaconObservation`, `TrackStatus`; action `HoverAt` |
 | `src/evadersim_bringup/` | `launch/companion.launch.py`, `config/{sim,field}.yaml` |
+| `src/evadersim_perception/` | `beacon_detector`: IR beacon blobs and PnP pose from the bore IR camera |
+| `src/evadersim_estimation/` | `ugv_estimator`: the car's position and heading in the map frame |
+| `src/evadersim_planning/` | `uav_goal_server`: the `HoverAt` action, flown through mavros |
 | `docker/Dockerfile` | `companion` target: ROS 2 Jazzy base, mavros, mavlink-router (pinned), OpenCV, the built workspace in `/opt/evadersim` |
 | `compose.yaml` | `companion` (image as built) and `dev` (mounts `src/` for rebuilds) |
 
