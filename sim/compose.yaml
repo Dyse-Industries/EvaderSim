@@ -2,7 +2,7 @@
 #   ./run_set.sh smoke                     stack and companion link check (records, no verdict)
 #   ./run_set.sh find-car [placements]     find the parked car, all four placements, set verdict
 #   ./run_set.sh track-car [routes]        drive the car under the quad holding at 20 m (no pass line)
-#   docker compose -p sim-drive --profile drive up     drive session, then open http://localhost:8090/
+#   docker compose -p sim-training --profile training up   training sim, then open http://localhost:8090/
 # Every service shares the gz network namespace, so Gazebo transport, the ArduPilot JSON
 # link (9002 / 9012), MAVLink (5760 + 10*I) and the RC ports (5501, 5511) stay on localhost.
 # ROS services also share its IPC namespace so Fast DDS shared memory works, as with
@@ -11,7 +11,7 @@
 x-env: &env
   PYTHONPATH: /sim
   PYTHONUNBUFFERED: "1"
-  RUN: "/sim/results/${TEST:-drive}/${CASE:-session}"
+  RUN: "/sim/results/${TEST:-training}/${CASE:-session}"
   ROS_DOMAIN_ID: "11"
 
 x-gazebo-base: &gazebo-base
@@ -33,7 +33,7 @@ x-ros: &ros
   network_mode: service:gz
   ipc: service:gz
 
-x-all: &all [smoke, find-car, track-car, drive]
+x-all: &all [smoke, find-car, track-car, training]
 x-ros-runs: &ros-runs [smoke, find-car, track-car]
 x-scored: &scored [find-car, track-car]
 
@@ -61,7 +61,7 @@ services:
     command: >
       bash -o pipefail -c "mkdir -p $$RUN/rover && cd $$RUN/rover && { python3 -m harness.wait gz --world air_ground &&
       /ardupilot/build/sitl/bin/ardurover --model JSON -I1 --wipe
-      --defaults /ardupilot/Tools/autotest/default_params/rover.parm,/sim/params/ugv_nogps.parm,/sim/params/ugv_gazebo.parm,/sim/params/sitl_nolog.parm; } 2>&1 | tee $$RUN/rover.log"
+      --defaults /ardupilot/Tools/autotest/default_params/rover.parm,/sim/params/ugv.parm,/sim/params/ugv_sim.parm,/sim/params/sitl_nolog.parm; } 2>&1 | tee $$RUN/rover.log"
 
   # --- the companion: the field image, with Gazebo /clock and the bore camera bridged in ---
   clock-bridge:
@@ -74,13 +74,17 @@ services:
       bash -o pipefail -c "mkdir -p $$RUN && { ros2 run ros_gz_bridge parameter_bridge /clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock
       /downcam/image@sensor_msgs/msg/Image[gz.msgs.Image /downcam/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo
       --ros-args -r /downcam/image:=/uav/bore_ir/image_raw -r /downcam/camera_info:=/uav/bore_ir/camera_info; } 2>&1 | tee $$RUN/clock.log"
+  # The system under test mounts only its own log folder: no sim code, harness or truth records.
   companion:
     <<: *ros
     build: { context: ../ros, dockerfile: docker/Dockerfile, target: companion }
+    volumes: ["./results/${TEST:-training}/${CASE:-session}/companion:/log"]
+    environment:
+      ROS_DOMAIN_ID: "11"
     profiles: *ros-runs
     depends_on: [copter, rover, clock-bridge]
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { ros2 launch evadersim_bringup companion.launch.py config:=sim; } 2>&1 | tee $$RUN/companion.log"
+      bash -o pipefail -c "ros2 launch evadersim_bringup companion.launch.py config:=sim 2>&1 | tee /log/companion.log"
 
   # --- harness for the scored runs: ground truth and the companion's car estimate --------
   truth:
@@ -152,10 +156,10 @@ services:
     command: >
       bash -o pipefail -c "mkdir -p $$RUN && { python3 -m scenarios.track_car --case ${CASE:-square_slow} --out results/track-car; } 2>&1 | tee $$RUN/scenario.log"
 
-  # --- drive session: a live training session, not a test; it writes logs only ---------
+  # --- training: a live session driving the car or flying the quad; not a test, logs only ---
   rc-bridge:
     <<: *gazebo
-    profiles: [drive]
+    profiles: [training]
     depends_on: [gz]
     working_dir: /sim
     command: >
@@ -163,15 +167,15 @@ services:
       --map rc_input/maps/car.toml --map rc_input/maps/quad.toml --world air_ground; } 2>&1 | tee $$RUN/rc_bridge.log"
   fpv:
     <<: *gazebo
-    profiles: [drive]
+    profiles: [training]
     depends_on: [copter]
-    working_dir: /sim/companion
+    working_dir: /sim
     command: >
       bash -o pipefail -c "mkdir -p $$RUN && { python3 -m harness.wait tcp --port 5762 &&
-      python3 fpv.py --mav tcp:127.0.0.1:5762; } 2>&1 | tee $$RUN/fpv.log"
+      python3 -m rc_input.fpv --mav tcp:127.0.0.1:5762; } 2>&1 | tee $$RUN/fpv.log"
   session:
     <<: *gazebo
-    profiles: [drive]
+    profiles: [training]
     depends_on: [copter, rover]
     working_dir: /sim
     command: >

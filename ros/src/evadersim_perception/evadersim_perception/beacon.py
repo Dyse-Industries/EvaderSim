@@ -1,7 +1,7 @@
 """IR beacon detection and pose in the camera optical frame. Pure library, no ROS.
 
-Same math as sim/companion/beacon.py (blob centroids -> LED identification by trying
-every assignment -> IPPE PnP). Nothing here knows about the UAV pose or NED.
+Blob centroids -> LED identification by trying every assignment -> IPPE PnP.
+Nothing here knows about the UAV pose or NED.
 """
 import itertools
 

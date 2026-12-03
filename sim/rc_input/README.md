@@ -20,7 +20,8 @@ sends heartbeats and parameter reads only.
 | `websocket.py` | Minimal WebSocket support (standard library only). |
 | `test_client.py` | Scripted stand-in for the control page. |
 | `camera.py` | Serves the drone's camera views to the control page as MJPEG. |
-| `session.py` | Sets up a drive session: parks the car, puts the quad overhead, then logs. |
+| `fpv.py` | Straight-down RGB view for the page, cropped to keep the car centered. |
+| `session.py` | Sets up a training session: parks the car, puts the quad overhead, then logs. |
 
 Controller loss is a simulator error. If a page disconnects, its gamepad is
 unplugged, or no input arrives for 2 s (`--timeout`), the bridge stops
@@ -38,19 +39,19 @@ python3 -m rc_input.test_client --vehicle car --keys w d --seconds 2
 python3 -m unittest discover -s rc_input/tests -t .
 ```
 
-## Drive session
+## Training sim
 
 Drive the car from the browser while watching the drone's camera. From `sim/`:
 
 ```bash
-docker compose -p sim-drive --profile drive up
+docker compose -p sim-training --profile training up
 ```
 
 Then open http://localhost:8090/. The page shows four drone camera views
 (`/camera/<name>.mjpg`): straight-down RGB, straight-down IR, forward RGB and
 forward IR. The straight-down RGB view is the companion FPV picture: the crop stays
 centered on the car, so the quad's bounce does not move it. Logs go to
-`sim/results/drive/session/`; nothing else is written.
+`sim/results/training/session/`; nothing else is written.
 
 `session.py` spawns the car 3 m north and connects to the car's autopilot on
 MAVLink TCP 5770 first, because the car's SITL does not boot until something

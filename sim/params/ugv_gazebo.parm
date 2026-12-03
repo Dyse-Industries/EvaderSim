@@ -1,6 +1,0 @@
-# Output mapping to the Gazebo ArduPilotPlugin channels (simulation guide section 6)
-SERVO1_FUNCTION 26
-SERVO3_FUNCTION 70
-SERVO3_MIN 1000
-SERVO3_TRIM 1500
-SERVO3_MAX 2000

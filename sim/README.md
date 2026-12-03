@@ -23,17 +23,17 @@ Override a pin with `--build-arg ARDUPILOT_REF=<commit or tag>` on `docker build
 
 | Path | Role |
 | :--- | :--- |
-| `compose.yaml` | Every run, one profile each: `smoke`, `find-car`, `track-car`, `drive` |
+| `compose.yaml` | Every run, one profile each: `smoke`, `find-car`, `track-car`, `training` |
 | `run_set.sh` | Runs a test over its cases on a fresh stack per case; writes the find-car set verdict |
 | `harness/` | MAVLink session, Gazebo world helpers, ENU-to-NED frames, JSON-lines records, waits, ground-truth logger, ROS estimate recorder |
 | `scenarios/` | One module per run (`python3 -m scenarios.<name>`) |
 | `eval/` | Scoring, pure functions of the record files |
-| `rc_input/` | Drive session: RC bridge, control page, controller maps (see `rc_input/README.md`) |
-| `companion/fpv.py` | The drive session's straight-down RGB view, cropped on the car |
-| `models/`, `worlds/`, `params/` | Gazebo models and world, ArduPilot parameter files |
+| `rc_input/` | Training sim: RC bridge, control page, controller maps (see `rc_input/README.md`) |
+| `models/`, `worlds/` | Gazebo models and world (sim infrastructure, including the car's joint state publisher) |
+| `params/` | ArduPilot parameters: `ugv.parm` is the car's vehicle configuration, shared with the field; `ugv_sim.parm` and `sitl_nolog.parm` are simulation only |
 | `results/` | Generated output, one directory per run; not in git |
 
-The system under test is the ROS companion in `../ros`, the same image that runs on the Pi. It sees only camera images and MAVLink; truth goes only to the evaluators.
+The system under test is the ROS companion in `../ros`, the same image that runs on the Pi, plus the vehicle parameters. Its container mounts only its own log folder (`results/<run>/<case>/companion/`), not this `sim/` tree or the truth records. It sees only camera images and MAVLink; truth goes only to the evaluators.
 
 ## Runs
 
@@ -42,7 +42,7 @@ The system under test is the ROS companion in `../ros`, the same image that runs
 | Smoke | `./run_set.sh smoke` | Brings up Gazebo, both SITLs and the companion; checks Gazebo clock and both vehicles reach ROS through mavros, and the quad takes GUIDED, arm and disarm. Writes `run.json`. | None: it records what it saw |
 | Find the parked car | `./run_set.sh find-car [placements]` | The goal server flies the quad to a 15 m hover over the parked car; the companion reports the car | Mission and accuracy per placement, set verdict over all four |
 | Track the moving car | `./run_set.sh track-car [routes]` | The quad holds at 20 m while the scenario drives the car round a 5 m square through the car's RC port, steering from truth | Errors reported, no pass line |
-| Drive session | `docker compose -p sim-drive --profile drive up`, then http://localhost:8090/ | Drive the car or fly the quad from the browser | None: a training session, logs only |
+| Training sim | `docker compose -p sim-training --profile training up`, then http://localhost:8090/ | Drive the car or fly the quad from the browser | None: a training session, logs only |
 
 Each case writes `results/<run>/<case>/` (`case.json`, `estimates.jsonl`, `truth.jsonl`, one log per service). The terminal shows the scenario's progress; the runner keeps the Mac awake while it runs (`caffeinate`).
 
@@ -64,7 +64,7 @@ A verdict covers the whole set (`eval/sets.py`, written to `results/find-car/sum
 | Forward IR | `/fwdcam_ir/image` | 640x400 L8 | Body +X, no pitch |
 | Forward RGB | `/fwdcam_rgb/image` | 640x360 RGB | Body +X, no pitch |
 
-All four use the bore IR lens (60° HFOV) at 30 Hz. Gazebo renders a camera only while something subscribes to its topic. The drive session shows all four live.
+All four use the bore IR lens (60° HFOV) at 30 Hz. Gazebo renders a camera only while something subscribes to its topic. The training sim shows all four live.
 
 
 ## Known issues

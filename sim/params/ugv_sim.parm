@@ -1,0 +1,10 @@
+# Car, simulation only. Never load these on the field flight controller.
+SIM_GPS_DISABLE 1
+# Arming checks off so the sim car arms without sensors the no-GPS setup lacks.
+ARMING_CHECK 0
+# Output mapping to the Gazebo ArduPilotPlugin channels (steering on 1, throttle on 3).
+SERVO1_FUNCTION 26
+SERVO3_FUNCTION 70
+SERVO3_MIN 1000
+SERVO3_TRIM 1500
+SERVO3_MAX 2000

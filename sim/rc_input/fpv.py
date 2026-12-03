@@ -4,7 +4,7 @@ The quad's raw cameras stay on their own topics. This publishes /fpv/bore_rgb.
 Each frame is cropped around the car, so the quad's bounce does not move the
 car in the picture.
 
-    python3 fpv.py
+    python3 -m rc_input.fpv
 """
 import argparse
 import math

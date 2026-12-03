@@ -127,11 +127,11 @@ left_y = 1.0                 # throttle starts fully low
 
 ```bash
 cd sim
-docker compose -p sim-drive --profile drive up
+docker compose -p sim-training --profile training up
 open http://localhost:8090/
 ```
 
-- The `drive` profile of `sim/compose.yaml` runs Gazebo, the quad (instance 0), the car (instance 1), the rc-bridge and a session service. Logs go to `sim/results/drive/session/`; no results or verdicts are written.
+- The `training` profile of `sim/compose.yaml` runs Gazebo, the quad (instance 0), the car (instance 1), the rc-bridge and a session service. Logs go to `sim/results/training/session/`; no results or verdicts are written.
 - The control page also serves four drone camera views as MJPEG at `/camera/<name>.mjpg`: straight-down RGB, straight-down IR, forward RGB and forward IR (`sim/rc_input/camera.py`).
 - `sim/rc_input/session.py` spawns the car 3 m north and connects to the car's autopilot on MAVLink TCP 5770; the car's SITL does not boot until something connects there. It then flies the quad to a 20 m GUIDED hover, prints "the car is yours", stays connected and logs the car's status text.
 - It does not wait for the car to report pre-arm passing: the car's parameters disable arming checks, so it never does, and it prints "Warning: Arming Checks Disabled".

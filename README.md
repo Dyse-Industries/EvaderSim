@@ -71,7 +71,7 @@ Start in simulation: `sim/README.md` runs everything in Docker. The SITL guide i
 ## Current status and open items
 
 - The simulation (Docker Compose, Gazebo Harmonic, ArduCopter and ArduRover SITL) is in `sim/`; the companion it tests is the ROS workspace in `ros/`; see `sim/README.md`.
-- Simulation runs (`sim/run_set.sh`): a smoke check, find the parked car and track the moving car, all with the ROS companion; plus the drive session. GUIDED is accepted only while disarmed.
+- Simulation runs (`sim/run_set.sh`): a smoke check, find the parked car and track the moving car, all with the ROS companion; plus the training sim (`training` profile). GUIDED is accepted only while disarmed.
 - File logging is off in SITL: this ArduPilot build raises SIGFPE in the file logger (open).
 - The ConOps and the SITL guide still describe a LiDAR / altimeter. Bring them in line with the architecture, which has removed it.
 - Camera parts, lens field of view and operating altitude need to be fixed together, along with a top-speed requirement.
