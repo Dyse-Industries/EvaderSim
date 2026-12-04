@@ -1,0 +1,6 @@
+# Notebooks. Interpreter: .venv/bin/python
+numpy==2.5.5
+matplotlib==3.11.2
+ipykernel==7.4.0
+ipywidgets==8.1.9
+-e ./evader-py

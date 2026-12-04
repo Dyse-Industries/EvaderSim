@@ -1,8 +1,14 @@
-# Every simulation run, one profile each. Run from sim/.
+# Every simulation run, one profile each. Run from sim/. ./evader is the short form.
+#   ./evader smoke|find-car|track-car|follow-car [cases]
+#   ./evader training | training-follow    training sim (follow rebuilds the companion first)
+#   ./evader companion                     shell in the running SITL companion
+#   ./evader down
 #   ./run_set.sh smoke                     stack and companion link check (records, no verdict)
 #   ./run_set.sh find-car [placements]     find the parked car, all four placements, set verdict
 #   ./run_set.sh track-car [routes]        drive the car under the quad holding at 20 m (no pass line)
+#   ./run_set.sh follow-car [routes]       same routes, the quad follows the car (FollowCar goal, no pass line)
 #   docker compose -p sim-training --profile training up   training sim, then open http://localhost:8090/
+#   docker compose -p sim-training --profile training-follow up   same, but the companion's quad follows the car
 # Every service shares the gz network namespace, so Gazebo transport, the ArduPilot JSON
 # link (9002 / 9012), MAVLink (5760 + 10*I) and the RC ports (5501, 5511) stay on localhost.
 # ROS services also share its IPC namespace so Fast DDS shared memory works, as with
@@ -33,9 +39,9 @@ x-ros: &ros
   network_mode: service:gz
   ipc: service:gz
 
-x-all: &all [smoke, find-car, track-car, training]
-x-ros-runs: &ros-runs [smoke, find-car, track-car]
-x-scored: &scored [find-car, track-car]
+x-all: &all [smoke, find-car, track-car, follow-car, training, training-follow]
+x-ros-runs: &ros-runs [smoke, find-car, track-car, follow-car, training-follow]
+x-scored: &scored [find-car, track-car, follow-car]
 
 services:
   # --- simulator and both autopilots, every profile ----------------------------------
@@ -74,11 +80,13 @@ services:
       bash -o pipefail -c "mkdir -p $$RUN && { ros2 run ros_gz_bridge parameter_bridge /clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock
       /downcam/image@sensor_msgs/msg/Image[gz.msgs.Image /downcam/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo
       --ros-args -r /downcam/image:=/uav/bore_ir/image_raw -r /downcam/camera_info:=/uav/bore_ir/camera_info; } 2>&1 | tee $$RUN/clock.log"
-  # The system under test mounts only its own log folder: no sim code, harness or truth records.
+  # The system under test mounts its log folder and the evader-py tree. It does not mount sim/.
   companion:
     <<: *ros
-    build: { context: ../ros, dockerfile: docker/Dockerfile, target: companion }
-    volumes: ["./results/${TEST:-training}/${CASE:-session}/companion:/log"]
+    build: { context: .., dockerfile: ros/docker/Dockerfile, target: companion }
+    volumes:
+      - "./results/${TEST:-training}/${CASE:-session}/companion:/log"
+      - "../evader-py:/opt/evader-py"
     environment:
       ROS_DOMAIN_ID: "11"
     profiles: *ros-runs
@@ -129,7 +137,7 @@ services:
     # Hover over the launch point at the find-car hover altitude (15 m), launch yaw (zero quaternion),
     # and hold 40 s, which covers the evaluator's settle plus window (25 s) with margin.
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { ros2 action send_goal --feedback /uav/goal_server/hover_at evadersim_interfaces/action/HoverAt
+      bash -o pipefail -c "mkdir -p $$RUN && { ros2 action send_goal /uav/goal_server/hover_at evadersim_interfaces/action/HoverAt
       '{target: {header: {frame_id: map}, pose: {position: {x: 0.0, y: 0.0, z: 15.0}, orientation: {w: 0.0}}}, hold_s: 40.0}'; sleep infinity; } 2>&1 | tee $$RUN/operator.log"
   find-car:
     <<: *gazebo
@@ -146,7 +154,7 @@ services:
     depends_on: [companion]
     # 20 m is the follow height; the hold (sim seconds) covers settle, arming and either route with margin.
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { ros2 action send_goal --feedback /uav/goal_server/hover_at evadersim_interfaces/action/HoverAt
+      bash -o pipefail -c "mkdir -p $$RUN && { ros2 action send_goal /uav/goal_server/hover_at evadersim_interfaces/action/HoverAt
       '{target: {header: {frame_id: map}, pose: {position: {x: 0.0, y: 0.0, z: 20.0}, orientation: {w: 0.0}}}, hold_s: 150.0}'; sleep infinity; } 2>&1 | tee $$RUN/operator.log"
   track-car:
     <<: *gazebo
@@ -156,10 +164,30 @@ services:
     command: >
       bash -o pipefail -c "mkdir -p $$RUN && { python3 -m scenarios.track_car --case ${CASE:-square_slow} --out results/track-car; } 2>&1 | tee $$RUN/scenario.log"
 
+  # --- follow-car: the track-car routes with the quad following the car ----------------
+  follow-operator:
+    <<: *ros
+    profiles: [follow-car]
+    depends_on: [companion]
+    # FollowCar climbs to follow.height_m (config/sim.yaml), follows on each car estimate, then lands.
+    # The duration (sim seconds) is the track-car hold; the scenario still keeps the car within
+    # 5.5 m of the launch point, so this is a first wiring run, not a test of following range.
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { ros2 action send_goal /uav/goal_server/follow_car evadersim_interfaces/action/FollowCar
+      '{duration_s: 150.0}'; sleep infinity; } 2>&1 | tee $$RUN/operator.log"
+  follow-car:
+    <<: *gazebo
+    profiles: [follow-car]
+    depends_on: [copter, rover, truth, estimate-recorder, follow-operator]
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m scenarios.track_car --case ${CASE:-square_slow} --out results/follow-car
+      --flown-by 'companion goal server, FollowCar (evader_py.follow, bring-up gains)'; } 2>&1 | tee $$RUN/scenario.log"
+
   # --- training: a live session driving the car or flying the quad; not a test, logs only ---
   rc-bridge:
     <<: *gazebo
-    profiles: [training]
+    profiles: [training, training-follow]
     depends_on: [gz]
     working_dir: /sim
     command: >
@@ -167,12 +195,12 @@ services:
       --map rc_input/maps/car.toml --map rc_input/maps/quad.toml --world air_ground; } 2>&1 | tee $$RUN/rc_bridge.log"
   fpv:
     <<: *gazebo
-    profiles: [training]
+    profiles: [training, training-follow]
     depends_on: [copter]
     working_dir: /sim
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m harness.wait tcp --port 5762 &&
-      python3 -m rc_input.fpv --mav tcp:127.0.0.1:5762; } 2>&1 | tee $$RUN/fpv.log"
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m harness.wait tcp --port 5763 &&
+      python3 -m rc_input.fpv; } 2>&1 | tee $$RUN/fpv.log"
   session:
     <<: *gazebo
     profiles: [training]
@@ -180,6 +208,24 @@ services:
     working_dir: /sim
     command: >
       bash -o pipefail -c "mkdir -p $$RUN && { python3 -m rc_input.session --car-north 3 --altitude 20; } 2>&1 | tee $$RUN/session.log"
+
+  # --- training-follow: drive the car while the companion's quad follows it; logs only ----
+  session-follow:
+    <<: *gazebo
+    profiles: [training-follow]
+    depends_on: [copter, rover]
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m rc_input.session --car-north 3 --quad-by companion; } 2>&1 | tee $$RUN/session.log"
+  follow-goal:
+    <<: *ros
+    profiles: [training-follow]
+    depends_on: [companion]
+    # One FollowCar goal for the session (1 h of sim time), then it lands. Taking the quad on the
+    # control page switches it out of GUIDED, which ends the goal without landing.
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { ros2 action send_goal /uav/goal_server/follow_car evadersim_interfaces/action/FollowCar
+      '{duration_s: 3600.0}'; sleep infinity; } 2>&1 | tee $$RUN/follow_goal.log"
 
   # --- set verdict for find-car (run with --no-deps after the placements) --------------
   summary:

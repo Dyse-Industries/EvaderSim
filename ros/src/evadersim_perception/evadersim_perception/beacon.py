@@ -1,6 +1,7 @@
 """IR beacon detection and pose in the camera optical frame. Pure library, no ROS.
 
-Blob centroids -> LED identification by trying every assignment -> IPPE PnP.
+Blob centroids -> P3P on one LED triangle -> every LED projected and matched to a blob
+-> the pose the most LEDs agree on.
 Nothing here knows about the UAV pose or NED.
 """
 import itertools
@@ -26,32 +27,56 @@ def detect_leds(img, threshold, min_area, max_area):
     return np.array(out, dtype=np.float64).reshape(-1, 2)
 
 
-def solve_beacon(points, layout, K, dist):
+def solve_beacon(points, layout, K, dist, triangles, gate_px, max_rms_px, min_matched, max_blobs):
     """Match the image points to the LED layout and solve the beacon pose.
 
-    Tries every assignment with IPPE, keeps solutions with the beacon in front of the
-    camera and its up-axis facing the camera. Returns (R, t, ids, reproj_err_px) or None.
-    R, t: beacon frame in the camera optical frame. ids[i]: LED index of points[i].
+    For each LED triangle in ``triangles`` and each ordered choice of three blobs, P3P
+    gives up to four poses. Each pose with the beacon in front of the camera and its
+    up-axis facing the camera projects every LED; each projected LED takes the nearest
+    unused blob within ``gate_px``. A pose is a candidate when at least ``min_matched``
+    LEDs match with an RMS error of at most ``max_rms_px``: the LEDs outside the solved
+    triangle are the check on it. The best candidate has the most matches, then the most
+    level beacon: a flat beacon seen from 20 m leaves its tilt weakly observed, and the car
+    drives on the ground. More than ``max_blobs`` blobs returns None without trying.
+
+    Returns (R, t, ids, rms_px) or None. R, t: beacon frame in the camera optical frame.
+    ids[i]: LED index of points[i], or -1 for a blob no LED matched.
     """
-    if len(points) != len(layout):
+    points = np.asarray(points, dtype=np.float64).reshape(-1, 2)
+    layout = np.asarray(layout, dtype=np.float64).reshape(-1, 3)
+    if len(points) < 3 or len(points) > max_blobs:
         return None
     best = None
-    for perm in itertools.permutations(range(len(points))):
-        img_pts = points[list(perm)].reshape(-1, 1, 2)
-        ok, rvecs, tvecs, errs = cv2.solvePnPGeneric(layout, img_pts, K, dist, flags=cv2.SOLVEPNP_IPPE)
-        if not ok:
-            continue
-        for rvec, tvec, err in zip(rvecs, tvecs, errs):
-            R, _ = cv2.Rodrigues(rvec)
-            if tvec[2, 0] <= 0 or R[2, 2] >= 0:
+    for tri in triangles:
+        tri_layout = layout[list(tri)]
+        for blobs in itertools.permutations(range(len(points)), 3):
+            try:
+                _, rvecs, tvecs = cv2.solveP3P(tri_layout, points[list(blobs)].reshape(-1, 1, 2), K, dist,
+                                               flags=cv2.SOLVEPNP_P3P)
+            except cv2.error:
                 continue
-            e = float(np.ravel(err)[0])
-            if best is None or e < best[3]:
-                ids = [0] * len(points)
-                for led, pt in enumerate(perm):
-                    ids[pt] = led
-                best = (R, tvec.ravel(), ids, e)
-    return best
+            for rvec, tvec in zip(rvecs, tvecs):
+                R, _ = cv2.Rodrigues(rvec)
+                if tvec[2, 0] <= 0 or R[2, 2] >= 0:
+                    continue
+                proj, _ = cv2.projectPoints(layout, rvec, tvec, K, dist)
+                d = np.linalg.norm(proj.reshape(-1, 1, 2) - points[None, :, :], axis=2)
+                ids = [-1] * len(points)
+                errs = []
+                for led in np.argsort(d.min(axis=1)):
+                    blob = int(np.argmin(np.where(np.array(ids) < 0, d[led], np.inf)))
+                    if ids[blob] < 0 and d[led, blob] <= gate_px:
+                        ids[blob] = int(led)
+                        errs.append(d[led, blob])
+                if len(errs) < min_matched:
+                    continue
+                rms = float(np.sqrt(np.mean(np.square(errs))))
+                if rms > max_rms_px:
+                    continue
+                key = (-len(errs), R[2, 2])     # most matches, then the most level beacon
+                if best is None or key < best[0]:
+                    best = (key, R, tvec.ravel(), ids, rms)
+    return None if best is None else best[1:]
 
 
 def quat_xyzw(R):

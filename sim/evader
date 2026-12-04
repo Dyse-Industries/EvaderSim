@@ -1,0 +1,120 @@
+#!/bin/bash
+# Short commands for the simulation. Run from anywhere; this directory is the working directory.
+#   ./evader smoke|find-car|track-car|follow-car [cases]
+#   ./evader training [docker compose up args]
+#   ./evader training-follow [docker compose up args]
+#   ./evader companion [sim-training|sim-tests] [command...]
+#   ./evader down
+cd "$(dirname "$0")"
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: evader <command> [args]
+
+  smoke | find-car | track-car | follow-car [cases]
+      same arguments as ./run_set.sh
+  training [compose up args]
+      training sim; then open http://localhost:8090/
+  training-follow [compose up args]
+      rebuild the companion, then the training sim with the quad following
+  companion [sim-training|sim-tests] [command...]
+      shell in the running SITL companion (ROS 2 sourced). A command runs there instead.
+  down
+      stop the training stack and any test stack
+EOF
+}
+
+# Running companion containers for the stacks this script starts.
+companion_ids() {
+  local project="$1"
+  if [ -n "$project" ]; then
+    docker ps -q \
+      --filter label=com.docker.compose.service=companion \
+      --filter label=com.docker.compose.project="$project"
+    return
+  fi
+  docker ps -q \
+    --filter label=com.docker.compose.service=companion \
+    --filter label=com.docker.compose.project=sim-training
+  docker ps -q \
+    --filter label=com.docker.compose.service=companion \
+    --filter label=com.docker.compose.project=sim-tests
+}
+
+companion_shell() {
+  local project=""
+  if [ "${1:-}" = sim-training ] || [ "${1:-}" = sim-tests ]; then
+    project=$1
+    shift
+  fi
+  local ids id count name
+  ids=$(companion_ids "$project" | sed '/^$/d')
+  count=0
+  if [ -n "$ids" ]; then
+    count=$(printf '%s\n' "$ids" | grep -c .)
+  fi
+  if [ "$count" -eq 0 ]; then
+    if [ -n "$project" ]; then
+      echo "no SITL companion is running for $project." >&2
+    else
+      echo "no SITL companion is running. Start one with: ./evader training-follow" >&2
+      echo "a scored run (./evader follow-car) has one until the case exits." >&2
+    fi
+    exit 1
+  fi
+  if [ "$count" -gt 1 ]; then
+    echo "more than one SITL companion is running. Name the stack:" >&2
+    printf '%s\n' "$ids" | while read -r id; do
+      name=$(docker ps --filter "id=$id" --format '{{.Label "com.docker.compose.project"}} {{.Names}}')
+      echo "  ./evader companion ${name%% *}    ($name)" >&2
+    done
+    exit 1
+  fi
+  id=$ids
+  # docker exec skips the image entrypoint, which is what sources ROS.
+  local src='source /opt/ros/jazzy/setup.bash && source /opt/evadersim/setup.bash'
+  if [ $# -eq 0 ]; then
+    if [ ! -t 0 ]; then
+      echo "companion shell needs a terminal" >&2
+      exit 1
+    fi
+    exec docker exec -it "$id" bash -c "$src && exec bash -i"
+  fi
+  if [ -t 0 ]; then
+    exec docker exec -it "$id" bash -c "$src && exec \"\$@\"" bash "$@"
+  fi
+  exec docker exec -i "$id" bash -c "$src && exec \"\$@\"" bash "$@"
+}
+
+cmd=${1:-}
+if [ -z "$cmd" ] || [ "$cmd" = -h ] || [ "$cmd" = help ]; then
+  usage
+  exit 2
+fi
+shift
+
+case $cmd in
+  smoke|find-car|track-car|follow-car)
+    exec ./run_set.sh "$cmd" "$@"
+    ;;
+  training)
+    exec docker compose -p sim-training --profile training up "$@"
+    ;;
+  training-follow)
+    docker compose -p sim-training --profile training-follow build companion
+    exec docker compose -p sim-training --profile training-follow up "$@"
+    ;;
+  companion)
+    companion_shell "$@"
+    ;;
+  down)
+    docker compose -p sim-training --profile training --profile training-follow down
+    docker compose -p sim-tests --profile smoke --profile find-car --profile track-car --profile follow-car --profile summary down
+    ;;
+  *)
+    echo "unknown command $cmd" >&2
+    usage >&2
+    exit 2
+    ;;
+esac

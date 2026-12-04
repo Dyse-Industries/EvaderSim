@@ -1,7 +1,9 @@
 """Set up a drive session: park the car, put the quad overhead, then step back.
 
 Spawns the car in the air_ground world and flies the quad to a hover above the
-start point in GUIDED, so its downward camera looks at the car. The car's SITL
+start point in GUIDED, so its downward camera looks at the car. With
+--quad-by companion it only connects to the quad (its SITL boots on that
+connection) and leaves arming and flying to the companion's FollowCar goal. The car's SITL
 waits for a connection on its MAVLink port before it boots, so this connects to
 it first. After that the operator has the car through the control page, and
 this stays connected and logs the car's own status text (pre-arm messages and
@@ -82,6 +84,8 @@ def main() -> None:
     ap.add_argument("--car-heading", type=float, default=0.0, help="degrees from north")
     ap.add_argument("--altitude", type=float, default=20.0, help="quad hover height, m")
     ap.add_argument("--quad", default="tcp:127.0.0.1:5760")
+    ap.add_argument("--quad-by", choices=("session", "companion"), default="session",
+                    help="who flies the quad: this script's fixed hover, or the companion")
     ap.add_argument("--car", default="tcp:127.0.0.1:5770")
     a = ap.parse_args()
     wait_for(lambda: gz_world_up(a.world), 300, "the Gazebo world")
@@ -92,7 +96,11 @@ def main() -> None:
     print("session: car autopilot connected")
     host, port = a.quad.split(":")[1:]
     wait_for(lambda: tcp_up(host, int(port)), 300, "the quad autopilot")
-    hover(a.quad, a.altitude)
+    if a.quad_by == "session":
+        hover(a.quad, a.altitude)
+    else:
+        mav.connect(a.quad)   # boots the quad's SITL; the companion arms and flies it
+        print("session: quad connected; the companion's FollowCar goal flies it")
     print("session: the car is yours; arm it with throttle at zero and steering held right")
     relay_car_text(car)
 

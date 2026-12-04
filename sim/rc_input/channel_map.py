@@ -69,8 +69,9 @@ class ChannelMap:
     key_buttons: dict[str, str] = field(default_factory=dict)
     key_ramp_seconds: float = 0.3
     held_axes: dict[str, float] = field(default_factory=dict)  # starting values for holding axes
-    mavlink_port: int = 0          # second serial port; 0 means do not read status
+    mavlink_port: int = 0          # a SITL MAVLink serial port; 0 means do not read status
     mode_set: str = ""             # "copter" or "rover": which mode-number table to use
+    sysid: int = 0                 # the vehicle's SYSID_THISMAV; 0 means accept any autopilot
 
     @classmethod
     def load(cls, path: str | Path) -> "ChannelMap":
@@ -111,6 +112,7 @@ class ChannelMap:
             held_axes=held,
             mavlink_port=int(raw.get("mavlink_port", 0)),
             mode_set=mode_set,
+            sysid=int(raw.get("sysid", 0)),
         )
 
 

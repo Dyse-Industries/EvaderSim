@@ -2,3 +2,31 @@
 /**:
   ros__parameters:
     use_sim_time: true    # Gazebo /clock through ros_gz_bridge
+
+# The car estimator's RC input: the sim car's channel map (rc_input/maps/car.toml) and
+# ArduRover's default RCn_MIN, RCn_TRIM, RCn_MAX, RCn_DZ, which ugv.parm does not change.
+/ugv/ugv_estimator:
+  ros__parameters:
+    steer_channel: 1
+    throttle_channel: 3
+    steer_rc: [1100, 1500, 1900, 30]
+    throttle_rc: [1100, 1500, 1900, 30]
+
+# Quad follow law (evader_py.follow), used by the FollowCar goal. Bring-up values only,
+# none tuned: every gain, the trail curve and the stale limit are open.
+# max_command_rate_hz is half of Copter-4.5.7's 400 Hz main loop; the controller also never
+# runs faster than the car estimator, because it sends one command per /ugv/odom message.
+/uav/goal_server:
+  ros__parameters:
+    follow:
+      kp: 0.5
+      kff: 0.0
+      kz: 0.5
+      height_m: 20.0
+      v_max: 10.0              # above the car's 20 mph (8.9 m/s) cap
+      vz_max: 1.0
+      k_yaw: 0.5
+      yaw_rate_max: 1.0
+      stale_s: 0.5
+      max_command_rate_hz: 200.0
+      trail_m: [0.0, 0.0]      # (car speed m/s, trail m) pairs; directly above the car until the curve is chosen

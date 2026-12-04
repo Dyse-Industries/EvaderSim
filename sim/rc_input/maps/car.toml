@@ -2,9 +2,11 @@
 # until the field transmitter's layout is known.
 vehicle = "car"
 sitl_rc_port = 5511          # 5501 + 10 x instance
-# Second MAVLink port (SERIAL1). The page reads arm state and MODE1..MODE6 here.
+# Third MAVLink port (SERIAL2, MAVLink2 by default in SITL). SITL serves one client per
+# port, and the companion's mavlink-router holds SERIAL1 (5772). The page reads arm state and MODE1..MODE6 here.
 # It sends no mode change, arm command, or RC override.
-mavlink_port = 5772
+mavlink_port = 5773
+sysid = 2                    # SYSID_THISMAV in params/ugv.parm
 mode_set = "rover"
 
 [channels]

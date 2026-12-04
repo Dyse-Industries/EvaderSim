@@ -70,6 +70,15 @@ class Modes(unittest.TestCase):
         self.assertTrue(link.armed)
         self.assertEqual(link.mode, "Guided")
 
+    def test_ignores_another_vehicles_forwarded_heartbeat(self):
+        link = VehicleLink("copter", vehicle_sysid=1)
+        armed = struct.pack("<IBBBBB", 4, 2, 3, 128 | 81, 3, 3)
+        disarmed = struct.pack("<IBBBBB", 0, 10, 3, 81, 3, 3)
+        link.on_frame(1, 1, 0, armed)
+        link.on_frame(2, 1, 0, disarmed)     # the car's heartbeat, forwarded by the quad
+        self.assertTrue(link.armed)
+        self.assertEqual(link.sysid, 1)
+
     def test_unknown_mode_number_has_no_name(self):
         link = VehicleLink("rover")
         link.on_frame(2, 1, 0, struct.pack("<IBBBBB", 2, 10, 3, 81, 3, 3))

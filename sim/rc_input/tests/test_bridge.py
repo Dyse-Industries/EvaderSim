@@ -32,6 +32,38 @@ class FakeWorld(WorldControl):
         self.paused = paused
 
 
+class SlowWorld(WorldControl):
+    """Gazebo stand-in whose pause answers slower than its resume, the order that
+    left the world paused while the bridge thought it was running."""
+
+    def __init__(self):
+        super().__init__("test")
+        self.gazebo_paused = False
+        self.sent = []
+
+    async def _request(self, paused):
+        self.sent.append(paused)
+        await asyncio.sleep(0.1 if paused else 0.01)
+        self.gazebo_paused = paused
+        return True
+
+
+class WorldOrder(unittest.IsolatedAsyncioTestCase):
+    async def test_resume_after_pause_leaves_the_world_running(self):
+        world = SlowWorld()
+        await asyncio.gather(world.set_paused(True), world.set_paused(False))
+        self.assertEqual(world.sent, [True, False])
+        self.assertFalse(world.gazebo_paused)
+        self.assertFalse(world.paused)
+
+    async def test_first_resume_is_sent_even_if_the_world_looks_running(self):
+        world = SlowWorld()
+        await world.set_paused(False)
+        self.assertEqual(world.sent, [False])
+        await world.set_paused(False)
+        self.assertEqual(world.sent, [False])
+
+
 class BridgeFlow(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         # Point the car at a local UDP socket standing in for SITL.
@@ -109,6 +141,22 @@ class BridgeFlow(unittest.IsolatedAsyncioTestCase):
         pkts = self.packets()
         self.assertGreater(len(pkts), 0)
         self.assertEqual(pkts[-1][2], 1500)
+
+    async def test_retaking_a_released_car_is_not_an_error(self):
+        _, writer = await connect("127.0.0.1", self.port)
+        send(writer, {"type": "hello", "vehicle": "car"})
+        await self.drive(writer, 0.1, source="gamepad", axes={}, buttons={})
+        send(writer, {"type": "release"})
+        await writer.drain()
+        writer.close()
+        await asyncio.sleep(0.4)   # longer than the 0.2 s timeout
+        _, again = await connect("127.0.0.1", self.port)
+        send(again, {"type": "hello", "vehicle": "car"})
+        await again.drain()
+        await asyncio.sleep(0.05)  # inside the timeout, before the page sends input
+        self.assertIsNone(self.bridge.vehicles["car"].error)
+        self.assertEqual(self.world.calls, [])
+        again.close()
 
     async def test_silence_is_an_error(self):
         _, writer = await connect("127.0.0.1", self.port)

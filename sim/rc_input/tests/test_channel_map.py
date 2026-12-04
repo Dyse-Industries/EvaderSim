@@ -64,7 +64,7 @@ class CarMap(unittest.TestCase):
         self.assertEqual(self.car.pwm()[7], 1425)
 
     def test_status_link(self):
-        self.assertEqual(self.map.mavlink_port, 5772)
+        self.assertEqual((self.map.mavlink_port, self.map.sysid), (5773, 2))
         self.assertEqual(self.map.mode_set, "rover")
 
 
@@ -105,7 +105,7 @@ class QuadMap(unittest.TestCase):
 
     def test_status_link(self):
         m = ChannelMap.load(MAPS / "quad.toml")
-        self.assertEqual((m.mavlink_port, m.mode_set), (5762, "copter"))
+        self.assertEqual((m.mavlink_port, m.mode_set, m.sysid), (5763, "copter", 1))
 
 
 class Packet(unittest.TestCase):

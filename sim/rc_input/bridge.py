@@ -58,19 +58,34 @@ class Vehicle:
 
 
 class WorldControl:
-    """Pause and resume the Gazebo world through its control service."""
+    """Pause and resume the Gazebo world through its control service.
+
+    Requests go out one at a time, in the order they were asked for, so a resume
+    cannot finish before an earlier pause and leave the world paused. ``paused``
+    is the last state Gazebo confirmed. It starts unknown, so the first request
+    is always sent (a restarted bridge may find the world already paused).
+    """
 
     def __init__(self, world: str | None):
         self.world = world
         self.paused = False
+        self._confirmed = False
+        self._lock = asyncio.Lock()
 
     async def set_paused(self, paused: bool) -> None:
-        if paused == self.paused:
-            return
-        self.paused = paused
-        if self.world is None:
-            log.warning("world control disabled; not %s", "pausing" if paused else "resuming")
-            return
+        async with self._lock:
+            if self._confirmed and paused == self.paused:
+                return
+            if self.world is None:
+                log.warning("world control disabled; not %s", "pausing" if paused else "resuming")
+                self.paused, self._confirmed = paused, True
+                return
+            if await self._request(paused):
+                self.paused, self._confirmed = paused, True
+                log.info("world %s", "paused" if paused else "resumed")
+
+    async def _request(self, paused: bool) -> bool:
+        """Send one pause or resume to Gazebo; True when it answered yes."""
         cmd = ["gz", "service", "-s", f"/world/{self.world}/control",
                "--reqtype", "gz.msgs.WorldControl", "--reptype", "gz.msgs.Boolean",
                "--timeout", "2000", "--req", f"pause: {'true' if paused else 'false'}"]
@@ -80,12 +95,12 @@ class WorldControl:
             out, _ = await proc.communicate()
         except FileNotFoundError:
             log.error("cannot %s the world: gz is not installed", "pause" if paused else "resume")
-            return
+            return False
         if proc.returncode != 0 or b"true" not in out:
             log.error("world %s request failed: %s", "pause" if paused else "resume",
                       out.decode(errors="replace").strip())
-        else:
-            log.info("world %s", "paused" if paused else "resumed")
+            return False
+        return True
 
 
 class Bridge:
@@ -195,6 +210,9 @@ class Bridge:
                 return
             v.client = ws
             v.released = False
+            # The input clock restarts with the new controller; input from before a
+            # release must not count as "no input" the moment it connects.
+            v.last_input = time.monotonic()
             self.prepare_takeover(v)
             log.info("%s controller connected", name)
             while True:
@@ -361,7 +379,7 @@ async def main_async(args: argparse.Namespace) -> None:
     tasks = [server.serve_forever(), bridge.run_loops()]
     for v in bridge.vehicles.values():
         if v.map.mavlink_port and v.map.mode_set:
-            v.link = VehicleLink(v.map.mode_set)
+            v.link = VehicleLink(v.map.mode_set, v.map.sysid or None)
             tasks.append(watch_vehicle(v, args.sitl_host))
     async with server:
         await asyncio.gather(*tasks)

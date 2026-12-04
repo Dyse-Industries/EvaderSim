@@ -9,6 +9,7 @@
   <exec_depend>rclpy</exec_depend>
   <exec_depend>nav_msgs</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>mavros_msgs</exec_depend>
   <exec_depend>tf2_ros_py</exec_depend>
   <exec_depend>evadersim_interfaces</exec_depend>
   <exec_depend>evadersim_perception</exec_depend>

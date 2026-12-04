@@ -4,6 +4,7 @@
 #   ./run_set.sh smoke
 #   ./run_set.sh find-car [2m_north 3m_east 2m_south_2m_west 1m_north_3m_west]
 #   ./run_set.sh track-car [square_slow square_fast]
+#   ./run_set.sh follow-car [square_slow square_fast]
 cd "$(dirname "$0")"
 # Keep the Mac awake while the tests run. Closing the lid on battery still sleeps the Mac;
 # the run then pauses and carries on when it wakes.
@@ -11,13 +12,15 @@ if [ -z "$RUN_SET_AWAKE" ] && command -v caffeinate >/dev/null; then
   export RUN_SET_AWAKE=1; exec caffeinate -i "$0" "$@"
 fi
 PROJECT="-p sim-tests"
-export TEST=${1:?usage: ./run_set.sh smoke|find-car|track-car [cases]}; shift
+export TEST=${1:?usage: ./run_set.sh smoke|find-car|track-car|follow-car [cases]}; shift
 case $TEST in
   smoke) CASES=${*:-2m_north} ;;
   find-car) CASES=${*:-2m_north 3m_east 2m_south_2m_west 1m_north_3m_west} ;;
-  track-car) CASES=${*:-square_slow square_fast} ;;
+  track-car|follow-car) CASES=${*:-square_slow square_fast} ;;
   *) echo "unknown test $TEST" >&2; exit 2 ;;
 esac
+# Rebuild the companion when evader-py or the image changed. A cached build is a no-op.
+docker compose $PROJECT --profile "$TEST" build companion
 for c in $CASES; do
   export CASE=$c
   echo "=== $TEST, case $c (all logs: sim/results/$TEST/$c/) ==="

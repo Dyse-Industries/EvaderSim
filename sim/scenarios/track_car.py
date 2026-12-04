@@ -228,6 +228,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--case", required=True, choices=[r["id"] for r in ROUTES])
     ap.add_argument("--out", default="results/track-car")
+    ap.add_argument("--flown-by", default="companion goal server (hold at 20 m over the launch point)")
     a = ap.parse_args()
     route = next(r for r in ROUTES if r["id"] == a.case)
     d = f"{a.out}/{route['id']}"
@@ -240,7 +241,7 @@ def main():
     stopped_at = None if log["step"] == "done" else log["step"]
     estimates, truth = load(est), load(tru)
     res = {"case": route, "stopped_at": stopped_at, "n_records_logged": len(estimates),
-           "flown_by": "companion goal server (hold at 20 m over the launch point)",
+           "flown_by": a.flown_by,
            "driven_by": "scenarios.track_car.py over the car's SITL RC receiver port, steering from truth",
            "estimated_by": "ROS nodes beacon_detector and ugv_estimator, recorded by harness/ros_estimates.py",
            "log": log, "mission": mission(log), "metrics": evaluate(estimates, truth, log),

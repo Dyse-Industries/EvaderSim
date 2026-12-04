@@ -1,6 +1,6 @@
-# Companion image: ROS 2 Jazzy, mavros, mavlink-router and the EvaderSim workspace.
-# The same image runs in the simulation and on the Raspberry Pi 5
-# (linux/amd64 and linux/arm64). Build context: ros/.
+# Companion image: ROS 2 Jazzy, mavros, mavlink-router, the EvaderSim workspace,
+# and evader-py. The same image runs in the simulation and on the Raspberry Pi 5
+# (linux/amd64 and linux/arm64). Build context: the repository root.
 
 # Multi-arch index digest of ros:jazzy-ros-base.
 ARG ROS_BASE=ros:jazzy-ros-base@sha256:5147d3ae250ce754afd399f6bfec15b33dd4e473ca357e30432a3182031bfad6
@@ -32,7 +32,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ros-jazzy-mavros ros-jazzy-mavros-msgs geographiclib-tools \
         ros-jazzy-rosbag2-storage-mcap ros-jazzy-foxglove-bridge \
         ros-jazzy-vision-msgs ros-jazzy-cv-bridge ros-jazzy-tf2-ros-py \
-        python3-opencv python3-numpy \
+        python3-opencv python3-numpy python3-pip python3-setuptools python3-wheel \
     && rm -rf /var/lib/apt/lists/*
 
 # Geoid used by mavros for AMSL/ellipsoid conversion; mavros exits at startup without it.
@@ -41,16 +41,27 @@ RUN geographiclib-get-geoids egm96-5
 COPY --from=mavlink-router /usr/local/bin/mavlink-routerd /usr/local/bin/mavlink-routerd
 
 ENV RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+# Debian marks this Python as externally managed. The install stays on that
+# interpreter and does not fetch a build environment, so the apt numpy remains
+# the one evader-py imports. PYTHONPATH points at the project directory: the
+# import package evader_py is its child.
+ENV PIP_BREAK_SYSTEM_PACKAGES=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONPATH=/opt/evader-py
 
-COPY src /ws/src
+COPY ros/src /ws/src
 RUN . /opt/ros/jazzy/setup.sh \
     && cd /ws \
     && colcon build --merge-install --install-base /opt/evadersim \
         --cmake-args -DCMAKE_BUILD_TYPE=Release \
     && rm -rf /ws/build /ws/log
 
-COPY docker/entrypoint.sh /entrypoint.sh
+COPY evader-py /opt/evader-py
+RUN python3 -m pip install --no-deps --no-build-isolation /opt/evader-py
+
+COPY ros/docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
+
 WORKDIR /ws
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["bash"]

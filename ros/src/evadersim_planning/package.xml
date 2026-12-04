@@ -2,13 +2,14 @@
 <package format="3">
   <name>evadersim_planning</name>
   <version>0.1.0</version>
-  <description>UAV goal server: launch, hold at a pose, land.</description>
+  <description>UAV goal server: launch, hold at a pose or follow the car, land. Imports evader-py.</description>
   <maintainer email="noreply@example.com">EvaderSim</maintainer>
   <license>Proprietary</license>
 
   <exec_depend>rclpy</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>mavros_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
   <exec_depend>evadersim_interfaces</exec_depend>
 
   <export>

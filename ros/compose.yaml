@@ -7,7 +7,7 @@
 
 x-companion: &companion
   image: evadersim-companion:dev
-  build: { context: ., dockerfile: docker/Dockerfile, target: companion }
+  build: { context: .., dockerfile: ros/docker/Dockerfile, target: companion }
   init: true
 
 services:

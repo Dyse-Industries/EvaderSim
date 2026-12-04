@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "evader-py"
+version = "0.1.0"
+description = "Algorithms and analysis for the core evasion system."
+requires-python = ">=3.11"
+dependencies = ["numpy"]
+
+[project.optional-dependencies]
+notebooks = ["matplotlib", "ipykernel", "ipywidgets"]
+
+[tool.setuptools.packages.find]
+include = ["evader_py*"]

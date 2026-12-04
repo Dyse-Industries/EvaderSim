@@ -6,8 +6,9 @@ quad, 5511 for the car), the same path a receiver uses on the real flight
 controller. It never uses MAVLink RC override, and it writes no results or
 verdicts; it only logs.
 
-The page reads each vehicle's second MAVLink port (5762 for the quad, 5772
-for the car) for the armed flag and the current flight mode, and names the
+The page reads each vehicle's third MAVLink port (5763 for the quad, 5773
+for the car; SITL serves one client per port and the companion's
+mavlink-router holds the second, 5762 and 5772) for the armed flag and the current flight mode, and names the
 six mode-switch positions from that vehicle's mode parameters. A position
 whose parameter is not a flight mode is shown as "no mode". That connection
 sends heartbeats and parameter reads only.
@@ -20,7 +21,7 @@ sends heartbeats and parameter reads only.
 | `websocket.py` | Minimal WebSocket support (standard library only). |
 | `test_client.py` | Scripted stand-in for the control page. |
 | `camera.py` | Serves the drone's camera views to the control page as MJPEG. |
-| `fpv.py` | Straight-down RGB view for the page, cropped to keep the car centered. |
+| `fpv.py` | Straight-down RGB view for the page: the whole frame, lightly smoothed (no crop or zoom). |
 | `session.py` | Sets up a training session: parks the car, puts the quad overhead, then logs. |
 
 Controller loss is a simulator error. If a page disconnects, its gamepad is
@@ -44,8 +45,10 @@ python3 -m unittest discover -s rc_input/tests -t .
 Drive the car from the browser while watching the drone's camera. From `sim/`:
 
 ```bash
-docker compose -p sim-training --profile training up
+./evader training
 ```
+
+That is `docker compose -p sim-training --profile training up`. `./evader down` stops it.
 
 Then open http://localhost:8090/. The page shows four drone camera views
 (`/camera/<name>.mjpg`): straight-down RGB, straight-down IR, forward RGB and
@@ -59,7 +62,7 @@ connects there. It then flies the quad to a 20 m GUIDED hover, prints "the car
 is yours", stays connected and logs the car's status text. It does not wait
 for pre-arm to pass: the car's parameters disable arming checks, so it never
 reports that ("Warning: Arming Checks Disabled"). Only the session holds port
-5770; a second observer uses the car's second serial port, 5772.
+5770; a second observer uses the car's third serial port, 5773.
 
 On the Mac, handover comes about 62 s after `up`. Arm the car with throttle at
 zero and steering held right.

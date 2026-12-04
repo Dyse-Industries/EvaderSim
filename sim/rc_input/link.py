@@ -1,7 +1,8 @@
 """Read arm state and the flight-mode switch from a vehicle.
 
-SITL's second serial port speaks MAVLink (5762 for the quad, 5772 for the
-car). This listens there and reads the six mode-switch parameters. It sends
+SITL's third serial port speaks MAVLink (5763 for the quad, 5773 for the
+car; the companion's mavlink-router holds the second, and SITL serves one
+client per port). This listens there and reads the six mode-switch parameters. It sends
 a heartbeat and parameter reads only: no mode change, no arm command, and
 no RC override.
 """
@@ -109,10 +110,14 @@ class Parser:
 class VehicleLink:
     """Arm flag, current mode name, and the six switch-position names."""
 
-    def __init__(self, mode_set: str):
+    def __init__(self, mode_set: str, vehicle_sysid: int | None = None):
         if mode_set not in MODE_NAMES:
             raise ValueError(mode_set)
         self.mode_set = mode_set
+        # The autopilot forwards other systems' heartbeats (MAVLink_routing.cpp sends every
+        # heartbeat on all channels), so with the companion's router on another port the car's
+        # heartbeat reaches the quad's port and the other way round. Only this system counts.
+        self.vehicle_sysid = vehicle_sysid
         self.names = MODE_NAMES[mode_set]
         self.wanted = [f"{PARAM_PREFIX[mode_set]}{i}" for i in range(1, 7)]
         self.got: dict[str, int] = {}
@@ -129,6 +134,8 @@ class VehicleLink:
 
     def on_frame(self, sysid: int, compid: int, msgid: int, payload: bytes) -> None:
         if compid != COMP_AUTOPILOT:
+            return
+        if self.vehicle_sysid is not None and sysid != self.vehicle_sysid:
             return
         if msgid == 0:
             self._heartbeat(sysid, payload)

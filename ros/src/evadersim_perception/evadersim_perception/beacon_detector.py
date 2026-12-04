@@ -11,6 +11,8 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
 
+from evader_py.scenes import SIM_LED_LAYOUT_BODY, SIM_LED_TRIANGLES
+
 from evadersim_perception import beacon
 
 
@@ -21,12 +23,25 @@ class BeaconDetector(Node):
         self.declare_parameter("threshold", 200)
         self.declare_parameter("min_blob_area_px", 1)
         self.declare_parameter("max_blob_area_px", 400)
-        # LED positions in the beacon frame (x forward, y left, z up), metres, flattened x,y,z per LED.
-        self.declare_parameter("led_layout_m", [0.18, 0.0, 0.0, -0.15, 0.10, 0.0, -0.15, -0.10, 0.0, -0.03, 0.0, 0.0])
+        # Sim car visual poses, the same layout the model package uses.
+        self.declare_parameter("led_layout_m", SIM_LED_LAYOUT_BODY.reshape(-1).tolist())
+        # LED index triples the solver may solve from, flattened.
+        self.declare_parameter("led_triangles", [i for tri in SIM_LED_TRIANGLES for i in tri])
+        # Bring-up values from the dual-triangle host study (/mnt/project-files/quad-follow/led-layout/
+        # dual_tri.py, 0.3 px centroid noise): match gate, pose acceptance RMS, LEDs that must match.
+        # Not tuned on sim or field frames. max_blobs bounds the solver's work on glints.
+        self.declare_parameter("match_gate_px", 3.0)
+        self.declare_parameter("max_rms_px", 1.0)
+        self.declare_parameter("min_matched", 5)
+        self.declare_parameter("max_blobs", 12)
         p = lambda n: self.get_parameter(n).value  # noqa: E731
         self.frame = p("camera_frame")
         self.thr, self.amin, self.amax = p("threshold"), p("min_blob_area_px"), p("max_blob_area_px")
         self.layout = np.array(p("led_layout_m"), dtype=np.float64).reshape(-1, 3)
+        flat = list(p("led_triangles"))
+        self.triangles = [tuple(flat[i:i + 3]) for i in range(0, len(flat), 3)]
+        self.gate, self.max_rms = p("match_gate_px"), p("max_rms_px")
+        self.min_matched, self.max_blobs = p("min_matched"), p("max_blobs")
         self.K = self.dist = None
         self.create_subscription(CameraInfo, "camera_info", self.on_info, 10)
         self.create_subscription(Image, "image_raw", self.on_image, qos_profile_sensor_data)
@@ -50,7 +65,8 @@ class BeaconDetector(Node):
         obs.n_blobs = len(pts)
         obs.centroids_px = [Point(x=float(u), y=float(v)) for u, v in pts]
         obs.led_ids = [-1] * len(pts)
-        sol = beacon.solve_beacon(pts, self.layout, self.K, self.dist)
+        sol = beacon.solve_beacon(pts, self.layout, self.K, self.dist, self.triangles,
+                                  self.gate, self.max_rms, self.min_matched, self.max_blobs)
         if sol is not None:
             R, t, ids, err = sol
             obs.led_ids = ids

@@ -1,0 +1,12 @@
+# Launch the UAV, climb to the follow height, follow the car, then land.
+# The control law is evader_py.follow; its gains are the goal server's follow.* parameters.
+# The car comes from /ugv/odom and /ugv/track_status. The node sends one command per new car
+# estimate, so it never runs faster than the estimator. If the UAV leaves GUIDED (the trainee
+# takes the sticks), the node stops sending and ends the goal without landing.
+float64 duration_s             # seconds on the ROS clock to follow after the climb; 0 follows until canceled
+---
+bool success
+string message                 # phase reached and why it stopped
+---
+string phase                   # CONNECT, ARM, TAKEOFF, FOLLOW, HOLD, LAND
+float64 distance_m             # horizontal distance from the UAV to the viewing setpoint

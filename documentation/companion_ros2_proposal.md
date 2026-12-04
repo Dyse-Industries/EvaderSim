@@ -88,7 +88,7 @@ Two mavros instances, both in the production image:
 
 **1a. `beacon_detector`** (wraps today's `beacon.py`, unchanged math)
 
-- Responsibilities: threshold, sub-pixel centroids, undistort with `K` and distortion from `camera_info`, LED identification, IPPE PnP. Stateless per frame. No UAV pose, no NED.
+- Responsibilities: threshold, sub-pixel centroids, undistort with `K` and distortion from `camera_info`, LED identification and pose (dual-triangle P3P with a match check on the other LEDs, since 2026-12-03). Stateless per frame. No UAV pose, no NED.
 - Subscribes: `/uav/bore_ir/image_raw`, `/uav/bore_ir/camera_info`.
 - Publishes: `/uav/beacon/observation` (`evadersim_interfaces/BeaconObservation`: header = frame capture stamp and `uav/bore_ir_optical`; centroids; LED ids; beacon pose in camera frame with covariance; reprojection RMS; blob count). Debug: `~/debug_image` (annotated, throttled, off by default).
 - Rate: per frame, 60 Hz [30 Hz].
@@ -141,12 +141,14 @@ Two mavros instances, both in the production image:
 
 ### 3.4 Control
 
+`car_controller` and `uav_position_controller` are the follow user, split into its two outputs. Each reads the car estimate and the quad's reported pose; neither reads truth. The two laws are plain functions in `evader-py` that the host runner calls (`evader_py.follow` is the quad half), and the ROS nodes are wrappers. Today the quad half runs inside `uav_goal_server`'s `FollowCar` goal, and no car law exists.
+
 **5. `car_controller`**
 
 - Responsibilities: track `/plan/local` (pure pursuit first, architecture §4 Option A) and turn it into the command ArduRover GUIDED accepts. Stops commanding when the track is lost or the odom is stale.
 - Subscribes: `/plan/local`, `/ugv/odom`, `/ugv/track_status`.
-- Publishes: `/ugv/mavros/setpoint_raw/attitude` (`mavros_msgs/AttitudeTarget`: yaw rate + thrust; becomes `SET_ATTITUDE_TARGET`). What `thrust` means in Rover GUIDED without GPS (throttle or target speed) follows the existing `probe_guided_nogps` result; the node's output type follows that. Diagnostics: cross-track and heading error.
-- Rate: 20 Hz (ConOps 10–20 Hz; `SET_ATTITUDE_TARGET` at 20 Hz is about 1 kB/s on the SiK link).
+- Publishes: the car's manual command `(steer, throttle)`, the command the filter reads on `/ugv/mavros/rc/in` (`car-ekf-design.md` §4.1), not `SET_ATTITUDE_TARGET`: the car has no position estimate and cannot take Guided setpoints. In the sim it goes through the car's RC receiver port, as the trainee's does. In the field the candidate is mavros `rc/override` (`RC_CHANNELS_OVERRIDE`); whether ArduRover accepts it from the companion's system id is unverified. Diagnostics: cross-track and heading error.
+- Rate: 20 Hz (ConOps 10–20 Hz). Link load for the field transport is unmeasured.
 
 **6. `uav_position_controller`**
 
@@ -204,7 +206,7 @@ Images:
 
 | Image | Base | Contents | Runs |
 | :--- | :--- | :--- | :--- |
-| `evadersim-companion` | `ros:jazzy-ros-base` (multi-arch amd64/arm64) | `ros/` workspace built with colcon, mavros (+ GeographicLib datasets), mavlink-router (pinned source build), OpenCV, rosbag2 MCAP, foxglove_bridge. No Gazebo, no SITL. | Pi 5 and sim, same tag |
+| `evadersim-companion` | `ros:jazzy-ros-base` (multi-arch amd64/arm64) | `ros/` workspace built with colcon, mavros (+ GeographicLib datasets), mavlink-router (pinned source build), OpenCV, rosbag2 MCAP, foxglove_bridge, `evader-py` (`pip install --no-deps` on the apt NumPy). No Gazebo, no SITL. | Pi 5 and sim, same tag |
 | `evadersim:gazebo` | existing | adds `ros-jazzy-ros-gz` (Jazzy's paired Gazebo is Harmonic, which the sim already uses) | sim only |
 
 - Build with `docker buildx --platform linux/amd64,linux/arm64`, pin the base by digest, record installed package versions in a lock file used by both (audit finding 11). The Mac host appears to be Apple Silicon, so the sim already runs the arm64 build natively.

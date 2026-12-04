@@ -1,0 +1,15 @@
+# Companion image context is the repository root. The sim images build
+# from sim/docker and do not use this file.
+.git
+.venv
+**/__pycache__
+**/*.egg-info
+**/.ipynb_checkpoints
+**/.DS_Store
+sim
+documentation
+target
+ros/build
+ros/install
+ros/log
+evader-py/notebooks

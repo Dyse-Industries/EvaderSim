@@ -66,7 +66,67 @@ Each topic moves through research, then design, then implementation, with review
 
 ## Getting started
 
-Start in simulation: `sim/README.md` runs everything in Docker. The SITL guide is the original plan (toolchain, both vehicles, no-GPS rover parameters, tests SIM-1 to SIM-4); where it differs from `sim/`, `sim/` is current.
+Start in simulation: `sim/README.md` runs everything in Docker. From `sim/`, `./evader` starts a run or a training session, and `./evader companion` opens a shell in the running SITL companion. The SITL guide is the original plan (toolchain, both vehicles, no-GPS rover parameters, tests SIM-1 to SIM-4); where it differs from `sim/`, `sim/` is current.
+
+The core evasion algorithms are the `evader-py` package, in the next section.
+
+## evader-py
+
+`evader-py` holds the algorithms and analysis for the core evasion system. The distribution name is `evader-py`. The import name is `evader_py`. It contains the car process (`evader_py.process`), the beacon measurement (`evader_py.measurement`), and the filter that calls both (`evader_py.ekf`).
+
+Python 3.11 or newer. From the repository root:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+That installs the package in editable mode and the notebook dependencies (NumPy, Matplotlib, IPython). The package alone, with NumPy, is `pip install -e "./evader-py"`. Notebook extras without the pin file are `pip install -e "./evader-py[notebooks]"`.
+
+`example_parameters()` is the one coefficient set. Where the sim model sets a value, that value replaces the round number: mass, yaw inertia, and the axle distances are the sim placeholders, and every other coefficient stays a round number. Build a `Model` with an explicit sample time, chassis (`kinematic` or `dynamic`), and integrator (`euler` or `rk2`). A command is `(steer_command, throttle_command)` in the units of the parameter gains. When `longitudinal_accel` is omitted, the kinematic step computes it from the achieved throttle with the dynamic force law divided by mass. A passed value overrides. Pure delay is a shift register: the command that has finished the delay is the one the lags see on that step.
+
+```python
+from evader_py.process import KINEMATIC, RK2, Model
+from evader_py.scenes import example_parameters
+
+process = Model(example_parameters(), 0.05, KINEMATIC, RK2)
+state = process.initial(X=1.0, Y=-0.2, phi=0.3, v=2.0)
+state = process.step(state, (0.2, 0.5), longitudinal_accel=0.0)
+```
+
+The filter uses that same step. `predict` propagates the mean and covariance and adds no process noise. `correct_pixels` updates from the centroids that associate with the predicted LEDs. `correct_pose` updates from one detector pose, translation then a Rodrigues vector. Both corrections take the camera pose at the capture stamp. A frame with no association, or no camera pose, stays on the prediction.
+
+```python
+import numpy as np
+
+from evader_py import predict
+from evader_py.ekf import Estimate, with_calibration
+
+estimate = with_calibration(
+    Estimate(state.names, state.values, np.eye(process.n))
+)
+estimate = predict(estimate, (0.2, 0.5), process, longitudinal_accel=0.0)
+```
+
+The notebooks use the interpreter `.venv/bin/python`:
+
+| Notebook | What it exercises |
+| :--- | :--- |
+| [`evader-py/notebooks/car-dynamics.ipynb`](evader-py/notebooks/car-dynamics.ipynb) | Process step. Written model: [`documentation/estimation/car-dynamics-proposal.md`](documentation/estimation/car-dynamics-proposal.md) |
+| [`evader-py/notebooks/measurement-model.ipynb`](evader-py/notebooks/measurement-model.ipynb) | Beacon pixels and pose. Written model: [`documentation/estimation/ekf-measurement-model-design.md`](documentation/estimation/ekf-measurement-model-design.md) |
+
+The filter contract is [`documentation/estimation/car-ekf-design.md`](documentation/estimation/car-ekf-design.md).
+
+The companion image installs this package with `pip install --no-deps` on the apt NumPy, so sim and field import `evader_py` with no extra mount. A simulation run bind-mounts `evader-py` at `/opt/evader-py` and the entrypoint reinstalls it editable. The companion does not mount `sim/`.
+
+Each module's `self_check` exercises the algebra. It is an interface check, and a printout of the example coefficients is an exercise record.
+
+```bash
+.venv/bin/python -c "from evader_py.geometry import self_check; self_check()"
+.venv/bin/python -c "from evader_py.process import self_check; self_check()"
+.venv/bin/python -c "from evader_py.measurement import self_check; self_check()"
+.venv/bin/python -c "from evader_py.ekf import self_check; self_check()"
+```
 
 ## Current status and open items
 
