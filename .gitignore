@@ -10,6 +10,7 @@
 # Generated runs and session scratch
 /sim/results/
 /target/
+evader-py/notebooks/data/
 
 # Python
 /.venv/
