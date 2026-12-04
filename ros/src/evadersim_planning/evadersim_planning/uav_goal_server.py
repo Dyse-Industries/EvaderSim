@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """UAV goal server: one goal at a time, HoverAt or FollowCar.
 
 HoverAt: CONNECT -> ARM (GUIDED, arm) -> TAKEOFF (to target height) -> GOTO (position

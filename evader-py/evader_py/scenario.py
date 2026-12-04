@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """Host scenario runner for the car filter: pre-programmed car commands, many seeds.
 
 The car follows a scripted command profile through ``Model.step``. The quad

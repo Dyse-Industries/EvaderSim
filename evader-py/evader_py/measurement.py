@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """Beacon measurement for the EvaderSim estimator.
 
 One camera frame is one measurement. The pixel measurement is the pinhole

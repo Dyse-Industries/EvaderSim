@@ -66,7 +66,7 @@ Each topic moves through research, then design, then implementation, with review
 
 ## Getting started
 
-Start in simulation: `sim/README.md` runs everything in Docker. From `sim/`, `./evader` starts a run or a training session, and `./evader companion` opens a shell in the running SITL companion. The SITL guide is the original plan (toolchain, both vehicles, no-GPS rover parameters, tests SIM-1 to SIM-4); where it differs from `sim/`, `sim/` is current.
+Start in simulation: `sim/README.md` runs everything in Docker. From `sim/`, `./evader sim` starts the browser session and `./evader test` runs smoke, find, or track. `./evader attach` opens a shell in the running companion. The SITL guide is the original plan (toolchain, both vehicles, no-GPS rover parameters, tests SIM-1 to SIM-4); where it differs from `sim/`, `sim/` is current.
 
 The core evasion algorithms are the `evader-py` package, in the next section.
 
@@ -131,7 +131,7 @@ Each module's `self_check` exercises the algebra. It is an interface check, and 
 ## Current status and open items
 
 - The simulation (Docker Compose, Gazebo Harmonic, ArduCopter and ArduRover SITL) is in `sim/`; the companion it tests is the ROS workspace in `ros/`; see `sim/README.md`.
-- Simulation runs (`sim/run_set.sh`): a smoke check, find the parked car and track the moving car, all with the ROS companion; plus the training sim (`training` profile). GUIDED is accepted only while disarmed.
+- Simulation runs (`sim/run_set.sh`): a smoke check, find the parked car, and track the moving car, all with the ROS companion; plus the browser session (`./evader sim`). The companion flies the quad. Stop `/uav/position_controller` to take the sticks. GUIDED is accepted only while disarmed.
 - File logging is off in SITL: this ArduPilot build raises SIGFPE in the file logger (open).
 - The ConOps and the SITL guide still describe a LiDAR / altimeter. Bring them in line with the architecture, which has removed it.
 - Camera parts, lens field of view and operating altitude need to be fixed together, along with a top-speed requirement.

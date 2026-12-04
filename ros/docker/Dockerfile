@@ -7,61 +7,109 @@ ARG ROS_BASE=ros:jazzy-ros-base@sha256:5147d3ae250ce754afd399f6bfec15b33dd4e473c
 
 
 FROM ${ROS_BASE} AS mavlink-router
+
 ARG DEBIAN_FRONTEND=noninteractive
 # Tag v4.
 ARG MAVLINK_ROUTER_REF=42529d55b665e0a9a29e424e186f514c56c2e5b5
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        git meson ninja-build pkg-config g++ ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        g++ \
+        git \
+        meson \
+        ninja-build \
+        pkg-config \
+ && rm -rf /var/lib/apt/lists/*
 
-RUN git init /src && cd /src \
-    && git remote add origin https://github.com/mavlink-router/mavlink-router.git \
-    && git fetch --depth 1 origin ${MAVLINK_ROUTER_REF} \
-    && git checkout FETCH_HEAD \
-    && git submodule update --init --recursive --depth 1 \
-    && meson setup build . --buildtype=release -Dsystemdsystemunitdir=/usr/lib/systemd/system \
-    && ninja -C build src/mavlink-routerd \
-    && install -m 0755 build/src/mavlink-routerd /usr/local/bin/mavlink-routerd
+RUN git init /src \
+ && git -C /src remote add origin https://github.com/mavlink-router/mavlink-router.git \
+ && git -C /src fetch --depth 1 origin ${MAVLINK_ROUTER_REF} \
+ && git -C /src checkout FETCH_HEAD \
+ && git -C /src submodule update --init --recursive --depth 1 \
+ && meson setup /src/build /src --buildtype=release -Dsystemdsystemunitdir=/usr/lib/systemd/system \
+ && ninja -C /src/build src/mavlink-routerd \
+ && install -m 0755 /src/build/src/mavlink-routerd /usr/local/bin/mavlink-routerd
 
 
 FROM ${ROS_BASE} AS companion
+
 ARG DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        ros-jazzy-mavros ros-jazzy-mavros-msgs geographiclib-tools \
-        ros-jazzy-rosbag2-storage-mcap ros-jazzy-foxglove-bridge \
-        ros-jazzy-vision-msgs ros-jazzy-cv-bridge ros-jazzy-tf2-ros-py \
-        python3-opencv python3-numpy python3-pip python3-setuptools python3-wheel \
-    && rm -rf /var/lib/apt/lists/*
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+        geographiclib-tools \
+        python3-numpy \
+        python3-pip \
+        python3-setuptools \
+        python3-venv \
+        python3-wheel \
+        ros-jazzy-cv-bridge \
+        ros-jazzy-foxglove-bridge \
+        ros-jazzy-mavros \
+        ros-jazzy-mavros-msgs \
+        ros-jazzy-rosbag2-storage-mcap \
+        ros-jazzy-tf2-ros-py \
+        ros-jazzy-vision-msgs \
+ && rm -rf /var/lib/apt/lists/*
 
-# Geoid used by mavros for AMSL/ellipsoid conversion; mavros exits at startup without it.
+# mavros exits at startup without this geoid.
 RUN geographiclib-get-geoids egm96-5
 
 COPY --from=mavlink-router /usr/local/bin/mavlink-routerd /usr/local/bin/mavlink-routerd
 
-ENV RMW_IMPLEMENTATION=rmw_fastrtps_cpp
-# Debian marks this Python as externally managed. The install stays on that
-# interpreter and does not fetch a build environment, so the apt numpy remains
-# the one evader-py imports. PYTHONPATH points at the project directory: the
-# import package evader_py is its child.
-ENV PIP_BREAK_SYSTEM_PACKAGES=1 \
+# Debian marks the system Python as externally managed. The node interpreter is
+# the venv below. PYTHONPATH points at the project directory: evader_py is its child.
+ENV RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
+    PIP_BREAK_SYSTEM_PACKAGES=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PYTHONPATH=/opt/evader-py
 
 COPY ros/src /ws/src
 RUN . /opt/ros/jazzy/setup.sh \
-    && cd /ws \
-    && colcon build --merge-install --install-base /opt/evadersim \
+ && cd /ws \
+ && colcon build --merge-install --install-base /opt/evadersim \
         --cmake-args -DCMAKE_BUILD_TYPE=Release \
-    && rm -rf /ws/build /ws/log
+ && rm -rf /ws/build /ws/log
 
+# Companion interpreter: evader-py and its pinned numpy and OpenCV, nothing from the
+# notebook requirements.txt. OpenCV comes from pip, not apt: Ubuntu 24.04 ships 4.6,
+# whose solveP3P misses the beacon points (4.13 or newer is needed).
+# --system-site-packages keeps the apt modules on the path; the venv's numpy and cv2
+# come first. rclpy is added by the ROS setup the entrypoint sources.
 COPY evader-py /opt/evader-py
-RUN python3 -m pip install --no-deps --no-build-isolation /opt/evader-py
+RUN python3 -m venv --system-site-packages /opt/.venv \
+ && /opt/.venv/bin/pip install --no-cache-dir -e /opt/evader-py
+
+# Fails the build when this OpenCV cannot solve the beacon pose on a captured sim frame.
+COPY ros/docker/check_beacon.py /opt/check_beacon.py
+RUN PYTHONPATH=/opt/evader-py:/ws/src/evadersim_perception /opt/.venv/bin/python /opt/check_beacon.py
+
+# Default interpreter. #!/usr/bin/env python follows PATH.
+ENV VIRTUAL_ENV=/opt/.venv \
+    PATH="/opt/.venv/bin:${PATH}"
+
+# Host uid and gid, from the sim build. Unset stays root, which is the field image.
+ARG USERNAME=root
+ARG USER_UID=0
+ARG USER_GID=0
+
+RUN if [ "$USER_UID" != 0 ]; then \
+      if id -u "$USER_UID" >/dev/null 2>&1; then userdel "$(id -un "$USER_UID")"; fi \
+      && if ! getent group "$USER_GID" >/dev/null; then groupadd --gid "$USER_GID" "$USERNAME"; fi \
+      && useradd --uid "$USER_UID" --gid "$USER_GID" --create-home --shell /bin/bash --badname "$USERNAME" \
+      && apt-get update \
+      && apt-get install -y --no-install-recommends sudo \
+      && printf '%s ALL=(root) NOPASSWD:ALL\n' "$USERNAME" > "/etc/sudoers.d/$USERNAME" \
+      && chmod 0440 "/etc/sudoers.d/$USERNAME" \
+      && chown -R "$USER_UID:$USER_GID" /opt/.venv /opt/evadersim /opt/evader-py \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
 
 COPY ros/docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
+USER ${USERNAME}
 WORKDIR /ws
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["bash"]

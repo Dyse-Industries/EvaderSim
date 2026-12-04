@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """Quad plant: ENU velocity and yaw-rate command to a body pose and a camera pose.
 
 Design: ``documentation/simulation/quad-plant-design.md``. First-order velocity

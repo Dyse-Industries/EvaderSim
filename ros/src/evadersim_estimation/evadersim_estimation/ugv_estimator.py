@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """Car estimator: beacon observations + UAV pose (TF) -> car pose in the map frame.
 
 Each observation is placed with the camera pose at the observation's capture stamp

@@ -120,20 +120,21 @@ left_y = 1.0                 # throttle starts fully low
 
 #### 4.4 Compose changes
 
-- New `rc-bridge` service with `network_mode: service:<gz service>` in the interactive profiles, and a published `127.0.0.1:<port>` for the page.
+- New `rc-bridge` service with `network_mode: service:<gz service>` in the sim session, and a published `127.0.0.1:<port>` for the page.
 - SITL commands are unchanged: they already listen on 5501 + 10 × instance [1], [2].
 
 #### 4.5 Running a drive session
 
 ```bash
 cd sim
-docker compose -p sim-training --profile training up
+./evader sim
 open http://localhost:8090/
 ```
 
-- The `training` profile of `sim/compose.yaml` runs Gazebo, the quad (instance 0), the car (instance 1), the rc-bridge and a session service. Logs go to `sim/results/training/session/`; no results or verdicts are written.
+- `./evader sim` is `docker compose -p sim --profile sim up`. It runs Gazebo, the quad (instance 0), the car (instance 1), the companion, the rc-bridge and a session service. Logs go to `sim/results/sim/session/`; no results or verdicts are written.
+- The companion flies the quad. Stop `/uav/position_controller` to take the sticks.
 - The control page also serves four drone camera views as MJPEG at `/camera/<name>.mjpg`: straight-down RGB, straight-down IR, forward RGB and forward IR (`sim/rc_input/camera.py`).
-- `sim/rc_input/session.py` spawns the car 3 m north and connects to the car's autopilot on MAVLink TCP 5770; the car's SITL does not boot until something connects there. It then flies the quad to a 20 m GUIDED hover, prints "the car is yours", stays connected and logs the car's status text.
+- `sim/rc_input/session.py` spawns the car 3 m north and connects to the car's autopilot on MAVLink TCP 5770; the car's SITL does not boot until something connects there. It connects to the quad so that SITL boots, prints "the car is yours", stays connected and logs the car's status text.
 - It does not wait for the car to report pre-arm passing: the car's parameters disable arming checks, so it never does, and it prints "Warning: Arming Checks Disabled".
 - Only the session's connection holds port 5770. A second observer connects to the car's second serial port, 5772.
 

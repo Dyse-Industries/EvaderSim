@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """Write a self-contained 3D replay page for a scenario-runner folder.
 
     python -m evader_py.replay ../sim/results/analysis/analysis_slalom_<stamp>

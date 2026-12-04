@@ -1,73 +1,59 @@
 #!/bin/bash
 # Short commands for the simulation. Run from anywhere; this directory is the working directory.
-#   ./evader smoke|find-car|track-car|follow-car [cases]
-#   ./evader training [docker compose up args]
-#   ./evader training-follow [docker compose up args]
-#   ./evader companion [sim-training|sim-tests] [command...]
-#   ./evader down
+#   ./evader build [service...]
+#   ./evader sim [compose up args...]
+#   ./evader test <smoke|find|track> [cases...]
+#   ./evader attach [command...]
+#   ./evader stop
 cd "$(dirname "$0")"
 set -euo pipefail
 
+# Same feed-through as the devcontainer template: the companion user is this uid and gid.
+export USERNAME="${USERNAME:-$(id -un)}"
+export USER_UID="${USER_UID:-$(id -u)}"
+export USER_GID="${USER_GID:-$(id -g)}"
+
 usage() {
   cat <<'EOF'
-usage: evader <command> [args]
+usage: evader <verb> [args]
 
-  smoke | find-car | track-car | follow-car [cases]
-      same arguments as ./run_set.sh
-  training [compose up args]
-      training sim; then open http://localhost:8090/
-  training-follow [compose up args]
-      rebuild the companion, then the training sim with the quad following
-  companion [sim-training|sim-tests] [command...]
-      shell in the running SITL companion (ROS 2 sourced). A command runs there instead.
-  down
-      stop the training stack and any test stack
+  build [service...]
+      build compose images (default: companion)
+  sim [compose up args...]
+      start the browser session; open http://localhost:8090/
+      The companion flies the quad. Stop /uav/position_controller to take the sticks.
+  test <smoke|find|track> [cases...]
+      run a test suite via ./run_set.sh
+  attach [command...]
+      shell in the running companion (ROS 2 sourced). A command runs there instead.
+  stop
+      stop the session and any test
 EOF
 }
 
-# Running companion containers for the stacks this script starts.
+# The one companion this script starts.
 companion_ids() {
-  local project="$1"
-  if [ -n "$project" ]; then
-    docker ps -q \
-      --filter label=com.docker.compose.service=companion \
-      --filter label=com.docker.compose.project="$project"
-    return
-  fi
   docker ps -q \
     --filter label=com.docker.compose.service=companion \
-    --filter label=com.docker.compose.project=sim-training
-  docker ps -q \
-    --filter label=com.docker.compose.service=companion \
-    --filter label=com.docker.compose.project=sim-tests
+    --filter label=com.docker.compose.project=sim
 }
 
-companion_shell() {
-  local project=""
-  if [ "${1:-}" = sim-training ] || [ "${1:-}" = sim-tests ]; then
-    project=$1
-    shift
-  fi
-  local ids id count name
-  ids=$(companion_ids "$project" | sed '/^$/d')
+attach_companion() {
+  local ids id count
+  ids=$(companion_ids | sed '/^$/d')
   count=0
   if [ -n "$ids" ]; then
     count=$(printf '%s\n' "$ids" | grep -c .)
   fi
   if [ "$count" -eq 0 ]; then
-    if [ -n "$project" ]; then
-      echo "no SITL companion is running for $project." >&2
-    else
-      echo "no SITL companion is running. Start one with: ./evader training-follow" >&2
-      echo "a scored run (./evader follow-car) has one until the case exits." >&2
-    fi
+    echo "no companion is running. Start one with: ./evader sim" >&2
+    echo "a test (./evader test track) has one until the case exits." >&2
     exit 1
   fi
   if [ "$count" -gt 1 ]; then
-    echo "more than one SITL companion is running. Name the stack:" >&2
+    echo "more than one companion is running:" >&2
     printf '%s\n' "$ids" | while read -r id; do
-      name=$(docker ps --filter "id=$id" --format '{{.Label "com.docker.compose.project"}} {{.Names}}')
-      echo "  ./evader companion ${name%% *}    ($name)" >&2
+      docker ps --filter "id=$id" --format '  {{.Names}}'
     done
     exit 1
   fi
@@ -95,22 +81,46 @@ fi
 shift
 
 case $cmd in
-  smoke|find-car|track-car|follow-car)
-    exec ./run_set.sh "$cmd" "$@"
+  build)
+    if [ $# -eq 0 ]; then
+      exec docker compose -p sim --profile sim build companion
+    fi
+    exec docker compose -p sim --profile sim --profile test build "$@"
     ;;
-  training)
-    exec docker compose -p sim-training --profile training up "$@"
+  sim)
+    mkdir -p "results/${TEST:-sim}/${CASE:-session}/companion"
+    exec docker compose -p sim --profile sim up "$@"
     ;;
-  training-follow)
-    docker compose -p sim-training --profile training-follow build companion
-    exec docker compose -p sim-training --profile training-follow up "$@"
+  test)
+    suite=${1:-}
+    case $suite in
+      smoke)
+        shift
+        exec ./run_set.sh smoke "$@"
+        ;;
+      find|find-car)
+        shift
+        exec ./run_set.sh find-car "$@"
+        ;;
+      track|track-car)
+        shift
+        exec ./run_set.sh track-car "$@"
+        ;;
+      *)
+        echo "unknown or missing test: ${suite:-<none>}" >&2
+        usage >&2
+        exit 2
+        ;;
+    esac
     ;;
-  companion)
-    companion_shell "$@"
+  attach)
+    attach_companion "$@"
     ;;
-  down)
-    docker compose -p sim-training --profile training --profile training-follow down
-    docker compose -p sim-tests --profile smoke --profile find-car --profile track-car --profile follow-car --profile summary down
+  stop|down)
+    docker compose -p sim --profile sim --profile test --profile summary down --remove-orphans
+    # Containers started before the single sim project.
+    docker compose -p sim-training down --remove-orphans
+    docker compose -p sim-tests down --remove-orphans
     ;;
   *)
     echo "unknown command $cmd" >&2

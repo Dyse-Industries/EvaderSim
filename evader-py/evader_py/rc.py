@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """The car's manual command, from the RC channels its flight controller reports.
 
 In Manual, ArduRover drives the steering and throttle outputs from the pilot's

@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """Sweep the host scenario runner over noise, initial covariance, gate and setup.
 
     python scripts/estimator_sweep.py --groups all --out ../sim/results/analysis/sweep

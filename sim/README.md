@@ -14,7 +14,7 @@ All dependencies run in Docker. Docker Compose (`compose.yaml`) starts Gazebo an
 | `evadersim-companion:dev` | The field companion image: ROS 2 Jazzy, mavros, mavlink-router, the `ros/src` workspace, and `evader-py` on the apt NumPy |
 
 ```bash
-docker compose --profile find-car build
+./evader build
 ```
 
 Override a pin with `--build-arg ARDUPILOT_REF=<commit or tag>` on `docker build`.
@@ -23,8 +23,8 @@ Override a pin with `--build-arg ARDUPILOT_REF=<commit or tag>` on `docker build
 
 | Path | Role |
 | :--- | :--- |
-| `compose.yaml` | Every run, one profile each: `smoke`, `find-car`, `track-car`, `follow-car`, `training`, `training-follow` |
-| `evader` | Short commands for those runs, the training sim, and a shell in the SITL companion |
+| `compose.yaml` | One stack. Profile `sim` is the browser session; profile `test` is smoke, find-car, or track-car |
+| `evader` | Short commands for the browser session, the tests, and a shell in the companion |
 | `run_set.sh` | Runs a test over its cases on a fresh stack per case; writes the find-car set verdict |
 | `harness/` | MAVLink session, Gazebo world helpers, ENU-to-NED frames, JSON-lines records, waits, ground-truth logger, ROS estimate recorder |
 | `scenarios/` | One module per run (`python3 -m scenarios.<name>`) |
@@ -42,16 +42,14 @@ The system under test is the ROS companion in `../ros`, the same image that runs
 
 | Command | Runs |
 | :--- | :--- |
-| `./evader smoke` | `./run_set.sh smoke` |
-| `./evader find-car [placements]` | `./run_set.sh find-car` |
-| `./evader track-car [routes]` | `./run_set.sh track-car` |
-| `./evader follow-car [routes]` | `./run_set.sh follow-car` |
-| `./evader training` | Training profile. Then open http://localhost:8090/ |
-| `./evader training-follow` | Builds the companion image, then the training-follow profile |
-| `./evader companion` | Shell in the running SITL companion. ROS 2 and the workspace are sourced |
-| `./evader down` | Stops the training stack and any test stack |
+| `./evader sim` | Browser session. Then open http://localhost:8090/ |
+| `./evader test smoke` | `./run_set.sh smoke` |
+| `./evader test find [placements]` | `./run_set.sh find-car` |
+| `./evader test track [routes]` | `./run_set.sh track-car` |
+| `./evader attach` | Shell in the running companion. ROS 2 and the workspace are sourced |
+| `./evader stop` | Stops the session and any test |
 
-A training command forwards extra arguments to `docker compose up` (`./evader training -d` detaches). Arguments after `companion` run in the container instead of opening a shell (`./evader companion ros2 topic list`). When both stacks have a companion, name one: `./evader companion sim-training`.
+`./evader sim` forwards extra arguments to `docker compose up` (`./evader sim -d` detaches). Arguments after `attach` run in the container instead of opening a shell (`./evader attach ros2 topic list`). The companion flies the quad in the session and in the track test. Stop `/uav/position_controller` to take the sticks.
 
 ## Runs
 
@@ -59,10 +57,8 @@ A training command forwards extra arguments to `docker compose up` (`./evader tr
 | :--- | :--- | :--- | :--- |
 | Smoke | `./run_set.sh smoke` | Brings up Gazebo, both SITLs and the companion; checks Gazebo clock and both vehicles reach ROS through mavros, and the quad takes GUIDED, arm and disarm. Writes `run.json`. | None: it records what it saw |
 | Find the parked car | `./run_set.sh find-car [placements]` | The goal server flies the quad to a 15 m hover over the parked car; the companion reports the car | Mission and accuracy per placement, set verdict over all four |
-| Track the moving car | `./run_set.sh track-car [routes]` | The quad holds at 20 m while the scenario drives the car round a 5 m square through the car's RC receiver port (never RC override), steering from truth | Errors reported, no pass line |
-| Follow the moving car | `./run_set.sh follow-car [routes]` | The same routes, but the companion's FollowCar goal flies the quad after the car (bring-up gains, not tuned) | Errors reported, no pass line |
-| Training sim | `docker compose -p sim-training --profile training up`, then http://localhost:8090/ | Drive the car or fly the quad from the browser | None: a training session, logs only |
-| Training sim, quad follows | `docker compose -p sim-training --profile training-follow build companion`, then `docker compose -p sim-training --profile training-follow up`, then http://localhost:8090/ | Drive the car; the companion flies the quad after it (FollowCar, bring-up gains) | None: a training session, logs only |
+| Track the moving car | `./evader test track [routes]` | The companion flies the quad while the scenario drives the car round a 5 m square through the car's RC receiver port (never RC override), steering from truth | Errors reported, no pass line |
+| Browser session | `./evader sim`, then http://localhost:8090/ | Drive the car from the browser. The companion flies the quad. Logs only | None |
 
 Each case writes `results/<run>/<case>/` (`case.json`, `estimates.jsonl`, `truth.jsonl`, one log per service). The terminal shows the scenario's progress; the runner keeps the Mac awake while it runs (`caffeinate`).
 
@@ -84,7 +80,7 @@ A verdict covers the whole set (`eval/sets.py`, written to `results/find-car/sum
 | Forward IR | `/fwdcam_ir/image` | 640x400 L8 | Body +X, no pitch |
 | Forward RGB | `/fwdcam_rgb/image` | 640x360 RGB | Body +X, no pitch |
 
-All four use the bore IR lens (60° HFOV) at 30 Hz. Gazebo renders a camera only while something subscribes to its topic. The training sim shows all four live.
+All four use the bore IR lens (60° HFOV) at 30 Hz. Gazebo renders a camera only while something subscribes to its topic. The browser session shows all four live.
 
 
 ## Known issues

@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """Beacon detector: one camera's frames in, one BeaconObservation per frame out.
 
 Stateless per frame. Knows nothing about the UAV pose; the observation is in the
@@ -29,10 +30,11 @@ class BeaconDetector(Node):
         self.declare_parameter("led_triangles", [i for tri in SIM_LED_TRIANGLES for i in tri])
         # Bring-up values from the dual-triangle host study (/mnt/project-files/quad-follow/led-layout/
         # dual_tri.py, 0.3 px centroid noise): match gate, pose acceptance RMS, LEDs that must match.
-        # Not tuned on sim or field frames. max_blobs bounds the solver's work on glints.
+        # min_matched=4 matches the 4-LED shared-edge layout (all LEDs). Not tuned on sim or field
+        # frames. max_blobs bounds the solver's work on glints.
         self.declare_parameter("match_gate_px", 3.0)
         self.declare_parameter("max_rms_px", 1.0)
-        self.declare_parameter("min_matched", 5)
+        self.declare_parameter("min_matched", 4)
         self.declare_parameter("max_blobs", 12)
         p = lambda n: self.get_parameter(n).value  # noqa: E731
         self.frame = p("camera_frame")

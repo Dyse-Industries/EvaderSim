@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """Planar car model for the EvaderSim estimator.
 
 A command is a steering value and a throttle value in the units of the

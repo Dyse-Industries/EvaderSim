@@ -7,7 +7,9 @@ name = "evader-py"
 version = "0.1.0"
 description = "Algorithms and analysis for the core evasion system."
 requires-python = ">=3.11"
-dependencies = ["numpy"]
+# Pinned: the companion image, the Gazebo image and the notebooks run these versions.
+# OpenCV 4.13 or newer: older solveP3P misses the beacon points.
+dependencies = ["numpy==2.5.5", "opencv-python-headless==5.1.0.95"]
 
 [project.optional-dependencies]
 notebooks = ["matplotlib", "ipykernel", "ipywidgets"]

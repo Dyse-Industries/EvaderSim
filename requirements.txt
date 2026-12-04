@@ -1,5 +1,5 @@
-# Notebooks. Interpreter: .venv/bin/python
-numpy==2.5.5
+# Notebooks. Interpreter: .venv/bin/python. numpy and OpenCV come pinned from evader-py.
+# Not installed in the companion image.
 matplotlib==3.11.2
 ipykernel==7.4.0
 ipywidgets==8.1.9

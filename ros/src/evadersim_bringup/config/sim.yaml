@@ -3,6 +3,11 @@
   ros__parameters:
     use_sim_time: true    # Gazebo /clock through ros_gz_bridge
 
+# Beacon detector: 4-LED shared-edge layout requires all four matches (see scenes.SIM_LED_*).
+/uav/beacon_detector:
+  ros__parameters:
+    min_matched: 4
+
 # The car estimator's RC input: the sim car's channel map (rc_input/maps/car.toml) and
 # ArduRover's default RCn_MIN, RCn_TRIM, RCn_MAX, RCn_DZ, which ugv.parm does not change.
 /ugv/ugv_estimator:
@@ -11,6 +16,25 @@
     throttle_channel: 3
     steer_rc: [1100, 1500, 1900, 30]
     throttle_rc: [1100, 1500, 1900, 30]
+
+# Always-on quad position controller (evader_py.follow). Subscribes to /ugv/odom and
+# /ugv/track_status and tracks the viewing offset whenever armed in GUIDED.
+# Bring-up values only, none tuned: every gain, the trail curve and the stale limit are open.
+/uav/position_controller:
+  ros__parameters:
+    rate_hz: 20.0
+    follow:
+      kp: 0.5
+      kff: 0.0
+      kz: 0.5
+      height_m: 20.0
+      v_max: 10.0              # above the car's 20 mph (8.9 m/s) cap
+      vz_max: 1.0
+      k_yaw: 0.5
+      yaw_rate_max: 1.0
+      stale_s: 0.5
+      max_command_rate_hz: 200.0
+      trail_m: [0.0, 0.0]      # (car speed m/s, trail m) pairs; directly above the car until the curve is chosen
 
 # Quad follow law (evader_py.follow), used by the FollowCar goal. Bring-up values only,
 # none tuned: every gain, the trail curve and the stale limit are open.

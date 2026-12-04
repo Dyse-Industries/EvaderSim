@@ -1,8 +1,8 @@
-"""Track a moving car with the ROS companion, one route. The goal server holds the quad at
-20 m over the launch point (goal sent by the track-operator service); this scenario arms the
-car with the sticks and drives it along a declared route through the car's SITL RC receiver
-port, the input path of the drive session (never RC override). Scored with eval/track_car.py,
-which reports errors and gaps and has no pass line.
+"""Track a moving car with the ROS companion, one route. The companion flies the quad;
+this scenario waits until it is at height, then arms the car and drives it along a
+declared route through the car's SITL RC receiver port, the input path of the drive
+session (never RC override). Scored with eval/track_car.py, which reports errors and
+gaps and has no pass line.
 
     python3 -m scenarios.track_car --case square_slow --out results/track-car
 
@@ -228,7 +228,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--case", required=True, choices=[r["id"] for r in ROUTES])
     ap.add_argument("--out", default="results/track-car")
-    ap.add_argument("--flown-by", default="companion goal server (hold at 20 m over the launch point)")
+    ap.add_argument("--flown-by", default="companion position controller")
     a = ap.parse_args()
     route = next(r for r in ROUTES if r["id"] == a.case)
     d = f"{a.out}/{route['id']}"

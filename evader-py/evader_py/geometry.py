@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """Frames and the pinhole. This module does not import the process model."""
 
 from __future__ import annotations

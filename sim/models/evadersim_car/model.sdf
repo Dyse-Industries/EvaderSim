@@ -1,11 +1,15 @@
 <?xml version="1.0"?>
 <sdf version="1.9">
   <!-- 1/8 scale Ackermann car. Chassis, wheel and mass values are placeholders, not measured.
-       Beacon LED layout: the dual triangle (Mr Scott, 2026-12-03), a scalene right triangle (led_a_*)
-       and an equilateral triangle behind it (led_b_*). The same coordinates are SIM_LED_LAYOUT_BODY in
+       Beacon LED layout: 4 LEDs forming two triangles that share an edge (Mr Scott, 2026-12-03):
+       a right triangle and an equilateral triangle. Same coordinates as SIM_LED_LAYOUT_BODY in
        evader-py/evader_py/scenes.py; change both together. Expected to be replaced by the layout
-       optimization. LEDs lie in one plane 0.25 m above ground, layout origin directly above the model origin. Emissive white spheres stand in for 850 nm LEDs
-       seen through a bandpass filter. -->
+       optimization. LEDs lie in one plane 0.25 m above ground, layout origin directly above the model origin.
+       Indices: 0 = right-angle vertex on the shared edge, 1 = other shared-edge end, 2 = equilateral
+       apex (forward), 3 = right-triangle third (rearward). Shared edge length 0.20 m.
+       Emissive white disks (cylinder axis +Z) stand in for 850 nm LEDs seen through a bandpass filter.
+       Radius 0.035 m is a sim stand-in sized so a 20 m nadir OV9281-class view (~fx 1108) yields about
+       a 4 px disk; not a measured lamp diameter. Shortest layout pitch is 0.20 m, so disks stay separated. -->
   <model name="evadersim_car">
     <link name="base_link">
       <pose>0 0 0.13 0 0 0</pose>
@@ -13,41 +17,29 @@
       <collision name="c"><geometry><box><size>0.50 0.22 0.08</size></box></geometry></collision>
       <visual name="v"><geometry><box><size>0.50 0.22 0.08</size></box></geometry>
         <material><ambient>0.1 0.1 0.12 1</ambient><diffuse>0.1 0.1 0.12 1</diffuse></material></visual>
-      
-      <visual name="led_a_front">
-        <pose>0.25 -0.1 0.120 0 0 0</pose>
+
+      <visual name="led_shared_right_angle">
+        <pose>0.02 -0.1 0.120 0 0 0</pose>
         <cast_shadows>0</cast_shadows>
-        <geometry><sphere><radius>0.015</radius></sphere></geometry>
+        <geometry><cylinder><radius>0.035</radius><length>0.002</length></cylinder></geometry>
         <material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><emissive>1 1 1 1</emissive></material>
       </visual>
-      <visual name="led_a_right_angle">
-        <pose>0 -0.1 0.120 0 0 0</pose>
+      <visual name="led_shared_other">
+        <pose>0.02 0.1 0.120 0 0 0</pose>
         <cast_shadows>0</cast_shadows>
-        <geometry><sphere><radius>0.015</radius></sphere></geometry>
+        <geometry><cylinder><radius>0.035</radius><length>0.002</length></cylinder></geometry>
         <material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><emissive>1 1 1 1</emissive></material>
       </visual>
-      <visual name="led_a_left">
-        <pose>0 0.1 0.120 0 0 0</pose>
+      <visual name="led_equilateral_apex">
+        <pose>0.19320508075688773 0 0.120 0 0 0</pose>
         <cast_shadows>0</cast_shadows>
-        <geometry><sphere><radius>0.015</radius></sphere></geometry>
+        <geometry><cylinder><radius>0.035</radius><length>0.002</length></cylinder></geometry>
         <material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><emissive>1 1 1 1</emissive></material>
       </visual>
-      <visual name="led_b_left">
-        <pose>-0.122 0.075 0.120 0 0 0</pose>
+      <visual name="led_right_leg">
+        <pose>-0.18 -0.1 0.120 0 0 0</pose>
         <cast_shadows>0</cast_shadows>
-        <geometry><sphere><radius>0.015</radius></sphere></geometry>
-        <material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><emissive>1 1 1 1</emissive></material>
-      </visual>
-      <visual name="led_b_right">
-        <pose>-0.122 -0.075 0.120 0 0 0</pose>
-        <cast_shadows>0</cast_shadows>
-        <geometry><sphere><radius>0.015</radius></sphere></geometry>
-        <material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><emissive>1 1 1 1</emissive></material>
-      </visual>
-      <visual name="led_b_rear">
-        <pose>-0.252 0 0.120 0 0 0</pose>
-        <cast_shadows>0</cast_shadows>
-        <geometry><sphere><radius>0.015</radius></sphere></geometry>
+        <geometry><cylinder><radius>0.035</radius><length>0.002</length></cylinder></geometry>
         <material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><emissive>1 1 1 1</emissive></material>
       </visual>
       <sensor name="imu_sensor" type="imu">

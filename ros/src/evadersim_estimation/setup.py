@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 from setuptools import setup
 
 setup(
@@ -7,5 +8,6 @@ setup(
     data_files=[("share/ament_index/resource_index/packages", ["resource/evadersim_estimation"]),
                 ("share/evadersim_estimation", ["package.xml"])],
     install_requires=["setuptools"],
+    options={"build": {"executable": "/usr/bin/env python"}},
     entry_points={"console_scripts": ["ugv_estimator = evadersim_estimation.ugv_estimator:main"]},
 )

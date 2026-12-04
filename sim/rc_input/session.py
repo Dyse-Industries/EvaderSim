@@ -1,15 +1,13 @@
-"""Set up a drive session: park the car, put the quad overhead, then step back.
+"""Set up a drive session: park the car, connect both autopilots, then step back.
 
-Spawns the car in the air_ground world and flies the quad to a hover above the
-start point in GUIDED, so its downward camera looks at the car. With
---quad-by companion it only connects to the quad (its SITL boots on that
-connection) and leaves arming and flying to the companion's FollowCar goal. The car's SITL
-waits for a connection on its MAVLink port before it boots, so this connects to
-it first. After that the operator has the car through the control page, and
-this stays connected and logs the car's own status text (pre-arm messages and
-so on). This writes no results and no verdicts; it only logs.
+Spawns the car in the air_ground world and connects to both SITLs so they boot.
+The companion flies the quad. Stop /uav/position_controller to take the sticks.
+The car's SITL waits for a connection on its MAVLink port before it boots, so
+this connects to it first. After that the operator has the car through the
+control page, and this stays connected and logs the car's own status text
+(pre-arm messages and so on). This writes no results and no verdicts; it only logs.
 
-    python3 -m rc_input.session --car-north 3 --altitude 20
+    python3 -m rc_input.session --car-north 3
 """
 
 from __future__ import annotations
@@ -22,10 +20,6 @@ import time
 
 from harness import mav
 from harness.wait import gz_world_up, tcp_up
-
-COPTER_GUIDED = 4
-ARM_WAIT_S = 300
-CLIMB_WAIT_S = 120
 
 
 def wait_for(check, timeout, what):
@@ -47,27 +41,6 @@ def spawn_car(north: float, east: float, yaw_deg: float, world: str) -> None:
     print(f"session: car spawned at {north} m north, {east} m east, heading {yaw_deg} deg ({out})")
 
 
-def hover(url: str, altitude: float) -> None:
-    m = mav.connect(url)
-    mav.set_interval(m, 33, 500000)   # GLOBAL_POSITION_INT at 2 Hz
-    end = time.time() + ARM_WAIT_S
-    while True:
-        mav.set_mode(m, COPTER_GUIDED)
-        if mav.arm(m, True) == 0:
-            break
-        if time.time() > end:
-            sys.exit("session: the quad would not arm in GUIDED")
-        time.sleep(2)
-    mav.command(m, 22, 0, 0, 0, 0, 0, 0, altitude)   # MAV_CMD_NAV_TAKEOFF
-    end = time.time() + CLIMB_WAIT_S
-    while time.time() < end:
-        pos = m.recv_match(type="GLOBAL_POSITION_INT", blocking=True, timeout=2)
-        if pos and pos.relative_alt / 1000.0 > altitude * 0.95:
-            print(f"session: quad holding at {pos.relative_alt / 1000.0:.1f} m")
-            return
-    sys.exit("session: the quad did not reach hover altitude")
-
-
 def relay_car_text(m) -> None:
     """Log the car's status text for the rest of the session."""
     while True:
@@ -82,10 +55,7 @@ def main() -> None:
     ap.add_argument("--car-north", type=float, default=3.0)
     ap.add_argument("--car-east", type=float, default=0.0)
     ap.add_argument("--car-heading", type=float, default=0.0, help="degrees from north")
-    ap.add_argument("--altitude", type=float, default=20.0, help="quad hover height, m")
     ap.add_argument("--quad", default="tcp:127.0.0.1:5760")
-    ap.add_argument("--quad-by", choices=("session", "companion"), default="session",
-                    help="who flies the quad: this script's fixed hover, or the companion")
     ap.add_argument("--car", default="tcp:127.0.0.1:5770")
     a = ap.parse_args()
     wait_for(lambda: gz_world_up(a.world), 300, "the Gazebo world")
@@ -96,11 +66,8 @@ def main() -> None:
     print("session: car autopilot connected")
     host, port = a.quad.split(":")[1:]
     wait_for(lambda: tcp_up(host, int(port)), 300, "the quad autopilot")
-    if a.quad_by == "session":
-        hover(a.quad, a.altitude)
-    else:
-        mav.connect(a.quad)   # boots the quad's SITL; the companion arms and flies it
-        print("session: quad connected; the companion's FollowCar goal flies it")
+    mav.connect(a.quad)   # boots the quad's SITL; the companion arms and flies it
+    print("session: quad connected; the companion flies it. Stop /uav/position_controller to take the sticks")
     print("session: the car is yours; arm it with throttle at zero and steering held right")
     relay_car_text(car)
 

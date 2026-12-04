@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """Discrete extended Kalman filter for the car.
 
 The process is ``evader_py.process.Model``. A predict adds no process

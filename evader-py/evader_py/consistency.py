@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """NEES and NIS consistency statistics for the car filter.
 
 NEES is ``eᵀ P⁻¹ e`` with ``e`` the estimate minus the true state, on chosen

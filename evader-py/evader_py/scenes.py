@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """Coefficients and geometry the models use.
 
 Where the sim model sets a value, that value is the one used. The round
@@ -22,24 +23,26 @@ _HFOV_RAD = math.pi / 3.0
 # Sim visual poses in the sim base_link frame. The SDF comment marks the
 # chassis, wheel, and mass values as placeholders. These coordinates are the
 # same kind of stand-in: they are not a measured CG-frame layout.
-# The dual triangle (Mr Scott, 2026-12-03): rows 0-2 are a scalene right
-# triangle, rows 3-5 an equilateral triangle behind it. The detector solves one
-# triangle and checks the pose against the rest. Expected to be replaced by
-# the layout optimization. Change model.sdf with it.
+# 4-LED dual triangle (Mr Scott, 2026-12-03): two triangles share an edge.
+# Row 0 = right-angle vertex on the shared edge, 1 = other shared-edge end,
+# 2 = equilateral apex (forward), 3 = right-triangle third (rearward). Shared
+# edge length 0.20 m. The detector solves one triangle and checks the pose
+# against the rest. Expected to be replaced by the layout optimization.
+# Change model.sdf with it.
+_SHARED = 0.20
 SIM_LED_LAYOUT_BODY = np.array(
     [
-        [0.25, -0.10, 0.12],
-        [0.00, -0.10, 0.12],
-        [0.00, 0.10, 0.12],
-        [-0.122, 0.075, 0.12],
-        [-0.122, -0.075, 0.12],
-        [-0.252, 0.0, 0.12],
+        [0.02, -0.10, 0.12],
+        [0.02, 0.10, 0.12],
+        [0.02 + _SHARED * math.sqrt(3.0) / 2.0, 0.0, 0.12],
+        [0.02 - _SHARED, -0.10, 0.12],
     ],
     dtype=float,
 )
-SIM_LED_TRIANGLES = ((0, 1, 2), (3, 4, 5))
+SIM_LED_TRIANGLES = ((0, 1, 3), (0, 1, 2))  # right triangle, equilateral
 SIM_LED_SOURCE = (
-    "sim/models/evadersim_car/model.sdf visual poses in base_link (dual triangle); "
+    "sim/models/evadersim_car/model.sdf visual poses in base_link "
+    "(4-LED shared-edge right + equilateral); "
     "the file marks the model as a placeholder, and base_link is not a measured center of gravity"
 )
 

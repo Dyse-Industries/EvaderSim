@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """Figures for the estimator report from a sweep's cases.json."""
 import json
 import os

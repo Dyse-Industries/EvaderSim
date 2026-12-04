@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """IR beacon detection and pose in the camera optical frame. Pure library, no ROS.
 
 Blob centroids -> P3P on one LED triangle -> every LED projected and matched to a blob

@@ -1,7 +1,7 @@
 """Moving-car tracking scoring. Pure functions of the estimate and truth record lists.
 
-Measures how well the ROS car estimate follows a car driven along a declared route under a
-quad holding at a fixed height: position and heading errors against Gazebo truth at each
+Measures how well the ROS car estimate tracks a car driven along a declared route while the
+companion flies the quad: position and heading errors against Gazebo truth at each
 fix's own stamp, the along-track and cross-track split of the error while the car moves, the
 time shift that best lines the estimate up with truth, and the gaps between fixes.
 
@@ -16,7 +16,7 @@ import math
 
 from eval.budget import bound_for
 
-HOVER_ALT_M = 20.0     # follow height decided for the quad-follows-car plan
+HOVER_ALT_M = 20.0     # companion tracking height; the scenario waits for this before arming the car
 SETTLE_S = 5.0         # sim seconds parked at height before the car is armed
 MOVING_MPS = 0.2       # truth speed above which a fix counts as moving
 GAP_S = 0.5            # ugv_estimator lost_after_s: a longer gap reports lost lock

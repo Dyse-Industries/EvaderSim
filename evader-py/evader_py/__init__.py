@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """Algorithms and analysis for the core evasion system.
 
 ``Model.step`` is the process. ``pixel_measurement`` is one camera frame.

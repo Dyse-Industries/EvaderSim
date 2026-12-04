@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """Companion graph. Sim and field differ only by the config file."""
 import os
 
@@ -57,6 +58,8 @@ def generate_launch_description():
                          ("observation", "/uav/beacon/observation")]),
         Node(package="evadersim_estimation", executable="ugv_estimator", name="ugv_estimator",
              namespace="ugv", output="screen", parameters=[params]),
+        Node(package="evadersim_planning", executable="uav_position_controller", name="position_controller",
+             namespace="uav", output="screen", parameters=[params]),
         Node(package="evadersim_planning", executable="uav_goal_server", name="goal_server",
              namespace="uav", output="screen", parameters=[params]),
     ])

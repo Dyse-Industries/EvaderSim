@@ -1,3 +1,4 @@
+#!/usr/bin/env python
 """Quad follow controller: where the quad should be to view the car, and the
 velocity and yaw-rate command that takes it there.
 
