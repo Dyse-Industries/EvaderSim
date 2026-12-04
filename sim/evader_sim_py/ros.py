@@ -1,0 +1,334 @@
+"""ROS helpers for FollowCar, arming, battery, and the smoke link check."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from evader_sim_py.record import write_json
+
+log = logging.getLogger(__name__)
+
+ARM_LIMIT_S = 30
+LAND_LIMIT_S = 180
+LINK_TIMEOUT_S = 300
+BATTERY_LOW_FRACTION_DEFAULT = 1.0
+
+
+def wait_flag(flag: Callable[[], bool], timeout_s: float, step_s: float = 0.05) -> bool:
+    """Poll a condition until timeout."""
+    end = time.time() + timeout_s
+    while time.time() < end:
+        if flag():
+            return True
+        time.sleep(step_s)
+    return False
+
+
+def close_node(executor: Any, node: Any) -> None:
+    """Stop the executor and the node."""
+    import rclpy
+
+    executor.shutdown()
+    node.destroy_node()
+    rclpy.shutdown()
+
+
+def set_battery(node: Any, fraction: float) -> bool:
+    """Write battery_low_fraction on the goal server."""
+    from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+    from rcl_interfaces.srv import SetParameters
+
+    cli = node.create_client(SetParameters, "/uav/goal_server/set_parameters")
+    if not cli.wait_for_service(timeout_sec=60):
+        return False
+    param = Parameter()
+    param.name = "battery_low_fraction"
+    param.value = ParameterValue(type=ParameterType.PARAMETER_DOUBLE, double_value=fraction)
+    fut = cli.call_async(SetParameters.Request(parameters=[param]))
+    end = time.time() + 15
+    while not fut.done() and time.time() < end:
+        time.sleep(0.05)
+    result = fut.result() if fut.done() else None
+    return bool(result and result.results and result.results[0].successful)
+
+
+def battery_param(node: Any) -> None:
+    """Set battery_low_fraction. Defaults to full battery trigger fraction."""
+    fraction = os.environ.get("BATTERY_LOW_FRACTION", "")
+    value = float(fraction) if fraction else BATTERY_LOW_FRACTION_DEFAULT
+    ok = set_battery(node, value)
+    log.info(f"run: battery_low_fraction {value} {'set' if ok else 'not set'}")
+
+
+class Flight:
+    """ROS side of one procedure: mavros state, and one FollowCar goal."""
+
+    def __init__(self, node: Any) -> None:
+        """Subscribe to both vehicles and the follow action."""
+        from mavros_msgs.msg import State
+        from rclpy.action import ActionClient
+
+        from evadersim_interfaces.action import FollowCar
+
+        self.node = node
+        self.uav = None
+        self.ugv = None
+        self.accepted = None
+        self.done = False
+        self.message = ""
+        node.create_subscription(State, "/uav/mavros/state", self._uav, 10)
+        node.create_subscription(State, "/ugv/mavros/state", self._ugv, 10)
+        self._client = ActionClient(node, FollowCar, "/uav/goal_server/follow_car")
+        self._FollowCar = FollowCar
+
+    def _uav(self, msg: Any) -> None:
+        self.uav = msg
+
+    def _ugv(self, msg: Any) -> None:
+        self.ugv = msg
+
+    @property
+    def uav_armed(self) -> bool:
+        """Whether the quad is armed."""
+        return bool(self.uav and self.uav.armed)
+
+    @property
+    def ugv_armed(self) -> bool:
+        """Whether the car is armed."""
+        return bool(self.ugv and self.ugv.armed)
+
+    def send(self, duration_s: float) -> None:
+        """Send FollowCar. The result arrives on the executor thread."""
+        if not self._client.wait_for_server(timeout_sec=120):
+            self.accepted, self.done, self.message = False, True, "action server did not appear"
+            return
+        goal = self._FollowCar.Goal()
+        goal.duration_s = float(duration_s)
+        self._client.send_goal_async(goal).add_done_callback(self._on_goal)
+
+    def _on_goal(self, fut: Any) -> None:
+        handle = fut.result()
+        if handle is None or not handle.accepted:
+            self.accepted, self.done, self.message = False, True, "goal rejected"
+            return
+        self.accepted = True
+        log.info("run: follow goal accepted")
+        handle.get_result_async().add_done_callback(self._on_result)
+
+    def _on_result(self, fut: Any) -> None:
+        wrapped = fut.result()
+        self.message = wrapped.result.message if wrapped and wrapped.result else ""
+        self.done = True
+        log.info(f"run: follow goal finished: {self.message}")
+
+
+def arm_start(node: Any, flight: Flight, run: dict[str, Any]) -> None:
+    """GUIDED + arm both vehicles at startup for track."""
+    from mavros_msgs.srv import CommandBool, SetMode
+
+    def call(srv_type: type, name: str, req: Any, timeout_s: float = 10) -> Any:
+        cli = node.create_client(srv_type, name)
+        if not cli.wait_for_service(timeout_sec=timeout_s):
+            return None
+        fut = cli.call_async(req)
+        end = time.time() + timeout_s
+        while not fut.done() and time.time() < end:
+            time.sleep(0.05)
+        return fut.result() if fut.done() else None
+
+    mode = call(SetMode, "/uav/mavros/set_mode", SetMode.Request(custom_mode="GUIDED"))
+    run["uav_guided_sent"] = bool(mode and mode.mode_sent)
+    uav = call(CommandBool, "/uav/mavros/cmd/arming", CommandBool.Request(value=True))
+    ugv = call(CommandBool, "/ugv/mavros/cmd/arming", CommandBool.Request(value=True))
+    run["uav_arm_sent"] = bool(uav and uav.success)
+    run["ugv_arm_sent"] = bool(ugv and ugv.success)
+    run["uav_armed_start"] = wait_flag(lambda: flight.uav_armed, ARM_LIMIT_S)
+    run["ugv_armed_start"] = wait_flag(lambda: flight.ugv_armed, ARM_LIMIT_S)
+
+
+def wait_disarm(flight: Flight, limit_s: float) -> bool:
+    """Wait until the quad arms, then until it disarms."""
+    end = time.time() + limit_s
+    while time.time() < end:
+        if flight.uav_armed:
+            break
+        time.sleep(0.05)
+    else:
+        return False
+    end = time.time() + limit_s
+    while time.time() < end:
+        if flight.uav is not None and not flight.uav_armed:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def stamp_s(stamp: Any) -> float:
+    """Seconds from a ROS time stamp."""
+    return stamp.sec + stamp.nanosec * 1e-9
+
+
+class Link:
+    """Clock, both vehicles, and a GUIDED arm/disarm through the companion's mavros."""
+
+    def __init__(self, node: Any) -> None:
+        """Subscribe to clock, both vehicle states, the quad pose, and timesync."""
+        import rclpy
+        from geometry_msgs.msg import PoseStamped
+        from mavros_msgs.msg import State, TimesyncStatus
+        from rclpy.qos import qos_profile_sensor_data
+        from rosgraph_msgs.msg import Clock
+
+        self.node = node
+        self._rclpy = rclpy
+        self.last: dict[str, Any] = {}
+        self.count: dict[str, int] = {}
+        node.create_subscription(Clock, "/clock", self._cb("clock"), 10)
+        for vehicle in ("uav", "ugv"):
+            node.create_subscription(
+                State, f"/{vehicle}/mavros/state", self._cb(f"{vehicle}_state"), 10
+            )
+        node.create_subscription(
+            PoseStamped,
+            "/uav/mavros/local_position/pose",
+            self._cb("uav_pose"),
+            qos_profile_sensor_data,
+        )
+        node.create_subscription(
+            TimesyncStatus,
+            "/uav/mavros/timesync_status",
+            self._cb("uav_timesync"),
+            qos_profile_sensor_data,
+        )
+
+    def _cb(self, key: str) -> Callable[[Any], None]:
+        def on_msg(msg: Any) -> None:
+            self.last[key] = msg
+            self.count[key] = self.count.get(key, 0) + 1
+
+        return on_msg
+
+    def _spin_until(self, pred: Callable[[], bool], timeout: float) -> bool:
+        end = time.time() + timeout
+        while time.time() < end:
+            self._rclpy.spin_once(self.node, timeout_sec=0.1)
+            if pred():
+                return True
+        return False
+
+    def _call(self, srv_type: type, name: str, req: Any, timeout: float = 10) -> Any:
+        cli = self.node.create_client(srv_type, name)
+        if not cli.wait_for_service(timeout_sec=timeout):
+            return None
+        fut = cli.call_async(req)
+        self._rclpy.spin_until_future_complete(self.node, fut, timeout_sec=timeout)
+        return fut.result()
+
+    def _connected(self, vehicle: str) -> bool:
+        state = self.last.get(f"{vehicle}_state")
+        return bool(state and state.connected)
+
+    def streams(self, res: dict[str, Any]) -> None:
+        """Clock, connections, message rates, and the pose-versus-clock comparison."""
+        from mavros_msgs.srv import MessageInterval
+
+        res["clock"] = self._spin_until(lambda: self.count.get("clock", 0) > 10, LINK_TIMEOUT_S)
+        res["uav_connected"] = self._spin_until(lambda: self._connected("uav"), LINK_TIMEOUT_S)
+        res["ugv_connected"] = self._spin_until(lambda: self._connected("ugv"), LINK_TIMEOUT_S)
+        if res["uav_connected"]:
+            res["uav_intervals_set"] = self._intervals(MessageInterval)
+        res["uav_pose"] = self._spin_until(lambda: "uav_pose" in self.last, 60)
+        res["uav_timesync"] = self._spin_until(lambda: "uav_timesync" in self.last, 30)
+        self._timesync(res)
+        self._pose_rate(res)
+
+    def _intervals(self, message_interval: Any) -> list[bool]:
+        return [
+            bool(reply and reply.success)
+            for reply in (
+                self._call(
+                    message_interval,
+                    "/uav/mavros/set_message_interval",
+                    message_interval.Request(message_id=msgid, message_rate=hz),
+                )
+                for msgid, hz in ((32, 50.0), (31, 50.0))
+            )
+        ]
+
+    def _timesync(self, res: dict[str, Any]) -> None:
+        if not res.get("uav_timesync"):
+            return
+        sample = self.last["uav_timesync"]
+        res["uav_timesync_offset_ns"] = sample.estimated_offset_ns
+        res["uav_timesync_rtt_ms"] = sample.round_trip_time_ms
+        res["uav_timesync_remote_ns"] = sample.remote_timestamp_ns
+        res["uav_timesync_header_s"] = stamp_s(sample.header.stamp)
+
+    def _pose_rate(self, res: dict[str, Any]) -> None:
+        if not (res.get("uav_pose") and res.get("clock")):
+            return
+        self.count["uav_pose"] = 0
+        self._spin_until(lambda: self.count.get("uav_pose", 0) >= 50, 30)
+        res["uav_pose_stamp_minus_clock_s"] = stamp_s(self.last["uav_pose"].header.stamp) - stamp_s(
+            self.last["clock"].clock
+        )
+        n0, s0 = self.count["uav_pose"], stamp_s(self.last["clock"].clock)
+        self._spin_until(lambda: stamp_s(self.last["clock"].clock) - s0 >= 5.0, 60)
+        res["uav_pose_msgs_per_clock_s"] = (self.count["uav_pose"] - n0) / max(
+            1e-9, stamp_s(self.last["clock"].clock) - s0
+        )
+
+    def arm(self, res: dict[str, Any]) -> None:
+        """GUIDED, arm, and disarm through mavros."""
+        from mavros_msgs.srv import CommandBool, SetMode
+
+        if not res.get("uav_connected"):
+            return
+        reply = self._call(SetMode, "/uav/mavros/set_mode", SetMode.Request(custom_mode="GUIDED"))
+        res["uav_guided_sent"] = bool(reply and reply.mode_sent)
+        res["uav_guided"] = self._spin_until(lambda: self.last["uav_state"].mode == "GUIDED", 10)
+        res["uav_armed"] = self._arm_until()
+        if res["uav_armed"]:
+            self._call(CommandBool, "/uav/mavros/cmd/arming", CommandBool.Request(value=False))
+            res["uav_disarmed"] = self._spin_until(lambda: not self.last["uav_state"].armed, 10)
+
+    def _arm_until(self) -> bool:
+        from mavros_msgs.srv import CommandBool
+
+        end = time.time() + 180
+        while time.time() < end:
+            reply = self._call(
+                CommandBool, "/uav/mavros/cmd/arming", CommandBool.Request(value=True)
+            )
+            if bool(reply and reply.success) and self._spin_until(
+                lambda: self.last["uav_state"].armed, 5
+            ):
+                return True
+            self._spin_until(lambda: False, 3)
+        return False
+
+
+def link(out: Path) -> None:
+    """Clock and both vehicles on the companion's mavros graph, then GUIDED, arm, disarm."""
+    import rclpy
+
+    rclpy.init()
+    node = rclpy.create_node("sim_test")
+    check = Link(node)
+    res: dict[str, Any] = {}
+    t0 = time.time()
+    check.streams(res)
+    check.arm(res)
+    state = check.last.get("ugv_state")
+    res["ugv_mode"] = state.mode if state is not None else None
+    res["wall_s"] = round(time.time() - t0, 1)
+    write_json(str(out), res)
+    log.info(f"run: {json.dumps(res)}")
+    node.destroy_node()
+    rclpy.shutdown()

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Optional, Tuple
 
 import numpy as np
 
@@ -25,8 +24,10 @@ GRAVITY = 9.80665
 
 @dataclass(frozen=True)
 class QuadParameters:
-    tau_s: float = 0.5                       # example: velocity and yaw-rate lag
-    drag_per_m: float = 0.0                  # example: c_d, a_drag = c_d |v| v
+    """Example lag, drag, tilt cap, and the status of those numbers."""
+
+    tau_s: float = 0.5  # example: velocity and yaw-rate lag
+    drag_per_m: float = 0.0  # example: c_d, a_drag = c_d |v| v
     max_tilt_rad: float = math.radians(30.0)  # example: not read from ANGLE_MAX
     status: str = "example"
 
@@ -42,6 +43,8 @@ class NavigationError:
 
 @dataclass
 class QuadState:
+    """Position, velocity, yaw, yaw rate, and acceleration of the plant."""
+
     position: np.ndarray
     velocity: np.ndarray
     yaw: float
@@ -51,22 +54,36 @@ class QuadState:
 
 @dataclass(frozen=True)
 class Pose:
+    """Position, map-from-body rotation, velocity, and yaw."""
+
     position: np.ndarray
-    rotation: np.ndarray           # map from body
+    rotation: np.ndarray  # map from body
     velocity: np.ndarray
     yaw: float
 
 
 class Plant:
-    def __init__(self, parameters: QuadParameters, position, yaw: float = 0.0,
-                 error: NavigationError = NavigationError(), rng: Optional[np.random.Generator] = None):
+    """First-order velocity and yaw-rate plant, with a plant pose and a reported pose."""
+
+    def __init__(
+        self,
+        parameters: QuadParameters,
+        position: np.ndarray,
+        yaw: float = 0.0,
+        error: NavigationError = NavigationError(),
+        rng: np.random.Generator | None = None,
+    ) -> None:
+        """Store the parameters and start from the given position, yaw, and navigation error."""
         self.parameters = parameters
         self.error = error
         self.rng = rng if rng is not None else np.random.default_rng(0)
-        self.state = QuadState(np.asarray(position, dtype=float).copy(), np.zeros(3), float(yaw), 0.0, np.zeros(3))
+        self.state = QuadState(
+            np.asarray(position, dtype=float).copy(), np.zeros(3), float(yaw), 0.0, np.zeros(3)
+        )
         self.attitude_bias = self.rng.normal(0.0, error.attitude_bias_std_rad, 3)
 
-    def step(self, velocity_cmd, yaw_rate_cmd: float, dt: float) -> None:
+    def step(self, velocity_cmd: np.ndarray, yaw_rate_cmd: float, dt: float) -> None:
+        """Track the velocity and yaw-rate command for one step of length ``dt``."""
         s, p = self.state, self.parameters
         cmd = np.asarray(velocity_cmd, dtype=float).reshape(3)
         s.accel = (cmd - s.velocity) / p.tau_s
@@ -91,6 +108,7 @@ class Plant:
         return np.column_stack([x, np.cross(z, x), z])
 
     def plant_pose(self) -> Pose:
+        """Pose of the plant, without navigation error."""
         s = self.state
         return Pose(s.position.copy(), self.rotation(), s.velocity.copy(), s.yaw)
 
@@ -105,10 +123,11 @@ class Plant:
         return Pose(position, rotation, true.velocity.copy(), yaw)
 
 
-def camera(pose: Pose) -> Tuple[np.ndarray, np.ndarray]:
+def camera(pose: Pose) -> tuple[np.ndarray, np.ndarray]:
     """Bore camera center and map-from-optical rotation on a body pose."""
     return camera_in_map(pose.position, pose.rotation, bore_camera())
 
 
 def tilt_rad(pose: Pose) -> float:
+    """Angle between body z and map up, in radians."""
     return math.acos(max(-1.0, min(1.0, float(pose.rotation[2, 2]))))

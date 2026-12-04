@@ -1,69 +1,104 @@
 #!/usr/bin/env python
-"""UAV goal server: one goal at a time, HoverAt or FollowCar.
+"""Quad MAVROS goal server: one HoverAt or FollowCar goal at a time.
 
-HoverAt: CONNECT -> ARM (GUIDED, arm) -> TAKEOFF (to target height) -> GOTO (position
-setpoint) -> HOLD (hold_s on the ROS clock) -> LAND (until disarmed). A cancel or abort lands.
+This is the server for the quad's mavros connection. It sets GUIDED, arms, takes off,
+and lands, and it configures and activates the beacon detector and the setpoint
+controller for the goal. It does not publish position or velocity setpoints. Those
+come from uav_setpoint_controller while /uav/flight_phase asks for them.
 
-FollowCar: CONNECT -> ARM -> TAKEOFF (to follow.height_m) -> FOLLOW (duration_s) -> LAND.
-The control law is evader_py.follow. A velocity command is sent once per new car estimate
-on /ugv/odom, never faster than follow.max_command_rate_hz, so the controller runs at the
-estimator's rate. When the track is not locked or the estimate is stale the quad is told
-to stop. When the quad leaves GUIDED or disarms (the trainee or a failsafe has it) the
-goal ends without landing and no more commands are sent.
+The car estimator is not managed here. It stays the ordinary node the launch starts.
+
+HoverAt: CONNECT -> ARM -> TAKEOFF -> GOTO -> HOLD -> LAND. A cancel or abort lands.
+FollowCar: CONNECT -> ARM -> TAKEOFF (to follow.height_m) -> FOLLOW -> LAND.
+A lost track is recorded and the goal continues; the setpoint controller commands zero.
+A low battery on either vehicle publishes idle, lands if the quad is flying, and ends
+the goal. Leaving GUIDED or disarming during FOLLOW ends the goal without landing.
 
 All autopilot traffic goes through mavros under the `mavros` namespace prefix.
 """
+
 import math
 import threading
+from collections.abc import Callable
 
 import rclpy
-from evadersim_interfaces.action import FollowCar, HoverAt
-from evadersim_interfaces.msg import TrackStatus
-from geometry_msgs.msg import PoseStamped, TwistStamped
+from geometry_msgs.msg import PoseStamped, Quaternion
+from lifecycle_msgs.msg import State as LifeState
+from lifecycle_msgs.msg import Transition
+from lifecycle_msgs.srv import ChangeState, GetState
 from mavros_msgs.msg import State
 from mavros_msgs.srv import CommandBool, CommandTOL, MessageInterval, SetMode
 from nav_msgs.msg import Odometry
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
+from rclpy.action.server import ServerGoalHandle
 from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.client import Client
+from rclpy.exceptions import ParameterUninitializedException
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.parameter import Parameter
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import (
+    DurabilityPolicy,
+    HistoryPolicy,
+    QoSProfile,
+    ReliabilityPolicy,
+    qos_profile_sensor_data,
+)
 from rclpy.time import Time
+from sensor_msgs.msg import BatteryState
 
 from evader_py import follow as law
+from evadersim_interfaces.action import FollowCar, HoverAt
+from evadersim_interfaces.msg import FlightPhase, TrackStatus
 
 LOCAL_POSITION_NED = 32
 ATTITUDE_QUATERNION = 31
-FOLLOW_GAINS = ("kp", "kff", "kz", "height_m", "v_max", "vz_max", "k_yaw", "yaw_rate_max")
+# The estimator stays a plain node while its failure is under investigation.
+MANAGED = ("/uav/beacon_detector", "/uav/setpoint_controller")
+PHASE_QOS = QoSProfile(
+    history=HistoryPolicy.KEEP_LAST,
+    depth=1,
+    reliability=ReliabilityPolicy.RELIABLE,
+    durability=DurabilityPolicy.TRANSIENT_LOCAL,
+)
 
 
 class Aborted(Exception):
-    pass
+    """Raised to abort the active goal."""
 
 
 class Released(Exception):
     """The quad left GUIDED or disarmed during FOLLOW: the pilot or a failsafe has it."""
 
 
-def yaw_of(q):
+class BatteryLow(Exception):
+    """A vehicle reported a battery percentage under battery_low_fraction."""
+
+
+def yaw_of(q: Quaternion) -> float:
     """ENU yaw of a quaternion."""
     return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
 
 
 class UavGoalServer(Node):
-    def __init__(self):
+    """MAVROS server for one HoverAt or FollowCar goal at a time."""
+
+    def __init__(self) -> None:
+        """Declare parameters and connect the mavros and action interfaces."""
         super().__init__("uav_goal_server")
         self.declare_parameter("mavros_ns", "/uav/mavros")
-        self.declare_parameter("pose_rate_hz", 50.0)       # architecture §2.1: attitude and local position at 50 Hz
+        self.declare_parameter(
+            "pose_rate_hz", 50.0
+        )  # architecture §2.1: attitude and local position at 50 Hz
         self.declare_parameter("setpoint_rate_hz", 10.0)
         self.declare_parameter("arrive_radius_m", 0.5)
         self.declare_parameter("arm_timeout_s", 300.0)
         self.declare_parameter("phase_timeout_s", 120.0)
-        # Follow law values have no defaults: they are open and come from config/<sim|field>.yaml.
-        for name in FOLLOW_GAINS + ("stale_s", "max_command_rate_hz"):
-            self.declare_parameter(f"follow.{name}", Parameter.Type.DOUBLE)
-        self.declare_parameter("follow.trail_m", Parameter.Type.DOUBLE_ARRAY)   # speed, distance pairs
+        # Climb height and the trail for feedback distance. Command gains live on the
+        # setpoint controller. battery_low_fraction has no default: none is measured.
+        self.declare_parameter("follow.height_m", Parameter.Type.DOUBLE)
+        self.declare_parameter("follow.trail_m", Parameter.Type.DOUBLE_ARRAY)
+        self.declare_parameter("battery_low_fraction", Parameter.Type.DOUBLE)
         p = lambda n: self.get_parameter(n).value  # noqa: E731
         ns = p("mavros_ns")
         cb = ReentrantCallbackGroup()
@@ -71,84 +106,156 @@ class UavGoalServer(Node):
         self.state = None
         self.pose = None
         self.rates_set = False
-        self.velocity = None
-        self.car = None          # (law.CarEstimate, stamp in s)
+        self.car = None  # (law.CarEstimate, stamp in s)
         self.track = None
-        self.follow_gains = None # set only while FOLLOW runs; the car callback commands only then
-        self.last_command_s = -math.inf
+        self.track_lost = False
+        self.uav_low = False
+        self.ugv_low = False
+        self.landing = False
+        self.distance_gains = None
         self.last_phase = None
-        self.last_decision = None
         self.create_subscription(State, f"{ns}/state", self._on_state, 10, callback_group=cb)
-        self.create_subscription(PoseStamped, f"{ns}/local_position/pose", self._on_pose,
-                                 qos_profile_sensor_data, callback_group=cb)
-        self.create_subscription(TwistStamped, f"{ns}/local_position/velocity_local", self._on_velocity,
-                                 qos_profile_sensor_data, callback_group=cb)
+        self.create_subscription(
+            PoseStamped,
+            f"{ns}/local_position/pose",
+            self._on_pose,
+            qos_profile_sensor_data,
+            callback_group=cb,
+        )
         self.create_subscription(Odometry, "/ugv/odom", self._on_car, 10, callback_group=cb)
-        self.create_subscription(TrackStatus, "/ugv/track_status", self._on_track, 10, callback_group=cb)
-        self.setpoint_pub = self.create_publisher(PoseStamped, f"{ns}/setpoint_position/local", 10)
-        self.velocity_pub = self.create_publisher(TwistStamped, f"{ns}/setpoint_velocity/cmd_vel", 10)
+        self.create_subscription(
+            TrackStatus, "/ugv/track_status", self._on_track, 10, callback_group=cb
+        )
+        self.create_subscription(
+            BatteryState,
+            f"{ns}/battery",
+            lambda m: self._on_battery("uav", m),
+            10,
+            callback_group=cb,
+        )
+        self.create_subscription(
+            BatteryState,
+            "/ugv/mavros/battery",
+            lambda m: self._on_battery("ugv", m),
+            10,
+            callback_group=cb,
+        )
+        self.phase_pub = self.create_publisher(FlightPhase, "/uav/flight_phase", PHASE_QOS)
+        self.life = {
+            node: (
+                self.create_client(GetState, f"{node}/get_state", callback_group=cb),
+                self.create_client(ChangeState, f"{node}/change_state", callback_group=cb),
+            )
+            for node in MANAGED
+        }
         self.cli_mode = self.create_client(SetMode, f"{ns}/set_mode", callback_group=cb)
         self.cli_arm = self.create_client(CommandBool, f"{ns}/cmd/arming", callback_group=cb)
         self.cli_takeoff = self.create_client(CommandTOL, f"{ns}/cmd/takeoff", callback_group=cb)
-        self.cli_interval = self.create_client(MessageInterval, f"{ns}/set_message_interval", callback_group=cb)
+        self.cli_interval = self.create_client(
+            MessageInterval, f"{ns}/set_message_interval", callback_group=cb
+        )
         self.busy = False
-        ActionServer(self, HoverAt, "~/hover_at", execute_callback=self._execute,
-                     goal_callback=self._on_goal, cancel_callback=lambda _: CancelResponse.ACCEPT,
-                     callback_group=cb)
-        ActionServer(self, FollowCar, "~/follow_car", execute_callback=self._execute_follow,
-                     goal_callback=self._on_follow_goal, cancel_callback=lambda _: CancelResponse.ACCEPT,
-                     callback_group=cb)
+        ActionServer(
+            self,
+            HoverAt,
+            "~/hover_at",
+            execute_callback=self._execute,
+            goal_callback=self._on_goal,
+            cancel_callback=lambda _: CancelResponse.ACCEPT,
+            callback_group=cb,
+        )
+        ActionServer(
+            self,
+            FollowCar,
+            "~/follow_car",
+            execute_callback=self._execute_follow,
+            goal_callback=self._on_follow_goal,
+            cancel_callback=lambda _: CancelResponse.ACCEPT,
+            callback_group=cb,
+        )
 
     # --- inputs ---------------------------------------------------------------------
-    def _on_state(self, msg):
+    def _on_state(self, msg: State) -> None:
         with self.lock:
             self.state = msg
 
-    def _on_pose(self, msg):
+    def _on_pose(self, msg: PoseStamped) -> None:
         with self.lock:
             self.pose = msg
 
-    def _on_velocity(self, msg):
+    def _on_track(self, msg: TrackStatus) -> None:
+        lost = msg.state == TrackStatus.LOST
         with self.lock:
-            self.velocity = msg
-
-    def _on_track(self, msg):
-        with self.lock:
+            changed = lost != self.track_lost
             self.track = msg
+            self.track_lost = lost
+        if changed:
+            self.get_logger().info("track: lost" if lost else "track: held")
 
-    def _on_car(self, msg):
+    def _on_battery(self, vehicle: str, msg: BatteryState) -> None:
+        """Remember a low battery. A missing or negative percentage is unknown, not low."""
+        pct = msg.percentage
+        try:
+            limit = self._battery_limit()
+        except (ValueError, ParameterUninitializedException):
+            return
+        low = math.isfinite(pct) and pct >= 0.0 and pct < limit
+        with self.lock:
+            prev = self.uav_low if vehicle == "uav" else self.ugv_low
+            if vehicle == "uav":
+                self.uav_low = low
+            else:
+                self.ugv_low = low
+        if low and not prev:
+            self.get_logger().error(f"battery low: {vehicle}")
+
+    def _on_car(self, msg: Odometry) -> None:
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
         # The twist is in the car frame; covariance[0] < 0 means the estimator gives no velocity.
         speed = msg.twist.twist.linear.x if msg.twist.covariance[0] >= 0.0 else math.nan
         car = law.CarEstimate(p.x, p.y, yaw_of(q), speed)
         with self.lock:
             self.car = (car, Time.from_msg(msg.header.stamp).nanoseconds * 1e-9)
-            gains = self.follow_gains
-        if gains is not None:
-            self._command(gains)
 
-    def _snapshot(self):
+    def _snapshot(self) -> tuple[State | None, PoseStamped | None]:
         with self.lock:
             return self.state, self.pose
 
-    def _on_goal(self, _):
-        return GoalResponse.REJECT if self.busy else GoalResponse.ACCEPT
-
-    def _on_follow_goal(self, _):
+    def _ready(self, name: str) -> GoalResponse:
+        """Reject a goal while one is running, or while the battery fraction is unset."""
         if self.busy:
             return GoalResponse.REJECT
         try:
-            self._gains()
-        except (ValueError, TypeError) as exc:
-            self.get_logger().error(f"follow_car: rejected, follow parameters: {exc}")
+            self._battery_limit()
+            if name == "follow_car":
+                self._distance_gains()
+        except (ValueError, TypeError, ParameterUninitializedException) as exc:
+            self.get_logger().error(f"{name}: rejected, {exc}")
             return GoalResponse.REJECT
         return GoalResponse.ACCEPT
 
+    def _on_goal(self, _: HoverAt.Goal) -> GoalResponse:
+        return self._ready("hover_at")
+
+    def _on_follow_goal(self, _: FollowCar.Goal) -> GoalResponse:
+        return self._ready("follow_car")
+
     # --- helpers --------------------------------------------------------------------
-    def _now_s(self):
+    def _now_s(self) -> float:
         return self.get_clock().now().nanoseconds * 1e-9
 
-    def _call(self, cli, req, timeout_s=5.0):
+    def _call(
+        self,
+        cli: Client,
+        req: SetMode.Request | CommandBool.Request | CommandTOL.Request | MessageInterval.Request,
+        timeout_s: float = 5.0,
+    ) -> (
+        SetMode.Response
+        | CommandBool.Response
+        | CommandTOL.Response
+        | MessageInterval.Response
+        | None
+    ):
         if not cli.wait_for_service(timeout_sec=timeout_s):
             return None
         fut = cli.call_async(req)
@@ -157,10 +264,19 @@ class UavGoalServer(Node):
         done.wait(timeout_s)
         return fut.result() if fut.done() else None
 
-    def _sleep(self, s):
+    def _sleep(self, s: float) -> None:
         self.get_clock().sleep_for(rclpy.duration.Duration(seconds=s))
 
-    def _wait(self, goal, phase, pred, timeout_s, fb_dist=None, tick=None, fb_type=HoverAt.Feedback):
+    def _wait(
+        self,
+        goal: ServerGoalHandle,
+        phase: str,
+        pred: Callable[[], bool],
+        timeout_s: float,
+        fb_dist: Callable[[], float] | None = None,
+        tick: Callable[[], None] | None = None,
+        fb_type: type[HoverAt.Feedback] | type[FollowCar.Feedback] = HoverAt.Feedback,
+    ) -> None:
         """Wait on the ROS clock until pred() holds; publish feedback; raise on cancel or timeout."""
         fb = fb_type(phase=phase)
         self._log_phase(phase)
@@ -168,6 +284,7 @@ class UavGoalServer(Node):
         while rclpy.ok():
             if goal.is_cancel_requested:
                 raise Aborted(f"{phase}: canceled")
+            self._raise_if_battery()
             if tick:
                 tick()
             if pred():
@@ -175,62 +292,222 @@ class UavGoalServer(Node):
             if self._now_s() > t_end:
                 raise Aborted(f"{phase}: timeout after {timeout_s:.0f} s")
             fb.distance_m = fb_dist() if fb_dist else float("nan")
+            self._fill_feedback(fb)
             goal.publish_feedback(fb)
             self._sleep(1.0 / self.get_parameter("setpoint_rate_hz").value)
         raise Aborted(f"{phase}: shutdown")
 
-    def _log_phase(self, phase):
+    def _log_phase(self, phase: str) -> None:
         """Log a phase once when it starts; feedback carries the rest (the action topic, not the log)."""
         if phase != self.last_phase:
             self.last_phase = phase
             self.get_logger().info(f"phase {phase}")
 
-    def _land(self, goal, fb_type=HoverAt.Feedback):
+    def _land(
+        self,
+        goal: ServerGoalHandle,
+        fb_type: type[HoverAt.Feedback] | type[FollowCar.Feedback] = HoverAt.Feedback,
+    ) -> bool:
         self._log_phase("LAND")
+        self.landing = True
+        self._set_phase(FlightPhase.IDLE)
         self._call(self.cli_mode, SetMode.Request(custom_mode="LAND"))
         t_end = self._now_s() + self.get_parameter("phase_timeout_s").value
         while rclpy.ok() and self._now_s() < t_end:
             st, _ = self._snapshot()
             if st and not st.armed:
+                self.landing = False
                 return True
-            goal.publish_feedback(fb_type(phase="LAND", distance_m=float("nan")))
+            fb = fb_type(phase="LAND", distance_m=float("nan"))
+            self._fill_feedback(fb)
+            goal.publish_feedback(fb)
             self._sleep(0.5)
+        self.landing = False
         return False
 
-    def _connect(self, goal, t_phase, fb_type):
-        self._wait(goal, "CONNECT", lambda: (self._snapshot()[0] or State()).connected, t_phase, fb_type=fb_type)
+    def _connect(
+        self,
+        goal: ServerGoalHandle,
+        t_phase: float,
+        fb_type: type[HoverAt.Feedback] | type[FollowCar.Feedback],
+    ) -> None:
+        self._wait(
+            goal,
+            "CONNECT",
+            lambda: (self._snapshot()[0] or State()).connected,
+            t_phase,
+            fb_type=fb_type,
+        )
         if not self.rates_set:
             hz = self.get_parameter("pose_rate_hz").value
             self.rates_set = all(
-                (r := self._call(self.cli_interval, MessageInterval.Request(message_id=m, message_rate=hz)))
-                and r.success for m in (LOCAL_POSITION_NED, ATTITUDE_QUATERNION))
-        self._wait(goal, "CONNECT", lambda: self._snapshot()[1] is not None, t_phase, fb_type=fb_type)
+                (
+                    r := self._call(
+                        self.cli_interval, MessageInterval.Request(message_id=m, message_rate=hz)
+                    )
+                )
+                and r.success
+                for m in (LOCAL_POSITION_NED, ATTITUDE_QUATERNION)
+            )
+        self._wait(
+            goal, "CONNECT", lambda: self._snapshot()[1] is not None, t_phase, fb_type=fb_type
+        )
 
-    def _arm(self, goal, fb_type):
-        def try_arm():
+    def _arm(
+        self, goal: ServerGoalHandle, fb_type: type[HoverAt.Feedback] | type[FollowCar.Feedback]
+    ) -> None:
+        def try_arm() -> None:
             st, _ = self._snapshot()
             if st.mode != "GUIDED":
                 self._call(self.cli_mode, SetMode.Request(custom_mode="GUIDED"))
             elif not st.armed:
                 self._call(self.cli_arm, CommandBool.Request(value=True))
-                self._sleep(2.0)   # arming waits for the EKF; do not flood the autopilot
-        self._wait(goal, "ARM", lambda: self._snapshot()[0].armed and self._snapshot()[0].mode == "GUIDED",
-                   self.get_parameter("arm_timeout_s").value, tick=try_arm, fb_type=fb_type)
+                self._sleep(2.0)  # arming waits for the EKF; do not flood the autopilot
 
-    def _takeoff(self, goal, height_m, t_phase, fb_type, fb_dist=None):
+        self._wait(
+            goal,
+            "ARM",
+            lambda: self._snapshot()[0].armed and self._snapshot()[0].mode == "GUIDED",
+            self.get_parameter("arm_timeout_s").value,
+            tick=try_arm,
+            fb_type=fb_type,
+        )
+
+    def _takeoff(
+        self,
+        goal: ServerGoalHandle,
+        height_m: float,
+        t_phase: float,
+        fb_type: type[HoverAt.Feedback] | type[FollowCar.Feedback],
+        fb_dist: Callable[[], float] | None = None,
+    ) -> None:
         r = self._call(self.cli_takeoff, CommandTOL.Request(altitude=float(height_m)))
         if not (r and r.success):
             raise Aborted("TAKEOFF: rejected")
         radius = self.get_parameter("arrive_radius_m").value
 
-        def height_reached():
+        def height_reached() -> bool:
             _, pose = self._snapshot()
             return pose is not None and pose.pose.position.z > height_m - radius
+
         self._wait(goal, "TAKEOFF", height_reached, t_phase, fb_dist=fb_dist, fb_type=fb_type)
 
+    # --- phase, lifecycle, feedback -------------------------------------------------
+    def _battery_limit(self) -> float:
+        """The low-battery fraction. Unset or outside (0, 1] is rejected."""
+        value = self.get_parameter("battery_low_fraction").value
+        if value is None or not math.isfinite(value) or not (0.0 < value <= 1.0):
+            raise ValueError("battery_low_fraction must be in (0, 1]")
+        return float(value)
+
+    def _battery_which(self) -> str | None:
+        with self.lock:
+            uav, ugv = self.uav_low, self.ugv_low
+        if uav and ugv:
+            return "both"
+        if uav:
+            return "uav"
+        if ugv:
+            return "ugv"
+        return None
+
+    def _raise_if_battery(self) -> None:
+        which = self._battery_which()
+        if which and not self.landing:
+            raise BatteryLow(f"battery low: {which}")
+
+    def _fill_feedback(self, fb: HoverAt.Feedback | FollowCar.Feedback) -> None:
+        with self.lock:
+            fb.track_lost = self.track_lost
+            fb.uav_battery_low = self.uav_low
+            fb.ugv_battery_low = self.ugv_low
+
+    def _distance_gains(self) -> law.FollowGains:
+        """Trail and height for feedback distance. The unused gains are not the command."""
+        trail = list(self.get_parameter("follow.trail_m").value or [])
+        if not trail or len(trail) % 2:
+            raise ValueError("follow.trail_m must hold (speed, distance) pairs")
+        height = self.get_parameter("follow.height_m").value
+        if height is None or not math.isfinite(height) or height <= 0.0:
+            raise ValueError("follow.height_m must be finite and positive")
+        return law.FollowGains(
+            kp=1.0,
+            kff=0.0,
+            kz=1.0,
+            height_m=float(height),
+            v_max=1.0,
+            vz_max=1.0,
+            k_yaw=0.0,
+            yaw_rate_max=1.0,
+            trail=tuple(zip(trail[0::2], trail[1::2], strict=False)),
+        )
+
+    def _set_phase(self, phase: str, target: PoseStamped | None = None) -> None:
+        msg = FlightPhase()
+        msg.phase = phase
+        if target is not None:
+            msg.target = target
+        self.phase_pub.publish(msg)
+
+    def _transition(self, node: str, transition: int) -> bool:
+        """Move one managed node. A node already in the destination state is left there."""
+        get_cli, change_cli = self.life[node]
+        st = self._call(get_cli, GetState.Request())
+        if st is None:
+            return False
+        sid = st.current_state.id
+        if (
+            transition == Transition.TRANSITION_CONFIGURE
+            and sid != LifeState.PRIMARY_STATE_UNCONFIGURED
+        ):
+            return sid in (LifeState.PRIMARY_STATE_INACTIVE, LifeState.PRIMARY_STATE_ACTIVE)
+        if transition == Transition.TRANSITION_ACTIVATE and sid == LifeState.PRIMARY_STATE_ACTIVE:
+            return True
+        if transition == Transition.TRANSITION_DEACTIVATE and sid != LifeState.PRIMARY_STATE_ACTIVE:
+            return True
+        req = ChangeState.Request()
+        req.transition.id = transition
+        resp = self._call(change_cli, req)
+        return bool(resp and resp.success)
+
+    def _bring_up(self) -> None:
+        """Publish idle, then configure and activate the detector and the setpoint controller."""
+        self._set_phase(FlightPhase.IDLE)
+        for node in MANAGED:
+            if not self._transition(node, Transition.TRANSITION_CONFIGURE):
+                raise Aborted(f"{node}: configure failed")
+            if not self._transition(node, Transition.TRANSITION_ACTIVATE):
+                raise Aborted(f"{node}: activate failed")
+
+    def _bring_down(self) -> None:
+        """Stop setpoints, then deactivate the setpoint controller and the detector."""
+        self._set_phase(FlightPhase.IDLE)
+        for node in reversed(MANAGED):
+            if not self._transition(node, Transition.TRANSITION_DEACTIVATE):
+                self.get_logger().error(f"{node}: deactivate failed")
+
+    def _released(self) -> bool:
+        st, _ = self._snapshot()
+        return not (st and st.armed and st.mode == "GUIDED")
+
+    def _finish_battery(
+        self,
+        goal: ServerGoalHandle,
+        result: HoverAt.Result | FollowCar.Result,
+        exc: BatteryLow,
+        flying: bool,
+        fb_type: type[HoverAt.Feedback] | type[FollowCar.Feedback],
+    ) -> None:
+        result.success, result.message = False, str(exc)
+        if flying:
+            landed = self._land(goal, fb_type)
+            result.message += "; landed" if landed else "; land timeout"
+        goal.abort()
+
     # --- hover goal -----------------------------------------------------------------
-    def _execute(self, goal):
+    def _execute(self, goal: ServerGoalHandle) -> HoverAt.Result:
         self.busy = True
+        self.landing = False
         self.last_phase = None
         target = goal.request.target
         hold_s = goal.request.hold_s
@@ -238,155 +515,120 @@ class UavGoalServer(Node):
         t_phase = self.get_parameter("phase_timeout_s").value
         result = HoverAt.Result()
         flying = False
+        fb = HoverAt.Feedback
 
-        def dist():
+        def dist() -> float:
             _, pose = self._snapshot()
             if pose is None:
                 return float("inf")
             a, b = pose.pose.position, target.pose.position
             return math.dist((a.x, a.y, a.z), (b.x, b.y, b.z))
 
-        def send_setpoint():
-            sp = PoseStamped()
-            sp.header.stamp = self.get_clock().now().to_msg()
-            sp.header.frame_id = target.header.frame_id or "map"
-            sp.pose = target.pose
-            self.setpoint_pub.publish(sp)
-
         try:
-            self._connect(goal, t_phase, HoverAt.Feedback)
-            q = target.pose.orientation
-            if q.x == q.y == q.z == q.w == 0.0:   # no orientation given: hold the launch yaw
-                target.pose.orientation = self._snapshot()[1].pose.orientation
-            self._arm(goal, HoverAt.Feedback)
-            flying = True
-            self._takeoff(goal, target.pose.position.z, t_phase, HoverAt.Feedback, fb_dist=dist)
-            self._wait(goal, "GOTO", lambda: dist() < radius, t_phase, fb_dist=dist, tick=send_setpoint)
-            t_hold = self._now_s() + hold_s
-            self._wait(goal, "HOLD", lambda: self._now_s() >= t_hold, hold_s + t_phase, fb_dist=dist,
-                       tick=send_setpoint)
-            landed = self._land(goal)
-            result.success, result.message = landed, "LAND: disarmed" if landed else "LAND: timeout"
-            goal.succeed() if landed else goal.abort()
-        except Aborted as exc:
-            result.success, result.message = False, str(exc)
-            if flying:
-                landed = self._land(goal)
-                result.message += "; landed" if landed else "; land timeout"
-            goal.canceled() if goal.is_cancel_requested else goal.abort()
-        finally:
-            self.busy = False
-        self.get_logger().info(f"hover_at: {result.message}")
-        return result
-
-    # --- follow goal ----------------------------------------------------------------
-    def _gains(self):
-        p = lambda n: self.get_parameter(f"follow.{n}").value  # noqa: E731
-        trail = list(p("trail_m") or [])
-        if len(trail) % 2:
-            raise ValueError("follow.trail_m must hold (speed, distance) pairs")
-        gains = law.FollowGains(**{n: float(p(n)) for n in FOLLOW_GAINS},
-                                trail=tuple(zip(trail[0::2], trail[1::2])))
-        for n in ("stale_s", "max_command_rate_hz"):
-            if not (p(n) is not None and math.isfinite(p(n)) and p(n) > 0.0):
-                raise ValueError(f"follow.{n} must be finite and positive")
-        return gains
-
-    def _decision(self):
-        with self.lock:
-            st, car, track = self.state, self.car, self.track
-        age = self._now_s() - car[1] if car else math.inf
-        locked = track is not None and track.state == TrackStatus.LOCKED
-        return law.decide(bool(st and st.mode == "GUIDED"), bool(st and st.armed), locked, age,
-                          self.get_parameter("follow.stale_s").value)
-
-    def _publish(self, cmd):
-        msg = TwistStamped()
-        msg.header.stamp = self.get_clock().now().to_msg()
-        msg.header.frame_id = "map"
-        msg.twist.linear.x, msg.twist.linear.y, msg.twist.linear.z = cmd.vx, cmd.vy, cmd.vz
-        msg.twist.angular.z = cmd.yaw_rate
-        self.velocity_pub.publish(msg)
-
-    def _command(self, gains):
-        """One command per new car estimate, at most follow.max_command_rate_hz."""
-        if self._decision() != law.FOLLOW:
-            return   # the FOLLOW tick sends the stop or ends the goal
-        now = self._now_s()
-        with self.lock:
-            pose, vel, car = self.pose, self.velocity, self.car
-            if now - self.last_command_s < 1.0 / self.get_parameter("follow.max_command_rate_hz").value:
-                return
-            if pose is None or vel is None or car is None or self.follow_gains is not gains:
-                return
-            self.last_command_s = now
-        p = pose.pose.position
-        quad = law.QuadState(p.x, p.y, p.z, yaw_of(pose.pose.orientation),
-                             vel.twist.linear.x, vel.twist.linear.y)
-        self._publish(law.follow_command(car[0], quad, gains))
-
-    def _execute_follow(self, goal):
-        self.busy = True
-        self.last_phase = self.last_decision = None
-        t_phase = self.get_parameter("phase_timeout_s").value
-        result = FollowCar.Result()
-        fb = FollowCar.Feedback
-        flying = False
-
-        def dist():
-            with self.lock:
-                pose, car, gains = self.pose, self.car, self.follow_gains
-            if pose is None or car is None or gains is None:
-                return float("nan")
-            sx, sy = law.viewing_setpoint(car[0], gains)
-            return math.hypot(sx - pose.pose.position.x, sy - pose.pose.position.y)
-
-        try:
-            gains = self._gains()
+            self._raise_if_battery()
+            self._bring_up()
             self._connect(goal, t_phase, fb)
+            q = target.pose.orientation
+            if q.x == q.y == q.z == q.w == 0.0:  # no orientation given: hold the launch yaw
+                target.pose.orientation = self._snapshot()[1].pose.orientation
             self._arm(goal, fb)
             flying = True
-            self._takeoff(goal, gains.height_m, t_phase, fb)
-
-            def tick():
-                d = self._decision()
-                if d != self.last_decision:
-                    self.last_decision = d
-                    self.get_logger().info(f"follow: {d}")
-                if d == law.RELEASE:
-                    raise Released("FOLLOW: quad left GUIDED or disarmed; left to the pilot")
-                if d == law.HOLD:
-                    self._publish(law.STOP)
-            with self.lock:
-                self.follow_gains = gains
-            t_end = self._now_s() + goal.request.duration_s
-            self._wait(goal, "FOLLOW", lambda: self._now_s() >= t_end, goal.request.duration_s + t_phase,
-                       fb_dist=dist, tick=tick, fb_type=fb)
-            with self.lock:
-                self.follow_gains = None
+            self._takeoff(goal, target.pose.position.z, t_phase, fb, fb_dist=dist)
+            self._set_phase(FlightPhase.GOTO, target)
+            self._wait(goal, "GOTO", lambda: dist() < radius, t_phase, fb_dist=dist, fb_type=fb)
+            t_hold = self._now_s() + hold_s
+            self._set_phase(FlightPhase.HOLD, target)
+            self._wait(
+                goal,
+                "HOLD",
+                lambda: self._now_s() >= t_hold,
+                hold_s + t_phase,
+                fb_dist=dist,
+                fb_type=fb,
+            )
             landed = self._land(goal, fb)
             result.success, result.message = landed, "LAND: disarmed" if landed else "LAND: timeout"
             goal.succeed() if landed else goal.abort()
-        except Released as exc:
-            result.success, result.message = False, str(exc)
-            goal.abort()
-        except (Aborted, ValueError) as exc:
-            with self.lock:
-                self.follow_gains = None
+        except BatteryLow as exc:
+            self._finish_battery(goal, result, exc, flying, fb)
+        except Aborted as exc:
             result.success, result.message = False, str(exc)
             if flying:
                 landed = self._land(goal, fb)
                 result.message += "; landed" if landed else "; land timeout"
             goal.canceled() if goal.is_cancel_requested else goal.abort()
         finally:
+            self._bring_down()
+            self.busy = False
+        self.get_logger().info(f"hover_at: {result.message}")
+        return result
+
+    # --- follow goal ----------------------------------------------------------------
+    def _execute_follow(self, goal: ServerGoalHandle) -> FollowCar.Result:
+        self.busy = True
+        self.landing = False
+        self.last_phase = None
+        t_phase = self.get_parameter("phase_timeout_s").value
+        result = FollowCar.Result()
+        fb = FollowCar.Feedback
+        flying = False
+
+        def dist() -> float:
             with self.lock:
-                self.follow_gains = None
+                pose, car, gains = self.pose, self.car, self.distance_gains
+            if pose is None or car is None or gains is None:
+                return float("nan")
+            sx, sy = law.viewing_setpoint(car[0], gains)
+            return math.hypot(sx - pose.pose.position.x, sy - pose.pose.position.y)
+
+        try:
+            self._raise_if_battery()
+            self.distance_gains = self._distance_gains()
+            self._bring_up()
+            self._connect(goal, t_phase, fb)
+            self._arm(goal, fb)
+            flying = True
+            self._takeoff(goal, self.distance_gains.height_m, t_phase, fb)
+
+            def tick() -> None:
+                if self._released():
+                    raise Released("FOLLOW: quad left GUIDED or disarmed; left to the pilot")
+
+            self._set_phase(FlightPhase.FOLLOW)
+            t_end = self._now_s() + goal.request.duration_s
+            self._wait(
+                goal,
+                "FOLLOW",
+                lambda: self._now_s() >= t_end,
+                goal.request.duration_s + t_phase,
+                fb_dist=dist,
+                tick=tick,
+                fb_type=fb,
+            )
+            landed = self._land(goal, fb)
+            result.success, result.message = landed, "LAND: disarmed" if landed else "LAND: timeout"
+            goal.succeed() if landed else goal.abort()
+        except Released as exc:
+            result.success, result.message = False, str(exc)
+            goal.abort()
+        except BatteryLow as exc:
+            self._finish_battery(goal, result, exc, flying, fb)
+        except (Aborted, ValueError) as exc:
+            result.success, result.message = False, str(exc)
+            if flying:
+                landed = self._land(goal, fb)
+                result.message += "; landed" if landed else "; land timeout"
+            goal.canceled() if goal.is_cancel_requested else goal.abort()
+        finally:
+            self.distance_gains = None
+            self._bring_down()
             self.busy = False
         self.get_logger().info(f"follow_car: {result.message}")
         return result
 
 
-def main():
+def main() -> None:
+    """Run the goal server on a multithreaded executor."""
     rclpy.init()
     node = UavGoalServer()
     ex = MultiThreadedExecutor()

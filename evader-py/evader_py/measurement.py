@@ -17,9 +17,9 @@ The pose measurement has one 6×6 covariance, owned by the filter.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -34,6 +34,8 @@ from evader_py.process import State
 
 
 class NoMeasurement(Enum):
+    """Why a frame produced no pixel rows."""
+
     NO_ASSOCIATION = auto()
     CAMERA_POSE_UNAVAILABLE = auto()
 
@@ -62,7 +64,7 @@ class PixelUpdate:
     predicted_px: np.ndarray
     jacobian: np.ndarray
     covariance: np.ndarray
-    names: Tuple[str, ...]
+    names: tuple[str, ...]
 
 
 def led_metrics(points: np.ndarray) -> dict:
@@ -76,12 +78,12 @@ def led_metrics(points: np.ndarray) -> dict:
             spacing = min(spacing, float(np.hypot(*(xy[i] - xy[j]))))
     centered = xy - xy.mean(axis=0)
     rho = float(np.sqrt(np.sum(centered * centered)))
-    return {"d_min": spacing, "rho_rms": rho, "N": int(len(xy))}
+    return {"d_min": spacing, "rho_rms": rho, "N": len(xy)}
 
 
 def range_sigma(range_m: float, f_px: float, sigma_c_px: float, rho_rms: float) -> float:
     """Sizing-note range output, metres. Not a row of the pixel covariance."""
-    return (range_m ** 2) * sigma_c_px / (f_px * rho_rms)
+    return (range_m**2) * sigma_c_px / (f_px * rho_rms)
 
 
 def bearing_sigma(range_m: float, f_px: float, sigma_c_px: float, n: int) -> float:
@@ -98,7 +100,7 @@ def camera_in_map(
     body_position_m: np.ndarray,
     rotation_map_from_body: np.ndarray,
     geometry: CameraGeometry,
-) -> Tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray]:
     """Optical center in the map, and the rotation that maps optical vectors into the map."""
     position = np.asarray(body_position_m, dtype=float).reshape(3)
     rotation = np.asarray(rotation_map_from_body, dtype=float).reshape(3, 3)
@@ -116,7 +118,9 @@ def predict_pixels(
 ) -> Prediction:
     """Predicted centroids. A LED behind the camera is marked and left out of the image test."""
     points_body = np.asarray(points_body, dtype=float).reshape(-1, 3)
-    optical = _points_optical(state, points_body, camera_position_m, rotation_map_from_optical, cg_height_m)
+    optical = _points_optical(
+        state, points_body, camera_position_m, rotation_map_from_optical, cg_height_m
+    )
     in_front = optical[:, 2] > 0.0
     pixels = np.full((len(points_body), 2), np.nan)
     if np.any(in_front):
@@ -135,7 +139,9 @@ def pixel_jacobian(
 ) -> np.ndarray:
     """Jacobian of every LED, shape (N, 2, n). Rows for LEDs behind the camera are zero."""
     points_body = np.asarray(points_body, dtype=float).reshape(-1, 3)
-    pose = _pose_jacobian(state, points_body, camera_position_m, rotation_map_from_optical, geometry, cg_height_m)
+    pose = _pose_jacobian(
+        state, points_body, camera_position_m, rotation_map_from_optical, geometry, cg_height_m
+    )
     jacobian = np.zeros((len(points_body), 2, len(state.names)))
     for name, column in _pose_columns(state).items():
         jacobian[:, :, state.index(name)] = pose[:, :, column]
@@ -145,12 +151,12 @@ def pixel_jacobian(
 def pixel_measurement(
     state: State,
     points_body: np.ndarray,
-    camera_position_m: Optional[np.ndarray],
-    rotation_map_from_optical: Optional[np.ndarray],
+    camera_position_m: np.ndarray | None,
+    rotation_map_from_optical: np.ndarray | None,
     geometry: CameraGeometry,
     cg_height_m: float,
     sigma_c_px: float,
-) -> Union[PixelUpdate, NoMeasurement]:
+) -> PixelUpdate | NoMeasurement:
     """LEDs inside the image, their Jacobian, and the centroid variance.
 
     The covariance is ``sigma_c_px²`` on each image coordinate, independent.
@@ -167,7 +173,9 @@ def pixel_measurement(
     index = np.flatnonzero(prediction.in_image)
     if index.size == 0:
         return NoMeasurement.NO_ASSOCIATION
-    full = pixel_jacobian(state, points_body, camera_position_m, rotation_map_from_optical, geometry, cg_height_m)
+    full = pixel_jacobian(
+        state, points_body, camera_position_m, rotation_map_from_optical, geometry, cg_height_m
+    )
     rows = full[index].reshape(-1, full.shape[-1])
     covariance = (float(sigma_c_px) ** 2) * np.eye(2 * int(index.size))
     return PixelUpdate(
@@ -216,7 +224,9 @@ def beacon_pose(
     cg_height_m: float,
 ) -> np.ndarray:
     """Beacon origin in the optical frame: translation, then a Rodrigues vector. Shape (6,)."""
-    rotation, translation = _body_in_optical(state, camera_position_m, rotation_map_from_optical, cg_height_m)
+    rotation, translation = _body_in_optical(
+        state, camera_position_m, rotation_map_from_optical, cg_height_m
+    )
     return np.concatenate([translation, rodrigues_inverse(rotation)])
 
 
@@ -230,7 +240,9 @@ def pose_jacobian(
     """Central-difference Jacobian of ``beacon_pose``, shape (6, n)."""
 
     def call(point: np.ndarray) -> np.ndarray:
-        return beacon_pose(State(state.names, point), camera_position_m, rotation_map_from_optical, cg_height_m)
+        return beacon_pose(
+            State(state.names, point), camera_position_m, rotation_map_from_optical, cg_height_m
+        )
 
     return numerical_jacobian(call, state.values, eps)
 
@@ -238,8 +250,8 @@ def pose_jacobian(
 def pose_correction(
     n_points: int,
     reprojection_rms_px: Sequence[float],
-    separation_px: Optional[float],
-) -> Optional[int]:
+    separation_px: float | None,
+) -> int | None:
     """Index of the accepted candidate, or None.
 
     Fewer than four points has redundancy ``2N - 6`` of zero, so there is
@@ -303,7 +315,7 @@ def _height(state: State, cg_height_m: float) -> float:
     return float(cg_height_m)
 
 
-def _origin(state: State, cg_height_m: float) -> Tuple[np.ndarray, float]:
+def _origin(state: State, cg_height_m: float) -> tuple[np.ndarray, float]:
     try:
         east = state.get("X")
         north = state.get("Y")
@@ -313,7 +325,13 @@ def _origin(state: State, cg_height_m: float) -> Tuple[np.ndarray, float]:
     return np.array([east, north, _height(state, cg_height_m)]), phi
 
 
-def _points_optical(state, points_body, camera_position, rotation, cg_height) -> np.ndarray:
+def _points_optical(
+    state: State,
+    points_body: np.ndarray,
+    camera_position: np.ndarray,
+    rotation: np.ndarray,
+    cg_height: float,
+) -> np.ndarray:
     origin, phi = _origin(state, cg_height)
     points_map = origin + (yaw_rotation(phi) @ points_body.T).T
     camera_position = np.asarray(camera_position, dtype=float).reshape(3)
@@ -321,7 +339,12 @@ def _points_optical(state, points_body, camera_position, rotation, cg_height) ->
     return (rotation.T @ (points_map - camera_position).T).T
 
 
-def _body_in_optical(state, camera_position, rotation, cg_height):
+def _body_in_optical(
+    state: State,
+    camera_position: np.ndarray,
+    rotation: np.ndarray,
+    cg_height: float,
+) -> tuple[np.ndarray, np.ndarray]:
     origin, phi = _origin(state, cg_height)
     camera_position = np.asarray(camera_position, dtype=float).reshape(3)
     rotation = np.asarray(rotation, dtype=float).reshape(3, 3)
@@ -347,7 +370,14 @@ def _pose_columns(state: State) -> dict:
     return columns
 
 
-def _pose_jacobian(state, points_body, camera_position, rotation, geometry, cg_height) -> np.ndarray:
+def _pose_jacobian(
+    state: State,
+    points_body: np.ndarray,
+    camera_position: np.ndarray,
+    rotation: np.ndarray,
+    geometry: CameraGeometry,
+    cg_height: float,
+) -> np.ndarray:
     """Shape (N, 2, 4), columns X, Y, cg_height, phi."""
     _origin_point, phi = _origin(state, cg_height)
     optical = _points_optical(state, points_body, camera_position, rotation, cg_height)
@@ -381,7 +411,7 @@ def _pixel_from_optical(point: np.ndarray, f_px: float, coeff: np.ndarray) -> np
     return (f_px * _distortion_jacobian(xn, yn, coeff)) @ j_norm
 
 
-def _coeff(dist: Optional[np.ndarray]) -> np.ndarray:
+def _coeff(dist: np.ndarray | None) -> np.ndarray:
     coeff = np.zeros(8)
     if dist is None:
         return coeff
@@ -423,7 +453,14 @@ def _distortion_jacobian(x: float, y: float, coeff: np.ndarray) -> np.ndarray:
     )
 
 
-def _ray_on_plane(u, v, camera_position, rotation, geometry, plane_z) -> np.ndarray:
+def _ray_on_plane(
+    u: float,
+    v: float,
+    camera_position: np.ndarray,
+    rotation: np.ndarray,
+    geometry: CameraGeometry,
+    plane_z: float,
+) -> np.ndarray:
     direction = np.asarray(rotation, dtype=float).reshape(3, 3) @ np.array(
         [(u - geometry.cx) / geometry.f_px, (v - geometry.cy) / geometry.f_px, 1.0]
     )

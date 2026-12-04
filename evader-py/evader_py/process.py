@@ -21,8 +21,9 @@ an omitted longitudinal acceleration is the dynamic force law divided by mass.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any
 
 import numpy as np
 
@@ -38,7 +39,7 @@ PACEJKA = "pacejka"
 
 # Both chassis layouts start with the pose so a measurement can read it
 # without knowing which chassis is in use.
-DYNAMIC_STATES: Tuple[Tuple[str, str, str], ...] = (
+DYNAMIC_STATES: tuple[tuple[str, str, str], ...] = (
     ("X", "m", "CG position along map X"),
     ("Y", "m", "CG position along map Y"),
     ("phi", "rad", "heading of body x, from map X toward map Y"),
@@ -48,7 +49,7 @@ DYNAMIC_STATES: Tuple[Tuple[str, str, str], ...] = (
     ("delta", "rad", "achieved front-wheel angle"),
     ("duty", "1", "achieved motor command"),
 )
-KINEMATIC_STATES: Tuple[Tuple[str, str, str], ...] = (
+KINEMATIC_STATES: tuple[tuple[str, str, str], ...] = (
     ("X", "m", "CG position along map X"),
     ("Y", "m", "CG position along map Y"),
     ("phi", "rad", "heading of body x, from map X toward map Y"),
@@ -66,26 +67,30 @@ class State:
     ``values``.
     """
 
-    names: Tuple[str, ...]
+    names: tuple[str, ...]
     values: np.ndarray
 
     def __post_init__(self) -> None:
+        """Copy the values into a float64 vector with one entry per name."""
         values = np.asarray(self.values, dtype=float).reshape(-1).copy()
         if values.size != len(self.names):
             raise ValueError(f"state has {values.size} values and {len(self.names)} names")
         object.__setattr__(self, "names", tuple(self.names))
         object.__setattr__(self, "values", values)
 
-    def __getitem__(self, key):
+    def __getitem__(self, key: int | slice) -> Any:
+        """Return one element or a slice of the state vector."""
         return self.values[key]
 
     def index(self, name: str) -> int:
+        """Return the column of a named state."""
         try:
             return self.names.index(name)
         except ValueError as exc:
             raise KeyError(name) from exc
 
     def get(self, name: str) -> float:
+        """Return one named state as a float."""
         return float(self.values[self.index(name)])
 
 
@@ -113,6 +118,74 @@ _PARAMETER_NAMES = (
     "tire",
 )
 _STATUSES = ("unmeasured", "placeholder", "example", "specified")
+
+
+def _normalize_provenance(
+    provenance: tuple[tuple[str, str, str], ...],
+) -> tuple[tuple[str, str, str], ...]:
+    """Copy provenance rows, rejecting an unknown, duplicate, or empty entry."""
+    marks: list[tuple[str, str, str]] = []
+    seen: set[str] = set()
+    for item in provenance:
+        if len(item) != 3:
+            raise ValueError("provenance entries are (name, status, source)")
+        name, mark_status, mark_source = item
+        if name not in _PARAMETER_NAMES:
+            raise ValueError(f"unknown provenance name {name}")
+        if name in seen:
+            raise ValueError(f"duplicate provenance for {name}")
+        if mark_status not in _STATUSES:
+            raise ValueError("status must be unmeasured, placeholder, example, or specified")
+        if not isinstance(mark_source, str) or not mark_source:
+            raise ValueError(f"provenance source for {name} is empty")
+        seen.add(name)
+        marks.append((name, mark_status, mark_source))
+    return tuple(marks)
+
+
+def _check_scalar_bounds(parameters: Parameters) -> None:
+    """Reject a non-finite mass, length, lag, delay, deadzone, or slew limit."""
+    positive = {
+        "mass": parameters.mass,
+        "yaw_inertia": parameters.yaw_inertia,
+        "lf": parameters.lf,
+        "lr": parameters.lr,
+        "steer_time_constant": parameters.steer_time_constant,
+        "throttle_time_constant": parameters.throttle_time_constant,
+    }
+    for name, value in positive.items():
+        if not np.isfinite(value) or value <= 0.0:
+            raise ValueError(f"{name} must be finite and positive, got {value}")
+    for name, value in (
+        ("steer_delay", parameters.steer_delay),
+        ("throttle_delay", parameters.throttle_delay),
+        ("throttle_deadzone", parameters.throttle_deadzone),
+    ):
+        if not np.isfinite(value) or value < 0.0:
+            raise ValueError(f"{name} must be finite and non-negative, got {value}")
+    if not (
+        math.isinf(parameters.throttle_slew)
+        or (np.isfinite(parameters.throttle_slew) and parameters.throttle_slew > 0.0)
+    ):
+        raise ValueError("throttle_slew must be positive or inf (inf means no rate limit)")
+
+
+def _check_tire_coefficients(parameters: Parameters) -> None:
+    """Reject cornering stiffness or a Pacejka triple the selected tire cannot use."""
+    if parameters.tire == LINEAR:
+        for name, value in (
+            ("cornering_front", parameters.cornering_front),
+            ("cornering_rear", parameters.cornering_rear),
+        ):
+            if not np.isfinite(value) or value <= 0.0:
+                raise ValueError(f"{name} must be finite and positive for a linear tire")
+    else:
+        for name, triple in (
+            ("pacejka_front", parameters.pacejka_front),
+            ("pacejka_rear", parameters.pacejka_rear),
+        ):
+            if triple is None or len(triple) != 3 or not all(np.isfinite(v) for v in triple):
+                raise ValueError(f"{name} must be a finite (B, C, D) triple for a Pacejka tire")
 
 
 @dataclass(frozen=True)
@@ -149,62 +222,22 @@ class Parameters:
     tire: str
     status: str
     source: str
-    pacejka_front: Optional[Tuple[float, float, float]] = None
-    pacejka_rear: Optional[Tuple[float, float, float]] = None
-    provenance: Tuple[Tuple[str, str, str], ...] = ()
+    pacejka_front: tuple[float, float, float] | None = None
+    pacejka_rear: tuple[float, float, float] | None = None
+    provenance: tuple[tuple[str, str, str], ...] = ()
 
     def __post_init__(self) -> None:
+        """Reject a coefficient set the dynamics cannot integrate."""
         if self.tire not in (LINEAR, PACEJKA):
             raise ValueError("tire must be 'linear' or 'pacejka'")
         if self.status not in _STATUSES:
             raise ValueError("status must be unmeasured, placeholder, example, or specified")
-        marks: List[Tuple[str, str, str]] = []
-        seen = set()
-        for item in self.provenance:
-            if len(item) != 3:
-                raise ValueError("provenance entries are (name, status, source)")
-            name, mark_status, mark_source = item
-            if name not in _PARAMETER_NAMES:
-                raise ValueError(f"unknown provenance name {name}")
-            if name in seen:
-                raise ValueError(f"duplicate provenance for {name}")
-            if mark_status not in _STATUSES:
-                raise ValueError("status must be unmeasured, placeholder, example, or specified")
-            if not isinstance(mark_source, str) or not mark_source:
-                raise ValueError(f"provenance source for {name} is empty")
-            seen.add(name)
-            marks.append((name, mark_status, mark_source))
-        object.__setattr__(self, "provenance", tuple(marks))
-        positive = {
-            "mass": self.mass,
-            "yaw_inertia": self.yaw_inertia,
-            "lf": self.lf,
-            "lr": self.lr,
-            "steer_time_constant": self.steer_time_constant,
-            "throttle_time_constant": self.throttle_time_constant,
-        }
-        for name, value in positive.items():
-            if not np.isfinite(value) or value <= 0.0:
-                raise ValueError(f"{name} must be finite and positive, got {value}")
-        for name, value in (
-            ("steer_delay", self.steer_delay),
-            ("throttle_delay", self.throttle_delay),
-            ("throttle_deadzone", self.throttle_deadzone),
-        ):
-            if not np.isfinite(value) or value < 0.0:
-                raise ValueError(f"{name} must be finite and non-negative, got {value}")
-        if not (math.isinf(self.throttle_slew) or (np.isfinite(self.throttle_slew) and self.throttle_slew > 0.0)):
-            raise ValueError("throttle_slew must be positive or inf (inf means no rate limit)")
-        if self.tire == LINEAR:
-            for name, value in (("cornering_front", self.cornering_front), ("cornering_rear", self.cornering_rear)):
-                if not np.isfinite(value) or value <= 0.0:
-                    raise ValueError(f"{name} must be finite and positive for a linear tire")
-        else:
-            for name, triple in (("pacejka_front", self.pacejka_front), ("pacejka_rear", self.pacejka_rear)):
-                if triple is None or len(triple) != 3 or not all(np.isfinite(v) for v in triple):
-                    raise ValueError(f"{name} must be a finite (B, C, D) triple for a Pacejka tire")
+        object.__setattr__(self, "provenance", _normalize_provenance(self.provenance))
+        _check_scalar_bounds(self)
+        _check_tire_coefficients(self)
 
-    def records(self) -> List[Record]:
+    def records(self) -> list[Record]:
+        """One provenance row per coefficient the dynamics read."""
         slew = self.throttle_slew
         slew_text = "inf" if math.isinf(slew) else f"{slew:g}"
         rows = [
@@ -212,10 +245,20 @@ class Parameters:
             ("yaw_inertia", self.yaw_inertia, "kg m^2", "yaw inertia Iz"),
             ("lf", self.lf, "m", "CG to front axle"),
             ("lr", self.lr, "m", "CG to rear axle"),
-            ("cornering_front", self.cornering_front, "N/rad", "front cornering stiffness C_alpha,f"),
+            (
+                "cornering_front",
+                self.cornering_front,
+                "N/rad",
+                "front cornering stiffness C_alpha,f",
+            ),
             ("cornering_rear", self.cornering_rear, "N/rad", "rear cornering stiffness C_alpha,r"),
             ("motor_gain", self.motor_gain, "N per duty", "motor force slope Cm1"),
-            ("motor_speed_gain", self.motor_speed_gain, "N s/m per duty", "motor force speed slope Cm2"),
+            (
+                "motor_speed_gain",
+                self.motor_speed_gain,
+                "N s/m per duty",
+                "motor force speed slope Cm2",
+            ),
             ("rolling_resistance", self.rolling_resistance, "N", "rolling resistance Cr"),
             ("drag", self.drag, "N s^2/m^2", "quadratic drag Cd"),
             ("steer_gain", self.steer_gain, "rad per command", "command to wheel angle"),
@@ -224,7 +267,12 @@ class Parameters:
             ("steer_delay", self.steer_delay, "s", "steering pure delay tau"),
             ("throttle_gain", self.throttle_gain, "duty per command", "command to motor duty"),
             ("throttle_offset", self.throttle_offset, "duty", "motor-command bias"),
-            ("throttle_deadzone", self.throttle_deadzone, "command", "commands inside this band map to zero"),
+            (
+                "throttle_deadzone",
+                self.throttle_deadzone,
+                "command",
+                "commands inside this band map to zero",
+            ),
             ("throttle_slew", slew_text, "duty/s", "limit on |d(duty)/dt|; inf is no limit"),
             ("throttle_time_constant", self.throttle_time_constant, "s", "throttle lag Tc"),
             ("throttle_delay", self.throttle_delay, "s", "throttle pure delay tau"),
@@ -243,8 +291,9 @@ class Parameters:
         ]
 
     def describe(self) -> str:
+        """The record table and each distinct source line."""
         rows = self.records()
-        sources: List[str] = []
+        sources: list[str] = []
         for row in rows:
             if row.source not in sources:
                 sources.append(row.source)
@@ -286,7 +335,7 @@ def lag_held(value: float, target: float, dt: float, time_constant: float) -> fl
     return target + (value - target) * math.exp(-dt / time_constant)
 
 
-def delay_steps(delay_s: float, dt: float) -> Tuple[int, float]:
+def delay_steps(delay_s: float, dt: float) -> tuple[int, float]:
     """Whole sample periods that hold ``delay_s``, and the leftover seconds.
 
     The leftover is ``n * dt - delay_s``. A nonzero leftover means the sample
@@ -294,7 +343,7 @@ def delay_steps(delay_s: float, dt: float) -> Tuple[int, float]:
     """
     if delay_s < 0.0 or dt <= 0.0:
         raise ValueError("delay must be non-negative and dt positive")
-    steps = int(round(delay_s / dt))
+    steps = round(delay_s / dt)
     return steps, steps * dt - delay_s
 
 
@@ -311,7 +360,9 @@ def longitudinal_force(vx: float, duty: float, parameters: Parameters) -> float:
     )
 
 
-def slip_angles(vx: float, vy: float, omega: float, delta: float, parameters: Parameters) -> Tuple[float, float]:
+def slip_angles(
+    vx: float, vy: float, omega: float, delta: float, parameters: Parameters
+) -> tuple[float, float]:
     """Front and rear slip angles. Undefined at zero longitudinal speed."""
     if vx == 0.0 or not np.isfinite(vx):
         raise ValueError("dynamic tire model is singular at zero longitudinal speed")
@@ -320,7 +371,8 @@ def slip_angles(vx: float, vy: float, omega: float, delta: float, parameters: Pa
     return alpha_f, alpha_r
 
 
-def lateral_forces(alpha_f: float, alpha_r: float, parameters: Parameters) -> Tuple[float, float]:
+def lateral_forces(alpha_f: float, alpha_r: float, parameters: Parameters) -> tuple[float, float]:
+    """Front and rear lateral force from the slip angles and the tire model."""
     if parameters.tire == LINEAR:
         return -parameters.cornering_front * alpha_f, -parameters.cornering_rear * alpha_r
     bf, cf, df = parameters.pacejka_front
@@ -346,13 +398,21 @@ def dynamic_derivative(state: np.ndarray, parameters: Parameters) -> np.ndarray:
     out[index["X"]] = vx * math.cos(phi) - vy * math.sin(phi)
     out[index["Y"]] = vx * math.sin(phi) + vy * math.cos(phi)
     out[index["phi"]] = omega
-    out[index["vx"]] = (force_x - force_f * math.sin(delta) + parameters.mass * vy * omega) / parameters.mass
-    out[index["vy"]] = (force_r + force_f * math.cos(delta) - parameters.mass * vx * omega) / parameters.mass
-    out[index["omega"]] = (force_f * parameters.lf * math.cos(delta) - force_r * parameters.lr) / parameters.yaw_inertia
+    out[index["vx"]] = (
+        force_x - force_f * math.sin(delta) + parameters.mass * vy * omega
+    ) / parameters.mass
+    out[index["vy"]] = (
+        force_r + force_f * math.cos(delta) - parameters.mass * vx * omega
+    ) / parameters.mass
+    out[index["omega"]] = (
+        force_f * parameters.lf * math.cos(delta) - force_r * parameters.lr
+    ) / parameters.yaw_inertia
     return out
 
 
-def kinematic_derivative(state: np.ndarray, longitudinal_accel: float, parameters: Parameters) -> np.ndarray:
+def kinematic_derivative(
+    state: np.ndarray, longitudinal_accel: float, parameters: Parameters
+) -> np.ndarray:
     """Kinematic bicycle derivative. ``longitudinal_accel`` is along the velocity."""
     if not np.isfinite(longitudinal_accel):
         raise ValueError("kinematic model needs a finite longitudinal acceleration")
@@ -387,7 +447,8 @@ class Model:
     mass. A passed value overrides. Zero speed is a normal kinematic step.
     """
 
-    def __init__(self, parameters: Parameters, dt: float, chassis: str, method: str):
+    def __init__(self, parameters: Parameters, dt: float, chassis: str, method: str) -> None:
+        """Store the chassis, the integrator, and the delay-line lengths."""
         if chassis not in (DYNAMIC, KINEMATIC):
             raise ValueError("chassis must be 'dynamic' or 'kinematic'")
         if method not in (EULER, RK2):
@@ -403,10 +464,13 @@ class Model:
         self.base_index = _state_index(layout)
         self.n_base = len(layout)
         self.n_steer, self.steer_delay_remainder_s = delay_steps(parameters.steer_delay, dt)
-        self.n_throttle, self.throttle_delay_remainder_s = delay_steps(parameters.throttle_delay, dt)
+        self.n_throttle, self.throttle_delay_remainder_s = delay_steps(
+            parameters.throttle_delay, dt
+        )
 
     @property
-    def names(self) -> Tuple[str, ...]:
+    def names(self) -> tuple[str, ...]:
+        """Chassis names followed by the steer and throttle delay columns."""
         names = [name for name, _unit, _meaning in self.base_states]
         names.extend(f"steer_delay_{i}" for i in range(self.n_steer))
         names.extend(f"throttle_delay_{i}" for i in range(self.n_throttle))
@@ -414,14 +478,15 @@ class Model:
 
     @property
     def n(self) -> int:
+        """Length of the state vector, including the delay lines."""
         return len(self.names)
 
     @property
-    def actuator_indices(self) -> Dict[str, int]:
+    def actuator_indices(self) -> dict[str, int]:
         """States that carry the actuator residual. Noise magnitudes are not in this model."""
         return {"delta": self.base_index["delta"], "duty": self.base_index["duty"]}
 
-    def initial(self, preload: Tuple[float, float] = (0.0, 0.0), **state: float) -> State:
+    def initial(self, preload: tuple[float, float] = (0.0, 0.0), **state: float) -> State:
         """State vector. Missing chassis states are 0.
 
         ``preload`` fills both delay lines, so a command that has already been
@@ -454,14 +519,17 @@ class Model:
         self,
         state: State,
         command: Iterable[float],
-        longitudinal_accel: Optional[float] = None,
+        longitudinal_accel: float | None = None,
     ) -> State:
+        """Advance one sample: shift the delay lines, then integrate the chassis and the lags."""
         values = self._values(state)
         command = np.asarray(tuple(command), dtype=float).reshape(2)
         applied = self.applied_command(state, command)
         target_delta = _map_steer(float(applied[0]), self.parameters)
         target_duty = _map_throttle(float(applied[1]), self.parameters)
-        base = self._integrate(values[: self.n_base].copy(), target_delta, target_duty, longitudinal_accel)
+        base = self._integrate(
+            values[: self.n_base].copy(), target_delta, target_duty, longitudinal_accel
+        )
         return State(self.names, np.concatenate([base, self._shift(values, command)]))
 
     def continuous_derivative(
@@ -469,16 +537,18 @@ class Model:
         base_state: np.ndarray,
         target_delta: float,
         target_duty: float,
-        longitudinal_accel: Optional[float] = None,
+        longitudinal_accel: float | None = None,
     ) -> np.ndarray:
         """Derivative of the chassis and actuator state at a held lag target."""
-        return self._derivative(np.asarray(base_state, dtype=float), target_delta, target_duty, longitudinal_accel)
+        return self._derivative(
+            np.asarray(base_state, dtype=float), target_delta, target_duty, longitudinal_accel
+        )
 
     def jacobian_step(
         self,
         state: State,
         command: Iterable[float],
-        longitudinal_accel: Optional[float] = None,
+        longitudinal_accel: float | None = None,
         eps: float = 1e-6,
     ) -> np.ndarray:
         """Dense ``dx_{k+1}/dx_k`` of ``step`` by central differences."""
@@ -494,7 +564,7 @@ class Model:
         self,
         state: State,
         command: Iterable[float],
-        longitudinal_accel: Optional[float] = None,
+        longitudinal_accel: float | None = None,
         eps: float = 1e-6,
     ) -> np.ndarray:
         """Dense ``dx_{k+1}/du_k``. A command still inside the delay has a zero column."""
@@ -518,7 +588,7 @@ class Model:
         base: np.ndarray,
         target_delta: float,
         target_duty: float,
-        longitudinal_accel: Optional[float],
+        longitudinal_accel: float | None,
     ) -> np.ndarray:
         if self.chassis == DYNAMIC:
             out = dynamic_derivative(base, self.parameters)
@@ -541,7 +611,7 @@ class Model:
         base: np.ndarray,
         target_delta: float,
         target_duty: float,
-        longitudinal_accel: Optional[float],
+        longitudinal_accel: float | None,
     ) -> np.ndarray:
         def deriv(x: np.ndarray) -> np.ndarray:
             return self._derivative(x, target_delta, target_duty, longitudinal_accel)
@@ -551,7 +621,7 @@ class Model:
         midpoint = base + 0.5 * self.dt * deriv(base)
         return base + self.dt * deriv(midpoint)
 
-    def _histories(self, state: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    def _histories(self, state: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         cursor = self.n_base
         steer = state[cursor : cursor + self.n_steer]
         cursor += self.n_steer
@@ -574,7 +644,7 @@ class Model:
         return np.concatenate(parts)
 
 
-def _state_index(layout: Sequence[Tuple[str, str, str]]) -> Dict[str, int]:
+def _state_index(layout: Sequence[tuple[str, str, str]]) -> dict[str, int]:
     return {name: i for i, (name, _unit, _meaning) in enumerate(layout)}
 
 

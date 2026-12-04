@@ -2,7 +2,7 @@
 
 **Status:** Host tools built 2026-12-03 (§5) · **Date:** 2026-12-03
 
-Related: `car-ekf-design.md` (the filter and its analytical check), `../datasets/run-datasets-design.md` (run folders, manifest, truth as label only, replay). This proposal does not touch the SITL wiring (`sitl-estimator-wiring-proposal.md`, `ugv_estimator.py`) or the follow-car plan.
+Related: `car-ekf-design.md` (the filter and its analytical check), `../datasets/run-datasets-design.md` (run folders, manifest, truth as label only, replay). The SITL node is `ugv_estimator.py`. This proposal does not change it.
 
 ## 1. Where NEES and NIS apply today
 
@@ -10,8 +10,7 @@ Related: `car-ekf-design.md` (the filter and its analytical check), `../datasets
 |:--|:--|:--|:--|
 | `evader_py.ekf`, host, pixel update | Yes | Yes, after the small change in §3 | Has a mean and covariance. Truth is the rolled `Model.step` trajectory (car-ekf §6.2). |
 | `evader_py.ekf`, host, pose update | Yes | Yes, same change | Same filter, 6×6 pose covariance. |
-| `ugv_estimator` node, as it runs today | No | No | No motion filter. Publishes each PnP fix with odometry covariance set to -1. No prediction, so no innovation. |
-| `ugv_estimator` after the wiring lands | Offline, open | Open | NEES needs `/ugv/odom` covariance joined to `truth.jsonl` after the run. NIS needs the node to record its innovations, which is not in the current plan. |
+| `ugv_estimator`, as it runs | Offline, on a bag joined to `truth.jsonl` | No | The node runs the filter and publishes its covariance on `/ugv/odom`. It does not record innovations, so NIS is not available from the node. |
 | ArduPilot EKF3 on either vehicle | Out of scope | Out of scope | Not our filter. Its innovation test ratios are in dataflash, which the sim does not write today. |
 
 ## 2. Findings from a host probe (verified, not a set verdict)
@@ -20,7 +19,7 @@ A throwaway script ran the host filter on the car-ekf §6.2 setup: `example_para
 
 1. **Consistent on the ideal model when it starts close.** Initial std 1 cm / 0.5° and 20 runs: average NEES on (X, Y, phi, v) stayed 3.6 to 4.7 for 4 degrees of freedom. Average NIS per degree of freedom was 0.99 over 1800 updates.
 2. **Mis-association with the 5 px gate.** Initial std 0.3 m / 0.1 rad and 20 runs: out of 1788 frames, 608 paired nothing and 1090 paired at least one LED with the wrong centroid (counted by LED index). Average NEES went to the thousands at step 1 and about 180,000 by step 119. A 0.3 m error is about 22 px at 15 m, and the closest LED pair is about 15 px apart. `gate_px` is already listed as open in car-ekf §8.
-3. **No process noise, so the covariance collapses.** After 6 s the position-heading-speed covariance trace was about 1e-6 (about 1 mm std). On the ideal model that is correct. Against Gazebo or the field, any model error will show up as NEES growth, so a NEES run there would mostly measure the missing process noise. Whether to add process noise is your call.
+3. **No process noise, so the covariance collapses.** This probe ran before `PROCESS_NOISE_STD`. After 6 s the position-heading-speed covariance trace was about 1e-6 (about 1 mm std). On the ideal model that is correct. Against Gazebo or the field, any model error shows up as NEES growth. The package now adds a small `PROCESS_NOISE_STD` on each predict; that value is a guess.
 4. **`update` does not return the innovation or its covariance.** NIS needs both. See §3.
 5. **Calibration and delay states.** The calibration names are never corrected (no Jacobian column), and the delay registers hold commands exactly. NEES should be taken on chosen motion names, default (X, Y, phi, v), not the full state.
 
@@ -40,7 +39,7 @@ All host-side, in `evader-py`, numpy only (chi-square bounds by a closed-form ap
 
 ## 4. Open
 
-- Process noise for the car filter (finding 3).
+- `PROCESS_NOISE_STD` is in the package (a guess). Whether that guess is enough is open (finding 3).
 - `gate_px` and acquisition from far away (finding 2).
 - Whether `ugv_estimator` should record its innovations so NIS works on SITL and field bags.
 - Number of runs and any numeric bound. None set.

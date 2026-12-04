@@ -4,6 +4,7 @@
 #   gazebo  sitl plus Gazebo Harmonic and the ardupilot_gazebo plugin.
 #   bridge  ROS 2 Jazzy ros_gz_bridge for /clock. This image has no Gazebo.
 #   rqt     Mac display tools, built on the companion image.
+#   harness Test image: companion plus Gazebo client and pymavlink (runs evader_sim_py).
 
 FROM ubuntu:24.04 AS sitl
 
@@ -100,7 +101,7 @@ RUN git init /opt/ardupilot_gazebo \
 
 ENV GZ_VERSION=harmonic \
     GZ_SIM_SYSTEM_PLUGIN_PATH=/opt/ardupilot_gazebo/build \
-    GZ_SIM_RESOURCE_PATH=/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds:/sim/models:/sim/worlds
+    GZ_SIM_RESOURCE_PATH=/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds:/sim/assets/models:/sim/assets/worlds
 
 
 # Same base digest as the companion image.
@@ -137,3 +138,30 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 CMD ["rqt"]
+
+
+# Test image. The field companion image stays without Gazebo or pymavlink.
+# This layer adds the Gazebo client and pymavlink so one process can spawn the car,
+# hold serial 0, and talk to the companion. It runs as root: Gazebo transport from
+# another container is root-only. Compose sets Fast DDS to UDP so that still reaches
+# the companion.
+FROM evadersim-companion:dev AS harness
+
+USER root
+ARG DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl gnupg lsb-release \
+ && curl -fsSL https://packages.osrfoundation.org/gazebo.gpg \
+        -o /usr/share/keyrings/pkgs-osrf-archive-keyring.gpg \
+ && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/pkgs-osrf-archive-keyring.gpg] http://packages.osrfoundation.org/gazebo/ubuntu-stable $(lsb_release -cs) main" \
+        > /etc/apt/sources.list.d/gazebo-stable.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends gz-harmonic \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN /opt/.venv/bin/pip install --no-cache-dir pymavlink pyyaml
+
+ENV GZ_VERSION=harmonic \
+    GZ_SIM_RESOURCE_PATH=/sim/assets/models:/sim/assets/worlds \
+    FASTDDS_BUILTIN_TRANSPORTS=UDPv4

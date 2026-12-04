@@ -1,0 +1,10 @@
+repos:
+  - repo: local
+    hooks:
+      - id: format-scope
+        name: format scope
+        entry: python3 tools/format_scope.py --apply
+        language: system
+        pass_filenames: false
+        always_run: true
+        verbose: true

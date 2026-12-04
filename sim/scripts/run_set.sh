@@ -1,0 +1,47 @@
+#!/bin/bash
+# One procedure, one fresh stack. Pose, world, and an optional RC file come from the environment.
+# Usage (from sim/), normally via ./evader test:
+#   ./scripts/run_set.sh smoke
+#   ./scripts/run_set.sh track
+cd "$(dirname "$0")/.."
+export USERNAME="${USERNAME:-$(id -un)}"
+export USER_UID="${USER_UID:-$(id -u)}"
+export USER_GID="${USER_GID:-$(id -g)}"
+if [ -z "$RUN_SET_AWAKE" ] && command -v caffeinate >/dev/null; then
+  export RUN_SET_AWAKE=1; exec caffeinate -i "$0" "$@"
+fi
+PROJECT="-p sim"
+export TEST=${1:?usage: ./scripts/run_set.sh smoke|track}
+if [ "$TEST" != "smoke" ] && [ "$TEST" != "track" ]; then
+  echo "unknown procedure $TEST" >&2
+  exit 2
+fi
+if [ -n "${RC_FILE:-}" ]; then
+  if [ "$TEST" != "track" ]; then
+    echo "$TEST does not drive; an RC file is only for track" >&2
+    exit 2
+  fi
+fi
+export WORLD_FILE="${WORLD_FILE:-/sim/assets/worlds/air_ground.sdf}"
+export WORLD_NAME="${WORLD_NAME:-air_ground}"
+export CAR_NORTH="${CAR_NORTH:-3}"
+export CAR_EAST="${CAR_EAST:-0}"
+export CAR_HEADING="${CAR_HEADING:-0}"
+export BATTERY_LOW_FRACTION="${BATTERY_LOW_FRACTION:-1.0}"
+rc_tag=""
+if [ -n "${RC_FILE:-}" ]; then
+  base=$(basename "$RC_FILE")
+  rc_tag="__${base%.*}"
+fi
+export CASE="${WORLD_NAME}__n${CAR_NORTH}_e${CAR_EAST}_h${CAR_HEADING}${rc_tag}"
+export STAMP=$(date +%Y-%m-%d_%H-%M-%S)
+mkdir -p "results/$TEST/$CASE/companion"
+echo "=== $TEST  world $WORLD_NAME  car ${CAR_NORTH} N ${CAR_EAST} E heading ${CAR_HEADING} ==="
+echo "    logs: sim/results/$TEST/$CASE/"
+docker compose $PROJECT --profile test build companion
+docker compose $PROJECT --profile test build test
+docker compose $PROJECT --profile test up --abort-on-container-exit --exit-code-from test \
+  --attach test --quiet-pull 2>&1 | grep --line-buffered -v -E '^ *(Container|Network) |^\[\+\]|orphan containers'
+status=${PIPESTATUS[0]}
+docker compose $PROJECT --profile test down >/dev/null 2>&1
+exit "$status"

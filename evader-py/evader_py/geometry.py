@@ -4,8 +4,8 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Optional
 
 import numpy as np
 
@@ -38,13 +38,14 @@ class CameraGeometry:
     f_px: float
     cx: float
     cy: float
-    dist: Optional[np.ndarray]
+    dist: np.ndarray | None
     position_body_m: np.ndarray
     rotation_body_from_optical: np.ndarray
     source: str
     status: str = "placeholder"
 
     def matrix(self) -> np.ndarray:
+        """The 3×3 pinhole matrix from the focal length and the principal point."""
         return np.array(
             [
                 [self.f_px, 0.0, self.cx],
@@ -53,7 +54,8 @@ class CameraGeometry:
             ]
         )
 
-    def records(self) -> list:
+    def records(self) -> list[Record]:
+        """One record per camera coefficient, with this geometry's status and source."""
         dist = "unset" if self.dist is None else np.array2string(np.asarray(self.dist), precision=4)
         mount = np.array2string(np.asarray(self.position_body_m, dtype=float), precision=3)
         rows = (
@@ -73,6 +75,7 @@ class CameraGeometry:
         ]
 
     def describe(self) -> str:
+        """The record table followed by the source line."""
         return f"{format_records(self.records())}\n{self.source}"
 
 
@@ -113,9 +116,9 @@ def make_camera(
     position_body_m: np.ndarray,
     rotation_body_from_optical: np.ndarray,
     source: str,
-    status: str = "placeholder",
-    dist: Optional[np.ndarray] = None,
+    dist: np.ndarray | None = None,
 ) -> CameraGeometry:
+    """Build a camera geometry, filling the focal length and principal point from the field."""
     return CameraGeometry(
         name=name,
         width=width,
@@ -128,14 +131,14 @@ def make_camera(
         position_body_m=np.asarray(position_body_m, dtype=float).copy(),
         rotation_body_from_optical=np.asarray(rotation_body_from_optical, dtype=float).copy(),
         source=source,
-        status=status,
+        status="placeholder",
     )
 
 
 def project_points(
     points_camera: np.ndarray,
     intrinsics: np.ndarray,
-    dist: Optional[np.ndarray] = None,
+    dist: np.ndarray | None = None,
 ) -> np.ndarray:
     """Pinhole projection, with the OpenCV distortion polynomial when ``dist`` is set.
 
@@ -190,7 +193,11 @@ def rodrigues_inverse(rotation: np.ndarray) -> np.ndarray:
     return axis * theta
 
 
-def numerical_jacobian(function, point: np.ndarray, eps: float = 1e-6) -> np.ndarray:
+def numerical_jacobian(
+    function: Callable[[np.ndarray], np.ndarray],
+    point: np.ndarray,
+    eps: float = 1e-6,
+) -> np.ndarray:
     """Central-difference Jacobian of a vector-valued function."""
     point = np.asarray(point, dtype=float)
     base = np.asarray(function(point), dtype=float).reshape(-1)
@@ -217,7 +224,7 @@ def _rpy(roll: float, pitch: float, yaw: float, nose_up: bool) -> np.ndarray:
     return rz @ ry @ rx
 
 
-def _distort(xy: np.ndarray, dist: Optional[np.ndarray]) -> np.ndarray:
+def _distort(xy: np.ndarray, dist: np.ndarray | None) -> np.ndarray:
     if dist is None:
         return xy
     coeff = np.zeros(8)

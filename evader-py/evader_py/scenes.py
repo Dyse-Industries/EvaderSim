@@ -17,7 +17,7 @@ import numpy as np
 from evader_py.geometry import CameraGeometry, make_camera, optical_mount
 from evader_py.process import LINEAR, Parameters
 
-_SDF_QUAD = "sim/models/iris_downcam/model.sdf"
+_SDF_QUAD = "sim/assets/models/iris_downcam/model.sdf"
 _HFOV_RAD = math.pi / 3.0
 
 # Sim visual poses in the sim base_link frame. The SDF comment marks the
@@ -41,7 +41,7 @@ SIM_LED_LAYOUT_BODY = np.array(
 )
 SIM_LED_TRIANGLES = ((0, 1, 3), (0, 1, 2))  # right triangle, equilateral
 SIM_LED_SOURCE = (
-    "sim/models/evadersim_car/model.sdf visual poses in base_link "
+    "sim/assets/models/evadersim_car/model.sdf visual poses in base_link "
     "(4-LED shared-edge right + equilateral); "
     "the file marks the model as a placeholder, and base_link is not a measured center of gravity"
 )
@@ -67,13 +67,13 @@ TRIANGLE_LAYOUT_BODY = np.array(
     ]
 )
 TRIANGLE_LAYOUT_SOURCE = (
-    "led-layout-optimization.md 3-LED baseline, legs 0.40 m and 0.20 m; "
+    "3-LED layout-plan baseline, legs 0.40 m and 0.20 m; "
     "the right angle is placed at the body origin"
 )
 
 
 _ROUND_SOURCE = "round number; the sim model does not set this coefficient. Not a field fit"
-_CAR_SDF = "sim/models/evadersim_car/model.sdf"
+_CAR_SDF = "sim/assets/models/evadersim_car/model.sdf"
 
 
 def sim_body_mass_placeholder() -> tuple:

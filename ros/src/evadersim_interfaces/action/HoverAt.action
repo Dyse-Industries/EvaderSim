@@ -9,3 +9,6 @@ string message                 # phase reached and why it stopped
 ---
 string phase                   # CONNECT, ARM, TAKEOFF, GOTO, HOLD, LAND
 float64 distance_m             # current distance to target
+bool track_lost
+bool uav_battery_low
+bool ugv_battery_low

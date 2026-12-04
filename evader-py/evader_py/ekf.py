@@ -12,13 +12,13 @@ The ROS node lives in ``evadersim_estimation``. This module does not import it.
 from __future__ import annotations
 
 import warnings
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import Optional, Sequence, Tuple, Union
 
 import numpy as np
 
+from evader_py.geometry import CameraGeometry, numerical_jacobian, rodrigues, rodrigues_inverse
 from evader_py.measurement import (
-    _body_in_optical as beacon_rotation,
     NoMeasurement,
     PixelUpdate,
     associate,
@@ -26,7 +26,9 @@ from evader_py.measurement import (
     pixel_measurement,
     pose_jacobian,
 )
-from evader_py.geometry import numerical_jacobian, rodrigues, rodrigues_inverse
+from evader_py.measurement import (
+    _body_in_optical as beacon_rotation,
+)
 from evader_py.process import Model, State
 from evader_py.record import Record
 
@@ -60,10 +62,10 @@ _PRIOR_STD = {
 # every predict as std² · dt. Small on purpose (Mr Scott, 2026-12-04: "only a little"), so the
 # covariance does not collapse to a millimetre. Guesses, not a measurement of this car.
 PROCESS_NOISE_STD = {
-    "X": 0.02,      # m/√s
-    "Y": 0.02,      # m/√s
-    "phi": 0.02,    # rad/√s
-    "v": 0.2,       # (m/s)/√s
+    "X": 0.02,  # m/√s
+    "Y": 0.02,  # m/√s
+    "phi": 0.02,  # rad/√s
+    "v": 0.2,  # (m/s)/√s
 }
 
 # Detector pose, translation then Rodrigues, metres and radians.
@@ -93,11 +95,12 @@ DISTORTION = ("dist_k1", "dist_k2", "dist_p1", "dist_p2", "dist_k3")
 class Estimate:
     """Filter state. The leading names are the process model's names."""
 
-    names: Tuple[str, ...]
+    names: tuple[str, ...]
     mean: np.ndarray
     covariance: np.ndarray
 
     def __post_init__(self) -> None:
+        """Require a finite mean and covariance shaped to the names, and store them."""
         mean = np.asarray(self.mean, dtype=float).reshape(-1).copy()
         covariance = np.asarray(self.covariance, dtype=float).copy()
         if mean.size != len(self.names) or covariance.shape != (mean.size, mean.size):
@@ -109,12 +112,14 @@ class Estimate:
         object.__setattr__(self, "covariance", _sym(covariance))
 
     def index(self, name: str) -> int:
+        """Index of one name in the state."""
         try:
             return self.names.index(name)
         except ValueError as exc:
             raise KeyError(name) from exc
 
     def get(self, name: str) -> float:
+        """Mean of one name."""
         return float(self.mean[self.index(name)])
 
 
@@ -124,7 +129,7 @@ def pose_sensor_covariance() -> np.ndarray:
     Additive white Gaussian noise on translation, then the Rodrigues vector.
     Diagonal. Status is ``guess``.
     """
-    return np.diag(_POSE_STD ** 2)
+    return np.diag(_POSE_STD**2)
 
 
 def with_calibration(estimate: Estimate) -> Estimate:
@@ -142,7 +147,7 @@ def with_calibration(estimate: Estimate) -> Estimate:
     return Estimate(names, mean, covariance)
 
 
-def geometry_for(estimate: Estimate, geometry):
+def geometry_for(estimate: Estimate, geometry: CameraGeometry) -> CameraGeometry:
     """Use the state's distortion coefficients when all five names are present."""
     if not all(name in estimate.names for name in DISTORTION):
         return geometry
@@ -161,8 +166,8 @@ def predict(
     estimate: Estimate,
     command: Sequence[float],
     process: Model,
-    longitudinal_accel: Optional[float] = None,
-    process_noise_std: Optional[dict] = None,
+    longitudinal_accel: float | None = None,
+    process_noise_std: dict | None = None,
 ) -> Estimate:
     """Time update. A raised ``Model.step`` leaves the estimate as it stands.
 
@@ -188,7 +193,7 @@ def predict(
     return Estimate(estimate.names, mean, covariance)
 
 
-def process_noise(names: Sequence[str], dt: float, std: Optional[dict] = None) -> np.ndarray:
+def process_noise(names: Sequence[str], dt: float, std: dict | None = None) -> np.ndarray:
     """Diagonal process noise for one step: std² · dt on each listed name that is in ``names``."""
     std = PROCESS_NOISE_STD if std is None else std
     q = np.zeros((len(names), len(names)))
@@ -212,10 +217,11 @@ class Innovation:
     jacobian: np.ndarray
     noise: np.ndarray
     covariance: np.ndarray
-    pairs: Tuple[Tuple[int, int], ...] = ()
+    pairs: tuple[tuple[int, int], ...] = ()
 
     @property
     def residual(self) -> np.ndarray:
+        """Measured minus predicted."""
         return self.measured - self.predicted
 
 
@@ -225,7 +231,7 @@ def innovation(
     predicted: np.ndarray,
     measurement_noise: np.ndarray,
     measurement_jacobian: np.ndarray,
-    pairs: Sequence[Tuple[int, int]] = (),
+    pairs: Sequence[tuple[int, int]] = (),
 ) -> Innovation:
     """Residual and its covariance. ``measurement_noise`` is ``R``."""
     z = np.asarray(measurement, dtype=float).reshape(-1)
@@ -263,11 +269,11 @@ def update(
 def pixel_draft(
     estimate: Estimate,
     points_body: np.ndarray,
-    camera_position_m: Optional[np.ndarray],
-    rotation_map_from_optical: Optional[np.ndarray],
-    geometry,
+    camera_position_m: np.ndarray | None,
+    rotation_map_from_optical: np.ndarray | None,
+    geometry: CameraGeometry,
     cg_height_m: float,
-) -> Union[PixelUpdate, NoMeasurement]:
+) -> PixelUpdate | NoMeasurement:
     """One frame from the measurement module, using the retained calibration."""
     return pixel_measurement(
         State(estimate.names, estimate.mean),
@@ -283,9 +289,9 @@ def pixel_draft(
 def pixel_innovation(
     estimate: Estimate,
     centroids_px: np.ndarray,
-    draft: Union[PixelUpdate, NoMeasurement],
+    draft: PixelUpdate | NoMeasurement,
     gate_px: float,
-) -> Optional[Innovation]:
+) -> Innovation | None:
     """Innovation on the centroids that associate inside ``gate_px``.
 
     ``None`` for ``NoMeasurement`` or a frame in which nothing associates.
@@ -319,7 +325,7 @@ def pixel_innovation(
 def correct_pixels(
     estimate: Estimate,
     centroids_px: np.ndarray,
-    draft: Union[PixelUpdate, NoMeasurement],
+    draft: PixelUpdate | NoMeasurement,
     gate_px: float,
 ) -> Estimate:
     """Update on the centroids that associate inside ``gate_px``.
@@ -334,10 +340,10 @@ def correct_pixels(
 def correct_pose(
     estimate: Estimate,
     measured: np.ndarray,
-    camera_position_m: Optional[np.ndarray],
-    rotation_map_from_optical: Optional[np.ndarray],
+    camera_position_m: np.ndarray | None,
+    rotation_map_from_optical: np.ndarray | None,
     cg_height_m: float,
-    measurement_noise: Optional[np.ndarray] = None,
+    measurement_noise: np.ndarray | None = None,
 ) -> Estimate:
     """Update from one detector pose. A missing camera pose leaves the estimate.
 
@@ -346,7 +352,12 @@ def correct_pose(
     The default is ``pose_sensor_covariance``. ``pose_correction`` is not called.
     """
     innov = pose_innovation(
-        estimate, measured, camera_position_m, rotation_map_from_optical, cg_height_m, measurement_noise
+        estimate,
+        measured,
+        camera_position_m,
+        rotation_map_from_optical,
+        cg_height_m,
+        measurement_noise,
     )
     return estimate if innov is None else apply(estimate, innov)
 
@@ -354,11 +365,11 @@ def correct_pose(
 def pose_innovation(
     estimate: Estimate,
     measured: np.ndarray,
-    camera_position_m: Optional[np.ndarray],
-    rotation_map_from_optical: Optional[np.ndarray],
+    camera_position_m: np.ndarray | None,
+    rotation_map_from_optical: np.ndarray | None,
     cg_height_m: float,
-    measurement_noise: Optional[np.ndarray] = None,
-) -> Optional[Innovation]:
+    measurement_noise: np.ndarray | None = None,
+) -> Innovation | None:
     """Innovation for one detector pose. ``None`` when the camera pose is missing.
 
     The rotation part is compared on SO(3), not by subtracting Rodrigues vectors: the residual
@@ -377,11 +388,15 @@ def pose_innovation(
     if np.asarray(noise).shape != (6, 6):
         raise ValueError("the pose measurement covariance is 6x6")
     measured = np.asarray(measured, dtype=float).reshape(6)
-    r_predicted, _ = beacon_rotation(state, camera_position_m, rotation_map_from_optical, cg_height_m)
+    r_predicted, _ = beacon_rotation(
+        state, camera_position_m, rotation_map_from_optical, cg_height_m
+    )
     r_error = rodrigues_inverse(rodrigues(measured[3:]) @ r_predicted.T)
 
     def rotation_of(point: np.ndarray) -> np.ndarray:
-        r, _ = beacon_rotation(State(state.names, point), camera_position_m, rotation_map_from_optical, cg_height_m)
+        r, _ = beacon_rotation(
+            State(state.names, point), camera_position_m, rotation_map_from_optical, cg_height_m
+        )
         return rodrigues_inverse(r @ r_predicted.T)
 
     jacobian = jacobian.copy()
@@ -395,11 +410,11 @@ def pose_innovation(
     )
 
 
-def review_records(estimate: Estimate, fixed: Sequence[Record] = ()) -> Tuple[Record, ...]:
+def review_records(estimate: Estimate, fixed: Sequence[Record] = ()) -> tuple[Record, ...]:
     """State means, then the fixed inputs the caller supplies."""
     rows = [
         Record(name, f"{value:g}", "", "state", "", "filter mean")
-        for name, value in zip(estimate.names, estimate.mean)
+        for name, value in zip(estimate.names, estimate.mean, strict=False)
     ]
     return tuple(rows) + tuple(fixed)
 

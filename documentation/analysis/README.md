@@ -20,7 +20,7 @@ The companion mounts that log folder and `evader-py`. It does not mount `sim/` a
 
 On every run the `truth` service writes Gazebo poses to `truth_<stamp>.jsonl` in the same results directory, and points `truth.jsonl` at the latest one. The stamp is the same stamp as the bag. The file is NED: `sim_time`, and `car` and `iris` each with `n`, `e`, `d`, `yaw_ned`, `roll_enu`, `pitch_enu`. Speed is not in the file. The beacon frame shares the car model's horizontal position and sits 0.13 m above the model origin.
 
-A scored run also writes `case.json`, one log per service, and `estimates.jsonl` from the harness `estimate-recorder` (`/ugv/odom` in local NED). Find-car adds a set verdict in `results/find-car/summary.json`. Those evaluators read the record files. They are a different product from the filter page below.
+A test run also writes `run.json`, one log per service, and `estimates.jsonl` from the `estimate-recorder` (`/ugv/odom` in local NED). Analysis joins those records offline; that is a different product from the filter page below.
 
 `sim/results/` is gitignored. A page kept for the record is copied out by hand. The copy from the 2026-12-03 browser session is [the replay below](#kept-record).
 
@@ -42,9 +42,41 @@ Streams the notebook reads:
 | `/ugv/odom` | The message the node published. Compared to the offline mean at the same stamp. |
 | `/uav/mavros/setpoint_velocity/cmd_vel` | Map-frame velocity command, drawn on the replay. The filter does not read it. |
 
+## Host command
+
+One command replays a bag. It reruns the car filter and `follow_command` on the recorded car estimate and the quad pose, and writes both into one folder. A raw bag and a bag plus a parameter file are the same command. `--params` replaces only the keys that file contains. `--truth` is optional.
+
+```bash
+cd evader-py
+python -m evader_py.analyze path/to/bag.mcap
+python -m evader_py.analyze path/to/bag.mcap --params path/to/override.yaml
+python -m evader_py.analyze path/to/bag.mcap --params path/to/override.yaml --truth path/to/truth.jsonl
+```
+
+The bag is an `.mcap` or a `frames.jsonl` extract of the same streams. Reading an `.mcap` needs `mcap` and `mcap-ros2-support` from `requirements.txt`. That reader stays on the host. The companion image does not install it. An extract does not need it.
+
+Parameters come from the bag's `/parameter_events`. The yaml is a second source for the keys it names, not a third set of notebook constants. Filter keys are the ones `ugv_estimator` reads (`process_dt_s`, `beacon_height_m`, `gate_px`, `initial_std`, `lost_after_s`, and the RC calibration). Follow keys are the `follow.*` entries in `sim.yaml`. A required key that is missing or unusable stops the run.
+
+Truth, when `--truth` is set, is that file and no other. With no flag it is read from the bag, else from `truth_<stamp>.jsonl` beside that bag, else from `truth.jsonl` beside that bag. The stamp is the bag stem with a trailing `_0` and `_sim_session` removed. If none of those exist the replay still runs and the report says none. A file that was named and does not parse stops the run. It does not try the next file.
+
+Each run replaces `sim/results/analysis/<bag-stem>/`:
+
+| File | What it is |
+| :--- | :--- |
+| `source.json` | Bag path, file name, and the session stamp. The bag is not copied. |
+| `truth.jsonl` | The truth that was read, only when truth was held. |
+| `plan.png`, `traces.png` | Plan view, and the NEES and NIS traces with the chi-square band. |
+| `tracking.png` | The follow command and the horizontal error. |
+| `replay.html` | The filter's 3D page. The tracking path and the horizontal gap sit on it with NEES and NIS. A lock loss is marked on those traces, on the path, and the estimate car changes on that frame. |
+| `report.md` | Data id, parameters marked `bag` or `yaml`, where truth came from, and both checks. |
+
+`PASS` and `FAIL` in the report are the data checks: the bag opens, the pipeline's topics are present, and every parameter it uses resolved. NEES, NIS, and tracking error are numbers on that page. No cutoff is applied. A mission cost can read this folder later. It is not computed here.
+
+The checks stop at the first failure. The failure writes `source.json` and `report.md` and does not write the replay.
+
 ## Host notebook
 
-[`../../evader-py/notebooks/bag-estimator.ipynb`](../../evader-py/notebooks/bag-estimator.ipynb), kernel `.venv`. Reading an `.mcap` needs `mcap` and `mcap-ros2-support` from `requirements.txt`. That reader stays on the host. The companion image does not install it. An extract does not need it.
+[`../../evader-py/notebooks/bag-estimator.ipynb`](../../evader-py/notebooks/bag-estimator.ipynb) is the same filter replay, written out as cells. The command above is how a bag is pointed at. Kernel `.venv`.
 
 `SOURCE = None` uses the newest `.mcap` under `sim/results`, or the newest `frames.jsonl` if no bag is present. `TRUTH = None` uses `truth_<session>.jsonl` when that file sits beside the bag, otherwise `truth.jsonl` in a parent directory. `TRUTH = False` skips the join. The extract stores the truth path on a `meta` line so a later run from `frames.jsonl` still finds it.
 
@@ -58,7 +90,7 @@ From a bag the notebook writes `sim/results/analysis/bag_<stem>/` (`_0` stripped
 | `replay.html` | Self-contained 3D page. No external scripts. |
 | `seed_000/`, `run.json`, `consistency.json` | The records that page reads. |
 
-Truth is joined after the filter runs. East and north are the harness NED position (`X = e`, `Y = n`). Heading is the ENU yaw, `phi = π/2 − yaw_ned`. NEES is on `(X, Y, phi)` because the truth file has no speed.
+Truth is joined after the filter runs. East and north are the NED position (`X = e`, `Y = n`). Heading is the ENU yaw, `phi = π/2 − yaw_ned`. NEES is on `(X, Y, phi)` because the truth file has no speed.
 
 The page draws the filter mean and that truth car, the Gazebo iris pose, the recorded map-frame velocity command, and the reported `uav/base_link` pose. It draws no viewing setpoint. A red pair is a centroid whose detector `led_id` differs from the LED the filter paired. The header says `recorded bag, example_parameters`.
 

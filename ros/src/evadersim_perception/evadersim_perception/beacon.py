@@ -5,13 +5,16 @@ Blob centroids -> P3P on one LED triangle -> every LED projected and matched to 
 -> the pose the most LEDs agree on.
 Nothing here knows about the UAV pose or NED.
 """
+
 import itertools
+from collections.abc import Sequence
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
 
 
-def detect_leds(img, threshold, min_area, max_area):
+def detect_leds(img: np.ndarray, threshold: float, min_area: int, max_area: int) -> np.ndarray:
     """Intensity-weighted centroids (u, v) of bright blobs in a mono8 image."""
     _, mask = cv2.threshold(img, threshold, 255, cv2.THRESH_BINARY)
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
@@ -21,14 +24,31 @@ def detect_leds(img, threshold, min_area, max_area):
         if not (min_area <= area <= max_area):
             continue
         x, y, w, h = stats[i, :4]
-        patch = img[y:y + h, x:x + w].astype(np.float64) * (labels[y:y + h, x:x + w] == i)
+        patch = img[y : y + h, x : x + w].astype(np.float64) * (labels[y : y + h, x : x + w] == i)
         s = patch.sum()
-        vs, us = np.mgrid[y:y + h, x:x + w]
+        vs, us = np.mgrid[y : y + h, x : x + w]
         out.append(((us * patch).sum() / s, (vs * patch).sum() / s))
     return np.array(out, dtype=np.float64).reshape(-1, 2)
 
 
-def solve_beacon(points, layout, K, dist, triangles, gate_px, max_rms_px, min_matched, max_blobs):
+@dataclass(frozen=True)
+class SolveLimits:
+    """Blob gate, RMS cap, minimum matches, and the blob budget for one solve."""
+
+    gate_px: float
+    max_rms_px: float
+    min_matched: int
+    max_blobs: int
+
+
+def solve_beacon(
+    points: np.ndarray,
+    layout: np.ndarray,
+    K: np.ndarray,
+    dist: np.ndarray,
+    triangles: Sequence[Sequence[int]],
+    limits: SolveLimits,
+) -> tuple[np.ndarray, np.ndarray, list[int], float] | None:
     """Match the image points to the LED layout and solve the beacon pose.
 
     For each LED triangle in ``triangles`` and each ordered choice of three blobs, P3P
@@ -45,18 +65,23 @@ def solve_beacon(points, layout, K, dist, triangles, gate_px, max_rms_px, min_ma
     """
     points = np.asarray(points, dtype=np.float64).reshape(-1, 2)
     layout = np.asarray(layout, dtype=np.float64).reshape(-1, 3)
-    if len(points) < 3 or len(points) > max_blobs:
+    if len(points) < 3 or len(points) > limits.max_blobs:
         return None
     best = None
     for tri in triangles:
         tri_layout = layout[list(tri)]
         for blobs in itertools.permutations(range(len(points)), 3):
             try:
-                _, rvecs, tvecs = cv2.solveP3P(tri_layout, points[list(blobs)].reshape(-1, 1, 2), K, dist,
-                                               flags=cv2.SOLVEPNP_P3P)
+                _, rvecs, tvecs = cv2.solveP3P(
+                    tri_layout,
+                    points[list(blobs)].reshape(-1, 1, 2),
+                    K,
+                    dist,
+                    flags=cv2.SOLVEPNP_P3P,
+                )
             except cv2.error:
                 continue
-            for rvec, tvec in zip(rvecs, tvecs):
+            for rvec, tvec in zip(rvecs, tvecs, strict=False):
                 R, _ = cv2.Rodrigues(rvec)
                 if tvec[2, 0] <= 0 or R[2, 2] >= 0:
                     continue
@@ -66,21 +91,21 @@ def solve_beacon(points, layout, K, dist, triangles, gate_px, max_rms_px, min_ma
                 errs = []
                 for led in np.argsort(d.min(axis=1)):
                     blob = int(np.argmin(np.where(np.array(ids) < 0, d[led], np.inf)))
-                    if ids[blob] < 0 and d[led, blob] <= gate_px:
+                    if ids[blob] < 0 and d[led, blob] <= limits.gate_px:
                         ids[blob] = int(led)
                         errs.append(d[led, blob])
-                if len(errs) < min_matched:
+                if len(errs) < limits.min_matched:
                     continue
                 rms = float(np.sqrt(np.mean(np.square(errs))))
-                if rms > max_rms_px:
+                if rms > limits.max_rms_px:
                     continue
-                key = (-len(errs), R[2, 2])     # most matches, then the most level beacon
+                key = (-len(errs), R[2, 2])  # most matches, then the most level beacon
                 if best is None or key < best[0]:
                     best = (key, R, tvec.ravel(), ids, rms)
     return None if best is None else best[1:]
 
 
-def quat_xyzw(R):
+def quat_xyzw(R: np.ndarray) -> tuple[float, float, float, float]:
     """Unit quaternion (x, y, z, w) of a rotation matrix."""
     m = np.asarray(R, dtype=np.float64)
     tr = m[0, 0] + m[1, 1] + m[2, 2]
@@ -100,10 +125,12 @@ def quat_xyzw(R):
     return tuple(float(v) for v in q / np.linalg.norm(q))
 
 
-def quat_to_matrix(x, y, z, w):
+def quat_to_matrix(x: float, y: float, z: float, w: float) -> np.ndarray:
     """Rotation matrix of a unit quaternion (x, y, z, w)."""
-    return np.array([
-        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
-    ])
+    return np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ]
+    )

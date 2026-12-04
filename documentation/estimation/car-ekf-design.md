@@ -5,6 +5,8 @@
 ![AI Badge](https://img.shields.io/badge/AI-Generated-red)
 ![Design Status Badge](https://img.shields.io/badge/Design%20Status-Draft-orange)
 
+> **Node status (2026-12-04).** `ugv_estimator` calls `predict` and a pixel update, and `predict` adds `PROCESS_NOISE_STD`. Sections that still say the node does not call the filter, predicts on a timer, calls `correct_pose`, publishes `/ugv/model_param`, or adds no process noise describe the earlier contract, not the node.
+
 ### 1. Introduction
 
 - The filter fuses the car's manual command (its steering and throttle RC input) with a measurement, and publishes the car's position.
@@ -43,8 +45,9 @@ class Model:
     def step(self, state: State, command: Array, longitudinal_accel: float | None = None) -> State:
         """x_{k+1} = f(x_k, u_k)."""
 
-    def jacobian_step(self, state: State, command: Array, longitudinal_accel: float | None = None) -> Array:
-        ...
+    def jacobian_step(
+        self, state: State, command: Array, longitudinal_accel: float | None = None
+    ) -> Array: ...
 ```
 
 - `command` is the car's manual command, `(steer, throttle)` in -1..1: the steering and throttle RC channels the car's flight controller reports on `/ugv/mavros/rc/in` (`mavros_msgs/RCIn`, from RC_CHANNELS), converted as ArduRover's Manual mode converts them (`evader_py.rc`: Rover's angle-type channel with trim and dead zone, and the steering flip while reversing). RC_CHANNELS carries an active RC override too. `steer_gain` and `throttle_gain` scale those two numbers into the lag targets. The same topic serves sim and field: a trainee, the scripted driver, a field driver, and the drone when it drives the car (a follow user, §8) all reach the car through its RC input.
@@ -64,14 +67,15 @@ Between frames the filter repeats `Model.step` at the model's sample time. A mea
 The recursion is `evader_py.ekf`.
 
 ```python
-def predict(estimate, command, process, longitudinal_accel=None) -> Estimate:
-    ...
+def predict(estimate, command, process, longitudinal_accel=None) -> Estimate: ...
 
-def correct_pixels(estimate, centroids_px, draft, gate_px) -> Estimate:
-    ...
 
-def correct_pose(estimate, measured, camera_position_m, rotation_map_from_optical, cg_height_m) -> Estimate:
-    ...
+def correct_pixels(estimate, centroids_px, draft, gate_px) -> Estimate: ...
+
+
+def correct_pose(
+    estimate, measured, camera_position_m, rotation_map_from_optical, cg_height_m
+) -> Estimate: ...
 ```
 
 - Predict replaces the motion block of the mean with `process.step` and propagates the covariance with `jacobian_step` [1]. Nothing is added. Calibration means are held.
@@ -106,7 +110,7 @@ The package has no IMU measurement, so the IMU names are held and published. A f
 
 #### 4.5 ROS node
 
-SITL and the field run the same node: `ugv_estimator`, from `companion.launch.py`. In the sim that launch is `config:=sim`. The contract is that the node imports `evader_py.ekf`, `evader_py.process`, and `evader_py.measurement`, and does not import the harness. It imports the process and builds the §4.1 sim model. It does not call the filter yet (§3). Topics below are absolute, so the launch namespace `ugv` does not prefix them.
+SITL and the field run the same node: `ugv_estimator`, from `companion.launch.py`. In the sim that launch is `config:=sim`. The contract is that the node imports `evader_py.ekf`, `evader_py.process`, and `evader_py.measurement`, and does not import simulation test code. It imports the process and builds the §4.1 sim model. It does not call the filter yet (§3). Topics below are absolute, so the launch namespace `ugv` does not prefix them.
 
 - Subscribe to `/uav/beacon/observation` (`BeaconObservation`), as the node does now. Look up the camera pose in TF at the capture stamp, as the node does now.
 - Subscribe to `/ugv/mavros/rc/in` and hold the latest converted `(steer, throttle)`. Before the first message the command is `(0, 0)`. Ask the car for RC_CHANNELS at `rc_rate_hz` through `/ugv/mavros/set_message_interval`: Rover's default rate for that stream is 1 Hz. The channel numbers and the car's RCn_MIN, TRIM, MAX and DZ are node parameters with no default; `config/sim.yaml` carries the sim car's, and the field values are unmeasured.
@@ -165,15 +169,15 @@ The scripted camera pose isolates the filter, and this check closes no follow lo
 
 #### 6.3 SITL scenario
 
-The estimator in the scenario is the `ugv_estimator` node from §4.5, the one `companion.launch.py` starts. `sim/scenarios/find_car.py` and `sim/scenarios/track_car.py` already record its `/ugv/odom` through `sim/harness/ros_estimates.py`.
+The estimator in the scenario is the `ugv_estimator` node from §4.5, the one `companion.launch.py` starts. The test runner records its `/ugv/odom` through `sim/evader_sim_py/ros_estimates.py`.
 
 1. Launch `evadersim_bringup` `companion.launch.py` with `config:=sim`, which starts `ugv_estimator`.
 2. Run one existing scenario. The node takes `/uav/beacon/observation`, the camera pose at the capture stamp, and `/ugv/mavros/rc/in`.
 3. Confirm the bag contains `/ugv/odom` and `/ugv/model_param`, and that the parameter message carries the calibration names.
-4. Leave the harness truth log outside the node. A comparison to truth is an offline read of that log.
+4. Leave the truth log outside the node. A comparison to truth is an offline read of that log.
 5. One run is a demonstration. The seed set is unset. No meter bound is set.
 
-`find_car` and `track_car` are scripted users. A follow scenario belongs to the follow user, not to this check.
+The track and no-view procedures are scripted users. A follow scenario belongs to the follow user, not to this check.
 
 The node builds the process and still publishes each beacon fix. This scenario does not run the filter until the node calls `predict`.
 
@@ -194,7 +198,7 @@ The node builds the process and still publishes each beacon fix. This scenario d
 - The pixel Jacobian has no column for distortion or for the noise parameters, so those states are used and recorded and are not corrected.
 - The package has no IMU measurement, so the IMU calibration is not corrected.
 - The association `gate_px` the node passes to `correct_pixels`.
-- A parked car with no RC input (find-car) holds `(0, 0)`. The rest-capable process and the image import are in `sitl-estimator-wiring-proposal.md`.
+- A parked car with no RC input holds `(0, 0)`.
 - When the drone drives the car, it is a user that supplies the same manual command the filter already reads, `(steer, throttle)` on `/ugv/mavros/rc/in`. The filter does not grow a setpoint input. How the companion's command reaches the car's RC input in the field is open: MAVLink RC override through mavros `rc/override` is the candidate, and whether ArduRover accepts an override from the companion's system id is unverified.
 - The seed set and any numeric bound on a simulator comparison. None is set here.
 

@@ -4,21 +4,24 @@
 Stateless per frame. Knows nothing about the UAV pose; the observation is in the
 camera optical frame and stamped with the frame's capture time.
 """
+
 import numpy as np
 import rclpy
-from evadersim_interfaces.msg import BeaconObservation
 from geometry_msgs.msg import Point
-from rclpy.node import Node
+from rclpy.lifecycle import LifecycleNode, LifecycleState, TransitionCallbackReturn
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
 
 from evader_py.scenes import SIM_LED_LAYOUT_BODY, SIM_LED_TRIANGLES
-
+from evadersim_interfaces.msg import BeaconObservation
 from evadersim_perception import beacon
 
 
-class BeaconDetector(Node):
-    def __init__(self):
+class BeaconDetector(LifecycleNode):
+    """Publishes one beacon observation per camera frame while a goal has activated it."""
+
+    def __init__(self) -> None:
+        """Declare the detector parameters. Subscriptions are created on configure."""
         super().__init__("beacon_detector")
         self.declare_parameter("camera_frame", "uav/bore_ir_optical")
         self.declare_parameter("threshold", 200)
@@ -38,37 +41,76 @@ class BeaconDetector(Node):
         self.declare_parameter("max_blobs", 12)
         p = lambda n: self.get_parameter(n).value  # noqa: E731
         self.frame = p("camera_frame")
-        self.thr, self.amin, self.amax = p("threshold"), p("min_blob_area_px"), p("max_blob_area_px")
+        self.thr, self.amin, self.amax = (
+            p("threshold"),
+            p("min_blob_area_px"),
+            p("max_blob_area_px"),
+        )
         self.layout = np.array(p("led_layout_m"), dtype=np.float64).reshape(-1, 3)
         flat = list(p("led_triangles"))
-        self.triangles = [tuple(flat[i:i + 3]) for i in range(0, len(flat), 3)]
+        self.triangles = [tuple(flat[i : i + 3]) for i in range(0, len(flat), 3)]
         self.gate, self.max_rms = p("match_gate_px"), p("max_rms_px")
         self.min_matched, self.max_blobs = p("min_matched"), p("max_blobs")
         self.K = self.dist = None
-        self.create_subscription(CameraInfo, "camera_info", self.on_info, 10)
-        self.create_subscription(Image, "image_raw", self.on_image, qos_profile_sensor_data)
-        self.pub = self.create_publisher(BeaconObservation, "observation", 10)
+        self.pub = None
+        self.active = False
+        self.configured = False
 
-    def on_info(self, msg):
+    def on_configure(self, state: LifecycleState) -> TransitionCallbackReturn:
+        """Subscribe to the camera. Publishing waits for activate."""
+        ret = super().on_configure(state)
+        if ret != TransitionCallbackReturn.SUCCESS:
+            return ret
+        if not self.configured:
+            self.create_subscription(CameraInfo, "camera_info", self.on_info, 10)
+            self.create_subscription(Image, "image_raw", self.on_image, qos_profile_sensor_data)
+            self.pub = self.create_publisher(BeaconObservation, "observation", 10)
+            self.configured = True
+        return TransitionCallbackReturn.SUCCESS
+
+    def on_activate(self, state: LifecycleState) -> TransitionCallbackReturn:
+        """Allow observations out."""
+        ret = super().on_activate(state)
+        if ret != TransitionCallbackReturn.SUCCESS:
+            return ret
+        self.active = True
+        return TransitionCallbackReturn.SUCCESS
+
+    def on_deactivate(self, state: LifecycleState) -> TransitionCallbackReturn:
+        """Stop publishing observations."""
+        self.active = False
+        return super().on_deactivate(state)
+
+    def on_info(self, msg: CameraInfo) -> None:
+        """Store the camera matrix and the distortion coefficients."""
         self.K = np.array(msg.k, dtype=np.float64).reshape(3, 3)
         self.dist = np.array(msg.d, dtype=np.float64) if len(msg.d) else np.zeros(5)
 
-    def on_image(self, msg):
-        if self.K is None:
+    def on_image(self, msg: Image) -> None:
+        """Detect LEDs in this frame and publish the beacon observation."""
+        if not self.active or self.pub is None or self.K is None:
             return
         if msg.encoding not in ("mono8", "8UC1"):
-            self.get_logger().error(f"expected mono8, got {msg.encoding}", throttle_duration_sec=5.0)
+            self.get_logger().error(
+                f"expected mono8, got {msg.encoding}", throttle_duration_sec=5.0
+            )
             return
-        img = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.height, msg.step)[:, :msg.width]
+        img = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.height, msg.step)[:, : msg.width]
         pts = beacon.detect_leds(img, self.thr, self.amin, self.amax)
         obs = BeaconObservation()
-        obs.header.stamp = msg.header.stamp     # capture time
+        obs.header.stamp = msg.header.stamp  # capture time
         obs.header.frame_id = self.frame
         obs.n_blobs = len(pts)
         obs.centroids_px = [Point(x=float(u), y=float(v)) for u, v in pts]
         obs.led_ids = [-1] * len(pts)
-        sol = beacon.solve_beacon(pts, self.layout, self.K, self.dist, self.triangles,
-                                  self.gate, self.max_rms, self.min_matched, self.max_blobs)
+        sol = beacon.solve_beacon(
+            pts,
+            self.layout,
+            self.K,
+            self.dist,
+            self.triangles,
+            beacon.SolveLimits(self.gate, self.max_rms, self.min_matched, self.max_blobs),
+        )
         if sol is not None:
             R, t, ids, err = sol
             obs.led_ids = ids
@@ -77,12 +119,13 @@ class BeaconDetector(Node):
             x, y, z, w = beacon.quat_xyzw(R)
             obs.pose.pose.orientation.x, obs.pose.pose.orientation.y = float(x), float(y)
             obs.pose.pose.orientation.z, obs.pose.pose.orientation.w = float(z), float(w)
-            obs.pose.covariance[0] = -1.0   # covariance not estimated yet (unmeasured)
+            obs.pose.covariance[0] = -1.0  # covariance not estimated yet (unmeasured)
             obs.reprojection_rms_px = float(err)
         self.pub.publish(obs)
 
 
-def main():
+def main() -> None:
+    """Run the beacon detector until the process is interrupted."""
     rclpy.init()
     rclpy.spin(BeaconDetector())
 

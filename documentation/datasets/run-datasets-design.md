@@ -31,7 +31,7 @@ This is a design only. Nothing here has been built or run. Values that have not 
 2. **Truth stays out of reach.** Ground truth is written only by the harness, outside the companion's mount (today the companion mounts only `results/<run>/<case>/companion` at `/log`). Truth is joined to the companion's record after the run, by an offline exporter.
 3. **Goals, sensors, actuators.** Each run records the goals the companion received, the sensor data it used, its own outputs (setpoints and commands), and what the flight controllers sent to the motors and servos.
 4. **Who was in control.** Each run records, per vehicle and per time interval, who had control: the companion (naming which user ran, for example the follow user), an operator on the RC receiver, a harness script, or RC override (a person taking over). The companion driving the car through an RC override message is the companion, not RC override. Learning datasets use this to drop intervals they must not learn from.
-5. **No verdicts from watched sessions.** Training and other watched sessions produce records and metrics, never a set verdict. Only the scored profiles (find-car, track-car) write verdicts, as today.
+5. **No verdicts from watched sessions.** Training and other watched sessions produce records and metrics, never a set verdict. Only the scored procedures (track, no-view) write a mission verdict, as today.
 6. **Self-describing.** A run folder can be read years later without the repo: message definitions, parameter files, software versions and the run's source (sim, training, field) are inside it.
 7. **Field budget.** Recording must fit the Raspberry Pi 5's storage and CPU during a field run. The budget is unmeasured.
 
@@ -66,7 +66,7 @@ flowchart LR
 
 **Flight controller logs.** ArduPilot's onboard log has the motor and servo outputs (RCOU), the RC input (RCIN) [2], and on the car the throttle and steering messages (THR, STER) and guided targets (GUIP) [3]. ArduPilot can send this log over MAVLink instead of, or as well as, a file (`LOG_BACKEND_TYPE` bit 1) [1], and mavlink-router, which the companion already runs, can write ArduPilot logs as `.bin` files and telemetry as `.tlog` [11], [12]. That keeps the flight controller logs in the companion's `/log` in sim and field alike.
 
-**Harness truth (sim only).** The existing `truth.jsonl` from `harness/truth_logger.py`, and optionally Gazebo's state log (`--record`, which stores entity poses) [17]. Both stay in the harness part of the run folder.
+**Harness truth (sim only).** The existing `truth.jsonl` from `evader_sim_py.truth_logger`, and optionally Gazebo's state log (`--record`, which stores entity poses) [17]. Both stay in the harness part of the run folder.
 
 **Manifest.** A `run.json` written at the start and closed at the end of each run (section 4.4).
 
@@ -91,12 +91,12 @@ The bag is the companion's view. The dataflash `.bin` is the flight controllers'
 
 - Set `LOG_BACKEND_TYPE` to include MAVLink on both vehicles and point mavlink-router's `Log` at `/log/fc` [1], [11]. `LogMode = while-armed` limits size; `always` plus `LOG_DISARMED 1` keeps pre-arm data, which ArduPilot Replay needs (`LOG_REPLAY 1`) [1], [5], [12].
 - Open: mavlink-router picks one flight controller to log from (`LogSystemId`, or the first heartbeat) [12]. With the quad and the car behind one router, the car's log may need a second router instance or the car's own SD card.
-- Open: the sim sets `LOG_BACKEND_TYPE 0` because file logging aborts this SITL build with SIGFPE (`sim/params/sitl_nolog.parm`). Whether the MAVLink backend avoids that crash is unknown until tried. Until then the sim has no dataflash logs, only the mavros topics.
+- Open: the sim sets `LOG_BACKEND_TYPE 0` because file logging aborts this SITL build with SIGFPE (`sim/assets/params/sitl_nolog.parm`). Whether the MAVLink backend avoids that crash is unknown until tried. Until then the sim has no dataflash logs, only the mavros topics.
 - These settings belong in the field-shared param files (`ugv.parm`, and a quad file that does not exist yet), not in the sim-only files.
 
 #### 4.3 Harness records (sim only)
 
-Unchanged: `truth.jsonl`, `estimates.jsonl`, `case.json`, the scenario logs. Gazebo's state log is optional; it records poses, not sensors, and cannot record and play back at the same time [17]. Gazebo transport topics can also be logged to an SQLite file with `gz log record` [16]. The harness also records the scenario's own inputs, for example the track-car driver's stick commands, so the car's "who was in control" interval says "harness script".
+Unchanged: `truth.jsonl`, `estimates.jsonl`, `case.json`, the scenario logs. Gazebo's state log is optional; it records poses, not sensors, and cannot record and play back at the same time [17]. Gazebo transport topics can also be logged to an SQLite file with `gz log record` [16]. The harness also records the scenario's own inputs, for example the test harness's stick commands, so the car's "who was in control" interval says "harness script".
 
 #### 4.4 The manifest, run.json
 
@@ -104,7 +104,7 @@ Unchanged: `truth.jsonl`, `estimates.jsonl`, `case.json`, the scenario logs. Gaz
 - Software: repo commit, image digests, ArduPilot version, the parameter files loaded and their hashes.
 - World and vehicles: world file, model files, camera mount file used.
 - Control intervals per vehicle: start, end, who (companion with the user's name, operator on RC receiver, harness script, RC override by a person). The host runner writes the same field (`evader_py.scenario`).
-- Verdict policy: `scored` (find-car, track-car) or `unscored` (smoke, training, field). Exporters refuse to write a verdict for an unscored run.
+- Verdict policy: `scored` (track, no-view) or `unscored` (smoke, training, field). Exporters refuse to write a verdict for an unscored run.
 - Contents: list of files with sizes and which layer each belongs to (companion, flight controller, harness).
 
 Who writes it: the harness in sim, a small field script on the Pi in the field. The companion does not need to know the run's source.
@@ -125,7 +125,7 @@ All of these are built after the run by an offline exporter that reads a run fol
 1. **Episode dataset (learning).** One episode per goal. Each step holds the companion's observation, the goal, the companion's action (its setpoint), and first/last/terminal flags, following RLDS's step layout (`is_first`, `is_last`, `is_terminal`, `observation`, `action`) [15]. Truth goes in separate label columns used only for rewards and scoring offline; it is never an observation. Steps where the companion was not in control of that vehicle are dropped, and nothing is trained on RC override intervals.
 2. **System ID dataset.** Per vehicle: actuator outputs (RCOU, or `rc/out`) against measured motion (IMU, attitude, local position; in sim also truth). For the quad, ArduPilot's System ID mode injects frequency sweeps and logs them for model identification [6], [7], and only flights with good input/output coherence are used [7]. The quad rows are the fit for `../simulation/quad-plant-design.md` (velocity lag and drag). For the car no equivalent mode was found; excitation would be scripted drives over the RC receiver port in the sim and driven patterns in the field.
 3. **Model cores.** Fitted parameters plus the ids of the datasets they came from and their validation error against held-out runs, the way ArduPilot's model is checked against measured rates from real flight [7]. A sim model core is tagged with whether it was fitted to sim or field data.
-4. **Run metrics and regression.** The existing evaluators (`eval/find_car.py`, `eval/track_car.py`) read the exported tables instead of their own JSON lines. Each run gets a metrics file; regression compares it with earlier runs of the same profile and case. Thresholds are open; the find-car tolerance is still the placeholder.
+4. **Run metrics and regression.** Run metrics and regression read exported tables. Thresholds are open; the sim runner itself does not score.
 5. **End-user replay.** First step: open the MCAP and `.bin` in existing viewers. PlotJuggler reads MCAP [18]; UAV Log Viewer reads dataflash and telemetry logs [19]. A replay page built for the project (3D view of quad and car, camera frames, track state) is a later step. `ros2 bag play --clock` can also feed recorded sensor topics back into the perception and estimator nodes to re-run them on field data [13]; that is open-loop, so it re-runs estimation but cannot test control.
 
 ---

@@ -106,7 +106,7 @@ Each time, with XQuartz open and the sim running, from `sim/`:
 
 The viewer joins the Gazebo container's network, so it is on the same ROS network as the companion. It uses UDP only, the same setting as the clock bridge, because the viewer runs as root and the companion does not.
 
-The saved layout, `rqt/evadersim.perspective`, opens six views:
+The saved layout, `sim/evadersim.perspective`, opens six views:
 
 | View | Shows |
 | :--- | :--- |
@@ -119,7 +119,7 @@ The saved layout, `rqt/evadersim.perspective`, opens six views:
 
 Only the downward IR camera is bridged into ROS. The other three cameras are on the browser page.
 
-To change the saved layout, run `./evader rqt write`, rearrange the views, then use **Perspectives**, then **Export**, and save over `/rqt/evadersim.perspective`.
+To change the saved layout, run `./evader rqt write`, rearrange the views, then use **Perspectives**, then **Export**, and save over `/evadersim.perspective`.
 
 ### Stop
 
@@ -133,16 +133,16 @@ The replay of the 2026-12-03 browser session is kept in the repository: [open `r
 
 ## Tests
 
-`./evader test smoke`, `./evader test find` and `./evader test track` run the scored tests, each on a fresh stack. [`sim/README.md`](sim/README.md) explains what each one checks and where the results go.
+`./evader test smoke` and `./evader test track` each start a fresh stack, run one procedure, and tear it down. `./evader test all` runs both in order. See [`sim/README.md`](sim/README.md).
 
 ## Repository layout
 
 | Path | Contents |
 | :--- | :--- |
-| `sim/` | Simulation: compose file, Gazebo world and models, ArduPilot parameters, browser controller, test harness. See [`sim/README.md`](sim/README.md). |
+| `sim/` | Simulation: compose file, assets, browser controller, and `evader_sim_py` test package. See [`sim/README.md`](sim/README.md). |
 | `ros/` | Companion ROS 2 workspace: beacon detector, car estimator, quad position controller and goal server. See [`ros/README.md`](ros/README.md). |
-| `evader-py/` | Algorithms the ROS nodes import: car model, beacon measurement, filter, follow law. See below. |
-| `documentation/` | ConOps, architecture, and design documents |
+| `evader-py/` | Algorithms the ROS nodes import. Directory guide: [`evader-py/README.md`](evader-py/README.md). Install and a short example are below. |
+| `documentation/` | Designs and runbooks. Start at [`documentation/README.md`](documentation/README.md). |
 
 ## evader-py
 
@@ -157,6 +157,13 @@ python3 -m venv .venv
 
 That installs the package in editable mode and the notebook dependencies (NumPy, Matplotlib, IPython). The package alone, with NumPy, is `pip install -e "./evader-py"`.
 
+The formatter and the style check are host tools, not notebook packages. Python versions, the rules, and the sub-project report are in [`documentation/developers.md`](documentation/developers.md).
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pre-commit install
+```
+
 The algebra checks are in `evader-py/tests` (pytest, `pip install -e "./evader-py[test]"`):
 
 ```bash
@@ -167,7 +174,7 @@ The algebra checks are in `evader-py/tests` (pytest, `pip install -e "./evader-p
 | :--- | :--- |
 | [`evader-py/notebooks/car-dynamics.ipynb`](evader-py/notebooks/car-dynamics.ipynb) | Car process step. Written model: [`car-dynamics-proposal.md`](documentation/estimation/car-dynamics-proposal.md) |
 | [`evader-py/notebooks/measurement-model.ipynb`](evader-py/notebooks/measurement-model.ipynb) | Beacon pixels and pose. Written model: [`ekf-measurement-model-design.md`](documentation/estimation/ekf-measurement-model-design.md) |
-| [`evader-py/notebooks/bag-estimator.ipynb`](evader-py/notebooks/bag-estimator.ipynb) | Car filter on a companion bag or a `frames.jsonl` extract, the consistency report, and a 3D replay |
+| [`evader-py/notebooks/bag-estimator.ipynb`](evader-py/notebooks/bag-estimator.ipynb) | The same filter replay as `python -m evader_py.analyze`, written out as cells |
 
 The filter contract is [`documentation/estimation/car-ekf-design.md`](documentation/estimation/car-ekf-design.md).
 
@@ -193,9 +200,7 @@ import numpy as np
 from evader_py import predict
 from evader_py.ekf import Estimate, with_calibration
 
-estimate = with_calibration(
-    Estimate(state.names, state.values, np.eye(process.n))
-)
+estimate = with_calibration(Estimate(state.names, state.values, np.eye(process.n)))
 estimate = predict(estimate, (0.2, 0.5), process, longitudinal_accel=0.0)
 ```
 
@@ -206,7 +211,7 @@ estimate = predict(estimate, (0.2, 0.5), process, longitudinal_accel=0.0)
 The quad's downward IR camera sees a 4-LED infrared beacon on the car's roof, and the companion turns each frame into the car's position and heading in the map frame. The same companion image runs on the drone's Raspberry Pi 5; the sim and the field differ only by `config:=sim` or `config:=field`.
 
 - **The companion flies the quad. It does not drive the car.** The car is driven through its RC receiver port, by you from the browser or by the track test. Neither uses RC override.
-- **The car estimate** is one beacon pose per camera frame on `/ugv/odom`. Height comes from the beacon range alone, and the filter in `evader-py` is not wired into a node yet.
+- **The car estimate** is the filter mean on `/ugv/odom`: predict on the car's RC command, then a pixel update from the beacon centroids. Height on `/ugv/track_status` comes from the beacon range alone.
 - **The algorithms** live in `evader-py` and the nodes import them, so the sim and the field run the same code.
 
 [`documentation/system.md`](documentation/system.md) has the diagram of what runs and the list of open items.
@@ -220,6 +225,7 @@ The quad's downward IR camera sees a 4-LED infrared beacon on the car's roof, an
 | [`documentation/analysis/README.md`](documentation/analysis/README.md) | From a SITL bag and `truth_<stamp>.jsonl` to the host report and replay page |
 | [`documentation/companion.md`](documentation/companion.md) | The companion image, node by node, as the launch starts it |
 | [`documentation/algorithms.md`](documentation/algorithms.md) | `evader-py`: the modules the nodes call, and the ones used only for host checks |
+| [`documentation/developers.md`](documentation/developers.md) | Editor container for companion Python completions |
 
 ### Development approach
 
@@ -227,4 +233,4 @@ Each topic moves through research, then design, then implementation, with review
 
 ## Safety
 
-Two vehicles operate together. Every test needs a pilot who can take manual control of the drone, a separate manual RC override for the car, and a check of the local drone regulations for the test site. Failsafe behaviour is specified in the ConOps and must be verified in simulation before field use.
+Two vehicles operate together. Every test needs a pilot who can take manual control of the drone, a separate manual control of the car, and a check of the local drone regulations for the test site. The operational concepts are [`documentation/conops/traversal.md`](documentation/conops/traversal.md) and [`documentation/conops/closed-area-evasion.md`](documentation/conops/closed-area-evasion.md). Field failsafes are not specified yet.

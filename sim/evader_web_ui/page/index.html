@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vehicle control</title>
+<style>
+  :root { --bg:#111418; --panel:#1b2027; --text:#e6e9ee; --muted:#8a94a3; --accent:#4da3ff; --bad:#ff5d5d; --ok:#3ccf7a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 system-ui, sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:10px 16px; background:var(--panel); }
+  header label { color:var(--muted); }
+  select, button { background:#252c35; color:var(--text); border:1px solid #39424e; border-radius:6px; padding:5px 8px; font:inherit; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#06121f; font-weight:600; }
+  main { display:grid; grid-template-columns: minmax(0,1fr) 320px; gap:12px; padding:12px 16px; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+  .view { position:relative; background:#000; border-radius:8px; overflow:hidden; aspect-ratio:16/10; min-height:220px; }
+  .view.tall { aspect-ratio:3/4; }
+  .view img { width:100%; height:100%; object-fit:contain; display:block; }
+  .view .none { position:absolute; inset:0; display:grid; place-items:center; color:var(--muted); }
+  .btns button:disabled { opacity:0.45; cursor:not-allowed; }
+  #banner { display:none; margin:12px 16px 0; padding:10px 14px; border-radius:8px; background:var(--bad); color:#fff; font-weight:600; }
+  aside { background:var(--panel); border-radius:8px; padding:12px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:14px 0 8px; }
+  h2:first-child { margin-top:4px; }
+  .arm { font-size:22px; font-weight:700; margin:0; }
+  .now { margin:2px 0 0; }
+  .sub { color:var(--muted); margin:4px 0 0; }
+  .row { display:grid; grid-template-columns: 78px 1fr auto; gap:8px; align-items:center; margin:4px 0; }
+  .bar { height:10px; background:#252c35; border-radius:5px; position:relative; overflow:hidden; }
+  .bar span { position:absolute; top:0; bottom:0; background:var(--accent); }
+  .bar::after { content:""; position:absolute; left:50%; top:0; bottom:0; width:1px; background:#4b5563; }
+  .num { text-align:right; font-variant-numeric: tabular-nums; color:var(--muted); }
+  #state { font-weight:600; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); }
+  dl { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; margin:0; color:var(--muted); }
+  dt { color:var(--text); font-family: ui-monospace, monospace; }
+  dl.modes dt.on, dl.modes dd.on { color:var(--accent); font-weight:600; }
+  dl.modes dd.dead { font-style: italic; }
+  .btns { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+  .btns button { padding:6px 10px; }
+  #optional { margin:0 16px 16px; background:var(--panel); border-radius:8px; padding:12px; }
+  #optional h2 { margin:0 0 10px; }
+  .cams { display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:10px; }
+  .cam { border:1px solid #39424e; border-radius:8px; overflow:hidden; background:#151a20; }
+  .camhead { display:flex; align-items:center; gap:8px; padding:8px 10px; color:var(--muted); }
+  .camhead label { display:flex; align-items:center; gap:6px; cursor:pointer; }
+  .camview { position:relative; aspect-ratio:16/10; background:#000; }
+  .camview img { width:100%; height:100%; object-fit:contain; display:block; }
+  .camview .none { position:absolute; inset:0; display:grid; place-items:center; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <label>Vehicle <select id="vehicle"><option value="car">Car</option><option value="quad">Quad</option></select></label>
+  <label>Input <select id="source"><option value="gamepad">Xbox controller</option><option value="keyboard">Keyboard</option></select></label>
+  <label>Driver view <select id="driver_view"><option value="">No view</option></select></label>
+  <button id="connect" class="primary">Take control</button>
+  <span id="state">Not connected</span>
+</header>
+<div id="banner"></div>
+<main>
+  <div class="view" id="viewbox"><img id="view" alt=""><div class="none" id="noview">No view</div></div>
+  <aside>
+    <h2>Vehicle</h2>
+    <div id="fleet"><p class="arm sub">No link</p></div>
+    <h2>Actions</h2>
+    <div class="btns">
+      <button id="arm_toggle_btn">Arm</button>
+      <button id="pause_toggle_btn">Pause Gazebo</button>
+    </div>
+    <h2>Mode switch</h2>
+    <div id="modes"></div>
+    <h2>What the vehicle receives</h2>
+    <div id="channels"></div>
+    <h2>Controls</h2>
+    <div id="help"></div>
+  </aside>
+</main>
+<section id="optional">
+  <h2>Raw camera feeds</h2>
+  <div class="cams" id="camgrid"></div>
+</section>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const CAMERA_LABELS = {
+  fpv_bore: "FPV bore",
+  fpv_mux: "FPV mux",
+  gazebo_sim: "Gazebo sim",
+  bore_rgb: "Bore RGB (raw)",
+  bore_ir: "Bore IR (raw)",
+  forward_rgb: "Forward RGB (raw)",
+  forward_ir: "Forward IR (raw)",
+};
+const AXES = ["left_x", "left_y", "right_x", "right_y"];
+// Standard Gamepad mapping (Xbox layout): buttons 6 and 7 are the triggers.
+const BUTTONS = { a: 0, b: 1, x: 2, y: 3, left_bumper: 4, right_bumper: 5, back: 8, start: 9 };
+const PAD = { a: "A", b: "B", x: "X", y: "Y", left_bumper: "LB", right_bumper: "RB" };
+const CHANNEL_NAMES = {
+  car: { 1: "Steering", 3: "Throttle", 8: "Mode" },
+  quad: { 1: "Roll", 2: "Pitch", 3: "Throttle", 4: "Yaw", 5: "Mode" },
+};
+const AXIS_LABELS = {
+  car: { left_x: "steer left / right", right_trigger: "forward", left_trigger: "reverse" },
+  quad: { left_y: "throttle up / down (holds)", left_x: "yaw left / right", right_y: "pitch forward / back", right_x: "roll left / right" },
+};
+let config = null, ws = null, timer = null, keys = new Set(), padIndex = null, lastStatus = null;
+let releasing = false, greeted = false;
+// Chrome refreshes Gamepad axes during an animation frame, and some frames
+// report no pad at all. Dropping the stream on those frames releases the
+// steering joints, and each front wheel then casters on its own. Keep the
+// last sample and replace it only when a frame actually has the pad.
+let latestPad = null;
+
+fetch("/config.json").then(r => r.json()).then(c => {
+  config = c;
+  renderDriverViews();
+  renderCameraWindows();
+  setDriverView();
+  showHelp();
+  updateActionButtons();
+  if (lastStatus) showStatus(lastStatus, $("vehicle").value);
+});
+
+function modeMeta(vehicle) {
+  const v = config && config.vehicles[vehicle];
+  if (!v) return null;
+  if (v.mode) return v.mode;
+  const buttons = Object.keys(v.mode_keys || {});
+  if (!buttons.length) return null;
+  return { channel: vehicle === "car" ? 8 : 5, buttons, positions: [], keys: buttons.map(b => v.mode_keys[b]) };
+}
+
+function vehicleLabel(id) {
+  const opt = [...$("vehicle").options].find(o => o.value === id);
+  return opt ? opt.textContent : id;
+}
+
+function showHelp() {
+  const v = $("vehicle").value, src = $("source").value, help = $("help");
+  const arm = v === "car"
+    ? "<dt>Arm</dt><dd>throttle at zero, steering held right</dd>"
+    : "<dt>Take control</dt><dd>an armed quad in Guided enters Loiter, throttle at mid</dd><dt>Arm</dt><dd>throttle down, yaw right</dd>";
+  if (src === "gamepad") {
+    help.innerHTML = v === "car"
+      ? `<dl><dt>Left stick</dt><dd>steer</dd><dt>Right trigger</dt><dd>forward</dd><dt>Left trigger</dt><dd>reverse</dd>${arm}</dl>`
+      : `<dl><dt>Left stick</dt><dd>throttle, yaw</dd><dt>Right stick</dt><dd>pitch, roll</dd>${arm}</dl>`;
+    return;
+  }
+  if (!config) return;
+  const c = config.vehicles[v], rows = [];
+  const label = AXIS_LABELS[v] || {};
+  for (const [axis, k] of Object.entries(c.keys)) {
+    const keyText = [k.negative, k.positive].filter(Boolean).map(x => x.toUpperCase()).join(" / ");
+    rows.push(`<dt>${keyText}</dt><dd>${label[axis] || axis}</dd>`);
+  }
+  rows.push(arm);
+  help.innerHTML = `<dl>${rows.join("")}</dl>`;
+}
+
+function modeList(vehicle, msg) {
+  const meta = modeMeta(vehicle);
+  if (!meta) return "";
+  const src = $("source").value;
+  const v = msg && msg.vehicles[vehicle];
+  const slots = v && v.modes;
+  const pwm = v && v.pwm;
+  const live = !!(v && v.connected);
+  const rows = meta.buttons.map((button, i) => {
+    const key = src === "keyboard" ? (meta.keys[i] || "").toUpperCase() : PAD[button];
+    const named = slots ? (slots[i] || "no mode") : String(i + 1);
+    const on = live && pwm && pwm[meta.channel - 1] === meta.positions[i];
+    const dead = !!(slots && !slots[i]);
+    const cls = [on ? "on" : "", dead ? "dead" : ""].filter(Boolean).join(" ");
+    return `<dt class="${cls}">${key}</dt><dd class="${cls}">${named}</dd>`;
+  });
+  return `<dl class="modes">${rows.join("")}</dl>`;
+}
+
+function fleetHtml(msg, vehicle) {
+  const v = msg && msg.vehicles[vehicle];
+  if (!v) return `<p class="arm sub">No link</p>`;
+  let head;
+  if (v.armed == null) head = `<p class="arm sub">No link</p>`;
+  else {
+    const mode = v.mode || "no mode";
+    head = `<p class="arm ${v.armed ? "ok" : ""}">${v.armed ? "Armed" : "Disarmed"}</p>`
+      + `<p class="now">Mode <b>${mode}</b></p>`;
+  }
+  const others = Object.keys(msg.vehicles).filter(n => n !== vehicle).map(n => {
+    const o = msg.vehicles[n];
+    const text = o.armed == null ? "no link" : `${o.armed ? "Armed" : "Disarmed"} · ${o.mode || "no mode"}`;
+    return `<p class="sub">${vehicleLabel(n)}: ${text}</p>`;
+  });
+  return head + others.join("");
+}
+
+function cameraLabel(name) {
+  return CAMERA_LABELS[name] || name;
+}
+
+function streamUrl(name) {
+  return `/camera/${name}.mjpg?t=${Date.now()}`;
+}
+
+function renderDriverViews() {
+  const sel = $("driver_view");
+  const current = sel.value;
+  const names = (config && config.driver_cameras) || [];
+  const opts = names.map((name) =>
+    `<option value="${name}">${cameraLabel(name)}</option>`
+  );
+  opts.push(`<option value="">No view</option>`);
+  sel.innerHTML = opts.join("");
+  const prefer = names.includes(current) ? current : (names[0] || "");
+  sel.value = prefer;
+}
+
+function setDriverView() {
+  const name = $("driver_view").value;
+  const box = $("viewbox");
+  const img = $("view");
+  img.src = name ? streamUrl(name) : "";
+  img.alt = name ? cameraLabel(name) : "";
+  img.style.display = name ? "block" : "none";
+  $("noview").style.display = name ? "none" : "grid";
+  box.classList.toggle("tall", name === "fpv_mux");
+}
+
+function renderCameraWindows() {
+  const grid = $("camgrid");
+  const names = (config && config.raw_cameras) || [];
+  if (!names.length) {
+    grid.innerHTML = `<p class="sub">No raw camera streams available.</p>`;
+    return;
+  }
+  const cards = names.map((name) => `
+    <article class="cam" data-camera="${name}">
+      <div class="camhead">
+        <label><input type="checkbox" data-toggle="${name}"> ${cameraLabel(name)}</label>
+      </div>
+      <div class="camview">
+        <img id="cam_${name}" alt="${cameraLabel(name)}">
+        <div class="none" id="cam_none_${name}">Hidden</div>
+      </div>
+    </article>
+  `);
+  grid.innerHTML = cards.join("");
+  for (const name of names) {
+    const box = grid.querySelector(`input[data-toggle="${name}"]`);
+    box.addEventListener("change", () => setOptionalCamera(name, box.checked));
+    setOptionalCamera(name, false);
+  }
+}
+
+function setOptionalCamera(name, show) {
+  const img = $(`cam_${name}`);
+  const none = $(`cam_none_${name}`);
+  if (!img || !none) return;
+  img.src = show ? streamUrl(name) : "";
+  img.style.display = show ? "block" : "none";
+  none.style.display = show ? "none" : "grid";
+}
+
+function readGamepad() {
+  const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
+  const pad = padIndex !== null ? pads.find(p => p.index === padIndex) : pads[0];
+  if (!pad) return null;
+  padIndex = pad.index;
+  const axes = {};
+  AXES.forEach((name, i) => axes[name] = pad.axes[i] ?? 0);
+  axes.left_trigger = pad.buttons[6]?.value ?? 0;
+  axes.right_trigger = pad.buttons[7]?.value ?? 0;
+  const buttons = {};
+  for (const [name, i] of Object.entries(BUTTONS)) buttons[name] = !!pad.buttons[i]?.pressed;
+  return { axes, buttons };
+}
+
+function send() {
+  if (!greeted || releasing || !ws || ws.readyState !== WebSocket.OPEN) return;
+  const src = $("source").value;
+  if (src === "keyboard") {
+    ws.send(JSON.stringify({ type: "input", source: "keyboard", connected: true, keys: [...keys] }));
+    return;
+  }
+  // A seat with no pad sample still has to check in. Otherwise the bridge
+  // treats the open page as a lost controller and pauses the world.
+  if (!latestPad) {
+    if ($("state").textContent !== "Press a button on the controller") {
+      setState("Press a button on the controller", false);
+    }
+    ws.send(JSON.stringify({ type: "input", source: "gamepad", connected: true, axes: {}, buttons: {} }));
+    return;
+  }
+  if ($("state").textContent === "Press a button on the controller") {
+    setState(`Controlling the ${$("vehicle").value}`, true);
+  }
+  ws.send(JSON.stringify({ type: "input", source: "gamepad", connected: true, ...latestPad }));
+}
+
+function setState(text, ok) { $("state").textContent = text; $("state").className = ok ? "ok" : "bad"; }
+
+function sendControl(action) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    setState("Connect before sending control actions", false);
+    return;
+  }
+  ws.send(JSON.stringify({ type: "control", action }));
+}
+
+function selectedVehicleStatus() {
+  if (!lastStatus) return null;
+  return lastStatus.vehicles && lastStatus.vehicles[$("vehicle").value];
+}
+
+function controlReady() {
+  return !!(ws && ws.readyState === WebSocket.OPEN && greeted && !releasing);
+}
+
+function updateActionButtons() {
+  const v = selectedVehicleStatus();
+  const armBtn = $("arm_toggle_btn");
+  const pauseBtn = $("pause_toggle_btn");
+  const ready = controlReady();
+  armBtn.textContent = v && v.armed ? "Disarm" : "Arm";
+  pauseBtn.textContent = lastStatus && lastStatus.paused ? "Resume Gazebo" : "Pause Gazebo";
+  armBtn.disabled = !ready;
+  pauseBtn.disabled = !ready;
+  armBtn.title = ready ? "" : "Take control first";
+  pauseBtn.title = ready ? "" : "Take control first";
+}
+
+function connect() {
+  if (ws) {
+    releasing = true;
+    clearInterval(timer);
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "release" }));
+    ws.close();
+    return;
+  }
+  releasing = false;
+  greeted = false;
+  const vehicle = $("vehicle").value;
+  ws = new WebSocket(`ws://${location.host}/`);
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ type: "hello", vehicle }));
+    greeted = true;
+    timer = setInterval(send, 20);
+    $("connect").textContent = "Release control";
+    $("vehicle").disabled = true;
+    setState(`Controlling the ${vehicle}`, true);
+    updateActionButtons();
+  };
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === "refused") { setState(msg.reason, false); return; }
+    if (msg.type === "control_ack") {
+      updateActionButtons();
+      if (!msg.ok) {
+        setState(`Action failed: ${msg.reason || msg.action}`, false);
+        return;
+      }
+      setState(`Controlling the ${$("vehicle").value}`, true);
+      return;
+    }
+    if (msg.type === "status") showStatus(msg, $("vehicle").value);
+  };
+  ws.onclose = () => {
+    clearInterval(timer); ws = null; greeted = false;
+    $("connect").textContent = "Take control";
+    $("vehicle").disabled = false;
+    setState("Not connected", false);
+    updateActionButtons();
+  };
+}
+
+function showStatus(msg, vehicle) {
+  lastStatus = msg;
+  updateActionButtons();
+  const errors = Object.entries(msg.vehicles).filter(([, v]) => v.error).map(([n, v]) => `${n}: ${v.error}`);
+  const banner = $("banner");
+  banner.style.display = errors.length ? "block" : "none";
+  banner.textContent = errors.length ? `Simulator error, simulation paused. ${errors.join("; ")}. Reconnect the controller to resume.` : "";
+  $("fleet").innerHTML = fleetHtml(msg, vehicle);
+  $("modes").innerHTML = modeList(vehicle, msg);
+  const info = msg.vehicles[vehicle];
+  if (!info.connected) {
+    $("channels").innerHTML = `<p class="sub">Sent while this page has control.</p>`;
+    return;
+  }
+  const meta = modeMeta(vehicle);
+  const slots = info.modes;
+  const names = CHANNEL_NAMES[vehicle], rows = [];
+  for (const [ch, label] of Object.entries(names)) {
+    const v = info.pwm[ch - 1], f = Math.max(0, Math.min(1, (v - 1000) / 1000));
+    const left = Math.min(f, 0.5) * 100, width = Math.abs(f - 0.5) * 100;
+    let num = String(v);
+    if (meta && Number(ch) === meta.channel && slots) {
+      const i = meta.positions.indexOf(v);
+      if (i >= 0) num = slots[i] || "no mode";
+    }
+    rows.push(`<div class="row"><span>${label}</span><div class="bar"><span style="left:${left}%;width:${width}%"></span></div><span class="num" title="${v}">${num}</span></div>`);
+  }
+  $("channels").innerHTML = rows.join("");
+}
+
+async function poll() {
+  try {
+    const msg = await (await fetch("/status.json")).json();
+    showStatus(msg, $("vehicle").value);
+  } catch (e) { /* bridge not up yet */ }
+}
+
+function refresh() {
+  showHelp();
+  if (lastStatus) showStatus(lastStatus, $("vehicle").value);
+}
+
+let lastSend = 0;
+function pollPad() {
+  const pad = readGamepad();
+  if (pad) latestPad = pad;
+  // setInterval is clamped to 1 Hz when this tab is not the focused window.
+  // Sending from the animation frame keeps a visible page at the stick rate.
+  const now = performance.now();
+  if (now - lastSend >= 20) { lastSend = now; send(); }
+  requestAnimationFrame(pollPad);
+}
+requestAnimationFrame(pollPad);
+window.addEventListener("gamepaddisconnected", (e) => {
+  if (e.gamepad.index === padIndex && ws && $("source").value === "gamepad") {
+    ws.send(JSON.stringify({ type: "input", connected: false }));
+  }
+  if (e.gamepad.index === padIndex) { padIndex = null; latestPad = null; }
+});
+window.addEventListener("keydown", (e) => { if (!e.repeat) keys.add(e.key.toLowerCase()); });
+window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+window.addEventListener("blur", () => keys.clear());
+$("connect").onclick = connect;
+$("vehicle").onchange = refresh;
+$("source").onchange = refresh;
+$("driver_view").onchange = setDriverView;
+$("arm_toggle_btn").onclick = () => {
+  const v = selectedVehicleStatus();
+  sendControl(v && v.armed ? "disarm" : "arm");
+};
+$("pause_toggle_btn").onclick = () => {
+  sendControl(lastStatus && lastStatus.paused ? "resume" : "pause");
+};
+updateActionButtons();
+setDriverView();
+setInterval(poll, 500);
+poll();
+</script>
+</body>
+</html>

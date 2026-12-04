@@ -1,6 +1,6 @@
 # Car model for the follow estimator
 
-The follow estimator publishes each beacon fix as the car pose. It has no motion model between frames. This proposal is that model: the process and measurement functions of an extended Kalman filter.
+`ugv_estimator` steps this process between camera frames. This page is that process. The measurement is [`ekf-measurement-model-design.md`](ekf-measurement-model-design.md).
 
 A steering command and a throttle command enter the filter. The measurement on a camera frame is the beacon pose or the LED pixels from that frame. The commands reach the chassis through the autopilot's controllers and through the steering servo and the motor controller. A model fitted from field logs is a model of that hardware. For each controller the fit reports three quantities. No values are assigned here, and none of them is a pass criterion.
 
@@ -12,7 +12,7 @@ Mass, inertia, tire parameters, delays, and controller response for this car are
 
 ## 1. Filter
 
-An extended Kalman filter linearizes a nonlinear process and a nonlinear measurement about the current estimate [1]. The process function takes the previous state and the command. A predict adds no process noise. The measurement function takes the state to the measurement [1].
+An extended Kalman filter linearizes a nonlinear process and a nonlinear measurement about the current estimate [1]. The process function takes the previous state and the command. This model adds no process noise on a predict. The package adds `PROCESS_NOISE_STD` on each predict; that addition is not part of this model. The measurement function takes the state to the measurement [1].
 
 The command depends on the mode. The turn-rate controller and the desired-speed-to-throttle controller run in every mode except Hold and Manual [2], [3]. In Manual the command is the steering and throttle input itself. In Guided, direct steering and throttle can be supplied as the input; the steering-speed scaling is then left unused [4]. The follow controller's yaw-rate and thrust setpoints are a third cut. The filter reads the Manual command, the car's RC input (decided 2026-12-03, `car-ekf-design.md` §4.1). When the drone drives the car it is a user that supplies that same Manual command (Section 6).
 

@@ -1,0 +1,78 @@
+# Oldest interpreter the package allows. The companion and sim images run 3.12.
+# Targeting the floor keeps fixes valid on both. See documentation/developers.md.
+target-version = "py311"
+line-length = 100
+
+extend-exclude = [
+    ".venv",
+    "venv",
+    "notebooks",
+    "ros/build",
+    "ros/install",
+    "ros/log",
+    "sim/results",
+    "target",
+    "*.ipynb",
+]
+
+[format]
+quote-style = "double"
+indent-style = "space"
+docstring-code-format = false
+
+[lint]
+select = [
+    "E",
+    "W",
+    "F",
+    "I",
+    "UP",
+    "B",
+    "SIM",
+    "C4",
+    "RUF",
+    "ANN",
+    "D",
+    "PTH",
+    "T20",
+    "C901",
+    "PLR0911",
+    "PLR0912",
+    "PLR0913",
+    "PLR0915",
+]
+ignore = [
+    "E501",   # the formatter owns line length
+    "UP009",  # keep #!/usr/bin/env python
+    "ANN401", # Any is a legal annotation
+    "D401",   # existing prose is descriptive, not imperative
+    "D205",   # module docs are paragraphs, not a summary plus a blank line
+    "RUF001", # multiplication sign and Greek letters in text
+    "RUF002",
+    "RUF003",
+]
+
+[lint.pydocstyle]
+convention = "pep257"
+
+[lint.mccabe]
+max-complexity = 15
+
+[lint.pylint]
+max-args = 8
+max-returns = 8
+max-branches = 16
+max-statements = 60
+
+[lint.per-file-ignores]
+# The hook and pre-commit start on system python3, which is 3.9 on macOS.
+"tools/format_scope.py" = ["UP036"]
+
+[lint.isort]
+known-first-party = [
+    "evader_py",
+    "evadersim_estimation",
+    "evadersim_perception",
+    "evadersim_planning",
+    "evadersim_interfaces",
+]

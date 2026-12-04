@@ -1,0 +1,14 @@
+# ROS 2 style, which is Google's, with the same column limit as ruff.toml.
+BasedOnStyle: Google
+ColumnLimit: 100
+IndentWidth: 2
+TabWidth: 2
+UseTab: Never
+DerivePointerAlignment: false
+PointerAlignment: Left
+AllowShortIfStatementsOnASingleLine: false
+AllowShortLoopsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: Inline
+SortIncludes: CaseSensitive
+ReflowComments: true
+Standard: c++17

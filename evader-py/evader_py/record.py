@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
 
 
 @dataclass(frozen=True)
 class Record:
+    """Name, value, unit, status, source, and meaning of one parameter."""
+
     name: str
     value: str
     unit: str
@@ -29,10 +31,7 @@ def format_records(rows: Sequence[Record]) -> str:
         f"{'name':<{name_w}}  {'value':>{value_w}}  {'unit':<{unit_w}}  "
         f"{'status':<{status_w}}  meaning"
     )
-    rule = (
-        f"{'':-<{name_w}}  {'':->{value_w}}  {'':-<{unit_w}}  "
-        f"{'':-<{status_w}}  {'':-<8}"
-    )
+    rule = f"{'':-<{name_w}}  {'':->{value_w}}  {'':-<{unit_w}}  {'':-<{status_w}}  {'':-<8}"
     lines = [header, rule]
     for row in rows:
         lines.append(

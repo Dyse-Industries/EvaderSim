@@ -20,7 +20,6 @@ The field car's RC calibration is unmeasured.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Tuple
 
 
 @dataclass(frozen=True)
@@ -34,6 +33,7 @@ class RcChannel:
     reversed: bool = False
 
     def __post_init__(self) -> None:
+        """Require minimum below trim below maximum, and a non-negative dead zone."""
         if not (self.minimum < self.trim < self.maximum):
             raise ValueError("RC calibration needs minimum < trim < maximum")
         if self.dead_zone < 0:
@@ -59,7 +59,7 @@ def manual_command(
     steer: RcChannel,
     throttle: RcChannel,
     steering_reversed_when_reversing: bool = True,
-) -> Tuple[float, float]:
+) -> tuple[float, float]:
     """(steer, throttle) in -1..1, the two-vector ``predict`` takes.
 
     ``steering_reversed_when_reversing`` is Rover's default pilot steer type

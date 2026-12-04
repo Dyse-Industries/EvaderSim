@@ -17,15 +17,18 @@ page keeps the scenario-runner wording and the bore camera.
 from __future__ import annotations
 
 import argparse
-import glob
 import json
+import logging
 import math
-import os
+import sys
+from pathlib import Path
 
 from evader_py.scenes import bore_camera
 
+log = logging.getLogger(__name__)
 
-def _r(x, digits=4):
+
+def _r(x: float | int | list | None, digits: int = 4) -> float | int | list | None:
     if x is None:
         return None
     if isinstance(x, list):
@@ -37,51 +40,59 @@ def _r(x, digits=4):
 
 def _load(folder: str) -> dict:
     seeds = []
-    for seed_dir in sorted(glob.glob(os.path.join(folder, "seed_*"))):
-        est = [json.loads(line) for line in open(os.path.join(seed_dir, "filter", "estimates.jsonl"))]
-        tru = [json.loads(line) for line in open(os.path.join(seed_dir, "harness", "truth.jsonl"))]
-        joined = [json.loads(line) for line in open(os.path.join(seed_dir, "joined.jsonl"))]
-        user_path = os.path.join(seed_dir, "user", "commands.jsonl")
-        if not os.path.exists(user_path) or "quad_rotation" not in tru[0]:
+    root = Path(folder)
+    for seed_dir in sorted(root.glob("seed_*")):
+        with (seed_dir / "filter" / "estimates.jsonl").open() as f:
+            est = [json.loads(line) for line in f]
+        with (seed_dir / "harness" / "truth.jsonl").open() as f:
+            tru = [json.loads(line) for line in f]
+        with (seed_dir / "joined.jsonl").open() as f:
+            joined = [json.loads(line) for line in f]
+        user_path = seed_dir / "user" / "commands.jsonl"
+        if not user_path.exists() or "quad_rotation" not in tru[0]:
             raise ValueError(f"{seed_dir} has no quad plant record; re-run the scenario")
-        user = [json.loads(line) for line in open(user_path)]
+        with user_path.open() as f:
+            user = [json.loads(line) for line in f]
         if not (len(est) == len(tru) == len(joined) == len(user)):
             raise ValueError(f"{seed_dir} filter, label, and user records differ in length")
         names = est[0]["names"]
         tnames = tru[0]["names"]
         ti = [tnames.index(n) for n in names]
         steps = []
-        for e, t, j, u in zip(est, tru, joined, user):
+        for e, t, j, u in zip(est, tru, joined, user, strict=False):
             ix, iy = names.index("X"), names.index("Y")
             cov = e["covariance"]
-            steps.append({
-                "t": _r(e["t"], 3),
-                "truth": _r([t["state"][i] for i in ti]),
-                "mean": _r(e["mean"]),
-                "pxy": _r([cov[ix][ix], cov[ix][iy], cov[iy][iy]], 8),
-                "cam": _r(e["camera_position"], 3),
-                "rot": _r(e["camera_rotation"], 5),
-                "meas": _r(e["measured_px"], 1),
-                "pred": _r(e.get("predicted_px"), 1),
-                "pairs": e["pairs"],
-                "src": t["centroid_led"],
-                "pled": e.get("predicted_led"),
-                "nees": _r(j["nees"], 3),
-                "nis": _r(j["nis"], 3),
-                "nisdof": j["nis_dof"],
-                "wrong": j["wrong_pairs"],
-                "cmd": _r(e["command"], 3),
-                "plant": _r(t["quad_position"], 3),
-                "prot": _r(t["quad_rotation"], 5),
-                "tilt": _r(t["quad_tilt_rad"], 4),
-                "qcmd": _r(u["quad_command"], 3),
-                "setpoint": _r(u["setpoint"], 3),
-                "reported": _r(u["reported_position"], 3),
-            })
-        seeds.append({"name": os.path.basename(seed_dir), "names": names, "steps": steps})
-    with open(os.path.join(folder, "consistency.json")) as f:
+            steps.append(
+                {
+                    "t": _r(e["t"], 3),
+                    "truth": _r([t["state"][i] for i in ti]),
+                    "mean": _r(e["mean"]),
+                    "pxy": _r([cov[ix][ix], cov[ix][iy], cov[iy][iy]], 8),
+                    "cam": _r(e["camera_position"], 3),
+                    "rot": _r(e["camera_rotation"], 5),
+                    "meas": _r(e["measured_px"], 1),
+                    "pred": _r(e.get("predicted_px"), 1),
+                    "pairs": e["pairs"],
+                    "src": t["centroid_led"],
+                    "pled": e.get("predicted_led"),
+                    "nees": _r(j["nees"], 3),
+                    "nis": _r(j["nis"], 3),
+                    "nisdof": j["nis_dof"],
+                    "wrong": j["wrong_pairs"],
+                    "cmd": _r(e["command"], 3),
+                    "plant": _r(t["quad_position"], 3),
+                    "prot": _r(t["quad_rotation"], 5),
+                    "tilt": _r(t["quad_tilt_rad"], 4),
+                    "qcmd": _r(u["quad_command"], 3),
+                    "setpoint": _r(u["setpoint"], 3),
+                    "reported": _r(u["reported_position"], 3),
+                    "started": bool(e.get("started", False)),
+                }
+            )
+        seeds.append({"name": seed_dir.name, "names": names, "steps": steps})
+    with (root / "consistency.json").open() as f:
         summary = json.load(f)
-    with open(os.path.join(folder, "run.json")) as f:
+    with (root / "run.json").open() as f:
         manifest = json.load(f)
     g = bore_camera()
     quad_user = next(c["detail"] for c in manifest["control_intervals"] if c["vehicle"] == "quad")
@@ -100,8 +111,14 @@ def _load(folder: str) -> dict:
         "config": manifest["config"],
         "camera": camera,
         "summary": {
-            "nees": {k: _r(summary["nees"][k]) for k in ("per_dof", "band_low_per_dof", "band_high_per_dof")},
-            "nis": {k: _r(summary["nis"][k]) for k in ("per_dof", "band_low_per_dof", "band_high_per_dof")},
+            "nees": {
+                k: _r(summary["nees"][k])
+                for k in ("per_dof", "band_low_per_dof", "band_high_per_dof")
+            },
+            "nis": {
+                k: _r(summary["nis"][k])
+                for k in ("per_dof", "band_low_per_dof", "band_high_per_dof")
+            },
             "runs": summary["runs"],
         },
         "seeds": seeds,
@@ -109,19 +126,21 @@ def _load(folder: str) -> dict:
 
 
 def write_replay(folder: str, out: str | None = None) -> str:
+    """Load one scenario folder and write its replay page."""
     data = _load(folder)
-    out = out or os.path.join(folder, "replay.html")
-    with open(out, "w") as f:
-        f.write(_PAGE.replace("/*DATA*/null", json.dumps(data, separators=(",", ":"))))
+    out = out or str(Path(folder) / "replay.html")
+    Path(out).write_text(_PAGE.replace("/*DATA*/null", json.dumps(data, separators=(",", ":"))))
     return out
 
 
 def main() -> None:
+    """Write replay.html for a scenario-runner folder."""
+    logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     parser = argparse.ArgumentParser(description="Write replay.html for a scenario-runner folder")
     parser.add_argument("folder")
     parser.add_argument("--out")
     a = parser.parse_args()
-    print(f"wrote {write_replay(a.folder, a.out)}")
+    log.info("wrote %s", write_replay(a.folder, a.out))
 
 
 _PAGE = r"""<!doctype html>
@@ -143,7 +162,8 @@ main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:12px;p
 .card{background:var(--panel);border:1px solid var(--rule);border-radius:8px;padding:10px}
 .card h2{font-size:13px;margin:0 0 6px;color:var(--muted);font-weight:600}
 canvas{width:100%;display:block;touch-action:none}
-#view{aspect-ratio:4/3}#img{aspect-ratio:16/10}.plot{aspect-ratio:3/1}
+#view{aspect-ratio:4/3}#img{aspect-ratio:16/10}.plot{aspect-ratio:3/1}#path{aspect-ratio:16/7}
+.wide{grid-column:1/-1}
 .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:0 16px 12px}
 .controls input[type=range]{flex:1;min-width:160px}
 button,select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:4px 10px}
@@ -167,16 +187,28 @@ button,select{font:inherit;color:var(--ink);background:var(--panel);border:1px s
 <span><i class="sw" style="background:var(--est)"></i>Estimate and 2σ ellipse</span>
 <span><i class="sw" style="background:var(--quad)"></i><span id="quadlegend">Quad plant, command, setpoint</span></span>
 <span><i class="sw" style="background:var(--quad)"></i>Reported camera and footprint</span>
-<span><i class="sw" style="background:var(--muted)"></i>Plant to reported pose</span></div></div>
+<span><i class="sw" style="background:var(--muted)"></i>Plant to reported pose</span>
+<span><i class="sw" style="background:var(--bad)"></i>Lock lost</span></div></div>
 <div class="side">
 <div class="card"><h2>Bore IR camera, full frame</h2><canvas id="img"></canvas>
 <div class="legend"><span>Drawn from the detector centroids at native resolution; the host runner has no renderer.</span>
 <label><input type="checkbox" id="overlay"> Overlay predicted LEDs (orange) and <span id="pairword">wrong pairs</span> (red)</label></div></div>
-<div class="card"><h2>NEES per degree of freedom</h2><canvas class="plot" id="nees"></canvas></div>
+<div class="card"><h2>NEES per degree of freedom</h2><canvas class="plot" id="nees"></canvas>
+<div class="legend"><span><i class="sw" style="background:var(--bad)"></i>Lock lost</span></div></div>
 <div class="card"><h2>NIS per degree of freedom</h2><canvas class="plot" id="nis"></canvas>
 <div class="legend"><span><i class="sw" style="background:var(--quad)"></i>Average over seeds, 95% band shaded</span>
-<span><i class="sw" style="background:var(--est)"></i>This seed</span></div></div>
-</div></main>
+<span><i class="sw" style="background:var(--est)"></i>This seed</span>
+<span><i class="sw" style="background:var(--bad)"></i>Lock lost</span></div></div>
+<div class="card"><h2>Horizontal gap to the viewing setpoint</h2><canvas class="plot" id="track"></canvas>
+<div class="legend"><span><i class="sw" style="background:var(--est)"></i>Gap (m)</span>
+<span><i class="sw" style="background:var(--bad)"></i>Lock lost</span></div></div>
+</div>
+<div class="card wide"><h2>Tracking path</h2><canvas id="path"></canvas>
+<div class="legend"><span><i class="sw" style="background:var(--truth)"></i>Truth car</span>
+<span><i class="sw" style="background:var(--est)"></i>Estimate</span>
+<span><i class="sw" style="background:var(--quad)"></i>Quad and viewing setpoint</span>
+<span><i class="sw" style="background:var(--bad)"></i>Lock lost</span></div></div>
+</main>
 <script>
 const D=/*DATA*/null;
 const L=D.labels;
@@ -236,7 +268,14 @@ function draw3d(){const [g,w,h]=fit($("view"));const st=S()[k];const [tx,ty,tp]=
  g.strokeStyle=css("--est");g.lineWidth=1.5;g.beginPath();let pp=null;
  for(let i=0;i<=48;i++){const th=i/48*2*Math.PI,u=m*Math.cos(th),v=n2*Math.sin(th);
   const p=proj([ex+u*Math.cos(ang)-v*Math.sin(ang),ey+u*Math.sin(ang)+v*Math.cos(ang),0.02],w,h);if(!p)continue;pp?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]);pp=p}g.stroke();
- box(g,tx,ty,tp,w,h,css("--truth"));box(g,ex,ey,ep,w,h,css("--est"));}
+ box(g,tx,ty,tp,w,h,css("--truth"));
+ if(k>0&&st.started)lostCar(g,ex,ey,w,h);else box(g,ex,ey,ep,w,h,css("--est"));
+ S().forEach((s,i)=>{if(i<=0||!s.started)return;const [x,y]=pose(s.mean);const p=proj([x,y,0.04],w,h);
+  if(!p)return;g.strokeStyle=css("--bad");g.lineWidth=1.5;g.beginPath();
+  g.moveTo(p[0]-4,p[1]-4);g.lineTo(p[0]+4,p[1]+4);g.moveTo(p[0]+4,p[1]-4);g.lineTo(p[0]-4,p[1]+4);g.stroke()});}
+function lostCar(g,x,y,w,h){const p=proj([x,y,0.2],w,h);if(!p)return;
+ g.strokeStyle=css("--bad");g.lineWidth=2;g.beginPath();g.arc(p[0],p[1],11,0,7);g.stroke();
+ g.beginPath();g.moveTo(p[0]-5,p[1]-5);g.lineTo(p[0]+5,p[1]+5);g.moveTo(p[0]+5,p[1]-5);g.lineTo(p[0]-5,p[1]+5);g.stroke()}
 function drawImg(){const [g,w,h]=fit($("img"));const st=S()[k],C=D.camera,s=Math.min(w/C.w,h/C.h);
  const ox=(w-C.w*s)/2,oy=(h-C.h*s)/2,map=p=>[ox+p[0]*s,oy+p[1]*s];
  g.clearRect(0,0,w,h);g.fillStyle="#000";g.fillRect(ox,oy,C.w*s,C.h*s);
@@ -255,21 +294,57 @@ function drawImg(){const [g,w,h]=fit($("img"));const st=S()[k],C=D.camera,s=Math
 function plot(id,key,mine){const [g,w,h]=fit($(id));const sum=D.summary[key],n=sum.per_dof.length;
  const vals=sum.per_dof.concat(sum.band_high_per_dof).filter(v=>v!=null);let top=Math.max(2.5,...sum.band_high_per_dof.filter(v=>v!=null));
  const seedVals=S().map(mine);top=Math.min(Math.max(top,...seedVals.filter(v=>v!=null&&isFinite(v))),50);
- const pad=28,X=i=>pad+(w-pad-6)*i/(n-1),Y=v=>h-16-(h-24)*Math.log1p(Math.min(v,top))/Math.log1p(top);
+ const pad=28,gutter=14,X=i=>pad+(w-pad-6)*i/(n-1),Y=v=>h-16-(h-16-gutter)*Math.log1p(Math.min(v,top))/Math.log1p(top);
  g.clearRect(0,0,w,h);g.fillStyle=css("--band");g.beginPath();
  sum.band_high_per_dof.forEach((v,i)=>{if(v!=null)g.lineTo(X(i),Y(v))});for(let i=n-1;i>=0;i--){const v=sum.band_low_per_dof[i];if(v!=null)g.lineTo(X(i),Y(v))}g.fill();
  g.fillStyle=css("--muted");g.font="10px system-ui";[0,1,top].forEach(v=>{g.fillText(v.toFixed(v<10?1:0),2,Y(v)+3)});
  g.strokeStyle=css("--rule");g.beginPath();g.moveTo(pad,Y(1));g.lineTo(w-6,Y(1));g.stroke();
  const trace=(arr,color,lw)=>{g.strokeStyle=color;g.lineWidth=lw;g.beginPath();let on=false;arr.forEach((v,i)=>{if(v==null||!isFinite(v)){on=false;return}on?g.lineTo(X(i),Y(v)):g.moveTo(X(i),Y(v));on=true});g.stroke()};
  trace(sum.per_dof,css("--quad"),2);trace(seedVals,css("--est"),1);
- g.strokeStyle=css("--ink");g.beginPath();g.moveTo(X(k),4);g.lineTo(X(k),h-12);g.stroke();
- g.fillStyle=css("--muted");g.fillText(`log scale, capped at ${top.toFixed(0)}`,w-120,10);}
+ losses(g,X,n);
+ g.strokeStyle=css("--ink");g.beginPath();g.moveTo(X(k),gutter);g.lineTo(X(k),h-12);g.stroke();
+ g.fillStyle=css("--muted");g.fillText(`log scale, capped at ${top.toFixed(0)}`,w-128,h-4);}
+function losses(g,X,n){S().forEach((s,i)=>{if(i<=0||!s.started||i>=n)return;const x=X(i);
+ g.fillStyle=css("--bad");g.beginPath();g.moveTo(x,2);g.lineTo(x-3.5,10);g.lineTo(x+3.5,10);g.fill()})}
+function meters(id,vals){const [g,w,h]=fit($(id));const finite=vals.filter(v=>v!=null&&isFinite(v));
+ g.clearRect(0,0,w,h);if(finite.length<1){g.fillStyle=css("--muted");g.font="12px system-ui";g.fillText("none",8,18);return}
+ const n=vals.length,top=Math.max(1,...finite),pad=28,gutter=14,X=i=>pad+(w-pad-6)*i/(n-1),Y=v=>h-16-(h-16-gutter)*v/top;
+ g.fillStyle=css("--muted");g.font="10px system-ui";[0,top].forEach(v=>g.fillText(v.toFixed(v<10?1:0),2,Y(v)+3));
+ g.strokeStyle=css("--est");g.lineWidth=1.5;g.beginPath();let on=false;
+ vals.forEach((v,i)=>{if(v==null||!isFinite(v)){on=false;return}on?g.lineTo(X(i),Y(v)):g.moveTo(X(i),Y(v));on=true});g.stroke();
+ losses(g,X,n);g.strokeStyle=css("--ink");g.beginPath();g.moveTo(X(k),gutter);g.lineTo(X(k),h-12);g.stroke()}
+function drawPath(){const [g,w,h]=fit($("path"));const steps=S(),pts=[];
+ const add=(x,y)=>{if(x==null||!isFinite(x)||!isFinite(y))return;pts.push([x,y])};
+ steps.forEach(s=>{const [tx,ty]=pose(s.truth),[ex,ey]=pose(s.mean);
+  add(tx,ty);add(ex,ey);add(s.plant[0],s.plant[1]);if(s.setpoint)add(s.setpoint[0],s.setpoint[1])});
+ g.clearRect(0,0,w,h);if(pts.length<2){g.fillStyle=css("--muted");g.font="12px system-ui";g.fillText("no path",8,18);return}
+ let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+ pts.forEach(([x,y])=>{x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)});
+ const pad=18,dx=Math.max(x1-x0,1),dy=Math.max(y1-y0,1),sc=Math.min((w-2*pad)/dx,(h-2*pad)/dy);
+ const ox=(w-sc*dx)/2,oy=(h-sc*dy)/2,P=(x,y)=>[ox+(x-x0)*sc,h-(oy+(y-y0)*sc)];
+ const poly=(pick,color,lw,dash)=>{g.strokeStyle=color;g.lineWidth=lw;g.setLineDash(dash);g.beginPath();let on=false;
+  steps.forEach(st=>{const p=pick(st);if(!p){on=false;return}const q=P(p[0],p[1]);on?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]);on=true});g.stroke()};
+ poly(st=>{const [x,y]=pose(st.truth);return [x,y]},css("--truth"),1.6,[]);
+ poly(st=>{const [x,y]=pose(st.mean);return [x,y]},css("--est"),1.6,[]);
+ poly(st=>[st.plant[0],st.plant[1]],css("--quad"),1.3,[]);
+ poly(st=>st.setpoint?[st.setpoint[0],st.setpoint[1]]:null,css("--quad"),1,[4,3]);g.setLineDash([]);
+ steps.forEach((st,i)=>{if(i<=0||!st.started)return;const [x,y]=pose(st.mean),q=P(x,y);
+  g.strokeStyle=css("--bad");g.lineWidth=1.5;g.beginPath();
+  g.moveTo(q[0]-5,q[1]-5);g.lineTo(q[0]+5,q[1]+5);g.moveTo(q[0]+5,q[1]-5);g.lineTo(q[0]-5,q[1]+5);g.stroke()});
+ const st=steps[k],[tx,ty]=pose(st.truth),[ex,ey]=pose(st.mean);
+ const dot=(x,y,color)=>{const q=P(x,y);g.fillStyle=color;g.beginPath();g.arc(q[0],q[1],4,0,7);g.fill()};
+ dot(tx,ty,css("--truth"));dot(st.plant[0],st.plant[1],css("--quad"));
+ if(k>0&&st.started){const q=P(ex,ey);g.strokeStyle=css("--bad");g.lineWidth=2;g.beginPath();g.arc(q[0],q[1],7,0,7);g.stroke()}
+ else dot(ex,ey,css("--est"));
+ if(st.setpoint){const q=P(st.setpoint[0],st.setpoint[1]);g.strokeStyle=css("--quad");g.beginPath();g.arc(q[0],q[1],6,0,7);g.stroke()}}
 function render(){const st=S()[k];$("slider").max=S().length-1;$("slider").value=k;
  const n=N(),e=st.mean.map((v,i)=>v-st.truth[i]);
  const qv=st.qcmd,tilt=(st.tilt*180/Math.PI).toFixed(1);
  const gap=st.setpoint?` · to setpoint ${Math.hypot(st.plant[0]-st.setpoint[0],st.plant[1]-st.setpoint[1]).toFixed(2)} m`:"";
- $("readout").textContent=`t ${st.t.toFixed(2)} s · cmd ${st.cmd.map(v=>v.toFixed(2)).join(", ")} · error X ${e[0].toFixed(3)} m, Y ${e[1].toFixed(3)} m · NEES ${st.nees==null?"–":st.nees.toFixed(1)} · pairs ${st.pairs.length}${st.wrong?` (${st.wrong} ${L.pair})`:""} · ${D.quad_user} · quad ${qv[0].toFixed(2)}, ${qv[1].toFixed(2)}, ${qv[2].toFixed(2)} m/s, yaw ${qv[3].toFixed(2)} · tilt ${tilt}°${gap}`;
- draw3d();drawImg();plot("nees","nees",s=>s.nees==null?null:s.nees/n.length);plot("nis","nis",s=>s.nis==null?null:s.nis/s.nisdof);}
+ const lost=k>0&&st.started?` · lock lost, gap ${(st.t-S()[k-1].t).toFixed(2)} s`:"";
+ $("readout").textContent=`t ${st.t.toFixed(2)} s · cmd ${st.cmd.map(v=>v.toFixed(2)).join(", ")} · error X ${e[0].toFixed(3)} m, Y ${e[1].toFixed(3)} m · NEES ${st.nees==null?"–":st.nees.toFixed(1)} · pairs ${st.pairs.length}${st.wrong?` (${st.wrong} ${L.pair})`:""} · ${D.quad_user} · quad ${qv[0].toFixed(2)}, ${qv[1].toFixed(2)}, ${qv[2].toFixed(2)} m/s, yaw ${qv[3].toFixed(2)} · tilt ${tilt}°${gap}${lost}`;
+ draw3d();drawImg();drawPath();plot("nees","nees",s=>s.nees==null?null:s.nees/n.length);plot("nis","nis",s=>s.nis==null?null:s.nis/s.nisdof);
+ meters("track",S().map(s=>s.setpoint?Math.hypot(s.plant[0]-s.setpoint[0],s.plant[1]-s.setpoint[1]):null));}
 // Playback on a timer, not requestAnimationFrame, so it also runs in embedded or background views.
 let timer=null;
 function stop(){if(timer){clearInterval(timer);timer=null}playing=false;$("play").textContent="Play"}

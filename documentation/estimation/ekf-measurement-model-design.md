@@ -30,14 +30,14 @@
 
 - Lives in `evader_py.measurement` (the `evader-py` package). The node that will call it is `ugv_estimator` in `evadersim_estimation`, which places each beacon observation with the camera pose at the capture stamp.
 - Reads the beacon observation and that camera pose. Does not read truth state, scenario identifiers, or fault flags.
-- Camera geometry and the noise budget are in `camera-localization-sizing.md`. Layout, missed LEDs, and false blobs are in `led-layout-optimization.md`. Neither document supplies identifiers to inherit.
+- Camera geometry and the noise budget are in `camera-localization-sizing.md`. Layout, missed LEDs, and false blobs are exercised in `../perception/led-layout-optimization.ipynb`. Neither supplies identifiers to inherit.
 - Pieces: association of blobs to LEDs, pinhole prediction, innovation covariance, and a pose correction only when one planar solution is separated from the other.
 
 ---
 
 ### 4. Architecture
 
-- Module `evader_py.measurement`. Upstream geometry is `camera-localization-sizing.md`. Upstream layout cases are `led-layout-optimization.md`.
+- Module `evader_py.measurement`. Upstream geometry is `camera-localization-sizing.md`. Upstream layout cases are `../perception/led-layout-optimization.ipynb`.
 
 #### 4.1 Associated image points
 
@@ -47,16 +47,14 @@ def predict_pixels(
     layout_m: Sequence[Vec3],
     camera_pose: RigidTransform,
     intrinsics: Intrinsics,
-) -> list[Pixel]:
-    ...
+) -> list[Pixel]: ...
 
 
 def associate(
     predicted: Sequence[Pixel],
     centroids_px: Sequence[Pixel],
     led_ids: Sequence[int],
-) -> list[AssociatedPoint]:
-    ...
+) -> list[AssociatedPoint]: ...
 ```
 
 - Evaluated when the camera pose at the capture stamp exists. The image and that pose are not retained.
@@ -85,8 +83,7 @@ def pose_correction(
     associated: Sequence[AssociatedPoint],
     candidate_poses: Sequence[RigidTransform],
     reprojection_rms_px: Sequence[float],
-) -> RigidTransform | None:
-    ...
+) -> RigidTransform | None: ...
 ```
 
 - A pose correction exists when one pose is the maximum-likelihood pose of the associated points and its reprojection is separated from the other planar solution.
@@ -134,7 +131,7 @@ class NoMeasurement(Enum):
 
 - A single run is not a verdict. The seed set is unset.
 - A parameter with no source supports no numerical claim.
-- The simulator draws no sun and no glint (`led-layout-optimization.md`). A glint case exercised only there does not establish the outdoor case.
+- The simulator draws no sun and no glint. A glint case exercised only in the layout notebook does not establish the outdoor case.
 
 ---
 
@@ -153,7 +150,7 @@ class NoMeasurement(Enum):
 - Whether beacon range is its own height measurement. Affects §4.2.
 - Sources for the centroid std and the 6×6 pose covariance. The worked numbers in `camera-localization-sizing.md` are examples. Affects §4.2.
 - The explicit localization-variance equation of Thompson et al. [3], including pixel size and background. The collected text states the scaling with photon count and with background. Affects §4.2.
-- Forward-camera tilt, lens, and follow gain (`led-layout-optimization.md`). Affects §4.1.
+- Forward-camera tilt, lens, and follow gain (`../perception/led-layout-optimization.ipynb`). Affects §4.1.
 
 ---
 

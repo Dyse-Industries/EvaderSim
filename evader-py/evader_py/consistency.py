@@ -15,17 +15,22 @@ feeds the filter. The bands are statistics, not pass thresholds.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence, Tuple
 
 import numpy as np
+
+from evader_py.ekf import Innovation
 
 ANGLE_NAMES = ("phi",)
 DEFAULT_NEES_NAMES = ("X", "Y", "phi", "v")
 
 
 def state_error(
-    names: Sequence[str], estimate: np.ndarray, truth: np.ndarray, angles: Sequence[str] = ANGLE_NAMES
+    names: Sequence[str],
+    estimate: np.ndarray,
+    truth: np.ndarray,
+    angles: Sequence[str] = ANGLE_NAMES,
 ) -> np.ndarray:
     """Estimate minus truth, with angles wrapped to (-pi, pi]."""
     error = np.asarray(estimate, dtype=float) - np.asarray(truth, dtype=float)
@@ -60,7 +65,7 @@ def nees(
     return quadratic_form(error, np.asarray(covariance)[np.ix_(i, i)])
 
 
-def nis(innovation) -> float:
+def nis(innovation: Innovation) -> float:
     """NIS of one ``evader_py.ekf.Innovation``. Degrees of freedom are ``residual.size``."""
     return quadratic_form(innovation.residual, innovation.covariance)
 
@@ -101,6 +106,7 @@ class Band:
     high: float
 
     def where(self, value: float) -> str:
+        """Where ``value`` sits: below the band, inside it, above it, or not finite."""
         if not math.isfinite(value):
             return "not finite"
         if value < self.low:

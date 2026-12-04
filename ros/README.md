@@ -4,13 +4,15 @@ ROS 2 Jazzy workspace for the UAV companion computer. One image, `evadersim-comp
 
 ## Layout
 
+Each package under `src/` has its own short guide: [`src/README.md`](src/README.md). The image files are in [`docker/README.md`](docker/README.md).
+
 | Path | Contents |
 | :--- | :--- |
 | `src/evadersim_interfaces/` | Messages `BeaconObservation`, `TrackStatus`, `ModelParam` (defined, not published yet); actions `HoverAt`, `FollowCar` |
 | `src/evadersim_bringup/` | `launch/companion.launch.py`, `config/{sim,field}.yaml`, `config/mavros/`, `config/mavlink-router/`, `config/mounts/sim.yaml` (field mounts unmeasured) |
 | `src/evadersim_perception/` | `beacon_detector`: IR beacon blobs and pose from the bore IR camera; `beacon.py` is the solver |
-| `src/evadersim_estimation/` | `ugv_estimator`: one beacon fix per message on `/ugv/odom`, and `/ugv/track_status`. Does not call the filter yet |
-| `src/evadersim_planning/` | `uav_goal_server`: the `HoverAt` and `FollowCar` actions. `uav_position_controller`: always-on follow, publishes the same velocity setpoint |
+| `src/evadersim_estimation/` | `ugv_estimator`: the car filter on `/ugv/odom`, and `/ugv/track_status` |
+| `src/evadersim_planning/` | `uav_goal_server`: the quad's MAVROS server for `HoverAt` and `FollowCar`. `uav_setpoint_controller`: the only publisher of the quad setpoints |
 | `docker/Dockerfile` | `companion` target: ROS 2 Jazzy base, mavros, mavlink-router (pinned), the built workspace in `/opt/evadersim`, and `evader-py` in `/opt/.venv` with its pinned NumPy and OpenCV |
 | `compose.yaml` | `companion` (image as built) and `dev` (mounts `src/` for rebuilds) |
 
@@ -36,3 +38,7 @@ docker buildx build --platform linux/amd64,linux/arm64 -f docker/Dockerfile --ta
 docker compose run --rm dev colcon build --merge-install
 docker compose run --rm dev bash    # sources /ws/install on top of the image
 ```
+
+## Editor
+
+Autocomplete for `rclpy` and the message packages uses a dev container built on this image. It is not a compose service. [`../documentation/developers.md`](../documentation/developers.md).
