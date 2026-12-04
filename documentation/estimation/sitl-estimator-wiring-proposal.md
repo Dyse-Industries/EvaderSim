@@ -1,5 +1,7 @@
 # SITL wiring for the car estimator
 
+> **Retired (2026-12-04).** Not a description of what runs. Done or superseded: the `evader-py` import, the process and the RC subscription are already in `ugv_estimator`. What the node does now is in [`../companion.md`](../companion.md); the remaining filter wiring is in [`car-ekf-design.md`](car-ekf-design.md).
+
 **Status:** Draft proposal · **Date:** 2026-12-03
 
 Related: `car-ekf-design.md` (the filter and the `ugv_estimator` contract), `car-dynamics-proposal.md` (the process), `companion_ros2_proposal.md` (one graph in sim and field).

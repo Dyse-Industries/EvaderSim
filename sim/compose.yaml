@@ -2,6 +2,7 @@
 #   ./evader sim                          browser session at http://localhost:8090/
 #   ./evader test smoke|find|track [cases]
 #   ./evader attach                       shell in the running companion
+#   ./evader rqt                          rqt viewer on the Mac (XQuartz)
 #   ./evader stop
 # Profiles only select services. sim is the browser session. test is smoke, find, or track.
 # The companion starts in every run and flies the quad. Stop /uav/position_controller to take the sticks.
@@ -97,19 +98,29 @@ services:
     environment:
       ROS_DOMAIN_ID: "11"
     depends_on: [copter, rover, clock-bridge]
+    # Stop like Ctrl-C: exec makes ros2 launch the process that gets the signal, and it then
+    # stops every node and lets ros2 bag close the bag (metadata.yaml). The grace period
+    # covers launch's own SIGINT, SIGTERM, SIGKILL escalation (5 s each by default).
+    stop_signal: SIGINT
+    stop_grace_period: 30s
     command: >
-      bash -o pipefail -c "ros2 launch evadersim_bringup companion.launch.py config:=sim 2>&1 | tee /log/companion.log"
+      bash -c "s=${STAMP:-}; s=$${s:-$$(date +%Y-%m-%d_%H-%M-%S)};
+      exec ros2 launch evadersim_bringup companion.launch.py config:=sim
+      bag_stamp:=$$s bag_label:=${TEST:-sim}_${CASE:-session} > >(tee /log/companion.log) 2>&1"
 
-  # --- harness for the scored runs: ground truth and the companion's car estimate --------
+  # --- harness: ground truth on every run; the car estimate recorder on scored runs ------
+  # Every run: truth_<STAMP>.jsonl in $RUN pairs with the bag companion/<STAMP>_<run>_<case>, never
+  # inside the companion's folder. truth.jsonl links to the latest one for the evaluators.
   truth:
     <<: *gazebo
-    profiles: [test]
     depends_on: [gz]
     working_dir: /sim
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { rm -f $$RUN/truth.jsonl &&
+      bash -o pipefail -c "s=${STAMP:-}; s=$${s:-$$(date +%Y-%m-%d_%H-%M-%S)};
+      mkdir -p $$RUN && { rm -f $$RUN/truth.jsonl &&
+      ln -s truth_$$s.jsonl $$RUN/truth.jsonl &&
       python3 -m harness.wait gz --world air_ground &&
-      python3 -m harness.truth_logger --world air_ground --out $$RUN/truth.jsonl; } 2>&1 | tee $$RUN/truth.log"
+      python3 -m harness.truth_logger --world air_ground --out $$RUN/truth_$$s.jsonl; } 2>&1 | tee $$RUN/truth.log"
   estimate-recorder:
     <<: *ros
     profiles: [test]

@@ -5,6 +5,8 @@
 ![AI Badge](https://img.shields.io/badge/AI-Generated-red)
 ![Design Status Badge](https://img.shields.io/badge/Design%20Status-Draft-orange)
 
+> **Not built (2026-12-04).** This is a design for work that is not in the tree yet. Runs today write the files listed in `../sitl.md`; no bag, manifest or dataset described here is recorded. See `../system.md`.
+
 ---
 
 ### 1. Introduction

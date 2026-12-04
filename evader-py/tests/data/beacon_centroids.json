@@ -1,0 +1,6 @@
+{
+  "source": "sim frame bore_ir_000 (evader-py/notebooks/data/beacon, not in git), camera about 19.85 m above the car; formerly ros/docker/check_beacon.py",
+  "centroids_px": [[560.3333333333334, 58.888888888888886], [569.0, 67.0], [557.6363636363636, 70.45454545454545], [572.1111111111111, 78.33333333333333]],
+  "K": [[1108.5124969482422, 0.0, 640.0], [0.0, 1108.5124015808105, 400.0], [0.0, 0.0, 1.0]],
+  "range_m": [18.0, 21.0]
+}

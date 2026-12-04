@@ -16,6 +16,12 @@
     throttle_channel: 3
     steer_rc: [1100, 1500, 1900, 30]
     throttle_rc: [1100, 1500, 1900, 30]
+    # Car filter. Process step = the bore IR camera's frame period (iris_downcam/model.sdf
+    # update_rate 30), so each frame is about one predict step.
+    process_dt_s: 0.0333333333
+    # Beacon frame origin (car base_link) above the map's z = 0: evadersim_car/model.sdf base_link
+    # pose z 0.13 over the model origin. Assumes the map's z = 0 is the ground; not verified.
+    beacon_height_m: 0.13
 
 # Always-on quad position controller (evader_py.follow). Subscribes to /ugv/odom and
 # /ugv/track_status and tracks the viewing offset whenever armed in GUIDED.

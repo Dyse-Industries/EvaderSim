@@ -1,5 +1,7 @@
 # Companion Software as ROS 2 Nodes (Proposal)
 
+> **Retired (2026-12-04).** Not a description of what runs. This proposed six-node graph is not the graph that launches. The launched graph is [`companion.md`](companion.md).
+
 **Status:** Draft proposal · **Date:** 2026-11-30 · **Scope:** UAV companion computer (Raspberry Pi 5) software
 
 Related: `system_architecture_proposal.md` (hardware, frames, PnP math), `ConOps.md` (scenarios, failsafes), `perception/camera-localization-sizing.md` (error budget, FOV under tilt).

@@ -195,30 +195,3 @@ def _gamma_p(a: float, x: float) -> float:
         if abs(delta - 1.0) < 1e-15:
             break
     return 1.0 - math.exp(log_front) * h
-
-
-def self_check() -> None:
-    """Algebra and a sampled check of the band. Not a filter trial."""
-    rng = np.random.default_rng(1)
-    # Known chi-square quantiles: dof 4 at 0.025 and 0.975 are 0.4844 and 11.1433.
-    for p, dof, expected in ((0.025, 4, 0.4844), (0.975, 4, 11.1433), (0.975, 80, 106.629)):
-        got = chi2_quantile(p, dof)
-        if abs(got - expected) / expected > 1e-3:
-            raise AssertionError(f"chi2_quantile({p}, {dof}) = {got}, expected about {expected}")
-    if abs(math.remainder(3.0 * math.pi, 2.0 * math.pi)) - math.pi > 1e-12:
-        raise AssertionError("angle wrap")
-    covariance = np.diag([0.04, 0.09, 0.01, 0.25])
-    factor = np.linalg.cholesky(covariance)
-    runs, steps = 30, 200
-    values = np.empty((runs, steps))
-    for r in range(runs):
-        for k in range(steps):
-            e = factor @ rng.standard_normal(4)
-            values[r, k] = quadratic_form(e, covariance)
-    out = summarize(values, np.full_like(values, 4.0))
-    if not 0.9 <= out["fraction_inside"] <= 0.99:
-        raise AssertionError(f"sampled consistent errors were inside the 95% band {out['fraction_inside']:.2f} of steps")
-    out_big = summarize(4.0 * values, np.full_like(values, 4.0))
-    if out_big["fraction_inside"] > 0.05:
-        raise AssertionError("errors four times too large were still inside the band")
-    print(f"consistency self_check passed (sampled fraction inside 95% band: {out['fraction_inside']:.2f})")

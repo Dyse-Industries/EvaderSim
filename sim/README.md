@@ -1,17 +1,18 @@
 # Simulation
 
-All dependencies run in Docker. Docker Compose (`compose.yaml`) starts Gazebo and SITL; the Python harness only connects, records and scores. Run every command from this `sim/` directory.
+All dependencies run in Docker. Docker Compose (`compose.yaml`) starts Gazebo and SITL; the Python harness only connects, records and scores. Run every command from this `sim/` directory. What each container and service is: [`../documentation/sitl.md`](../documentation/sitl.md).
 
 ## Images
 
-`docker/Dockerfile` has three targets. The companion image is `../ros/docker/Dockerfile`, built with the repository root as its context:
+`docker/Dockerfile` has four targets. The companion image is `../ros/docker/Dockerfile`, built with the repository root as its context:
 
 | Image | Contents |
 | :--- | :--- |
 | `evadersim:sitl` | ArduPilot SITL (`ardurover`, `arducopter`) built from a pinned commit (`ARDUPILOT_REF`) |
 | `evadersim:gazebo` | `sitl` plus Gazebo Harmonic and the `ardupilot_gazebo` plugin from a pinned commit (`ARDUPILOT_GAZEBO_REF`) |
 | `evadersim:bridge` | ROS 2 Jazzy with `ros_gz_bridge`: Gazebo `/clock` and the bore camera onto the ROS graph |
-| `evadersim-companion:dev` | The field companion image: ROS 2 Jazzy, mavros, mavlink-router, the `ros/src` workspace, and `evader-py` on the apt NumPy |
+| `evadersim:rqt` | rqt for viewing on the Mac, built on the companion image (`./evader build rqt`, `./evader rqt`) |
+| `evadersim-companion:dev` | The field companion image: ROS 2 Jazzy, mavros, mavlink-router, the `ros/src` workspace, and `evader-py` with its pinned NumPy and OpenCV |
 
 ```bash
 ./evader build
@@ -24,7 +25,7 @@ Override a pin with `--build-arg ARDUPILOT_REF=<commit or tag>` on `docker build
 | Path | Role |
 | :--- | :--- |
 | `compose.yaml` | One stack. Profile `sim` is the browser session; profile `test` is smoke, find-car, or track-car |
-| `evader` | Short commands for the browser session, the tests, and a shell in the companion |
+| `evader` | Short commands for the browser session, the tests, a shell in the companion, and the rqt viewer |
 | `run_set.sh` | Runs a test over its cases on a fresh stack per case; writes the find-car set verdict |
 | `harness/` | MAVLink session, Gazebo world helpers, ENU-to-NED frames, JSON-lines records, waits, ground-truth logger, ROS estimate recorder |
 | `scenarios/` | One module per run (`python3 -m scenarios.<name>`) |
@@ -47,6 +48,7 @@ The system under test is the ROS companion in `../ros`, the same image that runs
 | `./evader test find [placements]` | `./run_set.sh find-car` |
 | `./evader test track [routes]` | `./run_set.sh track-car` |
 | `./evader attach` | Shell in the running companion. ROS 2 and the workspace are sourced |
+| `./evader rqt` | rqt viewer on the Mac through XQuartz. `./evader rqt write` mounts the perspective read-write |
 | `./evader stop` | Stops the session and any test |
 
 `./evader sim` forwards extra arguments to `docker compose up` (`./evader sim -d` detaches). Arguments after `attach` run in the container instead of opening a shell (`./evader attach ros2 topic list`). The companion flies the quad in the session and in the track test. Stop `/uav/position_controller` to take the sticks.

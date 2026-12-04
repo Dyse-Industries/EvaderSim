@@ -52,8 +52,8 @@ That is `docker compose -p sim --profile sim up`. `./evader stop` stops it. The 
 
 Then open http://localhost:8090/. The page shows four drone camera views
 (`/camera/<name>.mjpg`): straight-down RGB, straight-down IR, forward RGB and
-forward IR. The straight-down RGB view is the companion FPV picture: the crop stays
-centered on the car, so the quad's bounce does not move it. Logs go to
+forward IR. The straight-down RGB view is the whole bore RGB frame, lightly
+smoothed by `fpv.py` (no crop, no zoom). Logs go to
 `sim/results/sim/session/`; nothing else is written.
 
 `session.py` spawns the car 3 m north and connects to the car's autopilot on

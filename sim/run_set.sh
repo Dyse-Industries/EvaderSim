@@ -25,6 +25,8 @@ esac
 docker compose $PROJECT --profile test build companion
 for c in $CASES; do
   export CASE=$c
+  # Date and time of this case: names the companion's bag and the truth file next to it.
+  export STAMP=$(date +%Y-%m-%d_%H-%M-%S)
   mkdir -p "results/$TEST/$c/companion"
   echo "=== $TEST, case $c (all logs: sim/results/$TEST/$c/) ==="
   # Only the scenario's progress is shown here; every service still writes its own log file.

@@ -1,5 +1,7 @@
 # System Architecture Proposal: Air-to-Ground Cooperative Navigation
 
+> **Retired (2026-12-04).** Not a description of what runs. Kept for hardware rationale only. The software that runs is [`system.md`](system.md); where they differ (baro fusion, Pure Pursuit, car guidance from the companion), the code and `system.md` are right.
+
 ## 1. High-Level System Block Diagram
 
 The architecture decouples high-level perception and guidance (executed on the UAV companion computer) from low-level vehicle stabilization and actuator control (executed on the respective Pixhawk flight controllers).

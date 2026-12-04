@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 """Companion graph. Sim and field differ only by the config file."""
 import os
+import time
 
 import yaml
 from ament_index_python.packages import get_package_share_directory
@@ -32,6 +33,20 @@ def mounts(context):
     return out
 
 
+def recorder(context):
+    """Bag of every topic except raw camera frames, in <bag_dir>/<date-time>_<label>. Same in sim and field."""
+    if context.launch_configurations["record"] != "true":
+        return []
+    cfg = context.launch_configurations
+    stamp = cfg["bag_stamp"] or time.strftime("%Y-%m-%d_%H-%M-%S")
+    out = os.path.join(cfg["bag_dir"], f"{stamp}_{cfg['bag_label']}")
+    cmd = ["ros2", "bag", "record", "--storage", "mcap", "--output", out,
+           "--all-topics", "--exclude-regex", "image_raw"]
+    if context.launch_configurations["config"] == "sim":
+        cmd.append("--use-sim-time")
+    return [ExecuteProcess(cmd=cmd, output="screen")]
+
+
 def generate_launch_description():
     config = LaunchConfiguration("config")
     share = FindPackageShare("evadersim_bringup")
@@ -47,11 +62,19 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("config", choices=["sim", "field"],
                               description="Environment config: sim or field"),
+        DeclareLaunchArgument("record", default_value="true", choices=["true", "false"],
+                              description="Record a bag of the companion's topics"),
+        DeclareLaunchArgument("bag_dir", default_value="/log", description="Folder for the bag"),
+        DeclareLaunchArgument("bag_stamp", default_value="",
+                              description="Date and time in the bag name; empty uses the time at launch"),
+        DeclareLaunchArgument("bag_label", default_value="companion",
+                              description="Run and case in the bag name, e.g. track-car_square_slow"),
         LogInfo(msg=["companion: params ", params]),
         ExecuteProcess(cmd=["mavlink-routerd", "-c", router], output="screen"),
         mavros("uav"),
         mavros("ugv"),
         OpaqueFunction(function=mounts),
+        OpaqueFunction(function=recorder),
         Node(package="evadersim_perception", executable="beacon_detector", name="beacon_detector",
              namespace="uav", output="screen", parameters=[params],
              remappings=[("image_raw", "/uav/bore_ir/image_raw"), ("camera_info", "/uav/bore_ir/camera_info"),

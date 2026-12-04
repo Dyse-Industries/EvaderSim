@@ -53,7 +53,7 @@ All host-side, in `evader-py`, numpy only (chi-square bounds by a closed-form ap
 - `evader_py/scenario.py`: the runner, with the scripted and follow users above. `evader_py/quad.py` is the quad plant: 0.5 s velocity lag, 30° tilt cap, navigation error on the reported pose, all `example`. (Until the evening of 2026-12-03 the runner moved the camera by chasing the truth car; that path is gone.) The filter class takes only the command, the camera pose and the centroids. Centroids are shuffled so the filter cannot use LED order. Output goes to `sim/results/analysis/` (gitignored).
 - `evader_py/replay.py`: one HTML page per run folder, no external scripts. 3D view, camera image with pairs, NEES and NIS traces against the band.
 - Not built: the notebook. The command line covers it.
-- LED layout: the runner defaults to `SIM_LED_LAYOUT_BODY`, which is now the 6-LED dual triangle. `--layout file.json` takes any N×3 layout.
+- LED layout: the runner defaults to `SIM_LED_LAYOUT_BODY`, which is now the 4-LED shared-edge dual triangle (it was a 6-LED layout when the report sweep ran). `--layout file.json` takes any N×3 layout.
 
 ```
 cd evader-py

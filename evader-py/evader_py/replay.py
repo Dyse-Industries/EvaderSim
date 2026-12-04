@@ -10,6 +10,8 @@ and its footprint, the camera image with measured and predicted LEDs, and
 the NEES and NIS traces against the 95% band. The plant comes from the
 harness label file and the command from ``user/commands.jsonl``. The NEES
 and NIS traces are the filter summary. The page is an offline view.
+``run.json`` may carry ``replay_labels`` and ``camera_px``; without them the
+page keeps the scenario-runner wording and the bore camera.
 """
 
 from __future__ import annotations
@@ -83,11 +85,20 @@ def _load(folder: str) -> dict:
         manifest = json.load(f)
     g = bore_camera()
     quad_user = next(c["detail"] for c in manifest["control_intervals"] if c["vehicle"] == "quad")
+    recorded = manifest.get("camera_px")
+    camera = recorded or {"w": g.width, "h": g.height, "f": g.f_px, "cx": g.cx, "cy": g.cy}
+    labels = manifest.get("replay_labels") or {
+        "model": "ideal model (example parameters)",
+        "quad": "Quad plant, command, setpoint",
+        "pair": "wrong",
+        "pairs": "wrong pairs",
+    }
     return {
         "run": {k: manifest[k] for k in ("run_id", "source", "profile", "verdict_policy")},
         "quad_user": quad_user,
+        "labels": labels,
         "config": manifest["config"],
-        "camera": {"w": g.width, "h": g.height, "f": g.f_px, "cx": g.cx, "cy": g.cy},
+        "camera": camera,
         "summary": {
             "nees": {k: _r(summary["nees"][k]) for k in ("per_dof", "band_low_per_dof", "band_high_per_dof")},
             "nis": {k: _r(summary["nis"][k]) for k in ("per_dof", "band_low_per_dof", "band_high_per_dof")},
@@ -154,13 +165,13 @@ button,select{font:inherit;color:var(--ink);background:var(--panel);border:1px s
 <div class="card"><h2>3D view (drag to orbit, scroll to zoom)</h2><canvas id="view"></canvas>
 <div class="legend"><span><i class="sw" style="background:var(--truth)"></i>Truth car</span>
 <span><i class="sw" style="background:var(--est)"></i>Estimate and 2σ ellipse</span>
-<span><i class="sw" style="background:var(--quad)"></i>Quad plant, command, setpoint</span>
+<span><i class="sw" style="background:var(--quad)"></i><span id="quadlegend">Quad plant, command, setpoint</span></span>
 <span><i class="sw" style="background:var(--quad)"></i>Reported camera and footprint</span>
 <span><i class="sw" style="background:var(--muted)"></i>Plant to reported pose</span></div></div>
 <div class="side">
 <div class="card"><h2>Bore IR camera, full frame</h2><canvas id="img"></canvas>
 <div class="legend"><span>Drawn from the detector centroids at native resolution; the host runner has no renderer.</span>
-<label><input type="checkbox" id="overlay"> Overlay predicted LEDs (orange) and wrong pairs (red)</label></div></div>
+<label><input type="checkbox" id="overlay"> Overlay predicted LEDs (orange) and <span id="pairword">wrong pairs</span> (red)</label></div></div>
 <div class="card"><h2>NEES per degree of freedom</h2><canvas class="plot" id="nees"></canvas></div>
 <div class="card"><h2>NIS per degree of freedom</h2><canvas class="plot" id="nis"></canvas>
 <div class="legend"><span><i class="sw" style="background:var(--quad)"></i>Average over seeds, 95% band shaded</span>
@@ -168,11 +179,13 @@ button,select{font:inherit;color:var(--ink);background:var(--panel);border:1px s
 </div></main>
 <script>
 const D=/*DATA*/null;
+const L=D.labels;
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const $=id=>document.getElementById(id);
 let seed=0,k=0,playing=false,az=-2.2,el=0.6,dist=Math.max(18,(D.config.quad_height_m||15)*2.2),center=[0,0,0];
 const S=()=>D.seeds[seed].steps, N=()=>D.seeds[seed].names;
-$("meta").textContent=`${D.run.run_id} · profile ${D.run.profile} · ${D.quad_user} · ${D.summary.runs} seeds · ${D.run.verdict_policy}, no verdict · ideal model (example parameters)`;
+$("meta").textContent=`${D.run.run_id} · profile ${D.run.profile} · ${D.quad_user} · ${D.summary.runs} seeds · ${D.run.verdict_policy}, no verdict · ${L.model}`;
+$("quadlegend").textContent=L.quad;$("pairword").textContent=L.pairs||L.pair+" pairs";
 D.seeds.forEach((s,i)=>{const o=document.createElement("option");o.value=i;o.textContent=s.name;$("seed").append(o)});
 function fit(c){const r=c.getBoundingClientRect(),d=devicePixelRatio||1;c.width=r.width*d;c.height=r.height*d;const g=c.getContext("2d");g.setTransform(d,0,0,d,0,0);return [g,r.width,r.height]}
 function pose(v){const n=N();return [v[n.indexOf("X")],v[n.indexOf("Y")],v[n.indexOf("phi")]]}
@@ -255,7 +268,7 @@ function render(){const st=S()[k];$("slider").max=S().length-1;$("slider").value
  const n=N(),e=st.mean.map((v,i)=>v-st.truth[i]);
  const qv=st.qcmd,tilt=(st.tilt*180/Math.PI).toFixed(1);
  const gap=st.setpoint?` · to setpoint ${Math.hypot(st.plant[0]-st.setpoint[0],st.plant[1]-st.setpoint[1]).toFixed(2)} m`:"";
- $("readout").textContent=`t ${st.t.toFixed(2)} s · cmd ${st.cmd.map(v=>v.toFixed(2)).join(", ")} · error X ${e[0].toFixed(3)} m, Y ${e[1].toFixed(3)} m · NEES ${st.nees==null?"–":st.nees.toFixed(1)} · pairs ${st.pairs.length}${st.wrong?` (${st.wrong} wrong)`:""} · ${D.quad_user} · quad ${qv[0].toFixed(2)}, ${qv[1].toFixed(2)}, ${qv[2].toFixed(2)} m/s, yaw ${qv[3].toFixed(2)} · tilt ${tilt}°${gap}`;
+ $("readout").textContent=`t ${st.t.toFixed(2)} s · cmd ${st.cmd.map(v=>v.toFixed(2)).join(", ")} · error X ${e[0].toFixed(3)} m, Y ${e[1].toFixed(3)} m · NEES ${st.nees==null?"–":st.nees.toFixed(1)} · pairs ${st.pairs.length}${st.wrong?` (${st.wrong} ${L.pair})`:""} · ${D.quad_user} · quad ${qv[0].toFixed(2)}, ${qv[1].toFixed(2)}, ${qv[2].toFixed(2)} m/s, yaw ${qv[3].toFixed(2)} · tilt ${tilt}°${gap}`;
  draw3d();drawImg();plot("nees","nees",s=>s.nees==null?null:s.nees/n.length);plot("nis","nis",s=>s.nis==null?null:s.nis/s.nisdof);}
 // Playback on a timer, not requestAnimationFrame, so it also runs in embedded or background views.
 let timer=null;

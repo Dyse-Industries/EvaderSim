@@ -1,5 +1,7 @@
 # LED Layout Optimization (led-layout-optimization)
 
+> **Retired (2026-12-04).** Not a description of what runs. This plan assumed a 6-LED layout. The car carries the 4-LED shared-edge layout and the detector requires all 4 matches; see [`../companion.md`](../companion.md). The optimization notebook (`led-layout-optimization.ipynb`) is the live plan.
+
 ![Date Badge](https://img.shields.io/badge/Date-December_3,_2026-blue)
 ![Author Badge](https://img.shields.io/badge/Author-@MitchellDScott-blueviolet)
 ![AI Badge](https://img.shields.io/badge/AI-Generated-red)

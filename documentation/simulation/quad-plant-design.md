@@ -42,7 +42,7 @@ The follow law, the car and the estimator. Timestamp error, vibration, wind. Gro
 
 ## 7. Verification
 
-- `evader_py.quad.self_check`: a step command settles at the commanded velocity with time constant `tau`; a constant acceleration tilts the body by `atan(a/g)`; the cap holds; zero navigation error makes the reported pose equal the plant pose.
+- `evader-py/tests/test_quad.py`: a step command settles at the commanded velocity with time constant `tau`; a constant acceleration tilts the body by `atan(a/g)`; the cap holds; zero navigation error makes the reported pose equal the plant pose.
 - A fit to the quad rows of the system-identification dataset (`run-datasets-design.md` §4.7) would replace `tau` and `c_d`. Until then they stay `example`.
 
 ## 8. Open

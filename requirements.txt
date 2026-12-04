@@ -3,4 +3,7 @@
 matplotlib==3.11.2
 ipykernel==7.4.0
 ipywidgets==8.1.9
+# Bag notebook only. mcap 1.7.0 pulls lz4 and zstandard (resolved here as lz4 4.4.5, zstandard 0.25.0).
+mcap==1.7.0
+mcap-ros2-support==0.7.0
 -e ./evader-py

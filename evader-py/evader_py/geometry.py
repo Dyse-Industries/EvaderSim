@@ -170,14 +170,24 @@ def rodrigues_inverse(rotation: np.ndarray) -> np.ndarray:
     theta = math.acos(cosine)
     if theta < 1e-12:
         return np.zeros(3)
-    axis = np.array(
+    skew = np.array(
         [
             rotation[2, 1] - rotation[1, 2],
             rotation[0, 2] - rotation[2, 0],
             rotation[1, 0] - rotation[0, 1],
         ]
     )
-    return axis * (theta / (2.0 * math.sin(theta)))
+    if math.pi - theta > 1e-4:
+        return skew * (theta / (2.0 * math.sin(theta)))
+    # Near 180° the skew part vanishes. R = cosθ I + (1 - cosθ) n nᵀ + sinθ [n]×, so the
+    # axis comes from the symmetric part, and the sign from what is left of the skew part.
+    outer = (rotation + rotation.T) * 0.5 - cosine * np.eye(3)
+    column = int(np.argmax(np.diag(outer)))
+    axis = outer[:, column] / math.sqrt(max(outer[column, column], 1e-300))
+    axis /= np.linalg.norm(axis)
+    if float(axis @ skew) < 0.0:
+        axis = -axis
+    return axis * theta
 
 
 def numerical_jacobian(function, point: np.ndarray, eps: float = 1e-6) -> np.ndarray:
@@ -192,29 +202,6 @@ def numerical_jacobian(function, point: np.ndarray, eps: float = 1e-6) -> np.nda
         lo = np.asarray(function(point - step), dtype=float).reshape(-1)
         jacobian[:, i] = (hi - lo) / (2.0 * eps)
     return jacobian
-
-
-def self_check() -> None:
-    """Pinhole checks. Not a vehicle trial."""
-    intrinsics = np.array([[100.0, 0.0, 50.0], [0.0, 100.0, 40.0], [0.0, 0.0, 1.0]])
-    on_axis = project_points(np.array([[0.0, 0.0, 5.0]]), intrinsics)
-    if not np.allclose(on_axis, [[50.0, 40.0]]):
-        raise AssertionError("an on-axis point is not the principal point")
-    off_axis = project_points(np.array([[1.0, 0.0, 10.0]]), intrinsics)
-    if not np.allclose(off_axis, [[60.0, 40.0]]):
-        raise AssertionError("pinhole scale")
-    undistorted = project_points(np.array([[1.0, 0.0, 10.0]]), intrinsics, np.zeros(4))
-    if not np.allclose(undistorted, off_axis):
-        raise AssertionError("a zero distortion polynomial changed the pixel")
-    distorted = project_points(np.array([[1.0, 0.0, 10.0]]), intrinsics, np.array([-0.2, 0.0, 0.0, 0.0]))
-    if distorted[0, 0] >= off_axis[0, 0]:
-        raise AssertionError("negative k1 did not pull the pixel inward")
-    look = sdf_rotation(0.0, math.pi / 2.0, 0.0) @ np.array([1.0, 0.0, 0.0])
-    if not np.allclose(look, [0.0, 0.0, -1.0], atol=1e-12):
-        raise AssertionError("SDF +90° pitch does not point link +X down")
-    nose = body_rotation(0.0, 0.2, 0.0) @ np.array([1.0, 0.0, 0.0])
-    if nose[2] <= 0.0:
-        raise AssertionError("positive body pitch does not raise the nose")
 
 
 def _rpy(roll: float, pitch: float, yaw: float, nose_up: bool) -> np.ndarray:

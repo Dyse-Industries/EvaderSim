@@ -89,7 +89,13 @@ def diagnostics(estimates, truth):
             he.append(abs(math.degrees(math.atan2(math.sin(d), math.cos(d)))))
     return {"quad_ekf_horiz_err_max_m": round(max(qe), 4) if qe else None,
             "heading_err_max_deg": round(max(he), 2) if he else None,
-            "range_m_mean": round(sum(r["range_m"] for r in fixes) / len(fixes), 3)}
+            "range_m_mean": mean_range(fixes)}
+
+
+def mean_range(fixes):
+    """Mean PnP range over the estimates that had a pose fix (the filter also publishes without one)."""
+    ranges = [r["range_m"] for r in fixes if r.get("range_m") is not None]
+    return round(sum(ranges) / len(ranges), 3) if ranges else None
 
 
 def controls(truth, case):

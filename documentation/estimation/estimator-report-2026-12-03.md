@@ -1,6 +1,8 @@
 # Car filter report: host scenario sweep
 
-**Date:** 2026-12-03 · **Status:** Results on the ideal model. Unscored. No pass thresholds are set.
+**Date:** 2026-12-03 · **Status:** Results memo, not a description of what runs. Results on the ideal model. Unscored. No pass thresholds are set.
+
+> **Read with care (2026-12-04).** This sweep used the runner's old camera path and the 6-LED layout `SIM_LED_LAYOUT_BODY` held on 2026-12-03. The car now carries the 4-LED shared-edge layout. The current system is described in `../system.md`.
 
 These runs used the runner's earlier camera path, which chased the truth car with a lag and tilt. The runner now uses the quad plant (`../simulation/quad-plant-design.md`); a spot check of the follow user with a 0.1° tilt bias gave the same pattern (median NEES 12,567 per degree of freedom, 4.8 cm actual against 0.04 cm reported). The camera-pose cases here call that error "camera" error; the plant calls it navigation error on the reported pose.
 

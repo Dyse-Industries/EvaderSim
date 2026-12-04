@@ -4,6 +4,7 @@
 #   ./evader sim [compose up args...]
 #   ./evader test <smoke|find|track> [cases...]
 #   ./evader attach [command...]
+#   ./evader rqt [write]
 #   ./evader stop
 cd "$(dirname "$0")"
 set -euo pipefail
@@ -12,13 +13,16 @@ set -euo pipefail
 export USERNAME="${USERNAME:-$(id -un)}"
 export USER_UID="${USER_UID:-$(id -u)}"
 export USER_GID="${USER_GID:-$(id -g)}"
+# Date and time of this run: names the companion's bag and the truth file next to it.
+export STAMP="${STAMP:-$(date +%Y-%m-%d_%H-%M-%S)}"
 
 usage() {
   cat <<'EOF'
 usage: evader <verb> [args]
 
   build [service...]
-      build compose images (default: companion)
+      build compose images (default: companion). rqt is the viewer image,
+      built on the companion image, not a compose service.
   sim [compose up args...]
       start the browser session; open http://localhost:8090/
       The companion flies the quad. Stop /uav/position_controller to take the sticks.
@@ -26,9 +30,76 @@ usage: evader <verb> [args]
       run a test suite via ./run_set.sh
   attach [command...]
       shell in the running companion (ROS 2 sourced). A command runs there instead.
+  rqt [write]
+      open the rqt viewer on the Mac through XQuartz. The sim must be running.
+      write mounts sim/rqt read-write so a perspective export can replace the file.
   stop
       stop the session and any test
 EOF
+}
+
+# rqt is not a compose service. It needs the companion image already built.
+build_rqt_image() {
+  if ! docker image inspect evadersim-companion:dev >/dev/null 2>&1; then
+    echo "image evadersim-companion:dev is missing. Build the companion first: ./evader build" >&2
+    exit 1
+  fi
+  docker build -f docker/Dockerfile --target rqt -t evadersim:rqt docker
+}
+
+# The running Gazebo container for this compose project. rqt joins its network.
+gz_container() {
+  local ids id count
+  ids=$(docker ps -q \
+    --filter label=com.docker.compose.service=gz \
+    --filter label=com.docker.compose.project=sim | sed '/^$/d')
+  count=0
+  if [ -n "$ids" ]; then
+    count=$(printf '%s\n' "$ids" | grep -c .)
+  fi
+  if [ "$count" -eq 0 ]; then
+    echo "no sim is running. Start one with: ./evader sim" >&2
+    exit 1
+  fi
+  if [ "$count" -gt 1 ]; then
+    echo "more than one Gazebo container is running:" >&2
+    printf '%s\n' "$ids" | while read -r id; do
+      docker ps --filter "id=$id" --format '  {{.Names}}'
+    done
+    exit 1
+  fi
+  printf '%s\n' "$ids"
+}
+
+rqt_viewer() {
+  local writable=$1
+  local id mount
+  id=$(gz_container)
+  if ! docker image inspect evadersim:rqt >/dev/null 2>&1; then
+    echo "image evadersim:rqt is missing. Build it with: ./evader build rqt" >&2
+    exit 1
+  fi
+  if ! command -v xhost >/dev/null 2>&1; then
+    echo "xhost is not on PATH. Open XQuartz, then run this again." >&2
+    exit 1
+  fi
+  # XQuartz draws the window. +localhost lets the container's X clients connect.
+  if ! xhost +localhost; then
+    echo "XQuartz refused the display. In XQuartz: Settings, Security, Allow connections from network clients. Quit XQuartz, reopen it, then run this again." >&2
+    exit 1
+  fi
+  mount="$PWD/rqt:/rqt:ro"
+  if [ "$writable" -eq 1 ]; then
+    mount="$PWD/rqt:/rqt"
+  fi
+  # UDP only: this container is root and the companion is not, same as the clock bridge.
+  exec docker run --rm \
+    --network "container:${id}" \
+    -e ROS_DOMAIN_ID=11 \
+    -e FASTDDS_BUILTIN_TRANSPORTS=UDPv4 \
+    -e DISPLAY=host.docker.internal:0 \
+    -v "$mount" \
+    evadersim:rqt rqt --perspective-file /rqt/evadersim.perspective
 }
 
 # The one companion this script starts.
@@ -85,7 +156,21 @@ case $cmd in
     if [ $# -eq 0 ]; then
       exec docker compose -p sim --profile sim build companion
     fi
-    exec docker compose -p sim --profile sim --profile test build "$@"
+    want_rqt=0
+    services=()
+    for arg in "$@"; do
+      if [ "$arg" = rqt ]; then
+        want_rqt=1
+      else
+        services+=("$arg")
+      fi
+    done
+    if [ "${#services[@]}" -gt 0 ]; then
+      docker compose -p sim --profile sim --profile test build "${services[@]}"
+    fi
+    if [ "$want_rqt" -eq 1 ]; then
+      build_rqt_image
+    fi
     ;;
   sim)
     mkdir -p "results/${TEST:-sim}/${CASE:-session}/companion"
@@ -115,6 +200,19 @@ case $cmd in
     ;;
   attach)
     attach_companion "$@"
+    ;;
+  rqt)
+    writable=0
+    if [ "${1:-}" = write ]; then
+      writable=1
+      shift
+    fi
+    if [ $# -ne 0 ]; then
+      echo "unknown argument: $1" >&2
+      usage >&2
+      exit 2
+    fi
+    rqt_viewer "$writable"
     ;;
   stop|down)
     docker compose -p sim --profile sim --profile test --profile summary down --remove-orphans

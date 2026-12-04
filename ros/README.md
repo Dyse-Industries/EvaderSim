@@ -1,17 +1,17 @@
 # Companion ROS 2 workspace
 
-ROS 2 Jazzy workspace for the UAV companion computer. One image, `evadersim-companion`, runs in the simulation and on the Raspberry Pi 5; the two differ only by the config file passed at launch (`config:=sim` or `config:=field`). Node design: `../documentation/companion_ros2_proposal.md`.
+ROS 2 Jazzy workspace for the UAV companion computer. One image, `evadersim-companion`, runs in the simulation and on the Raspberry Pi 5; the two differ only by the config file passed at launch (`config:=sim` or `config:=field`). Node by node: [`../documentation/companion.md`](../documentation/companion.md).
 
 ## Layout
 
 | Path | Contents |
 | :--- | :--- |
-| `src/evadersim_interfaces/` | Messages `BeaconObservation`, `TrackStatus`; action `HoverAt` |
-| `src/evadersim_bringup/` | `launch/companion.launch.py`, `config/{sim,field}.yaml` |
-| `src/evadersim_perception/` | `beacon_detector`: IR beacon blobs and PnP pose from the bore IR camera |
-| `src/evadersim_estimation/` | `ugv_estimator`: the car's position and heading in the map frame |
-| `src/evadersim_planning/` | `uav_goal_server`: the `HoverAt` action, flown through mavros |
-| `docker/Dockerfile` | `companion` target: ROS 2 Jazzy base, mavros, mavlink-router (pinned), OpenCV, the built workspace in `/opt/evadersim`, and `evader-py` installed with the apt NumPy |
+| `src/evadersim_interfaces/` | Messages `BeaconObservation`, `TrackStatus`, `ModelParam` (defined, not published yet); actions `HoverAt`, `FollowCar` |
+| `src/evadersim_bringup/` | `launch/companion.launch.py`, `config/{sim,field}.yaml`, `config/mavros/`, `config/mavlink-router/`, `config/mounts/sim.yaml` (field mounts unmeasured) |
+| `src/evadersim_perception/` | `beacon_detector`: IR beacon blobs and pose from the bore IR camera; `beacon.py` is the solver |
+| `src/evadersim_estimation/` | `ugv_estimator`: one beacon fix per message on `/ugv/odom`, and `/ugv/track_status`. Does not call the filter yet |
+| `src/evadersim_planning/` | `uav_goal_server`: the `HoverAt` and `FollowCar` actions. `uav_position_controller`: always-on follow, publishes the same velocity setpoint |
+| `docker/Dockerfile` | `companion` target: ROS 2 Jazzy base, mavros, mavlink-router (pinned), the built workspace in `/opt/evadersim`, and `evader-py` in `/opt/.venv` with its pinned NumPy and OpenCV |
 | `compose.yaml` | `companion` (image as built) and `dev` (mounts `src/` for rebuilds) |
 
 ## Build

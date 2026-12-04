@@ -11,7 +11,7 @@
 - The measurement is the pose-detector pose, or the LED pixels. Both functions live in `evader-py`. The notebooks under `evader-py/notebooks` exercise them.
 - The same state carries the camera and IMU calibration: distortion and noise. A developer reads those values from `/ugv/model_param`.
 - Four checks:
-  1. Algebra check, no simulator. `evader_py.ekf.self_check`.
+  1. Algebra check, no simulator. `evader-py/tests/test_ekf.py`.
   2. Analytical check. An ideal trajectory from `Model.step`, with measurements from the same package. No ROS node.
   3. SITL. The running estimator is `ugv_estimator`, started by `companion.launch.py` with `config:=sim`.
   4. Review. A developer opens the calibration from the host table or from `/ugv/model_param`.
@@ -136,7 +136,7 @@ The pose measurement noise is one 6×6 covariance, additive and white. It is dia
 
 #### 6.1 Host, no simulator
 
-`evader_py.ekf.self_check` runs these steps.
+`evader-py/tests/test_ekf.py` runs these steps.
 
 1. Build the process with `example_parameters()`, on the measurement notebook's kinematic exercise: sample time 0.05 s, integrator `rk2`. The dynamic chassis is the singular-step check only.
 2. Append the §4.3 calibration. Build the pixel measurement with `pixel_draft`, so the centroid std is the state's `cam_sigma_px`.
@@ -203,7 +203,7 @@ The node builds the process and still publishes each beacon fix. This scenario d
 | Phase | Delivers | Requirements | Effort | Status |
 |:------|:---------|:-------------|:-------|:-------|
 | 1. Filter in the model package | `evader_py.ekf`: `predict`, `correct_pixels`, `correct_pose` | FR-1, C-1 | — | Written |
-| 2. Host check and the table | `self_check`, including the calibration rows and the bring-up noise | FR-2, FR-3 | — | Written |
+| 2. Host check and the table | `evader-py/tests/test_ekf.py`, including the calibration rows and the bring-up noise | FR-2, FR-3 | — | Written |
 | 3. Planar pose choice | `pose_correction` once a separation exists | FR-1 | — | Blocked |
 | 4. Estimator node | `ugv_estimator.py`, launched by `companion.launch.py`, calls the package and publishes `/ugv/odom` and `/ugv/model_param` | FR-1, FR-3 | — | Planned |
 

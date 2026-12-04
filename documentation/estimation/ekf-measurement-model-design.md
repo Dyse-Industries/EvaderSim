@@ -28,7 +28,7 @@
 
 ### 3. Technical Overview
 
-- Lives in `evadersim_estimation`, beside the estimator that places each beacon observation with the camera pose at the capture stamp.
+- Lives in `evader_py.measurement` (the `evader-py` package). The node that will call it is `ugv_estimator` in `evadersim_estimation`, which places each beacon observation with the camera pose at the capture stamp.
 - Reads the beacon observation and that camera pose. Does not read truth state, scenario identifiers, or fault flags.
 - Camera geometry and the noise budget are in `camera-localization-sizing.md`. Layout, missed LEDs, and false blobs are in `led-layout-optimization.md`. Neither document supplies identifiers to inherit.
 - Pieces: association of blobs to LEDs, pinhole prediction, innovation covariance, and a pose correction only when one planar solution is separated from the other.
@@ -37,7 +37,7 @@
 
 ### 4. Architecture
 
-- Package `evadersim_estimation`. Upstream geometry is `camera-localization-sizing.md`. Upstream layout cases are `led-layout-optimization.md`.
+- Module `evader_py.measurement`. Upstream geometry is `camera-localization-sizing.md`. Upstream layout cases are `led-layout-optimization.md`.
 
 #### 4.1 Associated image points
 

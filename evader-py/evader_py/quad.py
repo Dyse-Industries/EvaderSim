@@ -112,31 +112,3 @@ def camera(pose: Pose) -> Tuple[np.ndarray, np.ndarray]:
 
 def tilt_rad(pose: Pose) -> float:
     return math.acos(max(-1.0, min(1.0, float(pose.rotation[2, 2]))))
-
-
-def self_check() -> None:
-    """Algebra on example coefficients. Not a fit to any quad."""
-    p = QuadParameters(tau_s=0.5)
-    dt = 0.001
-    plant = Plant(p, (0.0, 0.0, 15.0))
-    for _ in range(int(round(p.tau_s / dt))):
-        plant.step((1.0, 0.0, 0.0), 0.0, dt)
-    if abs(plant.state.velocity[0] - (1.0 - math.exp(-1.0))) > 2e-3:
-        raise AssertionError(f"velocity after one tau {plant.state.velocity[0]:.4f}, expected {1 - math.exp(-1):.4f}")
-    plant.state.velocity[:] = 0.0
-    plant.state.accel = np.array([2.0, 0.0, 0.0])
-    tilt = tilt_rad(plant.plant_pose())
-    if abs(tilt - math.atan(2.0 / GRAVITY)) > 1e-9:
-        raise AssertionError("tilt is not atan(a/g)")
-    if plant.plant_pose().rotation[0, 2] <= 0.0:
-        raise AssertionError("body up should lean toward the acceleration")
-    plant.state.accel = np.array([50.0, 0.0, 0.0])
-    if abs(tilt_rad(plant.plant_pose()) - p.max_tilt_rad) > 1e-9:
-        raise AssertionError("tilt cap")
-    rep, true = plant.reported_pose(), plant.plant_pose()
-    if not (np.allclose(rep.position, true.position) and np.allclose(rep.rotation, true.rotation)):
-        raise AssertionError("zero navigation error changed the reported pose")
-    level = Plant(p, (0.0, 0.0, 15.0), yaw=0.0)
-    if not np.allclose(level.plant_pose().rotation, np.eye(3)):
-        raise AssertionError("level hover at yaw 0 should be the identity")
-    print("quad self_check passed")

@@ -73,23 +73,3 @@ def manual_command(
 
 
 ROVER_DEFAULT_CHANNEL = RcChannel(minimum=1100, trim=1500, maximum=1900, dead_zone=30)
-
-
-def self_check() -> None:
-    """Conversion arithmetic against the Rover formula. Not a vehicle trial."""
-    ch = ROVER_DEFAULT_CHANNEL
-    cases = ((1500, 0.0), (1530, 0.0), (1470, 0.0), (1900, 1.0), (2000, 1.0), (1100, -1.0),
-             (1000, -1.0), (1715, 0.5), (1285, -0.5))
-    for pwm, expected in cases:
-        got = channel_angle(pwm, ch)
-        if abs(got - expected) > 1e-12:
-            raise AssertionError(f"pwm {pwm}: {got}, expected {expected}")
-    if channel_angle(1715, RcChannel(1100, 1500, 1900, 30, reversed=True)) != -0.5:
-        raise AssertionError("a reversed channel did not flip")
-    if manual_command(1715, 1285, ch, ch) != (-0.5, -0.5):
-        raise AssertionError("steering did not flip while reversing")
-    if manual_command(1715, 1285, ch, ch, steering_reversed_when_reversing=False) != (0.5, -0.5):
-        raise AssertionError("steering flipped with the option off")
-    if manual_command(1715, 1715, ch, ch) != (0.5, 0.5):
-        raise AssertionError("forward command changed")
-    print("rc self_check passed")

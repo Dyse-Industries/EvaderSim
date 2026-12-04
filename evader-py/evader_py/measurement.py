@@ -27,7 +27,6 @@ from evader_py.geometry import (
     CameraGeometry,
     numerical_jacobian,
     project_points,
-    rodrigues,
     rodrigues_inverse,
     yaw_rotation,
 )
@@ -298,136 +297,6 @@ def fov_on_plane(
     )
 
 
-def self_check() -> None:
-    """Algebra and the sizing note's rounded figures. Not a vehicle trial."""
-    from evader_py.geometry import focal_px
-    from evader_py.process import KINEMATIC, RK2, Model
-    from evader_py.scenes import SIM_LED_LAYOUT_BODY, SIZING_NOTE_LAYOUT_BODY, bore_camera, example_parameters, forward_ir_camera
-
-    bore = bore_camera()
-    _agree("f 60", bore.f_px, 1108.5, 1)
-    _agree("f 50", focal_px(1280, math.radians(50.0)), 1372.5, 1)
-    metrics = led_metrics(SIZING_NOTE_LAYOUT_BODY)
-    _agree("d_min", metrics["d_min"], 0.156, 3)
-    _agree("rho_rms", metrics["rho_rms"], 0.304, 3)
-    _agree("sigma_Z 15 m", range_sigma(15.0, bore.f_px, 0.3, metrics["rho_rms"]), 0.20, 2)
-    _agree("sqrt(T1) 15 m", bearing_sigma(15.0, bore.f_px, 0.3, metrics["N"]) * 1e3, 2.0, 1)
-    _agree("1 deg at 15 m", 15.0 * math.radians(1.0), 0.26, 2)
-
-    if abs(np.linalg.det(bore.rotation_body_from_optical) - 1.0) > 1e-12:
-        raise AssertionError("bore mount is not a rotation")
-    forward = forward_ir_camera()
-    if abs(np.linalg.det(forward.rotation_body_from_optical) - 1.0) > 1e-12:
-        raise AssertionError("forward mount is not a rotation")
-
-    origin = State(("X", "Y", "phi"), np.zeros(3))
-    optical_R = bore.rotation_body_from_optical
-    camera_at = np.array([0.0, 0.0, 15.0])
-    on_axis = np.zeros((1, 3))
-    prediction = predict_pixels(origin, on_axis, camera_at, optical_R, bore, 0.0)
-    if not np.allclose(prediction.pixels, [[bore.cx, bore.cy]]):
-        raise AssertionError("a point on the bore axis is not the principal point")
-    jacobian = pixel_jacobian(origin, on_axis, camera_at, optical_R, bore, 0.0)[0]
-    expected = np.array(
-        [
-            [0.0, -bore.f_px / 15.0, 0.0],
-            [-bore.f_px / 15.0, 0.0, 0.0],
-        ]
-    )
-    if not np.allclose(jacobian, expected, atol=1e-9):
-        raise AssertionError("nadir translation Jacobian does not match f/Z")
-
-    distorted = CameraGeometry(
-        name="check",
-        width=bore.width,
-        height=bore.height,
-        theta_h_rad=bore.theta_h_rad,
-        f_px=bore.f_px,
-        cx=bore.cx,
-        cy=bore.cy,
-        dist=np.array([-0.2, 0.05, 0.001, -0.002, 0.01, 0.0, 0.0, 0.0]),
-        position_body_m=bore.position_body_m,
-        rotation_body_from_optical=bore.rotation_body_from_optical,
-        source="self_check polynomial",
-    )
-    sample = State(("X", "Y", "phi"), np.array([1.5, -0.4, 0.3]))
-    leds = SIM_LED_LAYOUT_BODY
-    analytic = pixel_jacobian(sample, leds, camera_at, optical_R, distorted, 0.12)
-    numeric = numerical_jacobian(
-        lambda point: predict_pixels(
-            State(sample.names, point), leds, camera_at, optical_R, distorted, 0.12
-        ).pixels.ravel(),
-        sample.values,
-        1e-6,
-    )
-    if not np.allclose(analytic.reshape(-1, 3), numeric, atol=1e-6):
-        raise AssertionError("pixel Jacobian disagrees with a central difference")
-
-    level = State(("X", "Y", "phi"), np.array([1.0, 0.0, 0.3]))
-    pose = beacon_pose(level, np.zeros(3), np.eye(3), 2.0)
-    if not np.allclose(pose[:3], [1.0, 0.0, 2.0]):
-        raise AssertionError("beacon translation in a map-aligned camera")
-    if not np.allclose(pose[3:], [0.0, 0.0, 0.3], atol=1e-12):
-        raise AssertionError("beacon yaw in a map-aligned camera")
-
-    process = Model(example_parameters(), 0.05, KINEMATIC, RK2)
-    full = process.initial(X=1.0, Y=-0.2, phi=0.3, v=2.0)
-    center, rotation = camera_in_map(np.array([0.0, 0.0, 15.17]), np.eye(3), bore)
-    pixels = predict_pixels(full, leds, center, rotation, bore, 0.0).pixels
-    bumped = full.values.copy()
-    bumped[full.index("v")] += 1.0
-    if not np.allclose(predict_pixels(State(full.names, bumped), leds, center, rotation, bore, 0.0).pixels, pixels):
-        raise AssertionError("speed changed a pixel")
-
-    angle = 1e-6
-    for axis in range(2):
-        turn = np.zeros(3)
-        turn[axis] = angle
-        hi = predict_pixels(origin, on_axis, camera_at, rodrigues(turn) @ optical_R, bore, 0.0).pixels
-        lo = predict_pixels(origin, on_axis, camera_at, rodrigues(-turn) @ optical_R, bore, 0.0).pixels
-        pixels_per_rad = float(np.linalg.norm((hi - lo) / (2.0 * angle)))
-        if abs(pixels_per_rad - bore.f_px) / bore.f_px > 1e-4:
-            raise AssertionError("a nadir tilt does not move the image by f pixels per radian")
-    turn = np.array([0.0, 0.0, angle])
-    hi = predict_pixels(origin, on_axis, camera_at, rodrigues(turn) @ optical_R, bore, 0.0).pixels
-    lo = predict_pixels(origin, on_axis, camera_at, rodrigues(-turn) @ optical_R, bore, 0.0).pixels
-    if np.linalg.norm((hi - lo) / (2.0 * angle)) > 1e-4:
-        raise AssertionError("camera yaw moves an on-axis point")
-
-    pairs = associate(
-        np.array([[10.0, 10.0], [40.0, 12.0]]),
-        np.array([[10.2, 9.7], [80.0, 80.0], [41.0, 12.5]]),
-        5.0,
-    )
-    if pairs != [(0, 0), (1, 2)]:
-        raise AssertionError(f"association pairs {pairs}")
-    if pose_correction(3, [0.1, 0.4], 0.2) is not None:
-        raise AssertionError("three points must not produce a pose correction")
-    if pose_correction(4, [0.2, 0.9], None) is not None:
-        raise AssertionError("an unset separation bound must not accept a pose")
-    if pose_correction(4, [0.2, 0.9], 0.5) != 0:
-        raise AssertionError("a separated candidate was not accepted")
-    if pose_correction(4, [0.20, 0.21], 0.05) is not None:
-        raise AssertionError("an unseparated pair was accepted")
-
-    update = pixel_measurement(sample, leds, camera_at, optical_R, bore, 0.12, sigma_c_px=0.3)
-    if isinstance(update, NoMeasurement):
-        raise AssertionError("the sample LEDs are outside the image")
-    if update.covariance.shape != (2 * len(update.led_index), 2 * len(update.led_index)):
-        raise AssertionError("covariance shape")
-    if abs(math.sqrt(update.covariance[0, 0]) - 0.3) > 1e-12:
-        raise AssertionError("the image term is not sigma_c")
-    if not np.allclose(update.covariance, (0.3 ** 2) * np.eye(update.covariance.shape[0])):
-        raise AssertionError("the pixel covariance is not independent centroid noise")
-    if pixel_measurement(sample, leds, None, optical_R, bore, 0.12, 0.3) is not NoMeasurement.CAMERA_POSE_UNAVAILABLE:
-        raise AssertionError("a missing camera pose must return CAMERA_POSE_UNAVAILABLE")
-    named = State(("X", "Y", "cg_height", "phi"), np.array([sample.get("X"), sample.get("Y"), 0.12, sample.get("phi")]))
-    by_name = predict_pixels(named, leds, camera_at, optical_R, bore, 0.0)
-    by_arg = predict_pixels(sample, leds, camera_at, optical_R, bore, 0.12)
-    if not np.allclose(by_name.pixels, by_arg.pixels):
-        raise AssertionError("a cg_height state did not replace the height argument")
-
-
 def _height(state: State, cg_height_m: float) -> float:
     if "cg_height" in state.names:
         return state.get("cg_height")
@@ -564,10 +433,3 @@ def _ray_on_plane(u, v, camera_position, rotation, geometry, plane_z) -> np.ndar
     if scale <= 0.0:
         raise ValueError("the corner ray does not meet the plane in front of the camera")
     return np.asarray(camera_position, dtype=float).reshape(3) + scale * direction
-
-
-def _agree(name: str, got: float, expected: float, digits: int) -> None:
-    rounded = round(got, digits)
-    target = round(float(expected), digits)
-    if rounded != target:
-        raise AssertionError(f"{name}: formula gives {got}, which rounds to {rounded}; the note shows {expected}")

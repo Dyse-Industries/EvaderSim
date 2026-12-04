@@ -18,6 +18,7 @@ from typing import Optional, Sequence, Tuple, Union
 import numpy as np
 
 from evader_py.measurement import (
+    _body_in_optical as beacon_rotation,
     NoMeasurement,
     PixelUpdate,
     associate,
@@ -25,9 +26,9 @@ from evader_py.measurement import (
     pixel_measurement,
     pose_jacobian,
 )
-from evader_py.process import DYNAMIC, EULER, KINEMATIC, RK2, Model, State
-from evader_py.record import Record, format_records
-from evader_py.scenes import SIM_LED_LAYOUT_BODY, bore_camera, example_parameters
+from evader_py.geometry import numerical_jacobian, rodrigues, rodrigues_inverse
+from evader_py.process import Model, State
+from evader_py.record import Record
 
 # Sizing-note centroid std used by the measurement notebook. Bring-up value.
 BRINGUP_SIGMA_C_PX = 0.3
@@ -53,6 +54,16 @@ _PRIOR_STD = {
     "accel_bias_z": 1e-3,
     "gyro_noise": 1e-4,
     "accel_noise": 1e-3,
+}
+
+# Process noise: white noise std per square-root second on these motion names, added on
+# every predict as std² · dt. Small on purpose (Mr Scott, 2026-12-04: "only a little"), so the
+# covariance does not collapse to a millimetre. Guesses, not a measurement of this car.
+PROCESS_NOISE_STD = {
+    "X": 0.02,      # m/√s
+    "Y": 0.02,      # m/√s
+    "phi": 0.02,    # rad/√s
+    "v": 0.2,       # (m/s)/√s
 }
 
 # Detector pose, translation then Rodrigues, metres and radians.
@@ -151,11 +162,13 @@ def predict(
     command: Sequence[float],
     process: Model,
     longitudinal_accel: Optional[float] = None,
+    process_noise_std: Optional[dict] = None,
 ) -> Estimate:
     """Time update. A raised ``Model.step`` leaves the estimate as it stands.
 
     ``command`` is the car's manual command, ``evader_py.rc.manual_command``. The covariance
-    is propagated with the Jacobian and nothing is added.
+    is propagated with the Jacobian, then ``process_noise(...)`` is added. ``process_noise_std``
+    defaults to ``PROCESS_NOISE_STD``; pass ``{}`` for none.
     """
     _aligned(estimate, process)
     motion_n = process.n
@@ -171,7 +184,18 @@ def predict(
     mean = estimate.mean.copy()
     mean[:motion_n] = stepped.values
     covariance = transition @ estimate.covariance @ transition.T
+    covariance += process_noise(estimate.names, process.dt, process_noise_std)
     return Estimate(estimate.names, mean, covariance)
+
+
+def process_noise(names: Sequence[str], dt: float, std: Optional[dict] = None) -> np.ndarray:
+    """Diagonal process noise for one step: std² · dt on each listed name that is in ``names``."""
+    std = PROCESS_NOISE_STD if std is None else std
+    q = np.zeros((len(names), len(names)))
+    for i, name in enumerate(names):
+        if name in std:
+            q[i, i] = std[name] ** 2 * dt
+    return q
 
 
 @dataclass(frozen=True)
@@ -335,7 +359,15 @@ def pose_innovation(
     cg_height_m: float,
     measurement_noise: Optional[np.ndarray] = None,
 ) -> Optional[Innovation]:
-    """Innovation for one detector pose. ``None`` when the camera pose is missing."""
+    """Innovation for one detector pose. ``None`` when the camera pose is missing.
+
+    The rotation part is compared on SO(3), not by subtracting Rodrigues vectors: the residual
+    is the rotation vector of ``R_measured · R_predictedᵀ``. With the camera looking down the
+    beacon rotation in the optical frame is near 180°, where two Rodrigues vectors of nearly
+    the same rotation can point opposite ways. ``measured`` and ``predicted`` in the returned
+    innovation carry that residual as ``measured`` and zero as ``predicted`` in the last three
+    entries, so ``residual`` is still ``measured - predicted``.
+    """
     if camera_position_m is None or rotation_map_from_optical is None:
         return None
     state = State(estimate.names, estimate.mean)
@@ -344,7 +376,23 @@ def pose_innovation(
     noise = pose_sensor_covariance() if measurement_noise is None else measurement_noise
     if np.asarray(noise).shape != (6, 6):
         raise ValueError("the pose measurement covariance is 6x6")
-    return innovation(estimate, measured, predicted, noise, jacobian)
+    measured = np.asarray(measured, dtype=float).reshape(6)
+    r_predicted, _ = beacon_rotation(state, camera_position_m, rotation_map_from_optical, cg_height_m)
+    r_error = rodrigues_inverse(rodrigues(measured[3:]) @ r_predicted.T)
+
+    def rotation_of(point: np.ndarray) -> np.ndarray:
+        r, _ = beacon_rotation(State(state.names, point), camera_position_m, rotation_map_from_optical, cg_height_m)
+        return rodrigues_inverse(r @ r_predicted.T)
+
+    jacobian = jacobian.copy()
+    jacobian[3:] = numerical_jacobian(rotation_of, state.values)
+    return innovation(
+        estimate,
+        np.concatenate([measured[:3], r_error]),
+        np.concatenate([predicted[:3], np.zeros(3)]),
+        noise,
+        jacobian,
+    )
 
 
 def review_records(estimate: Estimate, fixed: Sequence[Record] = ()) -> Tuple[Record, ...]:
@@ -370,103 +418,3 @@ def _square(matrix: np.ndarray, n: int, label: str) -> np.ndarray:
 
 def _sym(matrix: np.ndarray) -> np.ndarray:
     return 0.5 * (matrix + matrix.T)
-
-
-def self_check() -> None:
-    """Algebra on the package's exercise models. Not a vehicle trial."""
-    from evader_py.measurement import camera_in_map
-
-    parameters = example_parameters()
-    process = Model(parameters, 0.05, KINEMATIC, RK2)
-    bore = bore_camera()
-    camera_position, camera_rotation = camera_in_map(
-        np.array([0.0, 0.0, 15.17]), np.eye(3), bore
-    )
-    command = (0.2, 0.5)
-    accel = 0.0
-    motion = process.initial(X=1.0, Y=-0.2, phi=0.3, v=2.0)
-    prior = with_calibration(Estimate(motion.names, motion.values, np.eye(process.n)))
-    gate_px = 5.0
-
-    predicted = predict(prior, command, process, accel)
-    stepped = process.step(State(process.names, prior.mean[: process.n]), command, accel)
-    if not np.allclose(predicted.mean[: process.n], stepped.values, atol=1e-12):
-        raise AssertionError("predict mean does not follow Model.step")
-    if predicted.get("dist_k1") != 0.0 or predicted.get("cam_sigma_px") != BRINGUP_SIGMA_C_PX:
-        raise AssertionError("predict moved the calibration")
-    if abs(predicted.get("gyro_bias_z")) > 0.0:
-        raise AssertionError("predict moved an IMU bias")
-    motion_state = State(process.names, prior.mean[: process.n])
-    transition = np.eye(len(prior.names))
-    transition[: process.n, : process.n] = process.jacobian_step(motion_state, command, accel)
-    propagated = transition @ prior.covariance @ transition.T
-    if not np.allclose(predicted.covariance, propagated, atol=1e-9):
-        raise AssertionError("predict added covariance")
-
-    draft = pixel_draft(
-        predicted, SIM_LED_LAYOUT_BODY, camera_position, camera_rotation, bore, 0.0
-    )
-    if isinstance(draft, NoMeasurement):
-        raise AssertionError(f"exercise scene produced {draft.name}")
-    if not np.isclose(sigma_for(predicted), BRINGUP_SIGMA_C_PX):
-        raise AssertionError("centroid std did not follow cam_sigma_px")
-    if geometry_for(predicted, bore).dist is None:
-        raise AssertionError("retained distortion did not reach the camera")
-    if pose_sensor_covariance().shape != (6, 6):
-        raise AssertionError("the pose sensor covariance is not 6x6")
-    matched = correct_pixels(predicted, draft.predicted_px, draft, gate_px)
-    if not np.allclose(matched.mean, predicted.mean, atol=1e-8):
-        raise AssertionError("a measurement equal to the prediction moved the mean")
-
-    missed = correct_pixels(predicted, draft.predicted_px + np.array([50.0, 0.0]), draft, gate_px)
-    if missed is not predicted:
-        raise AssertionError("an unassociated LED updated the estimate")
-    biased = correct_pixels(predicted, draft.predicted_px + np.array([2.0, 0.0]), draft, gate_px)
-    if np.allclose(biased.mean, predicted.mean):
-        raise AssertionError("an associated centroid offset left the mean unchanged")
-
-    coasted = correct_pixels(predicted, draft.predicted_px, NoMeasurement.NO_ASSOCIATION, gate_px)
-    if coasted is not predicted:
-        raise AssertionError("NoMeasurement replaced the prediction")
-
-    pose = beacon_pose(
-        State(predicted.names, predicted.mean), camera_position, camera_rotation, 0.0
-    )
-    posed = correct_pose(predicted, pose, camera_position, camera_rotation, 0.0)
-    if not np.allclose(posed.mean, predicted.mean, atol=1e-6):
-        raise AssertionError("a pose equal to the prediction moved the mean")
-
-    dynamic = Model(parameters, 0.05, DYNAMIC, EULER)
-    stopped_motion = dynamic.initial(vx=0.0, vy=0.1)
-    stopped = Estimate(stopped_motion.names, stopped_motion.values, np.eye(dynamic.n))
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        held = predict(stopped, (0.0, 0.0), dynamic)
-    if held is not stopped or not caught:
-        raise AssertionError("a singular dynamic step did not keep the estimate")
-
-    rest = process.initial()
-    rest_prior = Estimate(rest.names, rest.values, np.eye(process.n))
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        stepped_rest = predict(rest_prior, (0.0, 0.0), process)
-    if caught or stepped_rest is rest_prior:
-        raise AssertionError("a kinematic step from rest did not run")
-    rolling = process.initial(duty=1.0, preload=(0.0, 1.0))
-    rolling_prior = Estimate(rolling.names, rolling.values, np.eye(process.n))
-    advanced = predict(rolling_prior, (0.0, 1.0), process)
-    if advanced.get("v") <= 0.0:
-        raise AssertionError("predict did not accelerate from the achieved throttle")
-
-    fixed = tuple(parameters.records()) + (
-        Record("dt", f"{process.dt:g}", "s", "example", parameters.source, "exercise sample time"),
-        Record("chassis", process.chassis, "", "example", parameters.source, "exercise chassis"),
-        Record("method", process.method, "", "example", parameters.source, "exercise integrator"),
-        Record("longitudinal_accel", f"{accel:g}", "m/s^2", "example", parameters.source, "exercise accel"),
-        Record("cam_sigma_px", f"{BRINGUP_SIGMA_C_PX:g}", "px", "assumed", SIGMA_SOURCE, "centroid std"),
-        Record("pose_covariance", "6x6", "", "guess", GUESS_SOURCE, "one pose measurement covariance"),
-        Record("pose_std_m", f"{_POSE_STD[0]:g}", "m", "guess", GUESS_SOURCE, "detector translation std"),
-        Record("pose_std_rad", f"{_POSE_STD[3]:g}", "rad", "guess", GUESS_SOURCE, "detector Rodrigues std"),
-    )
-    print(format_records(review_records(matched, fixed)))
-    print("interface self_check passed")

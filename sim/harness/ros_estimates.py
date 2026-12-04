@@ -63,7 +63,9 @@ class Recorder(Node):
                 continue
             rec = self.fixes.pop(ns)
             n_blobs, rng, err = self.obs[ns]
-            rec.update(n_blobs=int(n_blobs), range_m=round(rng, 3), reproj_px=round(err, 3),
+            # The filter publishes on frames without a pose fix too; range and RMS are then None.
+            rec.update(n_blobs=int(n_blobs), range_m=None if rng is None else round(rng, 3),
+                       reproj_px=None if err is None else round(err, 3),
                        quad_ned=[round(q.y, 3), round(q.x, 3), round(-q.z, 3)])
             self.write(rec)
         for d in (self.obs, self.fixes):

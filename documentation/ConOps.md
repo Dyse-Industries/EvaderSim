@@ -1,5 +1,7 @@
 # Concept of Operations (ConOps): Air-to-Ground Cooperative Navigation System
 
+> **Parked (2026-12-04).** The only scenario writeup, kept for scenarios and failsafes. It does not describe the running system: the altimeter, the 850-or-940 nm choice and the car commands from the companion are not in the code. The car carries 850 nm stand-ins and the companion sends the car no commands. See [`system.md`](system.md).
+
 ## 1. System Overview & Purpose
 The objective of this project is to establish a cooperative, multi-domain robotic system consisting of an Unmanned Aerial Vehicle (UAV—Pixhawk-based quadcopter running ArduCopter) and an Unmanned Ground Vehicle (UGV—1/8 scale off-road RC car equipped with a Pixhawk running ArduRover). 
 
