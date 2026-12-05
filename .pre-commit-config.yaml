@@ -1,10 +1,15 @@
 repos:
   - repo: local
     hooks:
-      - id: format-scope
-        name: format scope
-        entry: python3 tools/format_scope.py --apply
+      - id: ruff
+        name: ruff
+        entry: bash -c 'root=$(git rev-parse --show-toplevel); ruff="$root/.venv/bin/ruff"; "$ruff" version >/dev/null 2>&1 || ruff=$(command -v ruff); exec "$ruff" check --fix --config "$root/ruff.toml" "$@"' --
         language: system
-        pass_filenames: false
-        always_run: true
-        verbose: true
+        types_or: [python, pyi]
+        require_serial: true
+      - id: ruff-format
+        name: ruff format
+        entry: bash -c 'root=$(git rev-parse --show-toplevel); ruff="$root/.venv/bin/ruff"; "$ruff" version >/dev/null 2>&1 || ruff=$(command -v ruff); exec "$ruff" format --config "$root/ruff.toml" "$@"' --
+        language: system
+        types_or: [python, pyi]
+        require_serial: true

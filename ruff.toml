@@ -3,10 +3,10 @@
 target-version = "py311"
 line-length = 100
 
+# Generated trees and any package that owns its own formatter go here.
 extend-exclude = [
     ".venv",
     "venv",
-    "notebooks",
     "ros/build",
     "ros/install",
     "ros/log",
@@ -64,15 +64,14 @@ max-returns = 8
 max-branches = 16
 max-statements = 60
 
-[lint.per-file-ignores]
-# The hook and pre-commit start on system python3, which is 3.9 on macOS.
-"tools/format_scope.py" = ["UP036"]
-
 [lint.isort]
 known-first-party = [
     "evader_py",
-    "evadersim_estimation",
-    "evadersim_perception",
-    "evadersim_planning",
-    "evadersim_interfaces",
+    "evadersim_py",
+    "evader_estimation",
+    "evader_perception",
+    "evader_guidance",
+    "evader_operator",
+    "evader_interfaces",
+    "evader_msg_io",
 ]

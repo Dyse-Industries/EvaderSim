@@ -14,8 +14,13 @@ except json.JSONDecodeError:
 path = data.get("file_path") or data.get("path") or ""
 sys.stdout.write(path)
 ') || true
-if [[ -n "${file}" ]]; then
-    python3 "$root/tools/format_scope.py" --file "$file" >&2 || true
+if [[ -n "${file}" && "${file}" == *.py ]]; then
+    ruff="$root/.venv/bin/ruff"
+    "$ruff" version >/dev/null 2>&1 || ruff=$(command -v ruff || true)
+    if [[ -n "$ruff" ]]; then
+        "$ruff" check --fix --config "$root/ruff.toml" "$file" >&2 || true
+        "$ruff" format --config "$root/ruff.toml" "$file" >&2 || true
+    fi
 fi
 printf '%s\n' '{}'
 exit 0

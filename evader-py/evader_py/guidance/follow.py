@@ -1,0 +1,172 @@
+#!/usr/bin/env python
+"""Quad follow controller: where the quad should be to view the car, and the
+velocity and yaw-rate command that takes it there.
+
+Pure functions, no ROS. The ROS goal server imports this module and calls
+``follow_command`` once per new car estimate, so the controller never runs
+faster than the estimator (Mr Scott, 2026-12-03).
+
+Frames: the map is ENU (x east, y north, z up), the frame of ``/ugv/odom`` and
+of mavros ``local_position``. Headings are from +x toward +y. The command is
+the ENU velocity and the ENU yaw rate that mavros ``setpoint_velocity/cmd_vel``
+takes.
+
+The law, from ``Proposal: quad follow controller``:
+
+- viewing setpoint: the car's position, moved back along its direction of
+  travel by ``trail(speed)``, a table the caller supplies (the curve is open);
+- horizontal velocity = kp (setpoint - quad) + kff (car velocity), capped;
+- vertical velocity = kz (height_m - quad z), capped. The height is above the
+  map origin, not above the car's PnP height, because the PnP range is the
+  noisy part of a fix (about 1.4 m at the 95th percentile at 20 m in the host
+  study of the dual triangle);
+- yaw rate = k_yaw x quad ground speed x wrap(course - heading), capped.
+
+No gain here is tuned. Every value comes from the caller.
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+FOLLOW = "follow"
+HOLD = "hold"
+RELEASE = "release"
+
+
+@dataclass(frozen=True)
+class FollowGains:
+    """Gains, speed caps, and the trail table of car speed against distance."""
+
+    kp: float  # 1/s, horizontal position gain
+    kff: float  # car-velocity feed-forward, 0..1
+    kz: float  # 1/s, height gain
+    height_m: float  # follow height above the map origin
+    v_max: float  # m/s, horizontal speed cap
+    vz_max: float  # m/s, vertical speed cap
+    k_yaw: float  # 1/m, yaw rate per (m/s of ground speed x rad of course error)
+    yaw_rate_max: float  # rad/s
+    trail: tuple[tuple[float, float], ...]  # (car speed m/s, trail distance m), speeds ascending
+
+    def __post_init__(self) -> None:
+        """Require positive finite gains and caps, feed-forward in 0..1, and an ascending trail."""
+        for name in ("kp", "kz", "height_m", "v_max", "vz_max", "yaw_rate_max"):
+            value = getattr(self, name)
+            if not math.isfinite(value) or value <= 0.0:
+                raise ValueError(f"{name} must be finite and positive")
+        if not (0.0 <= self.kff <= 1.0):
+            raise ValueError("kff must be in 0..1")
+        if not math.isfinite(self.k_yaw) or self.k_yaw < 0.0:
+            raise ValueError("k_yaw must be finite and non-negative")
+        if not self.trail:
+            raise ValueError("trail needs at least one (speed, distance) point")
+        speeds = [s for s, _ in self.trail]
+        if any(b <= a for a, b in itertools.pairwise(speeds)) or any(s < 0.0 for s in speeds):
+            raise ValueError("trail speeds must be non-negative and strictly ascending")
+        if any(not math.isfinite(d) or d < 0.0 for _, d in self.trail):
+            raise ValueError("trail distances must be finite and non-negative")
+
+
+@dataclass(frozen=True)
+class CarEstimate:
+    """Car position and heading in the map. ``speed`` is signed along the heading; nan when the
+    estimator gives none (it publishes no velocity until the filter is wired).
+    """
+
+    x: float
+    y: float
+    heading: float
+    speed: float = math.nan
+
+
+@dataclass(frozen=True)
+class QuadState:
+    """Map position, heading, and horizontal velocity of the quad."""
+
+    x: float
+    y: float
+    z: float
+    heading: float
+    vx: float
+    vy: float
+
+
+@dataclass(frozen=True)
+class Command:
+    """ENU velocity and ENU yaw rate."""
+
+    vx: float
+    vy: float
+    vz: float
+    yaw_rate: float
+
+
+STOP = Command(0.0, 0.0, 0.0, 0.0)
+
+
+def wrap(angle: float) -> float:
+    """Angle folded into (-pi, pi]."""
+    return (angle + math.pi) % (2.0 * math.pi) - math.pi
+
+
+def trail_distance(speed: float, table: Sequence[tuple[float, float]]) -> float:
+    """Linear in |speed| between table points, held flat past either end."""
+    s = abs(speed)
+    if s <= table[0][0]:
+        return table[0][1]
+    for (s0, d0), (s1, d1) in itertools.pairwise(table):
+        if s <= s1:
+            return d0 + (d1 - d0) * (s - s0) / (s1 - s0)
+    return table[-1][1]
+
+
+def viewing_setpoint(car: CarEstimate, gains: FollowGains) -> tuple[float, float]:
+    """Horizontal point behind the car along its direction of travel. Unknown speed counts as zero."""
+    speed = car.speed if math.isfinite(car.speed) else 0.0
+    travel = car.heading + (math.pi if speed < 0.0 else 0.0)
+    d = trail_distance(speed, gains.trail)
+    return car.x - d * math.cos(travel), car.y - d * math.sin(travel)
+
+
+def follow_command(car: CarEstimate, quad: QuadState, gains: FollowGains) -> Command:
+    """Velocity and yaw-rate command that takes the quad to the viewing setpoint."""
+    sx, sy = viewing_setpoint(car, gains)
+    vx = gains.kp * (sx - quad.x)
+    vy = gains.kp * (sy - quad.y)
+    if math.isfinite(car.speed):
+        vx += gains.kff * car.speed * math.cos(car.heading)
+        vy += gains.kff * car.speed * math.sin(car.heading)
+    norm = math.hypot(vx, vy)
+    if norm > gains.v_max:
+        vx, vy = vx * gains.v_max / norm, vy * gains.v_max / norm
+    vz = max(-gains.vz_max, min(gains.vz_max, gains.kz * (gains.height_m - quad.z)))
+    return Command(vx, vy, vz, yaw_rate(quad, gains))
+
+
+def yaw_rate(quad: QuadState, gains: FollowGains) -> float:
+    """Turn toward the quad's own course, harder the faster it moves. Zero at hover."""
+    speed = math.hypot(quad.vx, quad.vy)
+    if speed == 0.0:
+        return 0.0
+    rate = gains.k_yaw * speed * wrap(math.atan2(quad.vy, quad.vx) - quad.heading)
+    return max(-gains.yaw_rate_max, min(gains.yaw_rate_max, rate))
+
+
+def decide(
+    guided: bool, armed: bool, track_locked: bool, estimate_age_s: float, stale_s: float
+) -> str:
+    """RELEASE when the quad is not armed in GUIDED (the trainee or a failsafe has it); HOLD
+    when the last car estimate is older than ``stale_s``; else FOLLOW.
+
+    ``track_locked`` is accepted for callers that still publish lock state, but a brief
+    vision gap must not zero the velocity command while a fresh ``/ugv/odom`` remains.
+    """
+    if not (guided and armed):
+        return RELEASE
+    _ = track_locked
+    if not math.isfinite(estimate_age_s) or estimate_age_s > stale_s:
+        return HOLD
+    return FOLLOW

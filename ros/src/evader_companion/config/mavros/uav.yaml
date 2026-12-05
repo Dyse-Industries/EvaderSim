@@ -1,0 +1,15 @@
+# mavros for the UAV (ArduCopter, SYSID 1). The companion is component 191.
+/**:
+  ros__parameters:
+    fcu_url: "udp://127.0.0.1:14540@"
+    tgt_system: 1
+    tgt_component: 1
+    system_id: 1
+    component_id: 191
+    plugin_allowlist: [sys_status, sys_time, command, param, local_position, imu, setpoint_position, setpoint_velocity, rc_io]
+/**/local_position:
+  ros__parameters:
+    frame_id: map
+    tf.send: true
+    tf.frame_id: map
+    tf.child_frame_id: uav/base_link

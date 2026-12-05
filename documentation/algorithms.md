@@ -1,57 +1,53 @@
 # Algorithms (`evader-py`)
 
-**Status:** Describes the tree as of 2026-12-04 · Light, not traced. The code wins where this page differs.
+**Status:** Describes the tree as of 2026-12-05 · Light, not traced. The code wins where this page differs.
 
-`evader-py` (import name `evader_py`) holds the algorithms. ROS nodes are thin: they import these modules, so the sim and the field run the same code. Every module is pure Python with no ROS import. Install and a short Python example are in [`../evader-py/README.md`](../evader-py/README.md). Pinned dependencies: NumPy 2.5.5 and `opencv-python-headless` 5.1.0.95 (`pyproject.toml`); the notebooks add Matplotlib and ipywidgets. The bag notebook also uses `mcap` 1.7.0 and `mcap-ros2-support` 0.7.0 (`mcap` pulls `lz4` and `zstandard`). That reader stays on the host; the companion image does not install it.
+Import name `evader_py`. Pure Python, no ROS. Nodes import `estimation` and `guidance`. `host` stays off the vehicle. Install and a short example: [`../evader-py/README.md`](../evader-py/README.md). Pins: NumPy 2.5.5, `opencv-python-headless` 5.1.0.95. Host bag analyze adds `mcap` / `mcap-ros2-support` via `pip install -e "./evader-py[analyze]"`.
 
-The written models stay in their own docs and are linked below, not copied here.
+Written models are linked below, not copied here.
 
-## Modules a run calls
-
-These are imported by a node the launch starts.
+## Companion modules
 
 | Module | Called by | Does | Written model |
 | :--- | :--- | :--- | :--- |
-| `scenes` | `beacon_detector`, `ugv_estimator` | The one coefficient set (`example_parameters()`), the sim camera geometry, and the beacon layouts. `SIM_LED_LAYOUT_BODY` and `SIM_LED_TRIANGLES` are the 4-LED layout on the car. `SIZING_NOTE_LAYOUT_BODY` (the older 4-LED layout the sizing note was written for) and `TRIANGLE_LAYOUT_BODY` (the 3-LED layout-plan baseline) are kept apart from the car. Nothing here is measured | none |
-| `process` | `ugv_estimator` (built there and stepped inside `predict`) | Planar car model: command delay, scale and lag, then the kinematic or single-track chassis. The caller chooses chassis, sample time and integrator | [`estimation/car-dynamics-proposal.md`](estimation/car-dynamics-proposal.md) |
-| `ekf` | `ugv_estimator` | `predict` (adds `PROCESS_NOISE_STD`), then a pixel update from centroids that associate inside the gate. The node does not call `correct_pose` | [`estimation/car-ekf-design.md`](estimation/car-ekf-design.md) |
-| `rc` | `ugv_estimator` | The car's manual command from its RC channels, converted as ArduRover Manual does (Rover 4.5.7 source). Sim RC calibration is Rover's defaults; field is unmeasured | none |
-| `follow` | `uav_setpoint_controller`, `uav_goal_server` | Viewing setpoint (the car's position, moved back by a trail table), horizontal and vertical velocity, yaw rate, and the follow / hold / release decision. The controller publishes the command. The goal server uses the viewing setpoint for feedback distance. `kff` is 1. The other gains are not tuned | none |
+| `estimation.scenes` | `beacon_detector`, `ugv_estimator` | Coefficient set, sim cameras, beacon layouts. Nothing measured | none |
+| `estimation.process` | `ugv_estimator` | Planar car: delay, scale, lag, kinematic or single-track chassis | [`estimation/car-dynamics-proposal.md`](estimation/car-dynamics-proposal.md) |
+| `estimation.ekf` | `ugv_estimator` | Predict, then pixel update on associated centroids | [`estimation/evader-ekf-design.md`](estimation/evader-ekf-design.md) |
+| `estimation.rc` | `ugv_estimator` | Manual command from RC channels (ArduRover Manual) | none |
+| `estimation.beacon` | `beacon_detector` | LED blobs → P3P pose in the optical frame | none |
+| `estimation.run_stats` | `run_stats` | Within-run estimand accumulator (companion publishes; host pools) | [`estimation/bag-parameter-stats-design.md`](estimation/bag-parameter-stats-design.md) |
+| `guidance.follow` | `uav_setpoint_controller`, `uav_goal_server` | Viewing setpoint and velocity / yaw-rate command | none |
 
-`geometry` (frames and the pinhole) and `record` (parameter rows) come in through `process` and `scenes`.
+`geom.geometry` and `geom.record` are used by process and scenes.
 
-The beacon solver the detector calls, `detect_leds` and `solve_beacon`, is in `ros/src/evadersim_perception/evadersim_perception/beacon.py`, not in `evader-py`. It may move into `evader-py`.
-
-## Modules for host checks only
-
-No node imports these directly. `ekf` calls `measurement` on each pixel update. The rest run on the host, in notebooks, or from the scripts.
+## Host modules
 
 | Module | Does | Written model |
 | :--- | :--- | :--- |
-| `measurement` | Beacon pixel and pose measurement from the car state and the camera pose at the capture stamp, with Jacobians and association. `ekf.pixel_draft` and `ekf.pixel_innovation` call it | [`estimation/ekf-measurement-model-design.md`](estimation/ekf-measurement-model-design.md) |
-| `quad` | Quad plant: velocity and yaw-rate command to a body pose and a reported camera pose with navigation error. Coefficients are `example` | [`simulation/quad-plant-design.md`](simulation/quad-plant-design.md) |
-| `consistency` | NEES and NIS statistics and chi-square bands. Statistics, not pass thresholds | [`estimation/estimator-analysis-tools-proposal.md`](estimation/estimator-analysis-tools-proposal.md) |
-| `scenario` | Host scenario runner: scripted car commands, the quad plant driven by a scripted or follow user, the filter under test, many seeds. Truth joins only after the run | same |
-| `replay` | Self-contained offline 3D replay page for a runner folder | same |
-| `tracking` | Viewing-setpoint error, command sign, and cap use after a position loop. Statistics, not a pass line | [`analysis/README.md`](analysis/README.md) |
-| `analyze` | One bag: the filter and the follow law, one folder, one replay page. Parameters come from the bag; a yaml file replaces only the keys it contains | same |
+| `estimation.measurement` | Predicted beacon pixels, pose measurement, association (called from `ekf`) | [`estimation/ekf-measurement-model-design.md`](estimation/ekf-measurement-model-design.md) |
+| `host.plant.quad` | Host quad plant | [`simulation/quad-plant-design.md`](simulation/quad-plant-design.md) |
+| `host.stats.consistency` | NEES, NIS, chi-square bands (statistics, not pass lines) | [`estimation/estimator-analysis-tools-proposal.md`](estimation/estimator-analysis-tools-proposal.md) |
+| `host.stats.tracking` | Viewing-setpoint error after a position loop | [`analysis/README.md`](analysis/README.md) |
+| `host.stats.param_stats` | Pool bags into one analysis folder | [`estimation/bag-parameter-stats-design.md`](estimation/bag-parameter-stats-design.md) |
+| `host.scenario` | Multi-seed runner and offline 3D replay page | same |
+| `host.analyze` | One bag → filter/follow folder and replay page | same |
+| `guidance.zoom` | FPV zoom centre (host replay parity) | none |
 
-Scripts: `scripts/estimator_sweep.py` sweeps the runner; `scripts/estimator_report_figures.py` draws the report figures.
+```bash
+python -m evader_py.host.analyze
+python -m evader_py.host.scenario
+python -m evader_py.host.scenario.replay
+python -m evader_py.host.stats.param_stats
+```
+
+The sizing-note check is `evader-py/tests/test_sizing.py` ([`camera-localization-sizing.md`](perception/camera-localization-sizing.md)).
 
 ## Other written models
 
-- [`perception/camera-localization-sizing.md`](perception/camera-localization-sizing.md): sizing formulas, image-point error to position error. Its LED coordinates are the older layout in `SIZING_NOTE_LAYOUT_BODY`, not the car's.
-- [`simulation/rc-operator-input-design.md`](simulation/rc-operator-input-design.md): operator input requirements for the browser session.
-
-## Notebooks
-
-| Notebook | Exercises |
-| :--- | :--- |
-| [`../evader-py/notebooks/car-dynamics.ipynb`](../evader-py/notebooks/car-dynamics.ipynb) | `process` |
-| [`../evader-py/notebooks/measurement-model.ipynb`](../evader-py/notebooks/measurement-model.ipynb) | `measurement` |
-| [`../evader-py/notebooks/bag-estimator.ipynb`](../evader-py/notebooks/bag-estimator.ipynb) | The filter replay, as cells. A bag is pointed at with `python -m evader_py.analyze` |
-| [`perception/placement-noise.ipynb`](perception/placement-noise.ipynb) | Placement noise for the sizing |
+- [`perception/camera-localization-sizing.md`](perception/camera-localization-sizing.md)
+- [`simulation/rc-operator-input-design.md`](simulation/rc-operator-input-design.md)
+- [`perception/placement-noise.ipynb`](perception/placement-noise.ipynb) — placement noise for the sizing
 
 ## Open items
 
-The list is [`companion.md`](companion.md#open-items).
+[`companion.md`](companion.md#open-items).

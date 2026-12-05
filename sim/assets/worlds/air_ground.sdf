@@ -46,10 +46,10 @@
       </link>
     </model>
 
-    <!-- World camera for the driver's Gazebo sim view. evader_web_ui.simcam moves it. -->
+    <!-- World camera for the driver's Gazebo sim view. evadersim_py.simcam moves it. -->
     <model name="simcam">
       <static>true</static>
-      <pose degrees="true">-18 -18 14 0 -28 45</pose>
+      <pose degrees="true">-8 -4 25 0 55 25</pose>
       <link name="simcam_link">
         <sensor name="simcam" type="camera">
           <always_on>1</always_on>

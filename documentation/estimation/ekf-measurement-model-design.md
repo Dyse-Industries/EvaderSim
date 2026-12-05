@@ -15,7 +15,7 @@
   - **Preprogrammed path**: the bore camera holds the beacon along a planned route.
   - **Follow**: the quad leans, the car sits off nadir, and the forward camera may see the car. The extrinsics come from the quad plant's reported pose (`../simulation/quad-plant-design.md`): its lean, an off-nadir car, and a pose missing at the capture stamp.
   - **Dropout**: LEDs are missing, an extra blob is present, or the drone pose is absent at the capture stamp.
-- What failure looks like in each scenario is open (§8).
+- **Follow failure (uncompensated pursuit tilt).** Commanded lean moves the image by order \(f\tan\theta\). When inter-frame image motion exceeds `gate_px`, association fails, the filter coasts, `lost_after_s` expires, and a detector pose fix restarts the lock. The estimate then jumps; the follow law chatters. SITL bag `2026-12-04_19-27-34` is the demonstration (unscored): tilt p95 ≈ 8.5°, max ≈ 17.3°; inter-frame centroid jump median ≈ 9 px with 81% of jumps above a 5 px gate.
 
 ---
 
@@ -28,7 +28,7 @@
 
 ### 3. Technical Overview
 
-- Lives in `evader_py.measurement` (the `evader-py` package). The node that will call it is `ugv_estimator` in `evadersim_estimation`, which places each beacon observation with the camera pose at the capture stamp.
+- Lives in `evader_py.estimation.measurement` (the `evader-py` package). `ugv_estimator` in `evader_estimation` calls it on each pixel update after placing the beacon observation with the camera pose at the capture stamp.
 - Reads the beacon observation and that camera pose. Does not read truth state, scenario identifiers, or fault flags.
 - Camera geometry and the noise budget are in `camera-localization-sizing.md`. Layout, missed LEDs, and false blobs are exercised in `../perception/led-layout-optimization.ipynb`. Neither supplies identifiers to inherit.
 - Pieces: association of blobs to LEDs, pinhole prediction, innovation covariance, and a pose correction only when one planar solution is separated from the other.
@@ -37,7 +37,7 @@
 
 ### 4. Architecture
 
-- Module `evader_py.measurement`. Upstream geometry is `camera-localization-sizing.md`. Upstream layout cases are `../perception/led-layout-optimization.ipynb`.
+- Module `evader_py.estimation.measurement`. Upstream geometry is `camera-localization-sizing.md`. Upstream layout cases are `../perception/led-layout-optimization.ipynb`.
 
 #### 4.1 Associated image points
 
@@ -70,9 +70,18 @@ def pixel_measurement(...) -> PixelUpdate | NoMeasurement:
     ...
 ```
 
-- The pixel covariance is the centroid variance on each associated image coordinate, independent. A predicted LED with no centroid is not a row of the update.
+- The pixel measurement budget has three terms. Association and \(R\) must use all that apply; treating camera-pose image motion as if it were detector centroid noise overstates information and understates the gate need.
+
+| Term | Symbol | Role | Status / source |
+| :--- | :--- | :--- | :--- |
+| Detector centroid | \(\sigma_c\) | Photometric / blob centre-of-mass on a still frame | `assumed` 0.3 px (sizing note) |
+| Camera-pose image motion | \(\sigma_{\mathrm{pose}}\) | Mapped lean and navigation error into the image | Required when no pose covariance is published; provisional SITL envelope in `../simulation/quad-plant-design.md` |
+| Model / timing | \(\sigma_{\mathrm{misc}}\) | Exposure smear, stamp skew | Open; not sized from bag `2026-12-04_19-27-34` |
+
+- For a near-nadir target, body tilt \(\theta\) shifts the image by about \(f\tan\theta\). Provisional image-plane disturbance uses the plant/SITL tilt envelope (commanded lean), not white navigation attitude noise alone.
+- Until the quad publishes a pose covariance, \(\sigma_{\mathrm{pose}}\) still enters association and \(R\) budgeting through that envelope. Publishing a pose covariance amends how \(\sigma_{\mathrm{pose}}\) is formed; it does not remove the term.
+- A predicted LED with no centroid is not a row of the update. A covariance per LED and intrinsic uncertainty are not added.
 - The pose measurement has one 6×6 covariance. It is additive white Gaussian noise on the translation and the Rodrigues vector.
-- Camera-pose uncertainty, a covariance per LED, and intrinsic uncertainty are not added. Camera-pose uncertainty enters only when the quad plant publishes a pose covariance, as an amendment of this section.
 - Range variance \(\sigma_Z = Z^2 \sigma_c / (f \rho_{rms})\) from the sizing note is the variance of a range output. It is not a row of either covariance.
 - Working precision is float64, the precision the companion estimator already uses.
 
@@ -125,13 +134,19 @@ class NoMeasurement(Enum):
 
 #### 6.2 Acceptance
 
-- No numerical acceptance bound is set.
+Seed set for host checks: 20 (match the scenario runner). Chi-square bands remain statistics on the traces; the claims below are the acceptance of the noise model tiers.
+
+- **Ideal host** (fixed or hover camera, \(\sigma_{\mathrm{pose}}\approx 0\), default initial std): NEES and NIS average per degree of freedom inside the 95% band on at least 90% of counted steps. Wrong-LED-pair seeds: 0 of 20.
+- **Pursuit-tilt raw host** (quad plant lean in the SITL envelope of `../simulation/quad-plant-design.md`, raw centroids, `gate_px = 5`, \(R\) from \(\sigma_c^2\) only): **expected FAIL** — association collapse, wrong pairs, or NEES outside the band. Negative control that the environment is hostile under detector-only \(R\). Reference demonstration: bag-matched host recreation (position RMS order 1–2 m, paired frames collapsed versus ideal).
+- **Pursuit-tilt compensated host**: NEES, NIS, and position bounds wait for a Ready design that motion-compensates association or stabilizes the IR image before associate. No PASS threshold here for a path that does not exist yet.
+- Widening `gate_px` alone (for example to 40 px) is not accepted as mitigation: it recovers lock by pairing the wrong LEDs.
 
 #### 6.3 Limits
 
-- A single run is not a verdict. The seed set is unset.
+- A single run is not a verdict. Host acceptance uses the 20-seed set in §6.2.
 - A parameter with no source supports no numerical claim.
 - The simulator draws no sun and no glint. A glint case exercised only in the layout notebook does not establish the outdoor case.
+- The SITL tilt envelope is measured on this stack; it is not field-validated.
 
 ---
 
@@ -145,10 +160,12 @@ class NoMeasurement(Enum):
 ### 8. Risks & Open Questions
 
 - Requirement identifiers and verification conditions, if a later revision is to be traced. Affects §2 and §6.1.
-- What failure looks like for each scenario in §1.
+- Follow failure under uncompensated pursuit tilt is stated in §1. Preprogrammed-path and dropout failure shapes remain open.
+- Uncompensated pursuit tilt makes `gate_px = 5` inconsistent with \(\sigma_{\mathrm{pose}}\). Either enlarge the measurement model (pose in \(R\) plus a predictive gate) or stabilize the IR image before associate. Widening the gate alone is rejected in §6.2.
 - The reprojection bound that separates the two planar solutions [5]. Affects §4.3.
 - Whether beacon range is its own height measurement. Affects §4.2.
-- Sources for the centroid std and the 6×6 pose covariance. The worked numbers in `camera-localization-sizing.md` are examples. Affects §4.2.
+- \(\sigma_c\) remains `assumed` 0.3 px; \(\sigma_{\mathrm{pose}}\) uses the provisional SITL envelope until a pose covariance or a field tilt record replaces it. The 6×6 pose covariance sources stay open. Affects §4.2.
+- \(\sigma_{\mathrm{misc}}\) (exposure smear, stamp skew) is unset. Affects §4.2.
 - The explicit localization-variance equation of Thompson et al. [3], including pixel size and background. The collected text states the scaling with photon count and with background. Affects §4.2.
 - Forward-camera tilt, lens, and follow gain (`../perception/led-layout-optimization.ipynb`). Affects §4.1.
 
@@ -170,6 +187,7 @@ class NoMeasurement(Enum):
 |:---------|:---------------|:-------------|:-------------------------|
 | 1.0 | December 3, 2026 | Grok 4.7 | Initial untraced outline of the measurement model. |
 | 1.1 | December 3, 2026 | Claude | Follow extrinsics come from the quad plant's reported pose; camera-pose uncertainty waits for its covariance (Mr Scott, December 3). |
+| 1.2 | December 4, 2026 | Claude | Split \(\sigma_c\) / \(\sigma_{\mathrm{pose}}\) / \(\sigma_{\mathrm{misc}}\); follow failure under pursuit tilt; acceptance tiers A–D (Mr Scott, December 4). |
 
 ---
 

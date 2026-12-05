@@ -59,7 +59,7 @@ flowchart LR
 
 ### 4. Architecture
 
-New code lives in `sim/evader_web_ui/`: the page, the bridge and the map files. The bridge is a new Compose service added to each interactive profile; test profiles do not include it, so automated runs are unchanged.
+The program lives in `ros/src/evader_operator/` on the companion. Quad sticks use MAVROS `rc/override`. Car sticks use the quad-mounted RC radio, remapped in sim to SITL UDP 5511.
 
 #### 4.1 Control page
 
@@ -70,7 +70,7 @@ New code lives in `sim/evader_web_ui/`: the page, the bridge and the map files. 
 
 #### 4.2 Channel map
 
-One TOML file per vehicle, `sim/evader_web_ui/maps/car.toml` and `quad.toml` (TOML because Python reads it with the standard library). In outline:
+One TOML file per vehicle, `sim/evader_operator/maps/car.toml` and `quad.toml` (TOML because Python reads it with the standard library). In outline:
 
 ```toml
 # Quad (ArduCopter SITL, instance 0). Mode 2 sticks and ArduPilot's default
@@ -127,16 +127,17 @@ left_y = 1.0                 # throttle starts fully low
 
 ```bash
 cd sim
-./evader sim
+./evadersim sim
+./evadersim log
 open http://localhost:8090/
 ```
 
-- `./evader sim` is `docker compose -p sim --profile sim up`. It runs Gazebo, the quad (instance 0), the car (instance 1), the companion, the rc-bridge and a session service. Logs go to `sim/results/sim/session/`; no results or verdicts are written.
+- `./evadersim sim` is `docker compose -p sim --profile sim up -d`. It runs Gazebo, the quad (instance 0), the car (instance 1), the companion, the rc-bridge and a `car-model-spawner` service. `./evadersim log` follows container output. Logs also go to `sim/results/sim/session/`; no results or verdicts are written.
 - The companion flies the quad. Take the sticks: the bridge moves an armed Guided quad to Loiter, and the goal server stops sending.
-- The control page also serves four drone camera views as MJPEG at `/camera/<name>.mjpg`: straight-down RGB, straight-down IR, forward RGB and forward IR (`sim/evader_web_ui/camera.py`).
-- `sim/evader_sim_py/session.py` spawns the car 3 m north and connects to the car's autopilot on MAVLink TCP 5770; the car's SITL does not boot until something connects there. It connects to the quad so that SITL boots, prints "the car is yours", stays connected and logs the car's status text.
+- The control page also serves four drone camera views as MJPEG at `/camera/<name>.mjpg`: straight-down RGB, straight-down IR, forward RGB and forward IR (`sim/evader_operator/camera.py`).
+- `sim/evadersim-py/evadersim_py/car_model_spawner.py` spawns the car 3 m north and connects to the car's autopilot on MAVLink TCP 5770; the car's SITL does not boot until something connects there. It connects to the quad so that SITL boots, prints "the car is yours", stays connected and logs the car's status text.
 - It does not wait for the car to report pre-arm passing: the car's parameters disable arming checks, so it never does, and it prints "Warning: Arming Checks Disabled".
-- Only the session's connection holds port 5770. A second observer connects to the car's second serial port, 5772.
+- Only `car-model-spawner`'s connection holds port 5770. A second observer connects to the car's second serial port, 5772.
 
 ---
 

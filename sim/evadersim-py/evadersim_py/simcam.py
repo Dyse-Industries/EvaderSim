@@ -1,0 +1,201 @@
+"""Keep the Gazebo sim camera framed on the quad and car.
+
+Sim-only. Subscribes to /world/<world>/pose/info, computes a look-at pose that
+fits both models, and updates the simcam model through gz set_pose.
+
+Transport callbacks only enqueue. One owner loop drains the mailbox and owns
+all mutable state (no locks).
+
+    python3 -m evadersim_py.simcam --world air_ground
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import math
+import queue
+import subprocess
+import sys
+import time
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+Vec3 = tuple[float, float, float]
+POSE = "pose"
+
+
+def rpy_to_quat(roll: float, pitch: float, yaw: float) -> tuple[float, float, float, float]:
+    """Convert roll/pitch/yaw (radians) to a unit quaternion (x, y, z, w)."""
+    cr, sr = math.cos(roll * 0.5), math.sin(roll * 0.5)
+    cp, sp = math.cos(pitch * 0.5), math.sin(pitch * 0.5)
+    cy, sy = math.cos(yaw * 0.5), math.sin(yaw * 0.5)
+    return (
+        sr * cp * cy - cr * sp * sy,
+        cr * sp * cy + sr * cp * sy,
+        cr * cp * sy - sr * sp * cy,
+        cr * cp * cy + sr * sp * sy,
+    )
+
+
+def framing_pose(  # noqa: PLR0913
+    iris: Vec3 | None,
+    car: Vec3 | None,
+    *,
+    min_span_m: float = 5.0,
+    height_above_m: float = 12.0,
+    height_gain: float = 0.35,
+    left_m: float = 8.0,
+    left_gain: float = 0.25,
+    back_m: float = 4.0,
+    back_gain: float = 0.15,
+) -> tuple[float, float, float, float, float, float]:
+    """Return simcam pose (x, y, z, roll, pitch, yaw) in ENU that frames the models.
+
+    The camera sits above and to the left of the quad (west of the iris→car line when
+    both are present), looking down at their midpoint. Gazebo cameras look along +X.
+    """
+    pts = [p for p in (iris, car) if p is not None]
+    if not pts:
+        # Above and west of the origin, pitched down toward the pad.
+        # Gazebo RPY: positive pitch aims +X toward -Z (down); see iris_downcam.
+        return (-8.0, -4.0, 25.0, 0.0, math.radians(55.0), math.radians(25.0))
+    mx = sum(p[0] for p in pts) / len(pts)
+    my = sum(p[1] for p in pts) / len(pts)
+    mz = sum(p[2] for p in pts) / len(pts)
+    span = math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]) if len(pts) == 2 else 0.0
+    span = max(span, min_span_m)
+    # Anchor on the quad when present so the view stays above it as it climbs.
+    ax, ay, _az = iris if iris is not None else pts[0]
+    if iris is not None and car is not None:
+        fx, fy = car[0] - iris[0], car[1] - iris[1]
+    else:
+        fx, fy = 0.0, 1.0
+    flen = math.hypot(fx, fy)
+    if flen < 1e-6:
+        fx, fy, flen = 0.0, 1.0, 1.0
+    fx, fy = fx / flen, fy / flen
+    # Left of the facing direction in ENU (CCW from above).
+    lx, ly = -fy, fx
+    left = left_m + left_gain * span
+    back = back_m + back_gain * span
+    cx = ax - back * fx + left * lx
+    cy = ay - back * fy + left * ly
+    top = max(p[2] for p in pts)
+    cz = top + height_above_m + height_gain * span
+    dx, dy, dz = mx - cx, my - cy, mz - cz
+    yaw = math.atan2(dy, dx)
+    # World look vector is (dx, dy, dz). After yaw, body +X gets world Z = -sin(pitch),
+    # so pitch = atan2(-dz, horiz): target below ⇒ positive pitch ⇒ look down.
+    pitch = math.atan2(-dz, math.hypot(dx, dy))
+    return cx, cy, cz, 0.0, pitch, yaw
+
+
+def set_model_pose(
+    world: str, name: str, xyzrpy: tuple[float, float, float, float, float, float]
+) -> bool:
+    """Move one model with gz set_pose. True when Gazebo answered yes."""
+    x, y, z, roll, pitch, yaw = xyzrpy
+    qx, qy, qz, qw = rpy_to_quat(roll, pitch, yaw)
+    req = (
+        f'name: "{name}", position: {{x: {x}, y: {y}, z: {z}}}, '
+        f"orientation: {{x: {qx}, y: {qy}, z: {qz}, w: {qw}}}"
+    )
+    try:
+        proc = subprocess.run(
+            [
+                "gz",
+                "service",
+                "-s",
+                f"/world/{world}/set_pose",
+                "--reqtype",
+                "gz.msgs.Pose",
+                "--reptype",
+                "gz.msgs.Boolean",
+                "--timeout",
+                "500",
+                "--req",
+                req,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        log.error("gz is not installed")
+        return False
+    return proc.returncode == 0 and "true" in (proc.stdout or "").lower()
+
+
+def _drain(inbox: queue.SimpleQueue) -> list[Any]:
+    """Take one blocking Pose_V, then coalesce whatever else is waiting."""
+    items = [inbox.get(timeout=1.0)]
+    while True:
+        try:
+            items.append(inbox.get_nowait())
+        except queue.Empty:
+            return items
+
+
+def main() -> None:
+    """Follow iris and car poses and keep simcam framed on them."""
+    logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--world", default="air_ground")
+    ap.add_argument("--model", default="simcam")
+    ap.add_argument("--quad", default="iris")
+    ap.add_argument("--car", default="car")
+    ap.add_argument("--period", type=float, default=0.2, help="min seconds between pose updates")
+    args = ap.parse_args()
+
+    from gz.msgs10.pose_v_pb2 import Pose_V
+    from gz.transport13 import Node
+
+    inbox: queue.SimpleQueue[Any] = queue.SimpleQueue()
+    latest: dict[str, Vec3 | None] = {args.quad: None, args.car: None}
+    last_send = 0.0
+    failures = 0
+
+    node = Node()
+    topic = f"/world/{args.world}/pose/info"
+    if not node.subscribe(Pose_V, topic, inbox.put):
+        raise SystemExit(f"cannot subscribe to {topic}")
+    log.info(
+        "framing %s/%s -> %s from %s every %.2f s",
+        args.quad,
+        args.car,
+        args.model,
+        topic,
+        args.period,
+    )
+
+    try:
+        while True:
+            try:
+                batch = _drain(inbox)
+            except queue.Empty:
+                continue
+            for msg in batch:
+                for p in msg.pose:
+                    if p.name in latest:
+                        latest[p.name] = (p.position.x, p.position.y, p.position.z)
+            now = time.monotonic()
+            if now - last_send < args.period:
+                continue
+            last_send = now
+            iris, car = latest[args.quad], latest[args.car]
+            if iris is None and car is None:
+                continue
+            if set_model_pose(args.world, args.model, framing_pose(iris, car)):
+                failures = 0
+                continue
+            failures += 1
+            if failures == 1 or failures % 25 == 0:
+                log.warning("set_pose failed (%d)", failures)
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

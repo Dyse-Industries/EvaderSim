@@ -7,12 +7,13 @@ name = "evader-py"
 version = "0.1.0"
 description = "Algorithms and analysis for the core evasion system."
 requires-python = ">=3.11"
-# Pinned: the companion image, the Gazebo image and the notebooks run these versions.
+# Pinned: the companion image and the Gazebo image run these versions.
 # OpenCV 4.13 or newer: older solveP3P misses the beacon points.
 dependencies = ["numpy==2.5.5", "opencv-python-headless==5.1.0.95"]
 
 [project.optional-dependencies]
-notebooks = ["matplotlib", "ipykernel", "ipywidgets", "mcap==1.7.0", "mcap-ros2-support==0.7.0"]
+# Host bag analyze: MCAP reader, params yaml overlay, optional plot PNGs.
+analyze = ["matplotlib", "mcap==1.7.0", "mcap-ros2-support==0.7.0", "pyyaml"]
 test = ["pytest==9.2.0"]
 
 [tool.setuptools.packages.find]
@@ -20,3 +21,9 @@ include = ["evader_py*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+  "p1: replay_folder contract",
+  "p2: pool distributions",
+  "p3: mc simulate",
+  "p4: grade / verdict",
+]

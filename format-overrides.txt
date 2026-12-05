@@ -1,4 +1,0 @@
-# Relative paths that keep their own formatter config but are formatted with the
-# root rules anyway. One path per line. Blank lines and # comments are ignored.
-#
-# evader-py/some_vendor

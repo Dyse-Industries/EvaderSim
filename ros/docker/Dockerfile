@@ -39,6 +39,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         geographiclib-tools \
+        libxcb-xinerama0 \
         python3-numpy \
         python3-pip \
         python3-setuptools \
@@ -49,8 +50,16 @@ RUN apt-get update \
         ros-jazzy-mavros \
         ros-jazzy-mavros-msgs \
         ros-jazzy-rosbag2-storage-mcap \
+        ros-jazzy-rqt \
+        ros-jazzy-rqt-common-plugins \
+        ros-jazzy-rqt-graph \
+        ros-jazzy-rqt-image-view \
+        ros-jazzy-rqt-plot \
+        ros-jazzy-rqt-tf-tree \
+        ros-jazzy-rqt-topic \
         ros-jazzy-tf2-ros-py \
         ros-jazzy-vision-msgs \
+        x11-apps \
  && rm -rf /var/lib/apt/lists/*
 
 # mavros exits at startup without this geoid.
@@ -68,7 +77,7 @@ ENV RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
 COPY ros/src /ws/src
 RUN . /opt/ros/jazzy/setup.sh \
  && cd /ws \
- && colcon build --merge-install --install-base /opt/evadersim \
+ && colcon build --merge-install --install-base /opt/evader \
         --cmake-args -DCMAKE_BUILD_TYPE=Release \
  && rm -rf /ws/build /ws/log
 
@@ -81,10 +90,8 @@ COPY evader-py /opt/evader-py
 RUN python3 -m venv --system-site-packages /opt/.venv \
  && /opt/.venv/bin/pip install --no-cache-dir -e '/opt/evader-py[test]'
 
-# Fails the build when any evader-py test fails, including tests/test_beacon.py: this OpenCV
-# must solve the beacon pose on a captured sim frame. Tests that read sim/ files skip here.
-RUN cd /opt/evader-py && PYTHONPATH=/ws/src/evadersim_perception \
-    /opt/.venv/bin/python -m pytest -q -p no:cacheprovider tests
+# Fails the build when any evader-py test fails.
+RUN cd /opt/evader-py && /opt/.venv/bin/python -m pytest -q -p no:cacheprovider tests
 
 # Default interpreter. #!/usr/bin/env python follows PATH.
 ENV VIRTUAL_ENV=/opt/.venv \
@@ -103,7 +110,7 @@ RUN if [ "$USER_UID" != 0 ]; then \
       && apt-get install -y --no-install-recommends sudo \
       && printf '%s ALL=(root) NOPASSWD:ALL\n' "$USERNAME" > "/etc/sudoers.d/$USERNAME" \
       && chmod 0440 "/etc/sudoers.d/$USERNAME" \
-      && chown -R "$USER_UID:$USER_GID" /opt/.venv /opt/evadersim /opt/evader-py \
+      && chown -R "$USER_UID:$USER_GID" /opt/.venv /opt/evader /opt/evader-py \
       && rm -rf /var/lib/apt/lists/*; \
     fi
 
@@ -111,6 +118,9 @@ COPY ros/docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
 USER ${USERNAME}
+# Docker USER does not export USER. The ide image and rebuild-from-container
+# need it in the environment so localEnv:USER is non-empty when inherited.
+ENV USER=${USERNAME}
 WORKDIR /ws
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["bash"]

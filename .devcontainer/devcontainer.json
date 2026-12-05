@@ -1,22 +1,18 @@
 {
   "name": "EvaderSim",
-  "image": "evadersim-companion:ide",
+  "image": "evader-companion:ide",
   "build": {
     "dockerfile": "Dockerfile",
-    "context": ".",
-    "args": {
-      "USERNAME": "${localEnv:USER}"
-    }
+    "context": "."
   },
   "workspaceFolder": "/workspace",
   "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
-  "remoteUser": "${localEnv:USER}",
   "updateRemoteUserUID": true,
   "overrideCommand": true,
   "runArgs": ["--init"],
   "postCreateCommand": "git config --global --add safe.directory /workspace",
   "containerEnv": {
-    "PYTHONPATH": "/workspace/evader-py:/workspace/ros/src/evadersim_estimation:/workspace/ros/src/evadersim_perception:/workspace/ros/src/evadersim_planning:/opt/evadersim/lib/python3.12/site-packages:/opt/ros/jazzy/lib/python3.12/site-packages:/opt/evader-py"
+    "PYTHONPATH": "/workspace/evader-py:/workspace/sim/evadersim-py:/workspace/ros/src/evader_interfaces:/workspace/ros/src/evader_estimation:/workspace/ros/src/evader_perception:/workspace/ros/src/evader_guidance:/workspace/ros/src/evader_operator:/opt/evader/lib/python3.12/site-packages:/opt/ros/jazzy/lib/python3.12/site-packages:/opt/evader-py"
   },
   "customizations": {
     "vscode": {
@@ -29,10 +25,13 @@
         "python.defaultInterpreterPath": "/opt/.venv/bin/python",
         "python.analysis.extraPaths": [
           "/workspace/evader-py",
-          "/workspace/ros/src/evadersim_estimation",
-          "/workspace/ros/src/evadersim_perception",
-          "/workspace/ros/src/evadersim_planning",
-          "/opt/evadersim/lib/python3.12/site-packages",
+          "/workspace/sim/evadersim-py",
+          "/workspace/ros/src/evader_interfaces",
+          "/workspace/ros/src/evader_estimation",
+          "/workspace/ros/src/evader_perception",
+          "/workspace/ros/src/evader_guidance",
+          "/workspace/ros/src/evader_operator",
+          "/opt/evader/lib/python3.12/site-packages",
           "/opt/ros/jazzy/lib/python3.12/site-packages",
           "/opt/evader-py"
         ]

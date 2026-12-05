@@ -4,8 +4,9 @@ Requirements and the host plant. How to start the containers is [`../../sim/READ
 
 | Page | Read it for |
 | :--- | :--- |
-| [`quad-plant-design.md`](quad-plant-design.md) | The host quad plant (`evader_py.quad`). Not the SITL quad. |
-| [`rc-operator-input-design.md`](rc-operator-input-design.md) | What the browser controller has to do. The program is [`sim/evader_web_ui`](../../sim/evader_web_ui/README.md). |
+| [`quad-plant-design.md`](quad-plant-design.md) | The host quad plant (`evader_py.host.plant.quad`). Not the SITL quad. |
+| [`rc-operator-input-design.md`](rc-operator-input-design.md) | Operator RC path. The console is [`evader_operator`](../../ros/src/evader_operator/README.md). |
+| [`fpv-design.md`](fpv-design.md) | Driver FPV: attitude derotation, LED CoM crop, mux, HUD. |
 
 `research/` holds cited sources.
 

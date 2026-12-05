@@ -7,17 +7,18 @@ Run commands from this `sim/` directory.
 
 | Command | Runs |
 | :--- | :--- |
-| `./evader sim` | Browser session, then open http://localhost:8090/ |
-| `./evader test smoke` | One smoke run on a fresh stack |
-| `./evader test track` | One track run on a fresh stack |
-| `./evader test all` | `smoke` then `track`, each on a fresh stack |
-| `./evader attach` | Shell in the running companion |
-| `./evader stop` | Stop session/test containers |
+| `./evadersim sim` | Start the browser session in the background; open http://localhost:8090/ |
+| `./evadersim log` | Follow compose logs for the running session |
+| `./evadersim test smoke` | One smoke run on a fresh stack |
+| `./evadersim test track` | One track run on a fresh stack |
+| `./evadersim test all` | `smoke` then `track`, each on a fresh stack |
+| `./evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
+| `./evadersim stop` | Stop session/test containers; one-shot post-run analysis stub |
 
 ## Runner contract
 
 - Procedures are hard-coded: `smoke` and `track`.
-- Canonical entrypoint: `python3 -m evader_sim_py.runner`.
+- Canonical entrypoint: `python3 -m evadersim_py.runner`.
 - Track sets `battery_low_fraction` to `1.0` by default.
 - Track arms both vehicles at startup and drives independently of the goal server.
 - No scoring in the runner. `run.json` is the pass/fail record.
@@ -47,15 +48,17 @@ Exit `0` when `step: done`. Timeouts return `3`.
 
 | Path | Role |
 | :--- | :--- |
-| `evader_sim_py/` | All sim test Python: runner, wait, truth, estimates, control |
+| `evadersim-py/` | Sim helpers package (`evadersim_py` import): runner, wait, truth, estimates, control, simcam, gz_controls |
 | `scripts/` | Thin wrappers used by the compose test service |
+| `analysis/` | Post-run launch (`run.sh`) + optional watcher; see `analysis/README.md` |
 | `assets/` | Static sim content: `params/`, `worlds/`, `models/` |
-| `evader_web_ui/` | Browser operator UI (RC bridge, cameras, FPV); no ROS / evader-py / evader-sim-py imports |
+
+The operator console lives in [`../ros/src/evader_operator`](../ros/src/evader_operator/README.md) and runs on the companion.
 
 ## Service + scripts
 
-- `/sim/scripts/run_set.sh smoke|track` (host: one fresh stack; used by `./evader test`)
+- `/sim/scripts/run_set.sh smoke|track` (host: one fresh stack; used by `./evadersim test`)
 - `/sim/scripts/run_case.sh smoke|track` (in-container procedure)
 - `/sim/scripts/run_all_cases.sh`
 
-From the host: `./evader test all`.
+From the host: `./evadersim test all`.

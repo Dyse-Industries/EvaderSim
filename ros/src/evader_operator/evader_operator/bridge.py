@@ -1,0 +1,529 @@
+"""Operator console: browser controllers in, ROS/MAVROS and car radio out.
+
+Each browser tab controls one vehicle over a WebSocket. Every 20 ms the bridge
+sends that vehicle's 16 channel pulse widths: the quad through MAVROS
+``rc/override``, the car through the quad-mounted RC radio (UDP to SITL in sim).
+
+Losing a controller is a simulator error when Gazebo controls are enabled: the
+bridge stops sending for that vehicle, pauses the world, and tells every open
+page. In the field the pause path is a no-op.
+
+    ros2 run evader_operator operator_bridge
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import mimetypes
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from . import ros_log as log
+from .camera import DRIVER_CAMERAS, RAW_CAMERAS, Cameras
+from .car_radio import CarRcRadio, UdpCarRcRadio, make_car_radio
+from .channel_map import ChannelMap, VehicleInput
+from .gz_client import WorldControl
+from .websocket import ConnectionClosed, WebSocket, handshake_response
+
+SEND_PERIOD = 0.02
+STATUS_PERIOD = 0.1
+CAMERA_MAX_FPS = 20
+PAGE_DIR = Path(__file__).parent / "page"
+
+
+def default_maps() -> list[Path]:
+    """Map files shipped with the package."""
+    try:
+        from ament_index_python.packages import get_package_share_directory
+
+        share = Path(get_package_share_directory("evader_operator"))
+        return [share / "maps" / "quad.toml", share / "maps" / "car.toml"]
+    except Exception:
+        return [PAGE_DIR.parent / "maps" / "quad.toml", PAGE_DIR.parent / "maps" / "car.toml"]
+
+
+@dataclass
+class Vehicle:
+    """One vehicle's map, input, controller connection, and outputs."""
+
+    map: ChannelMap
+    input: VehicleInput
+    client: WebSocket | None = None
+    source: str = "gamepad"
+    last_input: float = 0.0
+    started: bool = False
+    released: bool = False
+    error: str | None = None
+    sent: int = 0
+    link: Any | None = None
+    radio: CarRcRadio | None = None
+
+
+class Bridge:
+    """Control pages in, vehicle RC out, and a paused world on a lost controller."""
+
+    def __init__(
+        self,
+        maps: list[ChannelMap],
+        world: WorldControl,
+        timeout: float,
+        *,
+        cameras: Cameras | None = None,
+        car_radio: CarRcRadio | None = None,
+    ) -> None:
+        """Build one vehicle per map and attach the car radio when given."""
+        self.vehicles = {m.vehicle: Vehicle(m, VehicleInput(m)) for m in maps}
+        self.world = world
+        self.timeout = timeout
+        self.pages: set[WebSocket] = set()
+        self.cameras = cameras
+        if car_radio is not None and "car" in self.vehicles:
+            self.vehicles["car"].radio = car_radio
+        else:
+            for v in self.vehicles.values():
+                if v.map.vehicle == "car" and v.radio is None:
+                    v.radio = UdpCarRcRadio("127.0.0.1", v.map.sitl_rc_port)
+
+    async def fail(self, v: Vehicle, reason: str) -> None:
+        """Record a controller error and pause the world."""
+        if v.error is None:
+            v.error = reason
+            log.error("%s controller error: %s; pausing", v.map.vehicle, reason)
+        await self.world.set_paused(True)
+
+    async def recover(self, v: Vehicle) -> None:
+        """Clear this vehicle's error and resume once every vehicle is clear."""
+        if v.error is not None:
+            log.info("%s controller back; clearing error", v.map.vehicle)
+            v.error = None
+        for other in self.vehicles.values():
+            if other is v or other.client is not None or other.error is None:
+                continue
+            other.input.center()
+            other.released = True
+            other.error = None
+            log.info("%s left uncontrolled; holding neutral", other.map.vehicle)
+        if not any(x.error for x in self.vehicles.values()):
+            await self.world.set_paused(False)
+
+    async def release(self, v: Vehicle) -> None:
+        """The operator let go of this vehicle. Stop it, leave the world running."""
+        v.input.center()
+        v.released = True
+        v.error = None
+        log.info("%s controller released", v.map.vehicle)
+        if not any(x.error for x in self.vehicles.values()):
+            await self.world.set_paused(False)
+
+    def prepare_takeover(self, v: Vehicle) -> None:
+        """Hand an armed copter to the pilot at mid throttle; prefer Loiter."""
+        link = v.link
+        if link is None or not link.armed or v.map.mode_set != "copter":
+            return
+        v.input.axes["left_y"] = 0.0
+        pilot = {"Stabilize", "AltHold", "Loiter", "PosHold", "Sport", "Acro"}
+        mode = getattr(link, "mode", None) or ""
+        # MAVROS reports GUIDED; map slots use Guided.
+        normalized = mode[:1].upper() + mode[1:].lower() if mode.isupper() else mode
+        if mode.upper() == "GUIDED":
+            normalized = "Guided"
+        elif mode.upper() == "LOITER":
+            normalized = "Loiter"
+        want = normalized if normalized in pilot else "Loiter"
+        if link.slots and want in link.slots:
+            index = link.slots.index(want)
+            positions = list(v.map.mode_buttons.values())
+            if index < len(positions):
+                v.input.mode_pwm = positions[index]
+                log.info(
+                    "%s takeover from %s: %s, throttle centered",
+                    v.map.vehicle,
+                    mode,
+                    want,
+                )
+                return
+        log.info("%s takeover: throttle centered", v.map.vehicle)
+
+    async def handle_message(self, v: Vehicle, msg: dict) -> None:
+        """Apply one page message: a release, a disconnect, or a new input frame."""
+        if msg.get("type") == "control":
+            await self.handle_control(v, msg)
+            return
+        if msg.get("type") == "release":
+            await self.release(v)
+            return
+        if msg.get("type") != "input":
+            return
+        if not msg.get("connected", True):
+            await self.fail(v, "the controller disconnected")
+            return
+        v.released = False
+        v.source = msg.get("source", "gamepad")
+        if v.source == "keyboard":
+            v.input.set_keys(set(msg.get("keys", [])))
+        else:
+            v.input.set_gamepad(msg.get("axes", {}), msg.get("buttons", {}))
+        v.last_input = time.monotonic()
+        v.started = True
+        await self.recover(v)
+
+    async def handle_control(self, v: Vehicle, msg: dict) -> None:
+        """Handle one operator control action from the page."""
+        action = msg.get("action")
+        ok = False
+        reason = ""
+        if action in {"arm", "disarm"}:
+            if v.link is None or not hasattr(v.link, "arm"):
+                reason = "status link unavailable for this vehicle"
+            else:
+                ok = await v.link.arm(action == "arm")
+                if not ok:
+                    reason = "arming service not ready"
+        elif action == "pause":
+            await self.world.set_paused(True)
+            ok = True
+        elif action == "resume":
+            await self.world.set_paused(False)
+            ok = True
+        elif action == "step":
+            ok = await self.world.step()
+            if not ok:
+                reason = "gz step unavailable"
+        else:
+            reason = f"unknown control action {action!r}"
+        if v.client is not None:
+            await v.client.send(
+                json.dumps(
+                    {
+                        "type": "control_ack",
+                        "action": action,
+                        "ok": ok,
+                        "reason": reason,
+                    }
+                )
+            )
+
+    async def serve_client(self, ws: WebSocket) -> None:
+        """Bind one WebSocket to a vehicle and read its input until the page closes."""
+        self.pages.add(ws)
+        v: Vehicle | None = None
+        try:
+            hello = json.loads(await ws.recv())
+            name = hello.get("vehicle")
+            if name not in self.vehicles:
+                await ws.send(
+                    json.dumps({"type": "refused", "reason": f"unknown vehicle {name!r}"})
+                )
+                return
+            v = self.vehicles[name]
+            if v.client is not None:
+                await ws.send(
+                    json.dumps({"type": "refused", "reason": f"{name} already has a controller"})
+                )
+                v = None
+                return
+            v.client = ws
+            v.released = False
+            v.last_input = time.monotonic()
+            self.prepare_takeover(v)
+            log.info("%s controller connected", name)
+            while True:
+                await self.handle_message(v, json.loads(await ws.recv()))
+        except (ConnectionClosed, json.JSONDecodeError) as exc:
+            if v is not None and v.client is ws and not v.released:
+                await self.fail(v, f"the control page disconnected ({exc})")
+        finally:
+            self.pages.discard(ws)
+            if v is not None and v.client is ws:
+                v.client = None
+            await ws.close()
+
+    async def tick(self, dt: float) -> None:
+        """Send each live vehicle's RC, and fail one that has gone quiet."""
+        now = time.monotonic()
+        for v in self.vehicles.values():
+            if v.released and v.client is None:
+                self._send(v)
+                continue
+            if not v.started:
+                continue
+            if v.error is None and now - v.last_input > self.timeout:
+                await self.fail(v, f"no input for {self.timeout:.1f} s")
+            if v.error is not None:
+                continue
+            if v.source == "keyboard":
+                v.input.step_keys(dt)
+            self._send(v)
+
+    def _send(self, v: Vehicle) -> None:
+        pwm = v.input.pwm()
+        if v.radio is not None:
+            v.radio.send(pwm)
+        elif v.link is not None and hasattr(v.link, "send_rc"):
+            v.link.send_rc(pwm)
+        v.sent += 1
+
+    def status(self) -> dict:
+        """Pause flag and each vehicle's connection, pulse widths, arm state, and mode."""
+        return {
+            "type": "status",
+            "paused": self.world.paused,
+            "vehicles": {
+                name: {
+                    "connected": v.client is not None,
+                    "error": v.error,
+                    "source": v.source,
+                    "pwm": v.input.pwm(),
+                    "armed": None if v.link is None else v.link.armed,
+                    "mode": None if v.link is None else v.link.mode,
+                    "modes": None if v.link is None else v.link.slots,
+                    "battery_pct": None if v.link is None else v.link.battery_pct,
+                    "voltage_v": None if v.link is None else v.link.voltage_v,
+                }
+                for name, v in self.vehicles.items()
+            },
+        }
+
+    async def run_loops(self) -> None:
+        """Send RC on the control period and push status to every open page."""
+        last = time.monotonic()
+        next_status = last
+        while True:
+            await asyncio.sleep(SEND_PERIOD)
+            now = time.monotonic()
+            await self.tick(now - last)
+            last = now
+            if now >= next_status:
+                next_status = now + STATUS_PERIOD
+                text = json.dumps(self.status())
+                for page in list(self.pages):
+                    try:
+                        await page.send(text)
+                    except ConnectionClosed:
+                        self.pages.discard(page)
+
+    async def handle_connection(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        """Serve one TCP client as a WebSocket, a camera stream, or a page file."""
+        try:
+            request = await reader.readuntil(b"\r\n\r\n")
+        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
+            writer.close()
+            return
+        lines = request.decode(errors="replace").split("\r\n")
+        method, path, *_ = ([*lines[0].split(" "), "", ""])[:3]
+        headers = {
+            k.strip().lower(): val.strip()
+            for k, _, val in (line.partition(":") for line in lines[1:] if line)
+        }
+        if headers.get("upgrade", "").lower() == "websocket" and "sec-websocket-key" in headers:
+            writer.write(handshake_response(headers["sec-websocket-key"]))
+            await writer.drain()
+            await self.serve_client(WebSocket(reader, writer))
+            return
+        route = path.split("?", 1)[0]
+        if route.startswith("/camera/") and route.endswith(".mjpg"):
+            await self.stream_camera(route[len("/camera/") : -len(".mjpg")], writer)
+        elif route == "/config.json":
+            self.send_body(writer, "200 OK", "application/json", json.dumps(self.config()).encode())
+        elif route == "/status.json":
+            self.send_body(writer, "200 OK", "application/json", json.dumps(self.status()).encode())
+        else:
+            await self.serve_file(method, path, writer)
+
+    def config(self) -> dict:
+        """Camera names and each vehicle's keyboard and mode-switch layout."""
+        return {
+            "driver_cameras": list(DRIVER_CAMERAS),
+            "raw_cameras": list(RAW_CAMERAS),
+            "vehicles": {
+                name: {
+                    "keys": {
+                        axis: {"negative": ka.negative, "positive": ka.positive}
+                        for axis, ka in v.map.key_axes.items()
+                    },
+                    "mode_keys": v.map.key_buttons,
+                    "mode": {
+                        "channel": v.map.mode_channel,
+                        "buttons": list(v.map.mode_buttons),
+                        "positions": list(v.map.mode_buttons.values()),
+                        "keys": [v.map.key_buttons.get(b, "") for b in v.map.mode_buttons],
+                    },
+                }
+                for name, v in self.vehicles.items()
+            },
+        }
+
+    @staticmethod
+    def send_body(writer: asyncio.StreamWriter, status: str, ctype: str, body: bytes) -> None:
+        """Write one HTTP response and close the connection."""
+        writer.write(
+            f"HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nCache-Control: no-store\r\n"
+            f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()
+            + body
+        )
+        writer.close()
+
+    async def stream_camera(self, name: str, writer: asyncio.StreamWriter) -> None:
+        """Stream one camera as multipart JPEG until the client disconnects."""
+        if self.cameras is None:
+            self.send_body(writer, "404 Not Found", "text/plain", b"cameras unavailable\n")
+            return
+        try:
+            feed = self.cameras.feed(name)
+        except RuntimeError as exc:
+            log.error("%s", exc)
+            feed = None
+        if feed is None:
+            self.send_body(writer, "404 Not Found", "text/plain", b"no such camera\n")
+            return
+        boundary = "frame"
+        writer.write(
+            (
+                "HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nConnection: close\r\n"
+                f"Content-Type: multipart/x-mixed-replace; boundary={boundary}\r\n\r\n"
+            ).encode()
+        )
+        loop = asyncio.get_running_loop()
+        count = -1
+        try:
+            while True:
+                count, jpeg = await loop.run_in_executor(None, feed.wait_next, count, 2.0)
+                if jpeg is None:
+                    continue
+                writer.write(
+                    f"--{boundary}\r\nContent-Type: image/jpeg\r\n"
+                    f"Content-Length: {len(jpeg)}\r\n\r\n".encode()
+                    + jpeg
+                    + b"\r\n"
+                )
+                await writer.drain()
+                await asyncio.sleep(1.0 / CAMERA_MAX_FPS)
+        except ConnectionError:
+            pass
+        finally:
+            writer.close()
+
+    async def serve_file(self, method: str, path: str, writer: asyncio.StreamWriter) -> None:
+        """Serve one file from the control page, or a 404 when it is not there."""
+        rel = path.split("?", 1)[0].lstrip("/") or "index.html"
+        target = (PAGE_DIR / rel).resolve()
+        if method != "GET" or PAGE_DIR.resolve() not in target.parents or not target.is_file():
+            body, status, ctype = b"not found\n", "404 Not Found", "text/plain"
+        else:
+            body, status = target.read_bytes(), "200 OK"
+            ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        writer.write(
+            f"HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nCache-Control: no-store\r\n"
+            f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()
+            + body
+        )
+        await writer.drain()
+        writer.close()
+
+
+async def run_bridge(
+    bridge: Bridge,
+    host: str,
+    port: int,
+) -> None:
+    """Serve HTTP/WebSocket and run the send/status loops."""
+    server = await asyncio.start_server(bridge.handle_connection, host, port)
+    log.info("control page on http://%s:%d/", host, port)
+    async with server:
+        await asyncio.gather(server.serve_forever(), bridge.run_loops())
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Parse arguments, start ROS when available, and run the bridge."""
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--map", action="append", help="vehicle map file (repeat)")
+    ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--port", type=int, default=8090)
+    ap.add_argument("--timeout", type=float, default=2.0)
+    ap.add_argument("--gz-controls", action="store_true", help="enable Gazebo pause/play/step")
+    ap.add_argument("--gz-controls-host", default="127.0.0.1")
+    ap.add_argument("--gz-controls-port", type=int, default=8091)
+    ap.add_argument("--car-rc-backend", default="udp", choices=("udp", "radio"))
+    ap.add_argument("--car-rc-udp-host", default="127.0.0.1")
+    ap.add_argument("--car-rc-udp-port", type=int, default=5511)
+    ap.add_argument("--car-rc-device", default="")
+    ap.add_argument("--uav-mavros", default="/uav/mavros")
+    ap.add_argument("--ugv-mavros", default="/ugv/mavros")
+    ap.add_argument(
+        "--no-ros",
+        action="store_true",
+        help="run without rclpy (HTTP/RC only; for unit tests)",
+    )
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    # ROS 2 Node launch appends ``--ros-args …``; ignore those here.
+    args, _unknown = ap.parse_known_args(argv)
+    args.use_ros = not args.no_ros
+
+    map_paths = [Path(p) for p in args.map] if args.map else default_maps()
+    maps = [ChannelMap.load(p) for p in map_paths]
+
+    node = None
+    cameras = None
+    gz_pub = None
+    if args.use_ros:
+        import rclpy
+        from std_msgs.msg import String
+
+        rclpy.init()
+        node = rclpy.create_node("operator_bridge")
+        log.bind(node.get_logger())
+        cameras = Cameras(node)
+        gz_pub = node.create_publisher(String, "/sim/gz_controls/cmd", 10)
+
+        spin_thread = threading.Thread(
+            target=rclpy.spin, args=(node,), daemon=True, name="operator_bridge_spin"
+        )
+        spin_thread.start()
+
+    car_radio = make_car_radio(
+        args.car_rc_backend,
+        host=args.car_rc_udp_host,
+        port=args.car_rc_udp_port,
+        device=args.car_rc_device,
+    )
+    world = WorldControl(
+        enabled=args.gz_controls,
+        udp_host=args.gz_controls_host,
+        udp_port=args.gz_controls_port,
+        ros_pub=gz_pub,
+    )
+    bridge = Bridge(maps, world, args.timeout, cameras=cameras, car_radio=car_radio)
+    if node is not None:
+        from .mavros_link import MavrosLink
+
+        for v in bridge.vehicles.values():
+            if not v.map.mode_set:
+                continue
+            ns = args.uav_mavros if v.map.vehicle == "quad" else args.ugv_mavros
+            # Car status when telem is up; car sticks still use the radio.
+            v.link = MavrosLink(node, ns, v.map.mode_set)
+
+    try:
+        asyncio.run(run_bridge(bridge, args.host, args.port))
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        pass
+    finally:
+        if node is not None:
+            import rclpy
+
+            node.destroy_node()
+            # Launch may already have shut the context down on SIGINT.
+            if rclpy.ok():
+                rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

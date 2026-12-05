@@ -1,7 +1,7 @@
 # Run a sim test
 
 This is the streamlined sim flow: two procedures (`smoke`, `track`) and one
-runner package (`evader_sim_py`).
+runner package (`evadersim_py`).
 
 ## What you need
 
@@ -10,17 +10,17 @@ runner package (`evader_sim_py`).
 
 ```bash
 cd sim
-./evader stop
+./evadersim stop
 ```
 
-Each `./evader test` starts a fresh stack and tears it down after the procedure.
+Each `./evadersim test` starts a fresh stack and tears it down after the procedure.
 
 ## Terms
 
 | Word | Means |
 | :--- | :--- |
 | Procedure | `smoke` or `track` |
-| Runner | `python3 -m evader_sim_py.runner` |
+| Runner | `python3 -m evadersim_py.runner` |
 | Companion | ROS software that flies the quad |
 | Truth | Gazebo pose record (`truth.jsonl`) |
 
@@ -29,7 +29,7 @@ Each `./evader test` starts a fresh stack and tears it down after the procedure.
 ### Smoke
 
 ```bash
-./evader test smoke
+./evadersim test smoke
 ```
 
 Checks clock, mavros links, and quad GUIDED + arm/disarm. Writes:
@@ -39,7 +39,7 @@ Checks clock, mavros links, and quad GUIDED + arm/disarm. Writes:
 ### Track
 
 ```bash
-./evader test track
+./evadersim test track
 ```
 
 Track behavior is fixed:
@@ -57,7 +57,7 @@ Writes:
 Run both:
 
 ```bash
-./evader test all
+./evadersim test all
 ```
 
 ## Start flags
@@ -81,6 +81,6 @@ container:
 
 From host:
 
-- `./evader test smoke`
-- `./evader test track`
-- `./evader test all`
+- `./evadersim test smoke`
+- `./evadersim test track`
+- `./evadersim test all`

@@ -1,0 +1,6 @@
+{
+  "nees_fraction_inside": 0.9,
+  "nis_fraction_inside": 0.9,
+  "n_steps": 5,
+  "n_updates": 4
+}

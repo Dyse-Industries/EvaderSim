@@ -1,12 +1,13 @@
-# One stack, project name sim. Run from sim/. ./evader is the short form.
-#   ./evader sim                          browser session at http://localhost:8090/
-#   ./evader test <smoke|track|all> [--car-north N] [--car-east E] [--car-heading H]
+# One stack, project name sim. Run from sim/. ./evadersim is the short form.
+#   ./evadersim sim                          browser session at http://localhost:8090/
+#   ./evadersim test <smoke|track|all> [--car-north N] [--car-east E] [--car-heading H]
 #                                    [--world FILE] [--rc FILE] [--battery-low-fraction F]
-#   ./evader attach                       shell in the running companion
-#   ./evader rqt                          rqt viewer on the Mac (XQuartz)
-#   ./evader stop
+#   ./evadersim attach                       shell in the running companion
+#   ./evadersim rqt                          rqt on the companion image (XQuartz)
+#   ./evadersim stop
 # Profiles only select services. sim is the browser session. test is one procedure.
-# The companion starts in every run and flies the quad. Taking the sticks moves an armed
+# The companion starts in every run and flies the quad. The operator console
+# (evader_operator) also runs on the companion. Taking the sticks moves an armed
 # Guided quad to Loiter; the goal server then stops sending.
 # Every service shares the gz network namespace, so Gazebo transport, the ArduPilot JSON
 # link (9002 / 9012), MAVLink (5760 + 10*I) and the RC ports (5501, 5511) stay on localhost.
@@ -14,8 +15,10 @@
 # --ipc host on the Pi. Each service tees its output to <service>.log in $RUN.
 
 x-env: &env
-  PYTHONPATH: /sim
+  PYTHONPATH: /sim/evadersim-py
   PYTHONUNBUFFERED: "1"
+  TEST: ${TEST:-}
+  CASE: ${CASE:-session}
   RUN: "/sim/results/${TEST:-sim}/${CASE:-session}"
   ROS_DOMAIN_ID: "11"
   WORLD_FILE: ${WORLD_FILE:-/sim/assets/worlds/air_ground.sdf}
@@ -25,11 +28,21 @@ x-env: &env
   CAR_HEADING: ${CAR_HEADING:-0}
   RC_FILE: ${RC_FILE:-}
   BATTERY_LOW_FRACTION: ${BATTERY_LOW_FRACTION:-1.0}
+  # Closed-path cohort sweep (./evadersim cohort). Empty = default single-leg track.
+  COHORT_SHAPE: ${COHORT_SHAPE:-}
+  COHORT_SIZE_M: ${COHORT_SIZE_M:-}
+  COHORT_SPEED_MPS: ${COHORT_SPEED_MPS:-}
+  COHORT_SEED: ${COHORT_SEED:-}
+  # Default gz-transport partition is "<hostname>:<user>". The harness image inherits
+  # companion ENV USER=<host user> even after USER root, so its partition diverges from
+  # gz/truth (root) and `gz topic -l` stays empty. Pin one partition for the whole stack.
+  GZ_PARTITION: ${GZ_PARTITION:-evader}
+  GZ_VERSION: harmonic
   # Runtime path wins over a stale image ENV after assets/ moves.
   GZ_SIM_RESOURCE_PATH: /opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds:/sim/assets/models:/sim/assets/worlds
 
 x-gazebo-base: &gazebo-base
-  image: evadersim:gazebo
+  image: evader:gazebo
   build: { context: docker, target: gazebo }
   volumes: [".:/sim"]
   environment: *env
@@ -40,7 +53,7 @@ x-gazebo: &gazebo
   network_mode: service:gz
 
 x-ros: &ros
-  image: evadersim-companion:dev
+  image: evader-companion:dev
   volumes: [".:/sim"]
   environment: *env
   init: true
@@ -59,37 +72,51 @@ services:
     <<: *gazebo
     depends_on: [gz]
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN/copter && cd $$RUN/copter && { python3 -m evader_sim_py.wait gz --world $$WORLD_NAME &&
+      bash -o pipefail -c "mkdir -p $$RUN/copter && cd $$RUN/copter && { python3 -m evadersim_py.wait gz --world $$WORLD_NAME &&
       /ardupilot/build/sitl/bin/arducopter --model JSON -I0 --wipe
       --defaults /ardupilot/Tools/autotest/default_params/copter.parm,/ardupilot/Tools/autotest/default_params/gazebo-iris.parm,/sim/assets/params/sitl_nolog.parm; } 2>&1 | tee $$RUN/copter.log"
   rover:
     <<: *gazebo
     depends_on: [gz]
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN/rover && cd $$RUN/rover && { python3 -m evader_sim_py.wait gz --world $$WORLD_NAME &&
+      bash -o pipefail -c "mkdir -p $$RUN/rover && cd $$RUN/rover && { python3 -m evadersim_py.wait gz --world $$WORLD_NAME &&
       /ardupilot/build/sitl/bin/ardurover --model JSON -I1 --wipe
       --defaults /ardupilot/Tools/autotest/default_params/rover.parm,/sim/assets/params/ugv.parm,/sim/assets/params/ugv_sim.parm,/sim/assets/params/sitl_nolog.parm; } 2>&1 | tee $$RUN/rover.log"
 
   # --- the companion: the field image, with Gazebo /clock and the bore camera bridged in ---
   clock-bridge:
     <<: *ros
-    image: evadersim:bridge
+    image: evader:bridge
     build: { context: docker, target: bridge }
     # Gazebo transport is root-only in the gz container, so this process stays
     # root. Fast DDS would then offer /clock on a shared-memory port the
     # companion user cannot lock and drop the UDP copy. UDP only keeps
     # use_sim_time moving in the companion.
     environment:
-      PYTHONPATH: /sim
+      PYTHONPATH: /sim/evadersim-py
       PYTHONUNBUFFERED: "1"
       RUN: "/sim/results/${TEST:-sim}/${CASE:-session}"
       ROS_DOMAIN_ID: "11"
+      GZ_PARTITION: ${GZ_PARTITION:-evader}
+      GZ_VERSION: harmonic
       FASTDDS_BUILTIN_TRANSPORTS: UDPv4
     depends_on: [gz]
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { ros2 run ros_gz_bridge parameter_bridge /clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock
-      /downcam/image@sensor_msgs/msg/Image[gz.msgs.Image /downcam/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo
-      --ros-args -r /downcam/image:=/uav/bore_ir/image_raw -r /downcam/camera_info:=/uav/bore_ir/camera_info; } 2>&1 | tee $$RUN/clock.log"
+      bash -o pipefail -c "mkdir -p $$RUN && { ros2 run ros_gz_bridge parameter_bridge
+      /clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock
+      /downcam/image@sensor_msgs/msg/Image[gz.msgs.Image
+      /downcam/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo
+      /borecam_rgb/image@sensor_msgs/msg/Image[gz.msgs.Image
+      /fwdcam_rgb/image@sensor_msgs/msg/Image[gz.msgs.Image
+      /fwdcam_ir/image@sensor_msgs/msg/Image[gz.msgs.Image
+      /simcam/image@sensor_msgs/msg/Image[gz.msgs.Image
+      --ros-args
+      -r /downcam/image:=/uav/bore_ir/image_raw
+      -r /downcam/camera_info:=/uav/bore_ir/camera_info
+      -r /borecam_rgb/image:=/uav/bore_rgb/image_raw
+      -r /fwdcam_rgb/image:=/uav/fwd_rgb/image_raw
+      -r /fwdcam_ir/image:=/uav/fwd_ir/image_raw
+      -r /simcam/image:=/sim/overview/image_raw; } 2>&1 | tee $$RUN/clock.log"
   # The system under test mounts its log folder and the evader-py tree. It does not mount sim/.
   companion:
     <<: *ros
@@ -105,7 +132,10 @@ services:
       - "./results/${TEST:-sim}/${CASE:-session}/companion:/log"
       - "../evader-py:/opt/evader-py"
       # Host sim.yaml so layout-related detector params (min_matched) apply without an image rebuild.
-      - "../ros/src/evadersim_bringup/config/sim.yaml:/opt/evadersim/share/evadersim_bringup/config/sim.yaml:ro"
+      - "../ros/src/evader_companion/config/sim.yaml:/opt/evader/share/evader_companion/config/sim.yaml:ro"
+      # Host ROS Python packages so node edits apply without a companion image rebuild.
+      - "../ros/src/evader_operator/evader_operator:/opt/evader/lib/python3.12/site-packages/evader_operator:ro"
+      - "../ros/src/evader_estimation/evader_estimation:/opt/evader/lib/python3.12/site-packages/evader_estimation:ro"
     environment:
       ROS_DOMAIN_ID: "11"
     depends_on: [copter, rover, clock-bridge]
@@ -116,7 +146,7 @@ services:
     stop_grace_period: 30s
     command: >
       bash -c "s=${STAMP:-}; s=$${s:-$$(date +%Y-%m-%d_%H-%M-%S)};
-      exec ros2 launch evadersim_bringup companion.launch.py config:=sim
+      exec ros2 launch evader_companion companion.launch.py config:=sim
       bag_stamp:=$$s bag_label:=${TEST:-sim}_${CASE:-session} > >(tee /log/companion.log) 2>&1"
 
   # --- truth and estimate records ----------------------------------------------------------
@@ -130,8 +160,8 @@ services:
       bash -o pipefail -c "s=${STAMP:-}; s=$${s:-$$(date +%Y-%m-%d_%H-%M-%S)};
       mkdir -p $$RUN && { rm -f $$RUN/truth.jsonl &&
       ln -s truth_$$s.jsonl $$RUN/truth.jsonl &&
-      python3 -m evader_sim_py.wait gz --world $$WORLD_NAME &&
-      python3 -m evader_sim_py.truth_logger --world $$WORLD_NAME --out $$RUN/truth_$$s.jsonl; } 2>&1 | tee $$RUN/truth.log"
+      python3 -m evadersim_py.wait gz --world $$WORLD_NAME &&
+      python3 -m evadersim_py.truth_logger --world $$WORLD_NAME --out $$RUN/truth_$$s.jsonl; } 2>&1 | tee $$RUN/truth.log"
   estimate-recorder:
     <<: *ros
     profiles: [test]
@@ -139,12 +169,12 @@ services:
     working_dir: /sim
     command: >
       bash -o pipefail -c "mkdir -p $$RUN && { rm -f $$RUN/estimates.jsonl &&
-      python3 -m evader_sim_py.ros_estimates --out $$RUN/estimates.jsonl; } 2>&1 | tee $$RUN/estimate_recorder.log"
+      python3 -m evadersim_py.ros_estimates --out $$RUN/estimates.jsonl; } 2>&1 | tee $$RUN/estimate_recorder.log"
 
   # --- test profile: one runner process. The procedure is $TEST. ---
   # Root, UDP-only DDS: Gazebo transport from this container is root, and the companion is not.
   test:
-    image: evadersim:harness
+    image: evader:harness
     build: { context: docker, dockerfile: Dockerfile, target: harness }
     volumes: [".:/sim"]
     environment:
@@ -159,38 +189,76 @@ services:
     command: >
       bash -o pipefail -c "mkdir -p $$RUN && { /sim/scripts/run_case.sh $$TEST; } 2>&1 | tee $$RUN/test.log"
 
-  # --- sim profile: drive the car from the browser. The companion flies the quad. ------
-  rc-bridge:
+  # --- sim profile: browser operator UI runs on the companion; Gazebo helpers stay here.
+  gz-controls:
     <<: *gazebo
     profiles: [sim]
     depends_on: [gz]
     working_dir: /sim
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m evader_web_ui.bridge --port 8090
-      --map evader_web_ui/maps/car.toml --map evader_web_ui/maps/quad.toml --world $$WORLD_NAME; } 2>&1 | tee $$RUN/rc_bridge.log"
-  fpv:
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m evadersim_py.wait gz --world $$WORLD_NAME &&
+      python3 -m evadersim_py.gz_controls --world $$WORLD_NAME --port 8091; } 2>&1 | tee $$RUN/gz_controls.log"
+  simcam:
     <<: *gazebo
     profiles: [sim]
-    depends_on: [copter]
+    depends_on: [gz]
     working_dir: /sim
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m evader_sim_py.wait tcp --port 5763 &&
-      python3 -m evader_web_ui.simcam --world $$WORLD_NAME &
-      python3 -m evader_web_ui.fpv; } 2>&1 | tee $$RUN/fpv.log"
-  session:
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m evadersim_py.wait gz --world $$WORLD_NAME &&
+      python3 -m evadersim_py.simcam --world $$WORLD_NAME; } 2>&1 | tee $$RUN/simcam.log"
+  car-model-spawner:
     <<: *gazebo
     profiles: [sim]
     depends_on: [copter, rover]
     working_dir: /sim
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m evader_sim_py.session --world $$WORLD_NAME
-      --car-north $$CAR_NORTH --car-east $$CAR_EAST --car-heading $$CAR_HEADING; } 2>&1 | tee $$RUN/session.log"
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m evadersim_py.car_model_spawner --world $$WORLD_NAME
+      --car-north $$CAR_NORTH --car-east $$CAR_EAST --car-heading $$CAR_HEADING; } 2>&1 | tee $$RUN/car-model-spawner.log"
   goal:
     <<: *ros
     profiles: [sim]
     depends_on: [companion]
-    # Arms and climbs, then tracks for the session (1 h of sim time) and lands.
-    # Take the sticks: the bridge moves Guided to Loiter and the goal server stops.
+    # Full battery by default (BATTERY_LOW_FRACTION=1.0). Arms and climbs, then tracks
+    # for the browser drive (1 h of sim time) and lands. Take the sticks: the bridge moves
+    # Guided to Loiter and the goal server stops.
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { ros2 action send_goal /uav/goal_server/follow_car evadersim_interfaces/action/FollowCar
+      bash -o pipefail -c "mkdir -p $$RUN && {
+      until ros2 param set /uav/goal_server battery_low_fraction $$BATTERY_LOW_FRACTION; do sleep 1; done &&
+      ros2 action send_goal /uav/goal_server/follow_car evader_interfaces/action/FollowCar
       '{duration_s: 3600.0}'; sleep infinity; } 2>&1 | tee $$RUN/goal.log"
+
+  # --- post-run analysis (not the companion; may join truth). Tools go in analysis/run.sh. ---
+  analysis:
+    image: evader:analysis
+    build: { context: docker, dockerfile: Dockerfile, target: analysis }
+    profiles: [summary]
+    volumes:
+      - ".:/sim"
+      - "../evader-py:/opt/evader-py"
+      - "../ros/src/evader_companion/config/sim.yaml:/opt/sim.yaml:ro"
+    environment:
+      <<: *env
+      STAMP: ${STAMP:-}
+      PYTHONPATH: /opt/evader-py
+      EVADER_SKIP_ANALYSIS: ${EVADER_SKIP_ANALYSIS:-0}
+    working_dir: /sim
+    init: true
+    command: ["/sim/analysis/run.sh"]
+
+  # Optional thin watcher. Not started by ./evadersim sim. ./evadersim stop tears it down via profile.
+  analysis-watch:
+    image: evader:analysis
+    build: { context: docker, dockerfile: Dockerfile, target: analysis }
+    profiles: [analysis]
+    volumes:
+      - ".:/sim"
+      - "../evader-py:/opt/evader-py"
+      - "../ros/src/evader_companion/config/sim.yaml:/opt/sim.yaml:ro"
+    environment:
+      <<: *env
+      PYTHONPATH: /opt/evader-py
+      EVADER_SKIP_ANALYSIS: ${EVADER_SKIP_ANALYSIS:-0}
+      ANALYSIS_POLL_S: ${ANALYSIS_POLL_S:-15}
+    working_dir: /sim
+    init: true
+    command: ["/sim/analysis/watch.sh"]

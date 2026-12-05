@@ -1,0 +1,268 @@
+"""FPV streams for the drive page: bore-only and forward+down mux.
+
+Publishes two ROS Image topics:
+
+- /uav/fpv/bore_rgb: downward RGB, LED-CoM centered and lightly smoothed
+- /uav/fpv/mux_rgb: forward RGB stacked above the stabilized downward RGB
+
+Centering uses an EMA of the LED pixel centre-of-mass plus a PD lead from
+``v_car - v_quad`` (odometry twist). Missed LED frames coast on that rate for a
+few seconds before the crop drops. HUD state comes from the operator bridge
+status page.
+
+    ros2 run evader_operator fpv
+"""
+
+from __future__ import annotations
+
+import math
+import threading
+import time
+from typing import Any
+
+import numpy as np
+
+from .annotate import annotate
+
+# Re-export for tests and callers that imported HUD helpers from this module.
+from .fpv_hud import (
+    fetch_status,
+    hud_from_status,
+    hud_stamp,  # noqa: F401
+)
+from .stabilize import (
+    ZoomCenter,
+    center_crop,
+    focal_px,
+    image_rate_from_rel_enu,
+    led_com,
+    yaw_of_quat,
+)
+
+
+def smooth(img: np.ndarray, sigma: float) -> np.ndarray:
+    """Blur an image by sigma pixels, or return it when sigma is not positive."""
+    import cv2
+
+    if sigma <= 0.0:
+        return img
+    return cv2.GaussianBlur(img, (0, 0), sigma)
+
+
+def stack_views(
+    down_img: np.ndarray, fwd_img: np.ndarray, trim_bottom_frac: float
+) -> tuple[np.ndarray, int]:
+    """Stack trimmed forward RGB above downward RGB. Returns (frame, seam_y)."""
+    import cv2
+
+    h, w = down_img.shape[:2]
+    fwd = cv2.resize(fwd_img, (w, h), interpolation=cv2.INTER_LINEAR)
+    trim = max(0.0, min(trim_bottom_frac, 0.9))
+    keep_h = max(1, round((1.0 - trim) * h))
+    return np.vstack([fwd[:keep_h, :, :], down_img]), keep_h
+
+
+def decode_image(msg: Any) -> np.ndarray:
+    """Decode one ROS Image to HxWx3 RGB uint8."""
+    encoding = (msg.encoding or "").lower()
+    buf = np.frombuffer(bytes(msg.data), dtype=np.uint8)
+    if encoding in ("mono8", "8uc1"):
+        gray = buf.reshape(msg.height, msg.width)
+        return np.stack([gray, gray, gray], axis=-1)
+    if encoding in ("bgr8",):
+        import cv2
+
+        return cv2.cvtColor(buf.reshape(msg.height, msg.width, 3), cv2.COLOR_BGR2RGB)
+    return buf.reshape(msg.height, msg.width, 3)
+
+
+def to_image_msg(src: Any, frame: np.ndarray) -> Any:
+    """Build an RGB8 Image with the source stamp."""
+    out = type(src)()
+    out.header = src.header
+    out.height = frame.shape[0]
+    out.width = frame.shape[1]
+    out.encoding = "rgb8"
+    out.is_bigendian = 0
+    out.step = frame.shape[1] * 3
+    out.data = np.ascontiguousarray(frame).tobytes()
+    return out
+
+
+class OdomRates:
+    """Hold latest ENU pose/velocity from odometry for the FPV lead term."""
+
+    def __init__(self) -> None:
+        """Allocate empty pose and velocity caches."""
+        self.pose: dict[str, tuple[float, float, float, float]] = {}
+        self.vel: dict[str, tuple[float, float]] = {}
+        self._lock = threading.Lock()
+
+    def on_odom(self, name: str, msg: Any) -> None:
+        """Cache one vehicle's ENU pose and horizontal velocity from odometry."""
+        p = msg.pose.pose.position
+        o = msg.pose.pose.orientation
+        t = msg.twist.twist.linear
+        with self._lock:
+            self.pose[name] = (p.x, p.y, p.z, yaw_of_quat(o.x, o.y, o.z, o.w))
+            self.vel[name] = (t.x, t.y)
+
+    def rel_image_rate(
+        self, quad: str, car: str, fx: float, fy: float
+    ) -> tuple[float, float] | None:
+        """Return the car-relative image rate in the quad frame, or None if incomplete."""
+        with self._lock:
+            qp = self.pose.get(quad)
+            qv = self.vel.get(quad)
+            cv = self.vel.get(car)
+        if qp is None or qv is None or cv is None:
+            return None
+        return image_rate_from_rel_enu(cv[0] - qv[0], cv[1] - qv[1], qp[3], qp[2], fx, fy)
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Spin the FPV node."""
+    import rclpy
+    from nav_msgs.msg import Odometry
+    from rclpy.node import Node
+    from sensor_msgs.msg import Image
+
+    class FpvNode(Node):
+        """Subscribe to raw cameras and odom; publish bore and mux FPV images."""
+
+        def __init__(self) -> None:
+            super().__init__("fpv")
+            self.declare_parameter("down_topic", "/uav/bore_rgb/image_raw")
+            self.declare_parameter("forward_topic", "/uav/fwd_rgb/image_raw")
+            self.declare_parameter("out_bore_topic", "/uav/fpv/bore_rgb")
+            self.declare_parameter("out_mux_topic", "/uav/fpv/mux_rgb")
+            self.declare_parameter("quad_odom_topic", "/uav/mavros/local_position/odom")
+            self.declare_parameter("car_odom_topic", "/ugv/odom")
+            self.declare_parameter("crop_frac", 0.75)
+            self.declare_parameter("led_threshold", 220)
+            self.declare_parameter("led_min_area", 4)
+            self.declare_parameter("zoom_alpha", 0.12)
+            self.declare_parameter("zoom_hold_s", 2.5)
+            self.declare_parameter("zoom_lead_s", 0.25)
+            self.declare_parameter("hfov_deg", 60.0)
+            self.declare_parameter("status_url", "http://127.0.0.1:8090/status.json")
+            self.declare_parameter("status_period", 0.5)
+            self.declare_parameter("forward_trim_bottom_frac", 0.0)
+            self.declare_parameter("sigma", 0.8)
+
+            g = self.get_parameter
+            self.crop_frac = float(g("crop_frac").value)
+            self.led_threshold = int(g("led_threshold").value)
+            self.led_min_area = int(g("led_min_area").value)
+            self.hfov_deg = float(g("hfov_deg").value)
+            self.status_url = str(g("status_url").value)
+            self.status_period = float(g("status_period").value)
+            self.forward_trim = float(g("forward_trim_bottom_frac").value)
+            self.sigma = float(g("sigma").value)
+            self.zoom = ZoomCenter(
+                alpha=float(g("zoom_alpha").value),
+                hold_s=float(g("zoom_hold_s").value),
+                lead_s=float(g("zoom_lead_s").value),
+            )
+            self.rates = OdomRates()
+            self._fwd: Image | None = None
+            self._lines, self._batteries = hud_from_status(None)
+            self._last_status = 0.0
+            self._frames = 0
+            self._status_fail_logged = False
+
+            self.pub_bore = self.create_publisher(Image, str(g("out_bore_topic").value), 10)
+            self.pub_mux = self.create_publisher(Image, str(g("out_mux_topic").value), 10)
+            self.create_subscription(Image, str(g("down_topic").value), self._on_down, 10)
+            self.create_subscription(Image, str(g("forward_topic").value), self._on_fwd, 10)
+            self.create_subscription(
+                Odometry,
+                str(g("quad_odom_topic").value),
+                lambda m: self.rates.on_odom("quad", m),
+                10,
+            )
+            self.create_subscription(
+                Odometry,
+                str(g("car_odom_topic").value),
+                lambda m: self.rates.on_odom("car", m),
+                10,
+            )
+            self.get_logger().info(
+                f"{g('down_topic').value} + {g('forward_topic').value} -> "
+                f"{g('out_bore_topic').value}, {g('out_mux_topic').value}"
+            )
+
+        def _on_fwd(self, msg: Image) -> None:
+            self._fwd = msg
+
+        def _on_down(self, msg: Image) -> None:
+            now = time.monotonic()
+            if now - self._last_status >= self.status_period:
+                status = fetch_status(self.status_url)
+                if status is None and not self._status_fail_logged:
+                    self.get_logger().warn(
+                        f"status poll failed ({self.status_url})",
+                        throttle_duration_sec=10.0,
+                    )
+                    self._status_fail_logged = True
+                elif status is not None:
+                    self._status_fail_logged = False
+                self._lines, self._batteries = hud_from_status(status)
+                self._last_status = now
+            try:
+                self._publish(msg)
+                self._frames += 1
+                if self._frames == 1:
+                    self.get_logger().info("first FPV frame published")
+                elif self._frames % 300 == 0:
+                    self.get_logger().debug(f"published {self._frames} frames")
+            except Exception as exc:
+                self.get_logger().error(f"frame publish failed: {exc}")
+
+        def _publish(self, down: Image) -> None:
+            d = decode_image(down)
+            measured = led_com(d, threshold=self.led_threshold, min_area=self.led_min_area)
+            fx = fy = focal_px(down.width, math.radians(self.hfov_deg))
+            uv_rate = self.rates.rel_image_rate("quad", "car", fx, fy)
+            center = self.zoom.update(measured, uv_rate=uv_rate)
+            stabilized = center_crop(d, center, self.crop_frac)
+            mark = None
+            if center is not None:
+                mark = [(0.5 * (stabilized.shape[1] - 1), 0.5 * (stabilized.shape[0] - 1))]
+            bore = annotate(
+                smooth(stabilized, self.sigma),
+                label="fpv bore",
+                lines=self._lines,
+                batteries=self._batteries,
+                points=mark,
+            )
+            self.pub_bore.publish(to_image_msg(down, bore))
+            fwd = self._fwd
+            if fwd is not None:
+                mux, seam_y = stack_views(stabilized, decode_image(fwd), self.forward_trim)
+            else:
+                mux, seam_y = stabilized, None
+            mux = annotate(
+                smooth(mux, self.sigma),
+                label="fpv mux",
+                lines=self._lines,
+                batteries=self._batteries,
+                seam_y=seam_y,
+            )
+            self.pub_mux.publish(to_image_msg(down, mux))
+
+    rclpy.init(args=argv)
+    node = FpvNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        # Launch may already have shut the context down on SIGINT.
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

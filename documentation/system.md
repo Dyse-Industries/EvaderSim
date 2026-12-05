@@ -4,7 +4,7 @@
 
 The running system is one companion ROS 2 graph inside the SITL container stack. A quad (ArduCopter) flies over a 1/8 scale car (ArduRover) with no GPS. The quad's bore IR camera sees a 4-LED infrared beacon on the car's roof, and the companion turns each frame into the car's pose in the map frame. The same companion image runs on the Raspberry Pi 5; sim and field differ only by `config:=sim` or `config:=field`.
 
-To run a procedure, follow [`start.md`](start.md). What a result means is [`pipelines.md`](pipelines.md). The rqt layout is [`../sim/evadersim.perspective`](../sim/evadersim.perspective).
+To run a procedure, follow [`start.md`](start.md). What a result means is [`pipelines.md`](pipelines.md). The rqt layout is [`../ros/src/evader_companion/perspectives/evadersim.perspective`](../ros/src/evader_companion/perspectives/evadersim.perspective).
 
 ## The stack that runs
 
@@ -14,9 +14,9 @@ flowchart LR
         GZ["gz: Gazebo, air_ground.sdf"]
         CP["copter: ArduCopter SITL, instance 0"]
         RV["rover: ArduRover SITL, instance 1"]
-        BR["clock-bridge: /clock and bore IR into ROS"]
-        OPS["browser session: rc-bridge, fpv, session"]
-        RUNS["test runs: evader_sim_py"]
+        BR["clock-bridge: /clock and cameras into ROS"]
+        OPS["sim helpers: gz-controls, simcam, car-model-spawner"]
+        RUNS["test runs: evadersim_py"]
     end
     subgraph COMP["companion container (field image)"]
         MR["mavlink-router"]
@@ -26,6 +26,7 @@ flowchart LR
         UE["ugv_estimator"]
         GS["uav_goal_server"]
         SP["uav_setpoint_controller"]
+        UI["evader_operator operator console"]
     end
     GZ <--> CP
     GZ <--> RV
@@ -42,12 +43,13 @@ flowchart LR
     SP -- "position and velocity setpoints" --> MU
     MU -- "battery" --> GS
     MG -- "battery" --> GS
-    OPS -- "RC receiver packets, car" --> RV
+    UI -- "rc/override" --> MU
+    UI -- "car RC radio / UDP 5511" --> RV
     RUNS -- "RC receiver packets, car (track)" --> RV
 ```
 
-- **The companion flies the quad. It does not drive the car.** No companion node publishes a command to the car. The car is driven through its SITL RC receiver port (UDP 5511): by the browser session's `rc-bridge`, or by `evader_sim_py` on the track procedure. Neither uses RC override.
-- **The car estimate.** `beacon_detector` solves the beacon pose in the camera optical frame. `ugv_estimator` runs `evader_py.ekf`: it starts from that pose in the map, predicts on the car's RC command, and updates from associated LED centroids. `/ugv/odom` is the filter mean. See [`companion.md`](companion.md).
+- **The companion flies the quad** and hosts the operator console. Quad sticks use MAVROS `rc/override`. Car sticks use the quad-mounted RC radio (sim remaps to SITL UDP 5511). Track tests may still write the car RC port directly.
+- **The car estimate.** `beacon_detector` solves the beacon pose in the camera optical frame. `ugv_estimator` runs `evader_py.estimation.ekf`: it starts from that pose in the map, predicts on the car's RC command, and updates from associated LED centroids. `/ugv/odom` is the filter mean. See [`companion.md`](companion.md).
 - **The quad.** `uav_goal_server` is the quad's MAVROS server: one goal at a time, GUIDED, arm, takeoff, and land. `uav_setpoint_controller` is the only publisher of position and velocity setpoints, and only while the goal has activated it. A lost track does not end the goal. A low battery on either vehicle does. Taking the sticks moves an armed Guided quad to Loiter; the goal then ends and the controller is deactivated.
 - **The algorithms** the nodes call live in `evader-py` and are imported, not copied. See [`algorithms.md`](algorithms.md).
 - **The boundary.** The companion does not see ground truth. The rule is [`pipelines.md`](pipelines.md).

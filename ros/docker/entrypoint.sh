@@ -6,7 +6,7 @@ if [ -f /opt/evader-py/pyproject.toml ]; then
     PIP_ROOT_USER_ACTION=ignore python -m pip install -q --no-build-isolation --no-deps -e /opt/evader-py
 fi
 source /opt/ros/jazzy/setup.bash
-source /opt/evadersim/setup.bash
+source /opt/evader/setup.bash
 if [ -f /ws/install/setup.bash ]; then
     source /ws/install/setup.bash
 fi

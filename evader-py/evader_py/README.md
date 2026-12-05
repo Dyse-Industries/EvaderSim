@@ -1,25 +1,22 @@
 # evader_py
 
-One module per file. A node imports the first group. The rest run on the host, in notebooks, or inside `ekf`.
-
-| Module | Does |
+| Package | Modules |
 | :--- | :--- |
-| `scenes` | The one coefficient set, the sim cameras, and the beacon layouts |
-| `process` | Planar car: delay, scale, lag, then a kinematic or single-track chassis |
-| `ekf` | Predict, then a pixel update on the centroids that associate |
-| `rc` | Steering and throttle from the car's RC channels, as ArduRover Manual does |
-| `follow` | Where the quad should sit to see the car, and the velocity command that takes it there |
-| `geometry` | Frames and the pinhole. Used by `process`, `scenes`, and `measurement` |
-| `record` | One provenance row per coefficient |
+| `geom` | `geometry`, `record` |
+| `estimation` | `process`, `measurement`, `ekf`, `beacon`, `rc`, `scenes`, `run_stats` |
+| `guidance` | `follow`, `zoom` |
+| `host.plant` | `quad` |
+| `host.stats` | `consistency`, `tracking`, `param_stats` |
+| `host.scenario` | `runner`, `replay` |
+| `host.analyze` | `bag`, `replay`, `out`, `cli` |
 
-| Module | Does | Who calls it |
-| :--- | :--- | :--- |
-| `measurement` | Predicted beacon pixels, the pose measurement, and association | `ekf`, on each pixel update |
-| `quad` | Host quad plant. Example coefficients | `scenario` |
-| `consistency` | NEES, NIS, and the chi-square band. Statistics, not a pass line | notebooks, `scenario` |
-| `scenario` | Host runner: scripted car, quad plant, filter, many seeds | you, from the command line |
-| `replay` | One self-contained HTML page for a runner folder | you, or `scenario --replay` |
-| `tracking` | Viewing-setpoint error after a position loop has run. Nothing here is fed back | host checks |
-| `analyze` | One bag: filter consistency and follow tracking, one folder | you, `python -m evader_py.analyze` |
+A node imports `estimation` and `guidance`. Everything under `host` stays on the host.
 
-Written models for each of these are [`documentation/algorithms.md`](../../documentation/algorithms.md).
+```bash
+python -m evader_py.host.analyze PATH
+python -m evader_py.host.scenario
+python -m evader_py.host.scenario.replay PATH
+python -m evader_py.host.stats.param_stats
+```
+
+Models: [`documentation/algorithms.md`](../../documentation/algorithms.md).

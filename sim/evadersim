@@ -1,0 +1,377 @@
+#!/bin/bash
+# Short commands for the simulation. Run from anywhere; this directory is the working directory.
+#   ./evadersim build [service...]
+#   ./evadersim sim [compose up args...]
+#   ./evadersim log [compose logs args...]
+#   ./evadersim test <smoke|track|all> [start flags]
+#   ./evadersim attach [command...]
+#   ./evadersim rqt [write]   (companion image + evader_companion rqt.launch.py)
+#   ./evadersim stop
+cd "$(dirname "$0")"
+set -euo pipefail
+
+# Companion image user (uid/gid). The ide image keeps this user; it does not
+# re-derive it from localEnv:USER (unset inside the container).
+export USERNAME="${USERNAME:-$(id -un)}"
+export USER_UID="${USER_UID:-$(id -u)}"
+export USER_GID="${USER_GID:-$(id -g)}"
+# Date and time of this run: names the companion's bag and the truth file next to it.
+export STAMP="${STAMP:-$(date +%Y-%m-%d_%H-%M-%S)}"
+
+usage() {
+  cat <<'EOF'
+usage: evadersim <verb> [args]
+
+  build [service...]
+      build compose images (default: companion).
+  sim [start flags] [compose up args...]
+      start the browser session in the background; open http://localhost:8090/
+      The companion flies the quad. Take the sticks: the bridge moves Guided to Loiter
+      and the goal server stops sending. Use ./evadersim log to follow container output.
+  log [compose logs args...]
+      follow compose logs for the running session (default: -f).
+  test <smoke|track|all> [start flags]
+      run one procedure via ./scripts/run_set.sh
+  cohort [--shapes ...] [--sizes ...] [--speeds ...] [--seeds N] [--dry-run]
+      run closed-path cohort sweep (rectangle, triangle, asterisk) and P1-P4 analysis
+      start flags (sim and test): --car-north N --car-east E --car-heading DEG
+      --world FILE --rc FILE [--battery-low-fraction F]
+      FILE is under this directory. The world name is the file stem and must match
+      the sdf world name. Default pose is 3 m north, heading 0. Default world is
+      assets/worlds/air_ground.sdf. --rc is a stick trace for track.
+      battery-low-fraction defaults to 1.0 for tests.
+      Armed is not a flag.
+  attach [name] [command...]
+      shell in the running companion (ROS 2 sourced). A command runs there instead.
+      name selects among companions when more than one is up.
+  rqt [write]
+      open the rqt viewer on the Mac through XQuartz (companion image,
+      ros2 launch evader_companion rqt.launch.py). The sim must be running.
+      write mounts the bringup perspective read-write so a Perspectives Export can replace it.
+  stop
+      stop the session and any test; then one-shot post-run analysis (stub)
+      Set EVADER_SKIP_ANALYSIS=1 to skip analysis.
+EOF
+}
+
+# Persist TEST/CASE/STAMP so ./evadersim stop can analyze the bag that just closed.
+save_last_run() {
+  local test=${TEST:-sim} case=${CASE:-session}
+  mkdir -p "results/${test}/${case}"
+  cat > results/.last_run <<EOF
+TEST=${test}
+CASE=${case}
+STAMP=${STAMP}
+EOF
+}
+
+load_last_run() {
+  if [ ! -f results/.last_run ]; then
+    return 1
+  fi
+  # shellcheck disable=SC1091
+  set -a
+  # shellcheck source=/dev/null
+  . results/.last_run
+  set +a
+}
+
+# One-shot summary after bags are closed. Does not change the caller's exit status
+# unless EVADER_ANALYSIS_STRICT=1.
+run_analysis_oneshot() {
+  if [ "${EVADER_SKIP_ANALYSIS:-0}" = "1" ] || [ "${EVADER_SKIP_ANALYSIS:-}" = "true" ]; then
+    echo "analysis: skipped (EVADER_SKIP_ANALYSIS)"
+    return 0
+  fi
+  if ! load_last_run; then
+    echo "analysis: no results/.last_run; skip one-shot" >&2
+    return 0
+  fi
+  export TEST CASE STAMP
+  # --build picks up Dockerfile dep changes (e.g. pyyaml); cached when unchanged.
+  set +e
+  docker compose -p sim --profile summary run --rm --no-deps --build analysis
+  local status=$?
+  set -e
+  if [ "$status" -ne 0 ]; then
+    echo "analysis: one-shot exited $status" >&2
+    if [ "${EVADER_ANALYSIS_STRICT:-0}" = "1" ]; then
+      return "$status"
+    fi
+  fi
+  return 0
+}
+
+# The running Gazebo container for this compose project. rqt joins its network.
+gz_container() {
+  local ids id count
+  ids=$(docker ps -q \
+    --filter label=com.docker.compose.service=gz \
+    --filter label=com.docker.compose.project=sim | sed '/^$/d')
+  count=0
+  if [ -n "$ids" ]; then
+    count=$(printf '%s\n' "$ids" | grep -c .)
+  fi
+  if [ "$count" -eq 0 ]; then
+    echo "no sim is running. Start one with: ./evadersim sim" >&2
+    exit 1
+  fi
+  if [ "$count" -gt 1 ]; then
+    echo "more than one Gazebo container is running:" >&2
+    printf '%s\n' "$ids" | while read -r id; do
+      docker ps --filter "id=$id" --format '  {{.Names}}'
+    done
+    exit 1
+  fi
+  printf '%s\n' "$ids"
+}
+
+rqt_viewer() {
+  local writable=$1
+  local id mount mode perspective
+  id=$(gz_container)
+  if ! docker image inspect evader-companion:dev >/dev/null 2>&1; then
+    echo "image evader-companion:dev is missing. Build it with: ./evadersim build" >&2
+    exit 1
+  fi
+  if ! command -v xhost >/dev/null 2>&1; then
+    echo "xhost is not on PATH. Open XQuartz, then run this again." >&2
+    exit 1
+  fi
+  # XQuartz draws the window. +localhost lets the container's X clients connect.
+  if ! xhost +localhost; then
+    echo "XQuartz refused the display. In XQuartz: Settings, Security, Allow connections from network clients. Quit XQuartz, reopen it, then run this again." >&2
+    exit 1
+  fi
+  perspective="$PWD/../ros/src/evader_companion/perspectives/evadersim.perspective"
+  mode=ro
+  if [ "$writable" -eq 1 ]; then
+    mode=rw
+  fi
+  mount="${perspective}:/opt/evader/share/evader_companion/perspectives/evadersim.perspective:${mode}"
+  # UDP only: this one-shot is not in the companion's IPC namespace, same as the clock bridge.
+  exec docker run --rm \
+    --network "container:${id}" \
+    -e ROS_DOMAIN_ID=11 \
+    -e FASTDDS_BUILTIN_TRANSPORTS=UDPv4 \
+    -e DISPLAY=host.docker.internal:0 \
+    -v "$mount" \
+    evader-companion:dev \
+    ros2 launch evader_companion rqt.launch.py
+}
+
+# Long-lived companions for this compose project (skip docker compose run one-offs).
+companion_ids() {
+  docker ps -q \
+    --filter label=com.docker.compose.service=companion \
+    --filter label=com.docker.compose.project=sim \
+    --filter label=com.docker.compose.oneoff=False
+}
+
+# Print "id name" lines. With $1, only rows whose id or name matches.
+companion_list() {
+  local id name want=${1:-}
+  companion_ids | sed '/^$/d' | while read -r id; do
+    name=$(docker ps --filter "id=$id" --format '{{.Names}}')
+    if [ -z "$want" ] || [ "$want" = "$id" ] || [ "$want" = "${id:0:12}" ] || [ "$want" = "$name" ]; then
+      printf '%s %s\n' "$id" "$name"
+    fi
+  done
+}
+
+attach_companion() {
+  local lines count id name
+  lines=$(companion_list)
+  # Optional first arg: container name or id when it matches a companion.
+  if [ $# -gt 0 ]; then
+    local matched
+    matched=$(companion_list "$1")
+    if [ -n "$matched" ]; then
+      shift
+      lines=$matched
+    fi
+  fi
+  count=0
+  if [ -n "$lines" ]; then
+    count=$(printf '%s\n' "$lines" | grep -c .)
+  fi
+  if [ "$count" -eq 0 ]; then
+    echo "no companion is running. Start one with: ./evadersim sim" >&2
+    echo "a test (./evadersim test track) has one until the case exits." >&2
+    exit 1
+  fi
+  if [ "$count" -gt 1 ]; then
+    echo "more than one companion is running:" >&2
+    printf '%s\n' "$lines" | while read -r id name; do
+      printf '  %s\n' "$name"
+    done
+    echo "pick one: ./evadersim attach <name>" >&2
+    exit 1
+  fi
+  id=${lines%% *}
+  # docker exec skips the image entrypoint, which is what sources ROS.
+  local src='source /opt/ros/jazzy/setup.bash && source /opt/evader/setup.bash'
+  if [ $# -eq 0 ]; then
+    if [ ! -t 0 ]; then
+      echo "companion shell needs a terminal" >&2
+      exit 1
+    fi
+    exec docker exec -it "$id" bash -c "$src && exec bash -i"
+  fi
+  if [ -t 0 ]; then
+    exec docker exec -it "$id" bash -c "$src && exec \"\$@\"" bash "$@"
+  fi
+  exec docker exec -i "$id" bash -c "$src && exec \"\$@\"" bash "$@"
+}
+
+# Start state shared by the session and the tests. Paths stay under this directory.
+CAR_NORTH=3
+CAR_EAST=0
+CAR_HEADING=0
+WORLD_FILE=/sim/assets/worlds/air_ground.sdf
+WORLD_NAME=air_ground
+RC_FILE=
+BATTERY_LOW_FRACTION=
+POS=()
+
+set_world() {
+  local host=$1 host_path stem name
+  case $host in
+    /sim/*) WORLD_FILE=$host; host_path=${host#/sim/} ;;
+    /*) echo "world file must be under sim/: $host" >&2; exit 2 ;;
+    *) WORLD_FILE=/sim/$host; host_path=$host ;;
+  esac
+  if [ ! -f "$host_path" ]; then
+    echo "world file not found: $host_path" >&2
+    exit 2
+  fi
+  stem=$(basename "$host_path" .sdf)
+  name=$(sed -n 's/.*<world name="\([^"]*\)".*/\1/p' "$host_path" | head -1)
+  if [ "$name" != "$stem" ]; then
+    echo "world name \"$name\" does not match the file stem \"$stem\"" >&2
+    exit 2
+  fi
+  WORLD_NAME=$stem
+}
+
+set_rc() {
+  local host=$1 host_path
+  case $host in
+    /sim/*) RC_FILE=$host; host_path=${host#/sim/} ;;
+    /*) echo "RC file must be under sim/: $host" >&2; exit 2 ;;
+    *) RC_FILE=/sim/$host; host_path=$host ;;
+  esac
+  if [ ! -f "$host_path" ]; then
+    echo "RC file not found: $host_path" >&2
+    exit 2
+  fi
+}
+
+parse_start() {
+  POS=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --car-north) CAR_NORTH=$2; shift 2 ;;
+      --car-east) CAR_EAST=$2; shift 2 ;;
+      --car-heading) CAR_HEADING=$2; shift 2 ;;
+      --world) set_world "$2"; shift 2 ;;
+      --rc) set_rc "$2"; shift 2 ;;
+      --battery-low-fraction) BATTERY_LOW_FRACTION=$2; shift 2 ;;
+      *) POS+=("$1"); shift ;;
+    esac
+  done
+}
+
+export_start() {
+  BATTERY_LOW_FRACTION="${BATTERY_LOW_FRACTION:-1.0}"
+  export CAR_NORTH CAR_EAST CAR_HEADING WORLD_FILE WORLD_NAME RC_FILE BATTERY_LOW_FRACTION
+}
+
+cmd=${1:-}
+if [ -z "$cmd" ] || [ "$cmd" = -h ] || [ "$cmd" = help ]; then
+  usage
+  exit 2
+fi
+shift
+
+case $cmd in
+  cohort)
+    # Package lives under evadersim-py/; compose sets the same PYTHONPATH in containers.
+    export PYTHONPATH="${PWD}/evadersim-py${PYTHONPATH:+:$PYTHONPATH}"
+    exec python3 -m evadersim_py.cohort "$@"
+    ;;
+  build)
+    if [ $# -eq 0 ]; then
+      exec docker compose -p sim --profile sim build companion
+    fi
+    exec docker compose -p sim --profile sim --profile test --profile summary --profile analysis \
+      build "$@"
+    ;;
+  sim)
+    parse_start "$@"
+    export_start
+    export TEST="${TEST:-sim}"
+    export CASE="${CASE:-session}"
+    mkdir -p "results/${TEST}/${CASE}/companion"
+    save_last_run
+    if [ "${#POS[@]}" -eq 0 ]; then
+      exec docker compose -p sim --profile sim up -d
+    fi
+    exec docker compose -p sim --profile sim up -d "${POS[@]}"
+    ;;
+  log)
+    if [ $# -eq 0 ]; then
+      exec docker compose -p sim logs -f
+    fi
+    exec docker compose -p sim logs "$@"
+    ;;
+  test)
+    procedure=${1:-}
+    if [ -z "$procedure" ]; then
+      echo "missing procedure" >&2
+      usage >&2
+      exit 2
+    fi
+    shift
+    parse_start "$@"
+    if [ "${#POS[@]}" -ne 0 ]; then
+      echo "unknown argument: ${POS[0]}" >&2
+      usage >&2
+      exit 2
+    fi
+    export_start
+    if [ "$procedure" = all ]; then
+      ./scripts/run_set.sh smoke
+      exec ./scripts/run_set.sh track
+    fi
+    exec ./scripts/run_set.sh "$procedure"
+    ;;
+  attach)
+    attach_companion "$@"
+    ;;
+  rqt)
+    writable=0
+    if [ "${1:-}" = write ]; then
+      writable=1
+      shift
+    fi
+    if [ $# -ne 0 ]; then
+      echo "unknown argument: $1" >&2
+      usage >&2
+      exit 2
+    fi
+    rqt_viewer "$writable"
+    ;;
+  stop|down)
+    docker compose -p sim --profile sim --profile test --profile summary --profile analysis down --remove-orphans
+    # Containers started before the single sim project.
+    docker compose -p sim-training down --remove-orphans
+    docker compose -p sim-tests down --remove-orphans
+    run_analysis_oneshot
+    ;;
+  *)
+    echo "unknown command $cmd" >&2
+    usage >&2
+    exit 2
+    ;;
+esac

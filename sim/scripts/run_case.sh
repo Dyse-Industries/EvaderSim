@@ -12,4 +12,4 @@ if [ "$case_name" != "smoke" ] && [ "$case_name" != "track" ]; then
 fi
 
 export TEST="$case_name"
-python3 -m evader_sim_py.runner
+python3 -m evadersim_py.runner

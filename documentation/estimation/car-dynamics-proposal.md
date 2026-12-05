@@ -14,7 +14,7 @@ Mass, inertia, tire parameters, delays, and controller response for this car are
 
 An extended Kalman filter linearizes a nonlinear process and a nonlinear measurement about the current estimate [1]. The process function takes the previous state and the command. This model adds no process noise on a predict. The package adds `PROCESS_NOISE_STD` on each predict; that addition is not part of this model. The measurement function takes the state to the measurement [1].
 
-The command depends on the mode. The turn-rate controller and the desired-speed-to-throttle controller run in every mode except Hold and Manual [2], [3]. In Manual the command is the steering and throttle input itself. In Guided, direct steering and throttle can be supplied as the input; the steering-speed scaling is then left unused [4]. The follow controller's yaw-rate and thrust setpoints are a third cut. The filter reads the Manual command, the car's RC input (decided 2026-12-03, `car-ekf-design.md` §4.1). When the drone drives the car it is a user that supplies that same Manual command (Section 6).
+The command depends on the mode. The turn-rate controller and the desired-speed-to-throttle controller run in every mode except Hold and Manual [2], [3]. In Manual the command is the steering and throttle input itself. In Guided, direct steering and throttle can be supplied as the input; the steering-speed scaling is then left unused [4]. The follow controller's yaw-rate and thrust setpoints are a third cut. The filter reads the Manual command, the car's RC input (decided 2026-12-03, `evader-ekf-design.md` §4.1). When the drone drives the car it is a user that supplies that same Manual command (Section 6).
 
 ## 2. Controllers and actuators
 
@@ -85,11 +85,11 @@ For steering and for throttle, in each mode that was logged:
 
 For the chassis, the axle distances, mass, yaw inertia, and the tire coefficients, when the records support them. A fit that folds the controller into the chassis does not meet this proposal.
 
-The flight-controller log already records RC input, servo output, and the throttle and steering messages. The fit uses those cuts. A fit from servo pulse to motion is the actuator and the chassis. A fit from desired turn rate and desired speed to motion includes the autopilot controllers as well. The Gazebo joint gains are neither fit.
+The flight-controller log already records RC input, servo output, and the throttle and steering messages. The fit uses those cuts. A fit from servo pulse to motion is the actuator and the chassis. A fit from desired turn rate and desired speed to motion includes the autopilot controllers as well. The Gazebo joint gains are neither fit. Host-side parameter pooling and replay-cohort scoring live in [`model-verification-harness-design.md`](model-verification-harness-design.md).
 
 ## 6. Open
 
-- Settled 2026-12-03: when the drone drives the car it supplies the Manual command, the car's RC input (`car-ekf-design.md` §4.1, §8). The chassis gains no controller state and no quad state.
+- Settled 2026-12-03: when the drone drives the car it supplies the Manual command, the car's RC input (`evader-ekf-design.md` §4.1, §8). The chassis gains no controller state and no quad state.
 - Linear tire or Pacejka, and the speed at which the kinematic model takes over. The $0.5\,\mu g$ result is not that speed [10].
 - Whether the field car is rear-wheel drive [8].
 - The integrator. Forecast trials of the kinematic and dynamic models have used Euler steps of 100 ms and 200 ms on a passenger car [9]. The step used here is undecided, and the discrete delay is an integer number of those steps [6].

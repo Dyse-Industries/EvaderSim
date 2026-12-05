@@ -1,12 +1,12 @@
 # Companion image and workspace. Run from this ros/ directory.
 #   docker compose build companion
-#   docker compose run --rm companion ros2 launch evadersim_bringup companion.launch.py config:=sim
+#   docker compose run --rm companion ros2 launch evader_companion companion.launch.py config:=sim
 #   docker compose run --rm dev colcon build --merge-install
 # `dev` mounts src/ and keeps build output in named volumes, so edits rebuild
-# without rebuilding the image; its /ws/install overlays the image's /opt/evadersim.
+# without rebuilding the image; its /ws/install overlays the image's /opt/evader.
 
 x-companion: &companion
-  image: evadersim-companion:dev
+  image: evader-companion:dev
   build: { context: .., dockerfile: ros/docker/Dockerfile, target: companion }
   init: true
 

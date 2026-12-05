@@ -1,6 +1,6 @@
 # Companion ROS 2 workspace
 
-ROS 2 Jazzy workspace for the UAV companion computer. One image, `evadersim-companion`, runs in the simulation and on the Raspberry Pi 5; the two differ only by the config file passed at launch (`config:=sim` or `config:=field`). Node by node: [`../documentation/companion.md`](../documentation/companion.md).
+ROS 2 Jazzy workspace for the UAV companion computer. One image, `evader-companion`, runs in the simulation and on the Raspberry Pi 5; the two differ only by the config file passed at launch (`config:=sim` or `config:=field`). Node by node: [`../documentation/companion.md`](../documentation/companion.md).
 
 ## Layout
 
@@ -8,12 +8,12 @@ Each package under `src/` has its own short guide: [`src/README.md`](src/README.
 
 | Path | Contents |
 | :--- | :--- |
-| `src/evadersim_interfaces/` | Messages `BeaconObservation`, `TrackStatus`, `ModelParam` (defined, not published yet); actions `HoverAt`, `FollowCar` |
-| `src/evadersim_bringup/` | `launch/companion.launch.py`, `config/{sim,field}.yaml`, `config/mavros/`, `config/mavlink-router/`, `config/mounts/sim.yaml` (field mounts unmeasured) |
-| `src/evadersim_perception/` | `beacon_detector`: IR beacon blobs and pose from the bore IR camera; `beacon.py` is the solver |
-| `src/evadersim_estimation/` | `ugv_estimator`: the car filter on `/ugv/odom`, and `/ugv/track_status` |
-| `src/evadersim_planning/` | `uav_goal_server`: the quad's MAVROS server for `HoverAt` and `FollowCar`. `uav_setpoint_controller`: the only publisher of the quad setpoints |
-| `docker/Dockerfile` | `companion` target: ROS 2 Jazzy base, mavros, mavlink-router (pinned), the built workspace in `/opt/evadersim`, and `evader-py` in `/opt/.venv` with its pinned NumPy and OpenCV |
+| `src/evader_interfaces/` | Messages `BeaconObservation`, `TrackStatus`, `ModelParam` (defined, not published yet); actions `HoverAt`, `FollowCar` |
+| `src/evader_companion/` | `launch/companion.launch.py`, `launch/rqt.launch.py`, `perspectives/evadersim.perspective`, `config/{sim,field}.yaml`, `config/mavros/`, `config/mavlink-router/`, `config/mounts/sim.yaml` (field mounts unmeasured) |
+| `src/evader_perception/` | `beacon_detector`: IR beacon blobs and pose from the bore IR camera; `beacon.py` is the solver |
+| `src/evader_estimation/` | `ugv_estimator`: the car filter on `/ugv/odom`, and `/ugv/track_status` |
+| `src/evader_guidance/` | `uav_goal_server`: the quad's MAVROS server for `HoverAt` and `FollowCar`. `uav_setpoint_controller`: the only publisher of the quad setpoints |
+| `docker/Dockerfile` | `companion` target: ROS 2 Jazzy base, mavros, mavlink-router (pinned), the built workspace in `/opt/evader`, and `evader-py` in `/opt/.venv` with its pinned NumPy and OpenCV |
 | `compose.yaml` | `companion` (image as built) and `dev` (mounts `src/` for rebuilds) |
 
 ## Build
@@ -22,14 +22,14 @@ Run from this `ros/` directory. The image context is the repository root, so the
 
 ```bash
 docker compose build companion
-docker compose run --rm companion ros2 interface list | grep evadersim
-docker compose run --rm companion ros2 launch evadersim_bringup companion.launch.py config:=sim
+docker compose run --rm companion ros2 interface list | grep evader_
+docker compose run --rm companion ros2 launch evader_companion companion.launch.py config:=sim
 ```
 
 On an Apple Silicon Mac, `docker compose build` produces linux/arm64, the Pi 5 architecture. Both architectures in one tag:
 
 ```bash
-docker buildx build --platform linux/amd64,linux/arm64 -f docker/Dockerfile --target companion -t evadersim-companion:dev ..
+docker buildx build --platform linux/amd64,linux/arm64 -f docker/Dockerfile --target companion -t evader-companion:dev ..
 ```
 
 ## Development loop

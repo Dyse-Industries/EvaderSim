@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "evadersim-py"
+version = "0.1.0"
+description = "Sim harness: SITL procedures, truth/estimate recorders, Gazebo helpers."
+requires-python = ">=3.11"
+# Runtime deps live in the harness/gazebo images (pymavlink, pyyaml). Not pinned here.
+
+[project.optional-dependencies]
+test = ["pytest==9.2.0"]
+
+[tool.setuptools.packages.find]
+include = ["evadersim_py*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

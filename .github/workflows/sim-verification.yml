@@ -1,0 +1,297 @@
+# Sim verification: harness on PR; full cohort+gates on merge to main.
+# Nightly Gazebo runs only when main has moved since the last successful cohort.
+# Component status tables land in $GITHUB_STEP_SUMMARY; pool/grade dirs upload as artifacts.
+name: Sim Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Nightly 08:00 UTC — skipped when main is unchanged since last successful cohort
+    - cron: "0 8 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: sim-verification-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  ANALYSIS_ROOT: sim/results/analysis
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Fast harness (no Gazebo). PRs + every merge to main.
+  # ---------------------------------------------------------------------------
+  harness-gate:
+    name: Harness gate
+    if: >
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install host packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -e "./evader-py[test]"
+
+      - name: Harness synthetics (< 5s target)
+        run: python -m pytest evader-py/tests/harness -q --tb=short
+
+  # ---------------------------------------------------------------------------
+  # Decide whether a scheduled nightly should re-run Gazebo.
+  # ---------------------------------------------------------------------------
+  nightly-guard:
+    name: Nightly update check
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          ref: main
+
+      - name: Run only if main moved since last successful cohort
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head_sha="$(git rev-parse HEAD)"
+          # Latest successful run of this workflow that executed the cohort job on main.
+          last_sha="$(
+            gh run list \
+              --workflow "${{ github.workflow }}" \
+              --branch main \
+              --status success \
+              --limit 20 \
+              --json headSha,event,databaseId,conclusion \
+              --jq '[.[] | select(.event == "push" or .event == "schedule" or .event == "workflow_dispatch")] | .[0].headSha // empty'
+          )"
+          echo "main HEAD:  ${head_sha}"
+          echo "last success cohort SHA: ${last_sha:-<none>}"
+          if [[ -n "${last_sha}" && "${last_sha}" == "${head_sha}" ]]; then
+            echo "No updates on main since last successful run; skip nightly Gazebo."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Updates available (or no prior success); run nightly Gazebo."
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # ---------------------------------------------------------------------------
+  # Cohort Generation → P1–P4 → per-component gates
+  # Merge to main, manual dispatch, or nightly when main has new commits.
+  # ---------------------------------------------------------------------------
+  cohort-pipeline:
+    name: Cohort + component gates
+    needs: [nightly-guard]
+    # always(): nightly-guard is skipped on push/dispatch; still allow those paths.
+    if: >
+      always() && !cancelled() &&
+      (
+        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+        github.event_name == 'workflow_dispatch' ||
+        (
+          github.event_name == 'schedule' &&
+          needs.nightly-guard.result == 'success' &&
+          needs.nightly-guard.outputs.should_run == 'true'
+        )
+      )
+    # Gazebo + SITL stack: use a self-hosted sim runner when available.
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      EVADER_ANALYSIS_STRICT: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install host packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -e "./evader-py[test]"
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          df -h
+
+      - name: Build sim images
+        working-directory: sim
+        run: |
+          ./evadersim build companion
+          docker compose -p sim --profile test --profile summary build test analysis
+
+      - name: Cohort generation + P1–P4 analysis
+        run: |
+          ./sim/evadersim cohort \
+            --shapes rectangle triangle asterisk \
+            --sizes small medium \
+            --speeds nominal fast \
+            --seeds 1
+        env:
+          EVADER_ANALYSIS_STRICT: "1"
+
+      - name: Estimator gate (P1–P4 harness contract, 9 checks)
+        id: estimator
+        continue-on-error: true
+        run: |
+          set +e
+          python -m pytest \
+            evader-py/tests/harness/test_p1_replay.py \
+            evader-py/tests/harness/test_p2_pool.py \
+            evader-py/tests/harness/test_p3_simulate.py \
+            evader-py/tests/harness/test_p4_grade.py \
+            --harness-root="${ANALYSIS_ROOT}" \
+            --harness-require \
+            -q --tb=short
+          code=$?
+          echo "status=$([[ $code -eq 0 ]] && echo PASS || echo FAIL)" >> "$GITHUB_OUTPUT"
+          echo "$code" > /tmp/estimator_gate.code
+          exit "$code"
+
+      - name: Stabilizer gate
+        id: stabilizer
+        continue-on-error: true
+        run: |
+          set +e
+          python -m pytest \
+            evader-py/tests/harness/test_stabilizer_pursuit_tilt.py \
+            --harness-root="${ANALYSIS_ROOT}" \
+            --harness-require \
+            -q --tb=long
+          code=$?
+          echo "status=$([[ $code -eq 0 ]] && echo PASS || echo FAIL)" >> "$GITHUB_OUTPUT"
+          echo "$code" > /tmp/stabilizer_gate.code
+          exit "$code"
+
+      - name: Detector gate (artifact presence)
+        id: detector
+        continue-on-error: true
+        run: |
+          set +e
+          pool="${ANALYSIS_ROOT}/pool_latest/distributions.json"
+          if [[ -f "$pool" ]] && python -c "import json,sys; d=json.load(open(sys.argv[1])); assert 'centroid_std_px' in d" "$pool"; then
+            echo "status=PASS" >> "$GITHUB_OUTPUT"
+            echo 0 > /tmp/detector_gate.code
+            exit 0
+          fi
+          echo "status=FAIL" >> "$GITHUB_OUTPUT"
+          echo 1 > /tmp/detector_gate.code
+          exit 1
+
+      - name: Write component step summary
+        if: ${{ !cancelled() }}
+        env:
+          DETECTOR_STATUS: ${{ steps.detector.outputs.status }}
+          ESTIMATOR_STATUS: ${{ steps.estimator.outputs.status }}
+          STABILIZER_STATUS: ${{ steps.stabilizer.outputs.status }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["ANALYSIS_ROOT"])
+          lines = [
+              "## Component verification",
+              "",
+              "| Component | Gate | Key metrics |",
+              "| :--- | :---: | :--- |",
+          ]
+
+          # Detector: P2 pool + P1 noise residual counts
+          det = os.environ.get("DETECTOR_STATUS", "SKIP")
+          det_metrics = "_missing artifacts_"
+          pool_path = root / "pool_latest" / "distributions.json"
+          if pool_path.is_file():
+              dist = json.loads(pool_path.read_text())
+              cs = dist.get("centroid_std_px", {})
+              n_res = []
+              for folder in sorted(root.iterdir()):
+                  noise = folder / "noise.json"
+                  if not noise.is_file():
+                      continue
+                  n_res.append(int(json.loads(noise.read_text()).get("n_residuals", 0)))
+              det_metrics = (
+                  f"`centroid_std_px` mean={cs.get('mean')} p95={cs.get('p95')} "
+                  f"max={cs.get('max')}; `n_residuals` sum={sum(n_res)} "
+                  f"across {len(n_res)} replays"
+              )
+          lines.append(f"| **Detector** | {det} | {det_metrics} |")
+
+          # Estimator: P4 top draw
+          est = os.environ.get("ESTIMATOR_STATUS", "SKIP")
+          est_metrics = "_missing verdict_"
+          verdict_path = root / "grade_latest" / "verdict.json"
+          if verdict_path.is_file():
+              top = json.loads(verdict_path.read_text())["scored_draws"][0]
+              est_metrics = (
+                  f"`mean_position_rmse_m`={top.get('mean_position_rmse_m')}; "
+                  f"`mean_heading_rmse_rad`={top.get('mean_heading_rmse_rad')}; "
+                  f"`mean_nis_fraction_delta`={top.get('mean_nis_fraction_delta')}; "
+                  f"harness contract 9/9 → {est}"
+              )
+          lines.append(f"| **Estimator** | {est} | {est_metrics} |")
+
+          # Stabilizer: pytest owns before/after metrics (log); gate status here
+          stab = os.environ.get("STABILIZER_STATUS", "SKIP")
+          stab_metrics = (
+              "before/after `update_fraction`, `position_rmse_m`, "
+              "`nis_fraction_inside`, 1-frame lag (see Stabilizer gate log)"
+          )
+          lines.append(f"| **Stabilizer** | {stab} | {stab_metrics} |")
+
+          lines.extend(["", f"Artifacts under `{root}/pool_latest` and `{root}/grade_latest`."])
+          summary = "\n".join(lines) + "\n"
+          path = os.environ["GITHUB_STEP_SUMMARY"]
+          with open(path, "a", encoding="utf-8") as fh:
+              fh.write(summary)
+          print(summary)
+          PY
+
+      - name: Upload pool_latest and grade_latest
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sim-verification-${{ github.run_id }}
+          path: |
+            ${{ env.ANALYSIS_ROOT }}/pool_latest/
+            ${{ env.ANALYSIS_ROOT }}/grade_latest/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Fail job if any component gate failed
+        if: ${{ !cancelled() }}
+        run: |
+          fail=0
+          for f in /tmp/detector_gate.code /tmp/estimator_gate.code /tmp/stabilizer_gate.code; do
+            if [[ -f "$f" ]] && [[ "$(cat "$f")" != "0" ]]; then
+              echo "gate failed: $f -> $(cat "$f")"
+              fail=1
+            fi
+          done
+          exit "$fail"

@@ -66,7 +66,7 @@ flowchart LR
 
 **Flight controller logs.** ArduPilot's onboard log has the motor and servo outputs (RCOU), the RC input (RCIN) [2], and on the car the throttle and steering messages (THR, STER) and guided targets (GUIP) [3]. ArduPilot can send this log over MAVLink instead of, or as well as, a file (`LOG_BACKEND_TYPE` bit 1) [1], and mavlink-router, which the companion already runs, can write ArduPilot logs as `.bin` files and telemetry as `.tlog` [11], [12]. That keeps the flight controller logs in the companion's `/log` in sim and field alike.
 
-**Harness truth (sim only).** The existing `truth.jsonl` from `evader_sim_py.truth_logger`, and optionally Gazebo's state log (`--record`, which stores entity poses) [17]. Both stay in the harness part of the run folder.
+**Harness truth (sim only).** The existing `truth.jsonl` from `evadersim_py.truth_logger`, and optionally Gazebo's state log (`--record`, which stores entity poses) [17]. Both stay in the harness part of the run folder.
 
 **Manifest.** A `run.json` written at the start and closed at the end of each run (section 4.4).
 
@@ -79,7 +79,7 @@ flowchart LR
 | Group | Topics (today's names) | Notes |
 |:--|:--|:--|
 | Goals | `/uav/goal_server/hover_at` action status and feedback | Whether rosbag2 in Jazzy records the goal request itself (a service call inside the action) is open. If not, the goal server should publish each accepted goal on a topic. |
-| Sensors | `/uav/bore_ir/camera_info`, `/uav/bore_ir/image_raw` (rate-limited, see 4.5), mavros `imu`, `local_position/pose`, `state` | Forward cameras added when they exist. |
+| Sensors | `/uav/bore_ir/camera_info`, `/uav/bore_ir/image_raw` (full rate; see 4.5), mavros `imu`, `local_position/pose`, `state` | Forward cameras added when they exist. |
 | Perception and estimates | `/uav/beacon/observation`, `/ugv/odom`, `/ugv/track_status`, `/tf`, `/tf_static` | Same data the harness estimate recorder reads today. |
 | Companion outputs | `/uav/setpoint_position/local`, car setpoints when the companion drives the car | These are the "actions" for learning. |
 | Actuator outputs and RC input | `/uav/rc/out`, `/uav/rc/in`, `/ugv/rc/out`, `/ugv/rc/in` | mavros publishes these from `SERVO_OUTPUT_RAW` and `RC_CHANNELS` [10] at the rate set by `SRn_RC_CHAN` [4]. Not published today: neither mavros allowlist includes `rc_io`. |
@@ -103,7 +103,7 @@ Unchanged: `truth.jsonl`, `estimates.jsonl`, `case.json`, the scenario logs. Gaz
 - Run id, source (`sim`, `training`, `field`), profile and case, start and end time (wall clock and sim time).
 - Software: repo commit, image digests, ArduPilot version, the parameter files loaded and their hashes.
 - World and vehicles: world file, model files, camera mount file used.
-- Control intervals per vehicle: start, end, who (companion with the user's name, operator on RC receiver, harness script, RC override by a person). The host runner writes the same field (`evader_py.scenario`).
+- Control intervals per vehicle: start, end, who (companion with the user's name, operator on RC receiver, harness script, RC override by a person). The host runner writes the same field (`evader_py.host.scenario.runner`).
 - Verdict policy: `scored` (track, no-view) or `unscored` (smoke, training, field). Exporters refuse to write a verdict for an unscored run.
 - Contents: list of files with sizes and which layer each belongs to (companion, flight controller, harness).
 
@@ -111,7 +111,7 @@ Who writes it: the harness in sim, a small field script on the Pi in the field. 
 
 #### 4.5 Camera data and size
 
-The bore IR camera in the sim is 1280 x 800, 8-bit mono, at 30 Hz (`iris_downcam/model.sdf`). Raw, that is 1,024,000 bytes per frame, about 30.7 MB/s, about 110 GB per hour. Proposal: always record `BeaconObservation` (pixel centroids, LED ids, pose); record raw frames at a reduced rate, or only in windows around lost tracks. The rate is open; the Pi's write speed and storage are unmeasured.
+The bore IR camera in the sim is 1280 x 800, 8-bit mono, at 30 Hz (`iris_downcam/model.sdf`). Raw, that is 1,024,000 bytes per frame, about 30.7 MB/s, about 110 GB per hour. Bags record full-rate bore IR (and may include forward IR) with MCAP file zstd; they exclude RGB, FPV, and sim-overview image topics. Size is still dominated by IR. Size and write speed on the Pi are unmeasured; expect large run folders.
 
 #### 4.6 Time
 

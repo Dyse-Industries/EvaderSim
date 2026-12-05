@@ -1,0 +1,55 @@
+{
+  "process_dt_s": 0.05,
+  "beacon_height_m": 0.13,
+  "gate_px": 5.0,
+  "initial_std": [
+    0.05,
+    0.05,
+    0.02,
+    0.5
+  ],
+  "lost_after_s": 5.0,
+  "steer_channel": 1,
+  "throttle_channel": 3,
+  "steer_rc": [
+    1100,
+    1500,
+    1900,
+    30
+  ],
+  "throttle_rc": [
+    1100,
+    1500,
+    1900,
+    30
+  ],
+  "steering_reversed_when_reversing": false,
+  "camera_intrinsics": {
+    "fx": 1108.5,
+    "fy": 1108.5,
+    "cx": 640.0,
+    "cy": 400.0
+  },
+  "led_positions_body_m": [
+    [
+      0.02,
+      -0.1,
+      0.12
+    ],
+    [
+      0.02,
+      0.1,
+      0.12
+    ],
+    [
+      0.1932,
+      0.0,
+      0.12
+    ],
+    [
+      -0.18,
+      -0.1,
+      0.12
+    ]
+  ]
+}

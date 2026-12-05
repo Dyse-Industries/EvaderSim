@@ -1,6 +1,6 @@
 #!/bin/bash
 # One procedure, one fresh stack. Pose, world, and an optional RC file come from the environment.
-# Usage (from sim/), normally via ./evader test:
+# Usage (from sim/), normally via ./evadersim test:
 #   ./scripts/run_set.sh smoke
 #   ./scripts/run_set.sh track
 cd "$(dirname "$0")/.."
@@ -33,15 +33,41 @@ if [ -n "${RC_FILE:-}" ]; then
   base=$(basename "$RC_FILE")
   rc_tag="__${base%.*}"
 fi
-export CASE="${WORLD_NAME}__n${CAR_NORTH}_e${CAR_EAST}_h${CAR_HEADING}${rc_tag}"
+export CASE="${CASE:-${WORLD_NAME}__n${CAR_NORTH}_e${CAR_EAST}_h${CAR_HEADING}${rc_tag}}"
 export STAMP=$(date +%Y-%m-%d_%H-%M-%S)
 mkdir -p "results/$TEST/$CASE/companion"
+cat > results/.last_run <<EOF
+TEST=${TEST}
+CASE=${CASE}
+STAMP=${STAMP}
+EOF
 echo "=== $TEST  world $WORLD_NAME  car ${CAR_NORTH} N ${CAR_EAST} E heading ${CAR_HEADING} ==="
+if [ -n "${COHORT_SHAPE:-}" ]; then
+  echo "    cohort: shape=${COHORT_SHAPE} size_m=${COHORT_SIZE_M} speed_mps=${COHORT_SPEED_MPS} seed=${COHORT_SEED:-0} case=${CASE}"
+fi
 echo "    logs: sim/results/$TEST/$CASE/"
-docker compose $PROJECT --profile test build companion
-docker compose $PROJECT --profile test build test
+if [ "${EVADER_SKIP_BUILD:-0}" != "1" ] && [ "${EVADER_SKIP_BUILD:-}" != "true" ]; then
+  docker compose $PROJECT --profile test build companion
+  docker compose $PROJECT --profile test build test
+fi
 docker compose $PROJECT --profile test up --abort-on-container-exit --exit-code-from test \
   --attach test --quiet-pull 2>&1 | grep --line-buffered -v -E '^ *(Container|Network) |^\[\+\]|orphan containers'
 status=${PIPESTATUS[0]}
 docker compose $PROJECT --profile test down >/dev/null 2>&1
+# Post-run analysis stub (does not override procedure exit unless STRICT).
+if [ "${EVADER_SKIP_ANALYSIS:-0}" != "1" ] && [ "${EVADER_SKIP_ANALYSIS:-}" != "true" ]; then
+  if ! docker image inspect evader:analysis >/dev/null 2>&1; then
+    docker compose $PROJECT --profile summary build analysis >/dev/null
+  fi
+  set +e
+  docker compose $PROJECT --profile summary run --rm --no-deps analysis
+  analysis_status=$?
+  set -e
+  if [ "$analysis_status" -ne 0 ]; then
+    echo "analysis: one-shot exited $analysis_status" >&2
+    if [ "${EVADER_ANALYSIS_STRICT:-0}" = "1" ]; then
+      exit "$analysis_status"
+    fi
+  fi
+fi
 exit "$status"

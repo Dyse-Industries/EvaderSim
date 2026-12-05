@@ -3,13 +3,15 @@
 The note was written for its own 4-LED layout (SIZING_NOTE_LAYOUT_BODY), not the car's.
 """
 
+from __future__ import annotations
+
 import math
 
 import pytest
 
-from evader_py.geometry import focal_px
-from evader_py.measurement import bearing_sigma, led_metrics, range_sigma
-from evader_py.scenes import SIZING_NOTE_LAYOUT_BODY, bore_camera
+from evader_py.estimation.measurement import bearing_sigma, led_metrics, range_sigma
+from evader_py.estimation.scenes import SIZING_NOTE_LAYOUT_BODY, bore_camera
+from evader_py.geom.geometry import focal_px
 
 BORE = bore_camera()
 METRICS = led_metrics(SIZING_NOTE_LAYOUT_BODY)
