@@ -256,7 +256,6 @@ def replay_fpv_zoom(
     *,
     beacon_height_m: float = 0.13,
     alpha: float = 0.12,
-    hold_s: float = 2.5,
     lead_s: float = 0.25,
 ) -> dict:
     """Replay the FPV zoom centre against truth-projected LED CoM.
@@ -271,7 +270,7 @@ def replay_fpv_zoom(
     truth = _truth_table(truth_rows)
     geometry = _fpv_geometry()
     layout = np.asarray(SIM_LED_LAYOUT_BODY, float)
-    zoom = ZoomCenter(alpha=alpha, hold_s=hold_s, lead_s=lead_s)
+    zoom = ZoomCenter(alpha=alpha, lead_s=lead_s)
     fx = fy = float(geometry.f_px)
     rows: list[dict] = []
     t = truth["t"]

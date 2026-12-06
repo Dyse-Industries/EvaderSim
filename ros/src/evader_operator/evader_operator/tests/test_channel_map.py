@@ -131,6 +131,7 @@ class QuadMap(unittest.TestCase):
         """The quad status link is copter on port 5763, system 1."""
         m = ChannelMap.load(MAPS / "quad.toml")
         self.assertEqual((m.mavlink_port, m.mode_set, m.sysid), (5763, "copter", 1))
+        self.assertEqual(m.mode_slots, ["Circle", "Land", "RTL", "Auto", "Loiter", "Stabilize"])
 
 
 class Packet(unittest.TestCase):

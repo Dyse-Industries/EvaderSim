@@ -40,7 +40,7 @@ Wait for this line in the log, about a minute after start-up on the Mac:
 car-model-spawner: the car is yours; arm it with throttle at zero and steering held right
 ```
 
-The companion flies the quad on its own: it arms, climbs and follows the car.
+The companion auto-starts FollowCar once both autopilots are connected and the quad has a local pose: it arms, climbs and follows the car. The operator page can start FollowCar again or cancel-and-land.
 
 ### 3. Attach to the companion
 
@@ -69,31 +69,22 @@ You can also run one command without opening a shell, for example `./evadersim a
 
 ### 5. Open the browser controller
 
-Open http://localhost:8090/ and set the controls at the top of the page:
-
-- **Vehicle:** Car
-- **Input:** Keyboard, or Xbox controller
-- **View:** pick one of the drone's four cameras
-
-Then click **Take control**. The page shows whether the car is armed and its current mode.
+Open http://localhost:8090/. The page drives the car with the keyboard. Optionally pick a **Driver view** camera, then click **Take control**. The page shows whether the car is armed and its current mode.
 
 ### 6. Arm the car
 
-Hold throttle at zero and steering right until the page shows **Armed**:
-
-- Keyboard: hold **D** and don't press W or S.
-- Xbox controller: hold the left stick right, with both triggers released.
+Hold throttle at zero and steering right until the page shows **Armed**: hold **D** and don't press W or S.
 
 ### 7. Drive the car
 
-| Action | Keyboard | Xbox controller |
-| :--- | :--- | :--- |
-| Steer | A / D | Left stick |
-| Forward | W | Right trigger |
-| Reverse | S | Left trigger |
-| Mode switch positions 1 to 6 | 1 to 6 | A, B, X, Y, left bumper, right bumper |
+| Action | Key |
+| :--- | :--- |
+| Steer | A / D |
+| Forward | W |
+| Reverse | S |
+| Mode switch positions 1 to 6 | 1 to 6 |
 
-Keep the page in the foreground. If the page loses input for 2 seconds (the tab closes, or the controller unplugs), the sim pauses until input comes back. **Release control** sets the car's sticks to neutral and keeps the sim running.
+Keep the page in the foreground. If the page loses input for 2 seconds (for example the tab closes), the sim pauses until input comes back. **Release control** sets the car's sticks to neutral and keeps the sim running.
 
 ### 8. Open the rqt viewer
 
@@ -111,7 +102,7 @@ The saved layout, `ros/src/evader_companion/perspectives/evadersim.perspective`,
 
 | View | Shows |
 | :--- | :--- |
-| Console (left) | Node log messages (INFO: wiring/lifecycle edges; raise `--log-level debug` for rates/idle). Highlights companion nodes (`beacon_detector`, `ugv_estimator`, `goal_server`, `operator_bridge`, …) |
+| Console (left) | Node log messages (INFO: wiring/lifecycle edges; raise `--log-level debug` for rates/idle). Highlights companion nodes (`beacon_detector`, `ugv_estimator`, `goal_server`, `mission`, `operator_bridge`, …) |
 | Image View ×4 (left, top→bottom) | Bore IR, bore RGB, forward IR, forward RGB (`/uav/bore_ir`, `/uav/bore_rgb`, `/uav/fwd_ir`, `/uav/fwd_rgb` `image_raw`) |
 | Plot 1 (top right, half width) | Car position from `/ugv/odom` and quad position from `/uav/mavros/local_position/pose` (x and y) |
 | Plot 2 (bottom right, half width) | Tracking state, number of beacon blobs, and beacon reprojection error |

@@ -1,8 +1,8 @@
 """Spawn the car model in Gazebo and hold SITL serial-0 so both autopilots boot.
 
 Spawns the car in the air_ground world and connects to both SITLs so they boot.
-The companion flies the quad. Take the sticks: the bridge moves an armed Guided
-quad to Loiter, and the goal server stops sending.
+The companion mission flies the quad. Take the sticks: Loiter without landing.
+Cancel and land is on the operator page.
 The car's SITL waits for a connection on its MAVLink port before it boots, so
 this connects to it first. After that the operator has the car through the
 control page, and this stays connected and logs the car's own status text
@@ -24,7 +24,7 @@ from collections.abc import Callable
 from typing import Any
 
 from evadersim_py import mav
-from evadersim_py.wait import gz_world_up, tcp_up
+from evadersim_py.wait import gz_world_up, tcp_up, udp_port_bound
 
 log = logging.getLogger(__name__)
 
@@ -87,7 +87,11 @@ def main() -> None:
     ap.add_argument("--car", default="tcp:127.0.0.1:5770")
     a = ap.parse_args()
     wait_for(lambda: gz_world_up(a.world), 300, "the Gazebo world")
-    spawn_car(a.car_north, a.car_east, a.car_heading, a.world)
+    # car-spawn creates the model for every stack; only spawn here if 9012 is missing.
+    if udp_port_bound(9012):
+        log.info("car already present (UDP 9012 bound)")
+    else:
+        spawn_car(a.car_north, a.car_east, a.car_heading, a.world)
     host, port = a.car.split(":")[1:]
     wait_for(lambda: tcp_up(host, int(port)), 300, "the car autopilot")
     car = mav.connect(a.car)  # the car's SITL boots once this connects
@@ -96,8 +100,8 @@ def main() -> None:
     wait_for(lambda: tcp_up(host, int(port)), 300, "the quad autopilot")
     mav.connect(a.quad)  # boots the quad's SITL; the companion arms and flies it
     log.info(
-        "quad connected; the companion flies it. "
-        "Take the sticks: the bridge moves Guided to Loiter and the goal server stops"
+        "quad connected; the companion mission flies it. "
+        "Take the sticks: Loiter without landing; Cancel and land on the operator page"
     )
     log.info("the car is yours; arm it with throttle at zero and steering held right")
     relay_car_text(car)

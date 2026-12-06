@@ -10,6 +10,7 @@ from launch import LaunchContext, LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, LogInfo, OpaqueFunction
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -190,6 +191,16 @@ def generate_launch_description() -> LaunchDescription:
                 default_value="companion",
                 description="Run and case in the bag name, e.g. track_air_ground__n3_e0_h0",
             ),
+            DeclareLaunchArgument(
+                "mission",
+                default_value="follow_car",
+                description="Boot mission: follow_car or none",
+            ),
+            DeclareLaunchArgument(
+                "follow_duration_s",
+                default_value="3600.0",
+                description="FollowCar duration_s when mission is follow_car",
+            ),
             LogInfo(msg=["companion: config ", config, " params ", params]),
             ExecuteProcess(cmd=["mavlink-routerd", "-c", router], output="screen"),
             mavros("uav"),
@@ -241,6 +252,22 @@ def generate_launch_description() -> LaunchDescription:
                 namespace="uav",
                 output="screen",
                 parameters=[params],
+            ),
+            Node(
+                package="evader_guidance",
+                executable="uav_mission",
+                name="mission",
+                namespace="uav",
+                output="screen",
+                parameters=[
+                    params,
+                    {
+                        "mission": LaunchConfiguration("mission"),
+                        "follow_car.duration_s": ParameterValue(
+                            LaunchConfiguration("follow_duration_s"), value_type=float
+                        ),
+                    },
+                ],
             ),
         ]
     )

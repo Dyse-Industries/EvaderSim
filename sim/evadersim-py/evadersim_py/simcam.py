@@ -1,7 +1,9 @@
 """Keep the Gazebo sim camera framed on the quad and car.
 
 Sim-only. Subscribes to /world/<world>/pose/info, computes a look-at pose that
-fits both models, and updates the simcam model through gz set_pose.
+fits both models, and updates the simcam model through a persistent
+``Node.request`` on ``/world/<world>/set_pose`` (not a per-tick ``gz service``
+CLI, which floods Gazebo with ``Host unreachable`` replies).
 
 Transport callbacks only enqueue. One owner loop drains the mailbox and owns
 all mutable state (no locks).
@@ -15,7 +17,6 @@ import argparse
 import logging
 import math
 import queue
-import subprocess
 import sys
 import time
 from typing import Any
@@ -93,39 +94,35 @@ def framing_pose(  # noqa: PLR0913
 
 
 def set_model_pose(
-    world: str, name: str, xyzrpy: tuple[float, float, float, float, float, float]
+    node: Any,
+    world: str,
+    name: str,
+    xyzrpy: tuple[float, float, float, float, float, float],
+    *,
+    timeout_ms: int = 500,
 ) -> bool:
-    """Move one model with gz set_pose. True when Gazebo answered yes."""
+    """Move one model via the persistent transport node.
+
+    Uses ``Node.request`` instead of spawning ``gz service`` each tick. A new
+    CLI process per update joins discovery, exits before the reply, and leaves
+    Gazebo logging ``Host unreachable`` while the sim stalls.
+    """
+    from gz.msgs10.boolean_pb2 import Boolean
+    from gz.msgs10.pose_pb2 import Pose
+
     x, y, z, roll, pitch, yaw = xyzrpy
     qx, qy, qz, qw = rpy_to_quat(roll, pitch, yaw)
-    req = (
-        f'name: "{name}", position: {{x: {x}, y: {y}, z: {z}}}, '
-        f"orientation: {{x: {qx}, y: {qy}, z: {qz}, w: {qw}}}"
-    )
-    try:
-        proc = subprocess.run(
-            [
-                "gz",
-                "service",
-                "-s",
-                f"/world/{world}/set_pose",
-                "--reqtype",
-                "gz.msgs.Pose",
-                "--reptype",
-                "gz.msgs.Boolean",
-                "--timeout",
-                "500",
-                "--req",
-                req,
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except FileNotFoundError:
-        log.error("gz is not installed")
-        return False
-    return proc.returncode == 0 and "true" in (proc.stdout or "").lower()
+    req = Pose()
+    req.name = name
+    req.position.x = x
+    req.position.y = y
+    req.position.z = z
+    req.orientation.x = qx
+    req.orientation.y = qy
+    req.orientation.z = qz
+    req.orientation.w = qw
+    ok, rep = node.request(f"/world/{world}/set_pose", req, Pose, Boolean, timeout_ms)
+    return bool(ok and getattr(rep, "data", False))
 
 
 def _drain(inbox: queue.SimpleQueue) -> list[Any]:
@@ -187,7 +184,7 @@ def main() -> None:
             iris, car = latest[args.quad], latest[args.car]
             if iris is None and car is None:
                 continue
-            if set_model_pose(args.world, args.model, framing_pose(iris, car)):
+            if set_model_pose(node, args.world, args.model, framing_pose(iris, car)):
                 failures = 0
                 continue
             failures += 1

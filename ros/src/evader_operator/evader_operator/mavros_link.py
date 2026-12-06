@@ -1,7 +1,8 @@
 """Vehicle status and commands through MAVROS.
 
 Arm/disarm and mode use mavros services; armed/mode/battery come from ``State``
-and ``BatteryState``. Mode-switch slot names come from FLTMODE/MODE parameters.
+and ``BatteryState``. Mode-switch slot names come from the channel map
+(``mode_slots``), not from a mavros param pull.
 """
 
 from __future__ import annotations
@@ -55,45 +56,50 @@ ROVER_MODES = {
     16: "Initialising",
 }
 MODE_NAMES = {"copter": COPTER_MODES, "rover": ROVER_MODES}
-PARAM_PREFIX = {"copter": "FLTMODE", "rover": "MODE"}
 
 
 class MavrosLink:
     """Arm flag, current mode, battery, RC override, and mode-switch names."""
 
-    def __init__(self, node: Any, mavros_ns: str, mode_set: str) -> None:
+    def __init__(
+        self,
+        node: Any,
+        mavros_ns: str,
+        mode_set: str,
+        mode_slots: list[str] | None = None,
+    ) -> None:
         """Subscribe and create clients under ``mavros_ns`` (e.g. ``/uav/mavros``)."""
         if mode_set not in MODE_NAMES:
             raise ValueError(mode_set)
         from mavros_msgs.msg import OverrideRCIn, State
-        from mavros_msgs.srv import CommandBool, ParamGet, SetMode
+        from mavros_msgs.srv import CommandBool, SetMode
         from sensor_msgs.msg import BatteryState
 
         self.mode_set = mode_set
         self.names = MODE_NAMES[mode_set]
-        self.wanted = [f"{PARAM_PREFIX[mode_set]}{i}" for i in range(1, 7)]
-        self.slots: list[str | None] | None = None
+        if mode_slots is not None and len(mode_slots) != 6:
+            raise ValueError(f"mode_slots must have 6 entries, got {len(mode_slots)}")
+        self.slots: list[str | None] | None = list(mode_slots) if mode_slots else None
         self.armed: bool | None = None
         self.mode: str | None = None
         self.battery_pct: float | None = None
         self.voltage_v: float | None = None
         self._lock = threading.Lock()
         self._ns = mavros_ns.rstrip("/")
-        self._got: dict[str, int] = {}
-        self._param_i = 0
 
         self._OverrideRCIn = OverrideRCIn
         self._CommandBool = CommandBool
         self._SetMode = SetMode
-        self._ParamGet = ParamGet
 
         node.create_subscription(State, f"{self._ns}/state", self._on_state, 10)
         node.create_subscription(BatteryState, f"{self._ns}/battery", self._on_battery, 10)
         self._arm_cli = node.create_client(CommandBool, f"{self._ns}/cmd/arming")
         self._mode_cli = node.create_client(SetMode, f"{self._ns}/set_mode")
-        self._param_cli = node.create_client(ParamGet, f"{self._ns}/param/get")
         self._rc_pub = node.create_publisher(OverrideRCIn, f"{self._ns}/rc/override", 10)
-        node.create_timer(1.0, self._request_next_param)
+        if self.slots is not None:
+            log.info("%s mode slots: %s", self._ns, self.slots)
+        else:
+            log.warn("%s: no mode_slots in channel map; mode switch labels unavailable", self._ns)
 
     def clear_live(self) -> None:
         """Drop live arm/mode/battery. Switch names stay once loaded."""
@@ -115,30 +121,6 @@ class MavrosLink:
                 self.battery_pct = None
             else:
                 self.battery_pct = float(msg.percentage) * 100.0
-
-    def _request_next_param(self) -> None:
-        """Ask for one mode-switch parameter per tick until all six are known."""
-        if self.slots is not None or not self._param_cli.service_is_ready():
-            return
-        if self._param_i >= len(self.wanted):
-            self.slots = [self.names.get(self._got[n]) for n in self.wanted]
-            log.info("%s mode slots: %s", self._ns, self.slots)
-            return
-        name = self.wanted[self._param_i]
-        if name in self._got:
-            self._param_i += 1
-            return
-        req = self._ParamGet.Request()
-        req.param_id = name
-        future = self._param_cli.call_async(req)
-
-        def done(fut: Any) -> None:
-            res = fut.result()
-            if res is not None and res.success:
-                self._got[name] = round(res.value.integer or res.value.real)
-                self._param_i += 1
-
-        future.add_done_callback(done)
 
     def send_rc(self, pwm: list[int]) -> None:
         """Publish one RC override frame (0 = ignore that channel)."""

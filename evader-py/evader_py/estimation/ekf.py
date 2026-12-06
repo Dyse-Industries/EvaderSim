@@ -334,6 +334,18 @@ def correct_pixels(
     return estimate if innov is None else apply(estimate, innov)
 
 
+# Chi-square 95% quantile for 6 residual degrees of freedom (pose translation + rotation).
+POSE_NIS_GATE_95 = 12.591587243743977
+
+
+def innovation_nis(innov: Innovation) -> float:
+    """NIS ``νᵀ S⁻¹ ν`` for one innovation. Degrees of freedom are ``residual.size``."""
+    residual = np.asarray(innov.residual, dtype=float).reshape(-1)
+    factor = np.linalg.cholesky(np.asarray(innov.covariance, dtype=float))
+    whitened = np.linalg.solve(factor, residual)
+    return float(whitened @ whitened)
+
+
 def correct_pose(
     estimate: Estimate,
     measured: np.ndarray,
@@ -341,12 +353,14 @@ def correct_pose(
     rotation_map_from_optical: np.ndarray | None,
     cg_height_m: float,
     measurement_noise: np.ndarray | None = None,
-) -> Estimate:
-    """Update from one detector pose. A missing camera pose leaves the estimate.
+    nis_gate: float | None = POSE_NIS_GATE_95,
+) -> Estimate | None:
+    """Update from one detector pose, or ``None`` when the update is not applied.
 
     ``measured`` is translation then a Rodrigues vector, the layout of
     ``beacon_pose``. ``measurement_noise`` is the one 6×6 pose covariance.
-    The default is ``pose_sensor_covariance``. ``pose_correction`` is not called.
+    The default is ``pose_sensor_covariance``. When ``nis_gate`` is set, a
+    pose whose NIS exceeds the gate is rejected (mirrored P3P / outlier guard).
     """
     innov = pose_innovation(
         estimate,
@@ -356,7 +370,11 @@ def correct_pose(
         cg_height_m,
         measurement_noise,
     )
-    return estimate if innov is None else apply(estimate, innov)
+    if innov is None:
+        return None
+    if nis_gate is not None and innovation_nis(innov) > float(nis_gate):
+        return None
+    return apply(estimate, innov)
 
 
 def pose_innovation(

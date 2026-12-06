@@ -40,6 +40,8 @@
       <child>downcam_link</child>
     </joint>
 
+    <!-- Forward RGB/IR paused (always_on 0) until the estimator is working. Bore RGB
+         stays on for FPV. Re-enable forward cams and restore clock-bridge topics when ready. -->
     <!-- Bore RGB camera for viewing: beside and parallel to the bore IR camera. 16:9 as the 1080p part in the architecture proposal; image size reduced for software rendering. HFOV set equal to the bore IR lens (no RGB lens chosen yet). -->
     <link name="borecam_rgb_link">
       <pose>0 0.03 -0.05 0 1.5707963 0</pose>
@@ -75,7 +77,7 @@
         <inertia><ixx>1e-6</ixx><iyy>1e-6</iyy><izz>1e-6</izz></inertia>
       </inertial>
       <sensor name="fwdcam_rgb" type="camera">
-        <always_on>1</always_on>
+        <always_on>0</always_on>
         <update_rate>30</update_rate>
         <topic>fwdcam_rgb/image</topic>
         <camera>
@@ -102,7 +104,7 @@
         <inertia><ixx>1e-6</ixx><iyy>1e-6</iyy><izz>1e-6</izz></inertia>
       </inertial>
       <sensor name="fwdcam_ir" type="camera">
-        <always_on>1</always_on>
+        <always_on>0</always_on>
         <update_rate>30</update_rate>
         <topic>fwdcam_ir/image</topic>
         <camera>

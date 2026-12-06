@@ -6,19 +6,20 @@ between the mavros poses). Callbacks never block: frames wait in a short queue u
 UAV pose has passed their stamp, and are dropped if it hasn't within tf_wait_s of sim time.
 
 For each paired frame, in stamp order:
-1. predict (evader_py.estimation.ekf.predict) with the held RC command, in process steps of
-   process_dt_s, up to the frame stamp;
-2. pixel update on the frame's raw centroids (ekf.pixel_draft, ekf.pixel_innovation,
-   ekf.apply). The centroids are paired with the predicted LEDs by
-   evader_py.estimation.measurement.associate inside gate_px;
-3. publish /ugv/odom with the filter's covariance, and the TF map -> car.
+1. If there is no estimate, start from a detector pose fix (map placement) and publish;
+   that start frame is not also pixel-updated (same centroids would double-count into P0).
+2. Otherwise predict (evader_py.estimation.ekf.predict) with the held RC command, in steps of
+   process_dt_s, up to the frame stamp.
+3. Measurement is mutually exclusive on one frame: when pose_valid, a gated
+   ekf.correct_pose (SO(3) residual, NIS gate) refreshes last_fix on accept; otherwise a
+   pixel update (ekf.pixel_draft, ekf.pixel_innovation, ekf.apply) may refresh last_fix.
+   When stabilize is on, the pixel path derotates centroids into a yaw-preserving nadir
+   optical frame and projects with the matching nadir camera attitude; the detector and
+   FPV stay on raw images. Association is inside gate_px.
+4. Publish /ugv/odom with the filter's covariance, and the TF map -> car.
 
-The filter starts from the detector's pose fix (PnP). It starts again from the next pose
-fix after lost_after_s without an associated frame. A start much further off than a pose
-fix does not hold the 5 px gate (estimator analysis, 2026-12-03). The detector pose is not
-used as an update: ekf.correct_pose subtracts Rodrigues vectors, and with the camera looking
-down the beacon rotation in the optical frame is near 180 degrees, where that subtraction
-wraps by 2 pi.
+The filter starts again from the next pose fix after lost_after_s without an accepted
+pose or associated pixel frame.
 
 Predict adds PROCESS_NOISE_STD (evader_py.estimation.ekf), a guess, so the published covariance is
 the filter's as it stands, not a measured uncertainty. Height comes from the PnP range alone (baro
@@ -57,6 +58,8 @@ from evader_py.estimation.beacon import quat_to_matrix
 from evader_py.estimation.process import KINEMATIC, RK2, Model
 from evader_py.estimation.rc import RcChannel, manual_command
 from evader_py.estimation.scenes import SIM_LED_LAYOUT_BODY, bore_camera, example_parameters
+from evader_py.estimation.stabilizer import correction_optical_R, warp_centroids
+from evader_py.geom.geometry import optical_mount, rodrigues_inverse
 
 POSE_NAMES = ("X", "Y", "phi", "v")
 
@@ -64,7 +67,7 @@ POSE_NAMES = ("X", "Y", "phi", "v")
 class UgvEstimator(Node):
     """ROS node that estimates the car pose in the map frame."""
 
-    def __init__(self) -> None:
+    def __init__(self) -> None:  # noqa: PLR0915
         """Declare the filter parameters and the beacon, camera, and RC interfaces."""
         super().__init__("ugv_estimator")
         self.declare_parameter("map_frame", "map")
@@ -96,6 +99,10 @@ class UgvEstimator(Node):
         self.declare_parameter(
             "gate_px", 5.0
         )  # host analysis value; not tuned on sim or field frames
+        # Observation-level nadir derotation before associate (FPV / detector stay raw).
+        self.declare_parameter("stabilize", True)
+        # Body-from-optical mount for stabilize. Default matches sim bore IR (pitch +90 deg).
+        self.declare_parameter("stabilize_mount_quat_xyzw", [0.70710678, -0.70710678, 0.0, 0.0])
         # Start std of X, Y (m), phi (rad), v (m/s). Guesses; the other states start exact.
         self.declare_parameter("initial_std", [0.05, 0.05, 0.02, 0.5])
         p = lambda n: self.get_parameter(n).value  # noqa: E731
@@ -109,6 +116,11 @@ class UgvEstimator(Node):
         self.beacon_height = p("beacon_height_m")
         self.layout = np.array(p("led_layout_m"), dtype=np.float64).reshape(-1, 3)
         self.gate_px = p("gate_px")
+        self.stabilize = bool(p("stabilize"))
+        mq = [float(v) for v in p("stabilize_mount_quat_xyzw")]
+        self.mount_R = (
+            quat_to_matrix(*mq) if len(mq) == 4 else optical_mount(0.0, math.pi / 2.0, 0.0)
+        )
         self.initial_std = np.array(p("initial_std"), dtype=np.float64)
         self.process = Model(example_parameters(), p("process_dt_s"), KINEMATIC, RK2)
         self.dt_ns = round(self.process.dt * 1e9)
@@ -134,11 +146,14 @@ class UgvEstimator(Node):
         self.last_fix = None  # rclpy Time of the last start or associated frame
         self.height = math.nan  # UAV height above the beacon plane at the last pose fix
         self.unpaired = 0
+        self._tf_ready = False  # True after the first successful map -> uav lookup
+        self._tf_wait_logged = False
         self._first_rc = False
         self._first_obs = False
         self.get_logger().info(
             f"process_dt_s={p('process_dt_s')} lost_after_s={p('lost_after_s')} "
-            f"gate_px={p('gate_px')} beacon_height_m={p('beacon_height_m')}"
+            f"gate_px={p('gate_px')} beacon_height_m={p('beacon_height_m')} "
+            f"stabilize={self.stabilize}"
         )
 
     def request_rc(self) -> None:
@@ -223,6 +238,11 @@ class UgvEstimator(Node):
                     return  # pose not there yet; try again next tick
                 self.waiting.popleft()
                 self.unpaired += 1
+                if not self._tf_ready:
+                    if not self._tf_wait_logged:
+                        self._tf_wait_logged = True
+                        self.get_logger().info(f"waiting for UAV TF {self.map} -> {self.uav}")
+                    continue
                 self.get_logger().warn(
                     f"no UAV pose at the frame stamp ({self.unpaired} so far): {e}",
                     throttle_duration_sec=5.0,
@@ -232,13 +252,16 @@ class UgvEstimator(Node):
                     throttle_duration_sec=5.0,
                 )
                 continue
+            if not self._tf_ready:
+                self._tf_ready = True
+                self.get_logger().info(f"first TF {self.map} -> {self.uav}")
             self.waiting.popleft()
             self.on_frame(obs, stamp, cam, uav)
 
     def on_frame(
         self, obs: BeaconObservation, stamp: Time, cam: TransformStamped, uav: TransformStamped
     ) -> None:
-        """Predict to the frame stamp and apply the pixel update."""
+        """Predict to the frame stamp; apply gated pose or pixel update (not both)."""
         r, t = cam.transform.rotation, cam.transform.translation
         R_mc = quat_to_matrix(r.x, r.y, r.z, r.w)  # optical -> map
         t_mc = np.array([t.x, t.y, t.z])  # optical center in the map
@@ -249,7 +272,7 @@ class UgvEstimator(Node):
         if self.estimate is not None and t_ns - self.last_fix.nanoseconds > self.lost_after_ns:
             self.estimate = None
             self.get_logger().warn(
-                "track lost: no associated frame within lost_after_s; restarting from the next pose fix"
+                "track lost: no accepted pose or associated frame within lost_after_s; restarting from the next pose fix"
             )
         if self.estimate is None:
             if fix is None or self.geometry is None:
@@ -260,23 +283,51 @@ class UgvEstimator(Node):
                 f"filter started from a pose fix at x={fix[0]:.2f} y={fix[1]:.2f} yaw={fix[3]:.2f}"
             )
             self.publish(obs.header.stamp)
-            return
+            return  # start frame is not also pixel-updated (same centroids)
         steps = round((t_ns - self.t_ns) / self.dt_ns)
         if steps < 0:
             return  # older than the filter; frames arrive in stamp order, so this is a repeat
         for _ in range(steps):
             self.estimate = ekf.predict(self.estimate, self.command, self.process)
         self.t_ns = t_ns
-        if len(obs.centroids_px):
-            centroids = np.array([[c.x, c.y] for c in obs.centroids_px])
+        if obs.pose_valid:
+            measured = self.pose_measurement(obs)
+            updated = ekf.correct_pose(self.estimate, measured, t_mc, R_mc, self.beacon_height)
+            if updated is not None:
+                self.estimate = updated
+                self.last_fix = stamp
+        elif len(obs.centroids_px):
+            centroids = np.array([[c.x, c.y] for c in obs.centroids_px], dtype=float)
+            R_meas = R_mc
+            if self.stabilize and self.geometry is not None:
+                R_corr, R_ref = correction_optical_R(R_mc, self.mount_R)
+                centroids = np.asarray(
+                    warp_centroids(
+                        centroids,
+                        R_corr,
+                        self.geometry.f_px,
+                        self.geometry.f_px,
+                        self.geometry.cx,
+                        self.geometry.cy,
+                    ),
+                    dtype=float,
+                )
+                R_meas = R_ref
             draft = ekf.pixel_draft(
-                self.estimate, self.layout, t_mc, R_mc, self.geometry, self.beacon_height
+                self.estimate, self.layout, t_mc, R_meas, self.geometry, self.beacon_height
             )
             innov = ekf.pixel_innovation(self.estimate, centroids, draft, self.gate_px)
             if innov is not None:
                 self.estimate = ekf.apply(self.estimate, innov)
                 self.last_fix = stamp
         self.publish(obs.header.stamp)
+
+    @staticmethod
+    def pose_measurement(obs: BeaconObservation) -> np.ndarray:
+        """Optical-frame pose as translation then Rodrigues vector (ekf.correct_pose layout)."""
+        o = obs.pose.pose
+        R_cb = quat_to_matrix(o.orientation.x, o.orientation.y, o.orientation.z, o.orientation.w)
+        return np.concatenate([[o.position.x, o.position.y, o.position.z], rodrigues_inverse(R_cb)])
 
     @staticmethod
     def pose_fix(

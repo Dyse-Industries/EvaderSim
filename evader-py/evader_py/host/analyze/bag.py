@@ -81,7 +81,8 @@ def open_record(path: Path) -> dict:
     """Read ``path``. Raises when the file is missing, unreadable, or not a bag or extract."""
     if not path.is_file():
         raise FileNotFoundError(path)
-    if path.suffix == ".mcap":
+    name = path.name
+    if name.endswith(".mcap") or name.endswith(".mcap.zstd"):
         return read_mcap(path)
     if path.suffix == ".jsonl":
         return read_extract(path)
@@ -100,6 +101,21 @@ def read_extract(path: Path) -> dict:
         _take_extract(data, kind, row)
     _finish(data)
     return data
+
+
+def _mcap_handle(path: Path) -> Any:
+    """Open ``path``, streaming through zstd when the name ends in ``.mcap.zstd``."""
+    handle = path.open("rb")
+    if path.name.endswith(".mcap.zstd"):
+        try:
+            import zstandard as zstd
+        except ImportError as exc:
+            handle.close()
+            raise ImportError(
+                "reading an .mcap.zstd needs zstandard; install requirements.txt"
+            ) from exc
+        return zstd.ZstdDecompressor().stream_reader(handle)
+    return handle
 
 
 def read_mcap(path: Path) -> dict:
@@ -127,7 +143,7 @@ def read_mcap(path: Path) -> dict:
             RUN_STATS_TOPIC,
         }
     )
-    with path.open("rb") as handle:
+    with _mcap_handle(path) as handle:
         reader = StreamReader(handle, validate_crcs=True)
         try:
             for rec in reader.records:
@@ -163,7 +179,7 @@ def iter_mcap_images(
     factory = DecoderFactory()
     schemas: dict = {}
     channels: dict = {}
-    with path.open("rb") as handle:
+    with _mcap_handle(path) as handle:
         reader = StreamReader(handle, validate_crcs=True)
         try:
             for rec in reader.records:

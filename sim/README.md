@@ -13,7 +13,8 @@ Run commands from this `sim/` directory.
 | `./evadersim test track` | One track run on a fresh stack |
 | `./evadersim test all` | `smoke` then `track`, each on a fresh stack |
 | `./evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
-| `./evadersim stop` | Stop session/test containers; one-shot post-run analysis stub |
+| `./evadersim stop` / `down` | Stop containers; one-shot post-run analysis |
+| `./evadersim prune [--yes]` | List or delete companion bags that fail the analyze topic gate |
 
 ## Runner contract
 
@@ -22,13 +23,24 @@ Run commands from this `sim/` directory.
 - Track sets `battery_low_fraction` to `1.0` by default.
 - Track arms both vehicles at startup and drives independently of the goal server.
 - No scoring in the runner. `run.json` is the pass/fail record.
+- Track records `rtf` from `truth.jsonl` sim span over the procedure wall clock.
+  Set `MIN_EXPECTED_RTF` (e.g. `0.8`) to fail the run when RTF is below that floor.
+- Gazebo must be healthy (pose topic + UDP 9002) before SITL starts. `car-spawn`
+  binds UDP 9012 before `rover`. Both ArduPilot plugins use `lock_step` 0.
+- Hot-path Gazebo helpers (`simcam` set_pose, `gz_controls` play/pause/step) use a
+  long-lived `gz.transport13.Node.request(...)` instead of spawning `gz service`
+  each call. A short-lived CLI client joins discovery and often exits before the
+  reply; Gazebo then logs `NodeShared::RecvSrvRequest() error sending response:
+  Host unreachable` and RTF drops. Pattern: [Gazebo Transport Python — Service
+  Requester](https://gazebosim.org/api/transport/13/python.html#service-requester)
+  ([`requester.py`](https://github.com/gazebosim/gz-transport/blob/gz-transport13/python/examples/requester.py)).
 
 ## Start flags
 
 | Flag | Default |
 | :--- | :--- |
 | `--car-north`, `--car-east`, `--car-heading` | 3 m north, 0 east, heading 0 |
-| `--world FILE` | `assets/worlds/air_ground.sdf` |
+| `--world FILE` | `assets/worlds/offroad_drive.sdf` (`air_ground` for `./evadersim test`) |
 | `--rc FILE` | none; track only |
 | `--battery-low-fraction F` | `1.0` in tests |
 
@@ -40,9 +52,10 @@ Run commands from this `sim/` directory.
 | Run | Behavior | Output |
 | :--- | :--- | :--- |
 | `smoke` | Clock, mavros links, GUIDED + arm/disarm | `results/smoke/<case>/run.json` |
-| `track` | Arm both, `FollowCar` 150 s, drive 4 m leg or RC, wait disarm | `results/track/<case>/run.json` |
+| `track` | Arm both, start `FollowCar` 150 s via mission client, drive 4 m leg or RC, wait disarm | `results/track/<case>/run.json` |
 
-Exit `0` when `step: done`. Timeouts return `3`.
+Exit `0` when `step: done`. Timeouts and `MIN_EXPECTED_RTF` failures return `3`.
+`run.json` includes `rtf`, `sim_span_s`, and `wall_span_s` after track.
 
 ## Layout
 

@@ -19,6 +19,55 @@ LAND_LIMIT_S = 180
 LINK_TIMEOUT_S = 300
 BATTERY_LOW_FRACTION_DEFAULT = 1.0
 
+# evader_interfaces/msg/TrackStatus.msg
+TRACK_LOCKED = 1
+TRACK_LOST = 3
+
+
+class LockHold:
+    """Count LOCKED→LOST after the first LOCKED (track lock-hold check)."""
+
+    def __init__(self) -> None:
+        """Start with no lock acquired and zero losses."""
+        self.acquired = False
+        self.losses = 0
+        self._prev: int | None = None
+        self._n_after = 0
+        self._n_locked = 0
+
+    def on_state(self, state: int) -> None:
+        """Ingest one /ugv/track_status.state sample."""
+        state = int(state)
+        if not self.acquired:
+            if state == TRACK_LOCKED:
+                self.acquired = True
+                self._prev = state
+            return
+        self._n_after += 1
+        if state == TRACK_LOCKED:
+            self._n_locked += 1
+        if self._prev == TRACK_LOCKED and state == TRACK_LOST:
+            self.losses += 1
+        self._prev = state
+
+    def snapshot(self) -> dict[str, Any]:
+        """Fields for run.json."""
+        locked_frac = None
+        if self.acquired and self._n_after:
+            locked_frac = round(self._n_locked / self._n_after, 4)
+        elif self.acquired:
+            locked_frac = 0.0
+        return {
+            "lock_acquired": self.acquired,
+            "lock_losses": self.losses,
+            "locked_frac": locked_frac,
+        }
+
+    @property
+    def ok(self) -> bool:
+        """True when lock was acquired and never lost afterward."""
+        return self.acquired and self.losses == 0
+
 
 def wait_flag(flag: Callable[[], bool], timeout_s: float, step_s: float = 0.05) -> bool:
     """Poll a condition until timeout."""
@@ -67,14 +116,13 @@ def battery_param(node: Any) -> None:
 
 
 class Flight:
-    """ROS side of one procedure: mavros state, and one FollowCar goal."""
+    """ROS side of one procedure: mavros state, and the companion mission client."""
 
     def __init__(self, node: Any) -> None:
-        """Subscribe to both vehicles and the follow action."""
+        """Subscribe to both vehicles and /uav/mission/state."""
         from mavros_msgs.msg import State
-        from rclpy.action import ActionClient
-
-        from evader_interfaces.action import FollowCar
+        from std_msgs.msg import String
+        from std_srvs.srv import Trigger
 
         self.node = node
         self.uav = None
@@ -82,17 +130,33 @@ class Flight:
         self.accepted = None
         self.done = False
         self.message = ""
-        self._handle = None
+        self._saw_active = False
+        self._start_cli = node.create_client(Trigger, "/uav/mission/start_follow_car")
+        self._cancel_cli = node.create_client(Trigger, "/uav/mission/cancel_and_land")
         node.create_subscription(State, "/uav/mavros/state", self._uav, 10)
         node.create_subscription(State, "/ugv/mavros/state", self._ugv, 10)
-        self._client = ActionClient(node, FollowCar, "/uav/goal_server/follow_car")
-        self._FollowCar = FollowCar
+        node.create_subscription(String, "/uav/mission/state", self._mission, 10)
 
     def _uav(self, msg: Any) -> None:
         self.uav = msg
 
     def _ugv(self, msg: Any) -> None:
         self.ugv = msg
+
+    def _mission(self, msg: Any) -> None:
+        state = str(msg.data)
+        if state == "active":
+            self._saw_active = True
+            self.accepted = True
+            self.done = False
+            if not self.message:
+                self.message = "mission active"
+            return
+        if state == "idle" and self._saw_active and not self.done:
+            self.done = True
+            if not self.message or self.message == "mission active":
+                self.message = "mission idle"
+            log.info(f"follow goal finished: {self.message}")
 
     @property
     def uav_armed(self) -> bool:
@@ -104,40 +168,78 @@ class Flight:
         """Whether the car is armed."""
         return bool(self.ugv and self.ugv.armed)
 
+    def _set_duration(self, duration_s: float) -> bool:
+        """Write follow_car.duration_s on the mission client before starting."""
+        from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+        from rcl_interfaces.srv import SetParameters
+
+        cli = self.node.create_client(SetParameters, "/uav/mission/set_parameters")
+        if not cli.wait_for_service(timeout_sec=60):
+            return False
+        param = Parameter()
+        param.name = "follow_car.duration_s"
+        param.value = ParameterValue(
+            type=ParameterType.PARAMETER_DOUBLE, double_value=float(duration_s)
+        )
+        fut = cli.call_async(SetParameters.Request(parameters=[param]))
+        end = time.time() + 15
+        while not fut.done() and time.time() < end:
+            time.sleep(0.05)
+        result = fut.result() if fut.done() else None
+        return bool(result and result.results and result.results[0].successful)
+
     def send(self, duration_s: float) -> None:
-        """Send FollowCar. The result arrives on the executor thread."""
-        if not self._client.wait_for_server(timeout_sec=120):
-            self.accepted, self.done, self.message = False, True, "action server did not appear"
+        """Set duration and ask the mission client to start FollowCar."""
+        from std_srvs.srv import Trigger
+
+        if not self._set_duration(duration_s):
+            self.accepted, self.done, self.message = False, True, "mission duration not set"
+            log.error(self.message)
             return
-        goal = self._FollowCar.Goal()
-        goal.duration_s = float(duration_s)
-        self._client.send_goal_async(goal).add_done_callback(self._on_goal)
+        if not self._start_cli.wait_for_service(timeout_sec=120):
+            self.accepted, self.done, self.message = False, True, "mission start service missing"
+            log.error(self.message)
+            return
+        fut = self._start_cli.call_async(Trigger.Request())
+        end = time.time() + 120.0
+        while not fut.done() and time.time() < end:
+            time.sleep(0.05)
+        result = fut.result() if fut.done() else None
+        if not (result and result.success):
+            self.accepted, self.done, self.message = (
+                False,
+                True,
+                (result.message if result else "mission start failed"),
+            )
+            log.error(self.message)
+            return
+        ok = wait_flag(lambda: bool(self.accepted), 120.0)
+        if ok:
+            log.info("follow goal accepted")
+        else:
+            self.accepted, self.done, self.message = False, True, "mission did not become active"
+            log.error(self.message)
 
     def cancel(self, reason: str = "cancelled") -> None:
-        """Cancel an in-flight FollowCar and mark the flight done."""
-        handle = self._handle
-        if handle is not None and not self.done:
-            handle.cancel_goal_async()
-            log.info(f"follow goal cancel ({reason})")
-        if not self.message:
+        """Ask the mission client to cancel-and-land."""
+        if not self.done:
+            if self._cancel_cli.wait_for_service(timeout_sec=5.0):
+                from std_srvs.srv import Trigger
+
+                fut = self._cancel_cli.call_async(Trigger.Request())
+                end = time.time() + 10.0
+                while not fut.done() and time.time() < end:
+                    time.sleep(0.05)
+                result = fut.result() if fut.done() else None
+                log.info(
+                    f"follow goal cancel ({reason}): "
+                    f"{'ok' if result and result.success else 'failed'}"
+                )
+            else:
+                log.error(f"follow goal cancel ({reason}): cancel service missing")
+        if not self.message or self.message == "mission active":
             self.message = reason
         self.done = True
-
-    def _on_goal(self, fut: Any) -> None:
-        handle = fut.result()
-        if handle is None or not handle.accepted:
-            self.accepted, self.done, self.message = False, True, "goal rejected"
-            return
-        self._handle = handle
-        self.accepted = True
-        log.info("follow goal accepted")
-        handle.get_result_async().add_done_callback(self._on_result)
-
-    def _on_result(self, fut: Any) -> None:
-        wrapped = fut.result()
-        self.message = wrapped.result.message if wrapped and wrapped.result else ""
-        self.done = True
-        log.info(f"follow goal finished: {self.message}")
 
 
 def arm_start(node: Any, flight: Flight, run: dict[str, Any]) -> None:

@@ -46,7 +46,7 @@ Track behavior is fixed:
 
 - sets `battery_low_fraction` (default `1.0`)
 - arms quad and car at startup
-- sends `FollowCar` (150 s)
+- starts `FollowCar` (150 s) through the companion mission client
 - drives built-in 4 m leg (or RC trace)
 - waits for goal completion and disarm
 
@@ -65,7 +65,7 @@ Run both:
 | Flag | Default |
 | :--- | :--- |
 | `--car-north`, `--car-east`, `--car-heading` | `3`, `0`, `0` |
-| `--world FILE` | `assets/worlds/air_ground.sdf` |
+| `--world FILE` | `assets/worlds/offroad_drive.sdf` (`air_ground` for `./evadersim test`) |
 | `--rc FILE` | unset (track only) |
 | `--battery-low-fraction F` | `1.0` |
 

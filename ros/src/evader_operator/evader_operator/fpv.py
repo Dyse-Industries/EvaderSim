@@ -2,13 +2,12 @@
 
 Publishes two ROS Image topics:
 
-- /uav/fpv/bore_rgb: downward RGB, LED-CoM centered and lightly smoothed
-- /uav/fpv/mux_rgb: forward RGB stacked above the stabilized downward RGB
+- /uav/fpv/bore_rgb: downward RGB after attitude derotation, LED-CoM crop, smooth
+- /uav/fpv/mux_rgb: forward RGB stacked above that downward view
 
-Centering uses an EMA of the LED pixel centre-of-mass plus a PD lead from
-``v_car - v_quad`` (odometry twist). Missed LED frames coast on that rate for a
-few seconds before the crop drops. HUD state comes from the operator bridge
-status page.
+Pipeline on each downward frame: attitude warp (display-only) → LED CoM →
+ZoomCenter EMA + relative-velocity lead → center_crop → smooth → annotate.
+Estimation cameras stay on raw topics; this node does not feed the detector.
 
     ros2 run evader_operator fpv
 """
@@ -21,6 +20,13 @@ import time
 from typing import Any
 
 import numpy as np
+
+from evader_py.estimation.attitude_warp import (
+    attitude_warp,
+    correction_from_base,
+    quat_to_R,
+)
+from evader_py.geom.geometry import optical_mount
 
 from .annotate import annotate
 
@@ -38,6 +44,9 @@ from .stabilize import (
     led_com,
     yaw_of_quat,
 )
+
+# Default bore RGB mount: optical -> base_link, pitch +90 deg (sim iris_downcam).
+_DEFAULT_MOUNT_QUAT_XYZW = (0.70710678, -0.70710678, 0.0, 0.0)
 
 
 def smooth(img: np.ndarray, sigma: float) -> np.ndarray:
@@ -90,22 +99,30 @@ def to_image_msg(src: Any, frame: np.ndarray) -> Any:
 
 
 class OdomRates:
-    """Hold latest ENU pose/velocity from odometry for the FPV lead term."""
+    """Hold latest ENU pose/velocity from odometry for attitude warp and lead."""
 
     def __init__(self) -> None:
         """Allocate empty pose and velocity caches."""
         self.pose: dict[str, tuple[float, float, float, float]] = {}
         self.vel: dict[str, tuple[float, float]] = {}
+        self.base_R: dict[str, np.ndarray] = {}
         self._lock = threading.Lock()
 
     def on_odom(self, name: str, msg: Any) -> None:
-        """Cache one vehicle's ENU pose and horizontal velocity from odometry."""
+        """Cache one vehicle's ENU pose, attitude, and horizontal velocity."""
         p = msg.pose.pose.position
         o = msg.pose.pose.orientation
         t = msg.twist.twist.linear
         with self._lock:
             self.pose[name] = (p.x, p.y, p.z, yaw_of_quat(o.x, o.y, o.z, o.w))
             self.vel[name] = (t.x, t.y)
+            self.base_R[name] = quat_to_R(o.x, o.y, o.z, o.w)
+
+    def base_rotation(self, name: str) -> np.ndarray | None:
+        """Latest map-from-base rotation for ``name``, or None."""
+        with self._lock:
+            r = self.base_R.get(name)
+            return None if r is None else r.copy()
 
     def rel_image_rate(
         self, quad: str, car: str, fx: float, fy: float
@@ -118,6 +135,36 @@ class OdomRates:
         if qp is None or qv is None or cv is None:
             return None
         return image_rate_from_rel_enu(cv[0] - qv[0], cv[1] - qv[1], qp[3], qp[2], fx, fy)
+
+
+def derotate_downward(  # noqa: PLR0913
+    img: np.ndarray,
+    R_world_from_base: np.ndarray | None,
+    R_base_from_optical: np.ndarray,
+    fx: float,
+    fy: float,
+    cx: float,
+    cy: float,
+    *,
+    enabled: bool = True,
+    ref: str = "nadir",
+    R_smooth: np.ndarray | None = None,
+    smooth_alpha: float = 0.15,
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """Attitude-derotate a downward frame for display. Returns (image, R_smooth_next).
+
+    When disabled or attitude is missing, returns ``img`` and the prior smooth state.
+    """
+    if not enabled or R_world_from_base is None:
+        return img, R_smooth
+    R_corr, _, smooth_next = correction_from_base(
+        R_world_from_base,
+        R_base_from_optical,
+        ref=ref,
+        R_smooth=R_smooth,
+        smooth_alpha=smooth_alpha,
+    )
+    return attitude_warp(img, R_corr, fx, fy, cx, cy), smooth_next
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -142,13 +189,17 @@ def main(argv: list[str] | None = None) -> None:
             self.declare_parameter("led_threshold", 220)
             self.declare_parameter("led_min_area", 4)
             self.declare_parameter("zoom_alpha", 0.12)
-            self.declare_parameter("zoom_hold_s", 2.5)
             self.declare_parameter("zoom_lead_s", 0.25)
             self.declare_parameter("hfov_deg", 60.0)
             self.declare_parameter("status_url", "http://127.0.0.1:8090/status.json")
             self.declare_parameter("status_period", 0.5)
             self.declare_parameter("forward_trim_bottom_frac", 0.0)
             self.declare_parameter("sigma", 0.8)
+            # Display-only attitude derotation before LED CoM / crop (fpv-design §4.3).
+            self.declare_parameter("attitude_stabilize", True)
+            self.declare_parameter("attitude_ref", "nadir")
+            self.declare_parameter("attitude_alpha", 0.15)
+            self.declare_parameter("down_mount_quat_xyzw", list(_DEFAULT_MOUNT_QUAT_XYZW))
 
             g = self.get_parameter
             self.crop_frac = float(g("crop_frac").value)
@@ -159,9 +210,16 @@ def main(argv: list[str] | None = None) -> None:
             self.status_period = float(g("status_period").value)
             self.forward_trim = float(g("forward_trim_bottom_frac").value)
             self.sigma = float(g("sigma").value)
+            self.attitude_stabilize = bool(g("attitude_stabilize").value)
+            self.attitude_ref = str(g("attitude_ref").value)
+            self.attitude_alpha = float(g("attitude_alpha").value)
+            mq = [float(v) for v in g("down_mount_quat_xyzw").value]
+            self.mount_R = (
+                quat_to_R(*mq) if len(mq) == 4 else optical_mount(0.0, math.pi / 2.0, 0.0)
+            )
+            self._R_smooth: np.ndarray | None = None
             self.zoom = ZoomCenter(
                 alpha=float(g("zoom_alpha").value),
-                hold_s=float(g("zoom_hold_s").value),
                 lead_s=float(g("zoom_lead_s").value),
             )
             self.rates = OdomRates()
@@ -189,7 +247,8 @@ def main(argv: list[str] | None = None) -> None:
             )
             self.get_logger().info(
                 f"{g('down_topic').value} + {g('forward_topic').value} -> "
-                f"{g('out_bore_topic').value}, {g('out_mux_topic').value}"
+                f"{g('out_bore_topic').value}, {g('out_mux_topic').value} "
+                f"attitude_stabilize={self.attitude_stabilize} ref={self.attitude_ref}"
             )
 
         def _on_fwd(self, msg: Image) -> None:
@@ -221,16 +280,31 @@ def main(argv: list[str] | None = None) -> None:
 
         def _publish(self, down: Image) -> None:
             d = decode_image(down)
-            measured = led_com(d, threshold=self.led_threshold, min_area=self.led_min_area)
             fx = fy = focal_px(down.width, math.radians(self.hfov_deg))
+            cx = 0.5 * (down.width - 1)
+            cy = 0.5 * (down.height - 1)
+            d, self._R_smooth = derotate_downward(
+                d,
+                self.rates.base_rotation("quad"),
+                self.mount_R,
+                fx,
+                fy,
+                cx,
+                cy,
+                enabled=self.attitude_stabilize,
+                ref=self.attitude_ref,
+                R_smooth=self._R_smooth,
+                smooth_alpha=self.attitude_alpha,
+            )
+            measured = led_com(d, threshold=self.led_threshold, min_area=self.led_min_area)
             uv_rate = self.rates.rel_image_rate("quad", "car", fx, fy)
             center = self.zoom.update(measured, uv_rate=uv_rate)
-            stabilized = center_crop(d, center, self.crop_frac)
+            cropped = center_crop(d, center, self.crop_frac)
             mark = None
             if center is not None:
-                mark = [(0.5 * (stabilized.shape[1] - 1), 0.5 * (stabilized.shape[0] - 1))]
+                mark = [(0.5 * (cropped.shape[1] - 1), 0.5 * (cropped.shape[0] - 1))]
             bore = annotate(
-                smooth(stabilized, self.sigma),
+                smooth(cropped, self.sigma),
                 label="fpv bore",
                 lines=self._lines,
                 batteries=self._batteries,
@@ -239,9 +313,9 @@ def main(argv: list[str] | None = None) -> None:
             self.pub_bore.publish(to_image_msg(down, bore))
             fwd = self._fwd
             if fwd is not None:
-                mux, seam_y = stack_views(stabilized, decode_image(fwd), self.forward_trim)
+                mux, seam_y = stack_views(cropped, decode_image(fwd), self.forward_trim)
             else:
-                mux, seam_y = stabilized, None
+                mux, seam_y = cropped, None
             mux = annotate(
                 smooth(mux, self.sigma),
                 label="fpv mux",

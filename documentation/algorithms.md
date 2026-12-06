@@ -14,7 +14,8 @@ Written models are linked below, not copied here.
 | `estimation.process` | `ugv_estimator` | Planar car: delay, scale, lag, kinematic or single-track chassis | [`estimation/car-dynamics-proposal.md`](estimation/car-dynamics-proposal.md) |
 | `estimation.ekf` | `ugv_estimator` | Predict, then pixel update on associated centroids | [`estimation/evader-ekf-design.md`](estimation/evader-ekf-design.md) |
 | `estimation.rc` | `ugv_estimator` | Manual command from RC channels (ArduRover Manual) | none |
-| `estimation.beacon` | `beacon_detector` | LED blobs → P3P pose in the optical frame | none |
+| `estimation.beacon` | `beacon_detector` | LED blobs → P3P pose in the optical frame | [`perception/beacon-detector-design.md`](perception/beacon-detector-design.md) |
+| `estimation.stabilizer` / `attitude_warp` | `ugv_estimator` / FPV | Nadir derotation of centroids (estimation) or bore images (display) | [`estimation/stabilizer-design.md`](estimation/stabilizer-design.md) |
 | `estimation.run_stats` | `run_stats` | Within-run estimand accumulator (companion publishes; host pools) | [`estimation/bag-parameter-stats-design.md`](estimation/bag-parameter-stats-design.md) |
 | `guidance.follow` | `uav_setpoint_controller`, `uav_goal_server` | Viewing setpoint and velocity / yaw-rate command | none |
 

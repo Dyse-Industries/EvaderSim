@@ -6,7 +6,8 @@
 #   ./evadersim test <smoke|track|all> [start flags]
 #   ./evadersim attach [command...]
 #   ./evadersim rqt [write]   (companion image + evader_companion rqt.launch.py)
-#   ./evadersim stop
+#   ./evadersim stop|down
+#   ./evadersim prune [--yes]
 cd "$(dirname "$0")"
 set -euo pipefail
 
@@ -38,8 +39,8 @@ usage: evadersim <verb> [args]
       --world FILE --rc FILE [--battery-low-fraction F]
       FILE is under this directory. The world name is the file stem and must match
       the sdf world name. Default pose is 3 m north, heading 0. Default world is
-      assets/worlds/air_ground.sdf. --rc is a stick trace for track.
-      battery-low-fraction defaults to 1.0 for tests.
+      assets/worlds/air_ground.sdf (use --world for offroad_drive.sdf).
+      --rc is a stick trace for track. battery-low-fraction defaults to 1.0 for tests.
       Armed is not a flag.
   attach [name] [command...]
       shell in the running companion (ROS 2 sourced). A command runs there instead.
@@ -48,10 +49,20 @@ usage: evadersim <verb> [args]
       open the rqt viewer on the Mac through XQuartz (companion image,
       ros2 launch evader_companion rqt.launch.py). The sim must be running.
       write mounts the bringup perspective read-write so a Perspectives Export can replace it.
-  stop
-      stop the session and any test; then one-shot post-run analysis (stub)
+  stop|down
+      stop the session and any test; then one-shot post-run analysis.
       Set EVADER_SKIP_ANALYSIS=1 to skip analysis.
+  prune [--yes] [--open]
+      list (default) or delete companion bags that fail the analyze topic gate
+      (no MCAP, or missing CONSISTENCY_TOPICS). --open also removes bags with
+      no metadata.yaml. Matching truth_<stamp>.jsonl go too. Not run by stop|down.
 EOF
+}
+
+# Drop companion bags that cannot pass host analysis, before a one-shot run.
+prune_corrupt_bags() {
+  export PYTHONPATH="${PWD}/../evader-py${PYTHONPATH:+:$PYTHONPATH}"
+  python3 analysis/prune_bags.py "$@"
 }
 
 # Persist TEST/CASE/STAMP so ./evadersim stop can analyze the bag that just closed.
@@ -333,6 +344,9 @@ case $cmd in
       exit 2
     fi
     shift
+    # Tests keep air_ground unless --world is given.
+    WORLD_FILE=/sim/assets/worlds/air_ground.sdf
+    WORLD_NAME=air_ground
     parse_start "$@"
     if [ "${#POS[@]}" -ne 0 ]; then
       echo "unknown argument: ${POS[0]}" >&2
@@ -361,6 +375,9 @@ case $cmd in
       exit 2
     fi
     rqt_viewer "$writable"
+    ;;
+  prune)
+    prune_corrupt_bags "$@"
     ;;
   stop|down)
     docker compose -p sim --profile sim --profile test --profile summary --profile analysis down --remove-orphans

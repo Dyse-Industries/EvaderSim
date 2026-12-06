@@ -3,8 +3,8 @@
 Finds bright LED pixels in the source frame, crops a large window around their
 CoM, and pads outside the source so the CoM stays at the image centre. LED
 detection stays image-only. An optional ENU relative-velocity term
-(``v_car - v_quad``) supplies the PD lead and coasts the zoom centre through
-missed frames so the view tracks like the follow law.
+(``v_car - v_quad``) advances the returned centre so the view leads like the
+follow law.
 """
 
 from __future__ import annotations
@@ -79,37 +79,31 @@ def image_rate_from_rel_enu(
     c, s = math.cos(yaw), math.sin(yaw)
     v_fwd = float(v_rel_e) * c + float(v_rel_n) * s
     v_left = -float(v_rel_e) * s + float(v_rel_n) * c
-    # Cap image rate so a pose glitch cannot yank the crop off the sensor.
     du = (-float(fx) / h) * v_left
     dv = (-float(fy) / h) * v_fwd
-    lim = 0.5 * max(float(fx), float(fy))  # ~half-frame of pixels per second
-    return (max(-lim, min(lim, du)), max(-lim, min(lim, dv)))
+    return du, dv
 
 
 class ZoomCenter:
-    """EMA zoom centre with relative-velocity lead and hold-through for misses.
+    """EMA zoom centre with relative-velocity lead.
 
-    Fresh CoM measurements blend with a small alpha (large momentum). The
-    optional image-plane rate from ``v_car - v_quad`` coasts the centre while
-    the LED is absent and advances the returned centre by ``lead_s`` so the
-    crop leads like a PD follower. After ``hold_s`` without a fix the centre
-    clears and the view returns to the uncropped frame.
+    Fresh CoM measurements blend with a small alpha. The optional image-plane
+    rate from ``v_car - v_quad`` advances the returned centre by ``lead_s`` so
+    the crop leads like a PD follower. A frame with no LED measurement clears
+    the centre.
     """
 
     def __init__(
         self,
         *,
         alpha: float = 0.12,
-        hold_s: float = 2.5,
         lead_s: float = 0.25,
     ) -> None:
-        """Configure EMA alpha, miss hold time, and relative-velocity lead."""
+        """Configure EMA alpha and relative-velocity lead."""
         self.alpha = max(0.0, min(float(alpha), 1.0))
-        self.hold_s = max(0.0, float(hold_s))
         self.lead_s = max(0.0, float(lead_s))
         self._uv: tuple[float, float] | None = None
         self._rate: tuple[float, float] = (0.0, 0.0)
-        self._last_meas_t: float | None = None
         self._last_t: float | None = None
 
     def update(
@@ -118,40 +112,28 @@ class ZoomCenter:
         now: float | None = None,
         uv_rate: tuple[float, float] | None = None,
     ) -> tuple[float, float] | None:
-        """Blend ``measured``, coast with ``uv_rate`` on misses, return the led centre."""
+        """Blend ``measured`` and return the led centre with lead, or None."""
         t = time.monotonic() if now is None else float(now)
         if uv_rate is not None:
             self._rate = (float(uv_rate[0]), float(uv_rate[1]))
         ru, rv = self._rate
-        dt = 0.0 if self._last_t is None else max(0.0, t - self._last_t)
         self._last_t = t
 
-        if measured is not None:
-            u, v = float(measured[0]), float(measured[1])
-            if self._uv is None:
-                self._uv = (u, v)
-            else:
-                a = self.alpha
-                pu, pv = self._uv
-                self._uv = (a * u + (1.0 - a) * pu, a * v + (1.0 - a) * pv)
-            self._last_meas_t = t
-        elif (
-            self._uv is not None
-            and self._last_meas_t is not None
-            and (t - self._last_meas_t) <= self.hold_s
-        ):
-            u, v = self._uv
-            self._uv = (u + ru * dt, v + rv * dt)
-        else:
+        if measured is None:
             self._uv = None
-            self._last_meas_t = None
             self._rate = (0.0, 0.0)
             return None
 
+        u, v = float(measured[0]), float(measured[1])
+        if self._uv is None:
+            self._uv = (u, v)
+        else:
+            a = self.alpha
+            pu, pv = self._uv
+            self._uv = (a * u + (1.0 - a) * pu, a * v + (1.0 - a) * pv)
+
         u, v = self._uv
         lead = self.lead_s
-        # Finite check: a bad relative-rate sample must not NaN the crop centre
-        # (round(nan) aborts the FPV publisher and leaves the page blank).
         if not (math.isfinite(ru) and math.isfinite(rv)):
             ru, rv = 0.0, 0.0
             self._rate = (0.0, 0.0)
@@ -179,10 +161,6 @@ def center_crop(
     cu, cv = float(center_uv[0]), float(center_uv[1])
     if not (math.isfinite(cu) and math.isfinite(cv)):
         return img
-    # Keep the crop window overlapping the source so a lead overshoot is not a
-    # full black frame.
-    cu = min(float(w - 1), max(0.0, cu))
-    cv = min(float(h - 1), max(0.0, cv))
     x0 = round(cu - cw * 0.5)
     y0 = round(cv - ch * 0.5)
     canvas = np.zeros((ch, cw, *img.shape[2:]), dtype=img.dtype)

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vehicle control</title>
+<title>Car control</title>
 <style>
   :root { --bg:#111418; --panel:#1b2027; --text:#e6e9ee; --muted:#8a94a3; --accent:#4da3ff; --bad:#ff5d5d; --ok:#3ccf7a; }
   * { box-sizing: border-box; }
@@ -52,8 +52,7 @@
 </head>
 <body>
 <header>
-  <label>Vehicle <select id="vehicle"><option value="car">Car</option><option value="quad">Quad</option></select></label>
-  <label>Input <select id="source"><option value="gamepad">Xbox controller</option><option value="keyboard">Keyboard</option></select></label>
+  <strong>Car · Keyboard</strong>
   <label>Driver view <select id="driver_view"><option value="">No view</option></select></label>
   <button id="connect" class="primary">Take control</button>
   <span id="state">Not connected</span>
@@ -62,16 +61,18 @@
 <main>
   <div class="view" id="viewbox"><img id="view" alt=""><div class="none" id="noview">No view</div></div>
   <aside>
-    <h2>Vehicle</h2>
+    <h2>Car</h2>
     <div id="fleet"><p class="arm sub">No link</p></div>
     <h2>Actions</h2>
     <div class="btns">
       <button id="arm_toggle_btn">Arm</button>
       <button id="pause_toggle_btn">Pause Gazebo</button>
+      <button id="follow_btn">Follow car</button>
+      <button id="cancel_land_btn">Cancel and land</button>
     </div>
     <h2>Mode switch</h2>
     <div id="modes"></div>
-    <h2>What the vehicle receives</h2>
+    <h2>What the car receives</h2>
     <div id="channels"></div>
     <h2>Controls</h2>
     <div id="help"></div>
@@ -84,6 +85,7 @@
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
+const VEHICLE = "car";
 const CAMERA_LABELS = {
   fpv_bore: "FPV bore",
   fpv_mux: "FPV mux",
@@ -93,25 +95,14 @@ const CAMERA_LABELS = {
   forward_rgb: "Forward RGB (raw)",
   forward_ir: "Forward IR (raw)",
 };
-const AXES = ["left_x", "left_y", "right_x", "right_y"];
-// Standard Gamepad mapping (Xbox layout): buttons 6 and 7 are the triggers.
-const BUTTONS = { a: 0, b: 1, x: 2, y: 3, left_bumper: 4, right_bumper: 5, back: 8, start: 9 };
-const PAD = { a: "A", b: "B", x: "X", y: "Y", left_bumper: "LB", right_bumper: "RB" };
-const CHANNEL_NAMES = {
-  car: { 1: "Steering", 3: "Throttle", 8: "Mode" },
-  quad: { 1: "Roll", 2: "Pitch", 3: "Throttle", 4: "Yaw", 5: "Mode" },
-};
+const CHANNEL_NAMES = { 1: "Steering", 3: "Throttle", 8: "Mode" };
 const AXIS_LABELS = {
-  car: { left_x: "steer left / right", right_trigger: "forward", left_trigger: "reverse" },
-  quad: { left_y: "throttle up / down (holds)", left_x: "yaw left / right", right_y: "pitch forward / back", right_x: "roll left / right" },
+  left_x: "steer left / right",
+  right_trigger: "forward",
+  left_trigger: "reverse",
 };
-let config = null, ws = null, timer = null, keys = new Set(), padIndex = null, lastStatus = null;
+let config = null, ws = null, timer = null, keys = new Set(), lastStatus = null;
 let releasing = false, greeted = false;
-// Chrome refreshes Gamepad axes during an animation frame, and some frames
-// report no pad at all. Dropping the stream on those frames releases the
-// steering joints, and each front wheel then casters on its own. Keep the
-// last sample and replace it only when a frame actually has the pad.
-let latestPad = null;
 
 fetch("/config.json").then(r => r.json()).then(c => {
   config = c;
@@ -120,55 +111,40 @@ fetch("/config.json").then(r => r.json()).then(c => {
   setDriverView();
   showHelp();
   updateActionButtons();
-  if (lastStatus) showStatus(lastStatus, $("vehicle").value);
+  if (lastStatus) showStatus(lastStatus);
 });
 
-function modeMeta(vehicle) {
-  const v = config && config.vehicles[vehicle];
+function modeMeta() {
+  const v = config && config.vehicles[VEHICLE];
   if (!v) return null;
   if (v.mode) return v.mode;
   const buttons = Object.keys(v.mode_keys || {});
   if (!buttons.length) return null;
-  return { channel: vehicle === "car" ? 8 : 5, buttons, positions: [], keys: buttons.map(b => v.mode_keys[b]) };
-}
-
-function vehicleLabel(id) {
-  const opt = [...$("vehicle").options].find(o => o.value === id);
-  return opt ? opt.textContent : id;
+  return { channel: 8, buttons, positions: [], keys: buttons.map(b => v.mode_keys[b]) };
 }
 
 function showHelp() {
-  const v = $("vehicle").value, src = $("source").value, help = $("help");
-  const arm = v === "car"
-    ? "<dt>Arm</dt><dd>throttle at zero, steering held right</dd>"
-    : "<dt>Take control</dt><dd>an armed quad in Guided enters Loiter, throttle at mid</dd><dt>Arm</dt><dd>throttle down, yaw right</dd>";
-  if (src === "gamepad") {
-    help.innerHTML = v === "car"
-      ? `<dl><dt>Left stick</dt><dd>steer</dd><dt>Right trigger</dt><dd>forward</dd><dt>Left trigger</dt><dd>reverse</dd>${arm}</dl>`
-      : `<dl><dt>Left stick</dt><dd>throttle, yaw</dd><dt>Right stick</dt><dd>pitch, roll</dd>${arm}</dl>`;
-    return;
-  }
+  const help = $("help");
+  const arm = "<dt>Arm</dt><dd>throttle at zero, steering held right</dd>";
   if (!config) return;
-  const c = config.vehicles[v], rows = [];
-  const label = AXIS_LABELS[v] || {};
+  const c = config.vehicles[VEHICLE], rows = [];
   for (const [axis, k] of Object.entries(c.keys)) {
     const keyText = [k.negative, k.positive].filter(Boolean).map(x => x.toUpperCase()).join(" / ");
-    rows.push(`<dt>${keyText}</dt><dd>${label[axis] || axis}</dd>`);
+    rows.push(`<dt>${keyText}</dt><dd>${AXIS_LABELS[axis] || axis}</dd>`);
   }
   rows.push(arm);
   help.innerHTML = `<dl>${rows.join("")}</dl>`;
 }
 
-function modeList(vehicle, msg) {
-  const meta = modeMeta(vehicle);
+function modeList(msg) {
+  const meta = modeMeta();
   if (!meta) return "";
-  const src = $("source").value;
-  const v = msg && msg.vehicles[vehicle];
+  const v = msg && msg.vehicles[VEHICLE];
   const slots = v && v.modes;
   const pwm = v && v.pwm;
   const live = !!(v && v.connected);
   const rows = meta.buttons.map((button, i) => {
-    const key = src === "keyboard" ? (meta.keys[i] || "").toUpperCase() : PAD[button];
+    const key = (meta.keys[i] || "").toUpperCase();
     const named = slots ? (slots[i] || "no mode") : String(i + 1);
     const on = live && pwm && pwm[meta.channel - 1] === meta.positions[i];
     const dead = !!(slots && !slots[i]);
@@ -178,22 +154,13 @@ function modeList(vehicle, msg) {
   return `<dl class="modes">${rows.join("")}</dl>`;
 }
 
-function fleetHtml(msg, vehicle) {
-  const v = msg && msg.vehicles[vehicle];
+function fleetHtml(msg) {
+  const v = msg && msg.vehicles[VEHICLE];
   if (!v) return `<p class="arm sub">No link</p>`;
-  let head;
-  if (v.armed == null) head = `<p class="arm sub">No link</p>`;
-  else {
-    const mode = v.mode || "no mode";
-    head = `<p class="arm ${v.armed ? "ok" : ""}">${v.armed ? "Armed" : "Disarmed"}</p>`
-      + `<p class="now">Mode <b>${mode}</b></p>`;
-  }
-  const others = Object.keys(msg.vehicles).filter(n => n !== vehicle).map(n => {
-    const o = msg.vehicles[n];
-    const text = o.armed == null ? "no link" : `${o.armed ? "Armed" : "Disarmed"} · ${o.mode || "no mode"}`;
-    return `<p class="sub">${vehicleLabel(n)}: ${text}</p>`;
-  });
-  return head + others.join("");
+  if (v.armed == null) return `<p class="arm sub">No link</p>`;
+  const mode = v.mode || "no mode";
+  return `<p class="arm ${v.armed ? "ok" : ""}">${v.armed ? "Armed" : "Disarmed"}</p>`
+    + `<p class="now">Mode <b>${mode}</b></p>`;
 }
 
 function cameraLabel(name) {
@@ -263,40 +230,9 @@ function setOptionalCamera(name, show) {
   none.style.display = show ? "none" : "grid";
 }
 
-function readGamepad() {
-  const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
-  const pad = padIndex !== null ? pads.find(p => p.index === padIndex) : pads[0];
-  if (!pad) return null;
-  padIndex = pad.index;
-  const axes = {};
-  AXES.forEach((name, i) => axes[name] = pad.axes[i] ?? 0);
-  axes.left_trigger = pad.buttons[6]?.value ?? 0;
-  axes.right_trigger = pad.buttons[7]?.value ?? 0;
-  const buttons = {};
-  for (const [name, i] of Object.entries(BUTTONS)) buttons[name] = !!pad.buttons[i]?.pressed;
-  return { axes, buttons };
-}
-
 function send() {
   if (!greeted || releasing || !ws || ws.readyState !== WebSocket.OPEN) return;
-  const src = $("source").value;
-  if (src === "keyboard") {
-    ws.send(JSON.stringify({ type: "input", source: "keyboard", connected: true, keys: [...keys] }));
-    return;
-  }
-  // A seat with no pad sample still has to check in. Otherwise the bridge
-  // treats the open page as a lost controller and pauses the world.
-  if (!latestPad) {
-    if ($("state").textContent !== "Press a button on the controller") {
-      setState("Press a button on the controller", false);
-    }
-    ws.send(JSON.stringify({ type: "input", source: "gamepad", connected: true, axes: {}, buttons: {} }));
-    return;
-  }
-  if ($("state").textContent === "Press a button on the controller") {
-    setState(`Controlling the ${$("vehicle").value}`, true);
-  }
-  ws.send(JSON.stringify({ type: "input", source: "gamepad", connected: true, ...latestPad }));
+  ws.send(JSON.stringify({ type: "input", source: "keyboard", connected: true, keys: [...keys] }));
 }
 
 function setState(text, ok) { $("state").textContent = text; $("state").className = ok ? "ok" : "bad"; }
@@ -311,7 +247,7 @@ function sendControl(action) {
 
 function selectedVehicleStatus() {
   if (!lastStatus) return null;
-  return lastStatus.vehicles && lastStatus.vehicles[$("vehicle").value];
+  return lastStatus.vehicles && lastStatus.vehicles[VEHICLE];
 }
 
 function controlReady() {
@@ -322,13 +258,40 @@ function updateActionButtons() {
   const v = selectedVehicleStatus();
   const armBtn = $("arm_toggle_btn");
   const pauseBtn = $("pause_toggle_btn");
+  const followBtn = $("follow_btn");
+  const cancelBtn = $("cancel_land_btn");
   const ready = controlReady();
+  const mission = lastStatus && lastStatus.mission;
+  const active = mission === "active";
   armBtn.textContent = v && v.armed ? "Disarm" : "Arm";
   pauseBtn.textContent = lastStatus && lastStatus.paused ? "Resume Gazebo" : "Pause Gazebo";
   armBtn.disabled = !ready;
   pauseBtn.disabled = !ready;
   armBtn.title = ready ? "" : "Take control first";
   pauseBtn.title = ready ? "" : "Take control first";
+  followBtn.disabled = mission == null || active;
+  cancelBtn.disabled = mission == null || !active;
+  followBtn.title = mission == null ? "Mission link unavailable" : (active ? "Follow already active" : "");
+  cancelBtn.title = mission == null ? "Mission link unavailable" : (active ? "" : "No active follow goal");
+}
+
+async function sendMission(action) {
+  try {
+    const res = await fetch("/mission", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    });
+    const msg = await res.json();
+    updateActionButtons();
+    if (!msg.ok) {
+      setState(`Action failed: ${msg.reason || msg.action}`, false);
+      return;
+    }
+    setState(action === "cancel_and_land" ? "Cancel and land requested" : "Follow car started", true);
+  } catch (e) {
+    setState("Mission request failed", false);
+  }
 }
 
 function connect() {
@@ -341,15 +304,13 @@ function connect() {
   }
   releasing = false;
   greeted = false;
-  const vehicle = $("vehicle").value;
   ws = new WebSocket(`ws://${location.host}/`);
   ws.onopen = () => {
-    ws.send(JSON.stringify({ type: "hello", vehicle }));
+    ws.send(JSON.stringify({ type: "hello", vehicle: VEHICLE }));
     greeted = true;
     timer = setInterval(send, 20);
     $("connect").textContent = "Release control";
-    $("vehicle").disabled = true;
-    setState(`Controlling the ${vehicle}`, true);
+    setState("Controlling the car", true);
     updateActionButtons();
   };
   ws.onmessage = (ev) => {
@@ -361,38 +322,41 @@ function connect() {
         setState(`Action failed: ${msg.reason || msg.action}`, false);
         return;
       }
-      setState(`Controlling the ${$("vehicle").value}`, true);
+      setState("Controlling the car", true);
       return;
     }
-    if (msg.type === "status") showStatus(msg, $("vehicle").value);
+    if (msg.type === "status") showStatus(msg);
   };
   ws.onclose = () => {
     clearInterval(timer); ws = null; greeted = false;
     $("connect").textContent = "Take control";
-    $("vehicle").disabled = false;
     setState("Not connected", false);
     updateActionButtons();
   };
 }
 
-function showStatus(msg, vehicle) {
+function showStatus(msg) {
   lastStatus = msg;
   updateActionButtons();
-  const errors = Object.entries(msg.vehicles).filter(([, v]) => v.error).map(([n, v]) => `${n}: ${v.error}`);
+  const info = msg.vehicles[VEHICLE];
   const banner = $("banner");
-  banner.style.display = errors.length ? "block" : "none";
-  banner.textContent = errors.length ? `Simulator error, simulation paused. ${errors.join("; ")}. Reconnect the controller to resume.` : "";
-  $("fleet").innerHTML = fleetHtml(msg, vehicle);
-  $("modes").innerHTML = modeList(vehicle, msg);
-  const info = msg.vehicles[vehicle];
-  if (!info.connected) {
+  if (info && info.error) {
+    banner.style.display = "block";
+    banner.textContent = `Simulator error, simulation paused. ${info.error}. Reconnect the keyboard page to resume.`;
+  } else {
+    banner.style.display = "none";
+    banner.textContent = "";
+  }
+  $("fleet").innerHTML = fleetHtml(msg);
+  $("modes").innerHTML = modeList(msg);
+  if (!info || !info.connected) {
     $("channels").innerHTML = `<p class="sub">Sent while this page has control.</p>`;
     return;
   }
-  const meta = modeMeta(vehicle);
+  const meta = modeMeta();
   const slots = info.modes;
-  const names = CHANNEL_NAMES[vehicle], rows = [];
-  for (const [ch, label] of Object.entries(names)) {
+  const rows = [];
+  for (const [ch, label] of Object.entries(CHANNEL_NAMES)) {
     const v = info.pwm[ch - 1], f = Math.max(0, Math.min(1, (v - 1000) / 1000));
     const left = Math.min(f, 0.5) * 100, width = Math.abs(f - 0.5) * 100;
     let num = String(v);
@@ -408,38 +372,14 @@ function showStatus(msg, vehicle) {
 async function poll() {
   try {
     const msg = await (await fetch("/status.json")).json();
-    showStatus(msg, $("vehicle").value);
+    showStatus(msg);
   } catch (e) { /* bridge not up yet */ }
 }
 
-function refresh() {
-  showHelp();
-  if (lastStatus) showStatus(lastStatus, $("vehicle").value);
-}
-
-let lastSend = 0;
-function pollPad() {
-  const pad = readGamepad();
-  if (pad) latestPad = pad;
-  // setInterval is clamped to 1 Hz when this tab is not the focused window.
-  // Sending from the animation frame keeps a visible page at the stick rate.
-  const now = performance.now();
-  if (now - lastSend >= 20) { lastSend = now; send(); }
-  requestAnimationFrame(pollPad);
-}
-requestAnimationFrame(pollPad);
-window.addEventListener("gamepaddisconnected", (e) => {
-  if (e.gamepad.index === padIndex && ws && $("source").value === "gamepad") {
-    ws.send(JSON.stringify({ type: "input", connected: false }));
-  }
-  if (e.gamepad.index === padIndex) { padIndex = null; latestPad = null; }
-});
 window.addEventListener("keydown", (e) => { if (!e.repeat) keys.add(e.key.toLowerCase()); });
 window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
 window.addEventListener("blur", () => keys.clear());
 $("connect").onclick = connect;
-$("vehicle").onchange = refresh;
-$("source").onchange = refresh;
 $("driver_view").onchange = setDriverView;
 $("arm_toggle_btn").onclick = () => {
   const v = selectedVehicleStatus();
@@ -448,6 +388,8 @@ $("arm_toggle_btn").onclick = () => {
 $("pause_toggle_btn").onclick = () => {
   sendControl(lastStatus && lastStatus.paused ? "resume" : "pause");
 };
+$("follow_btn").onclick = () => sendMission("start_follow_car");
+$("cancel_land_btn").onclick = () => sendMission("cancel_and_land");
 updateActionButtons();
 setDriverView();
 setInterval(poll, 500);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Perception nodes: beacon detector and bore attitude stabilize."""
+"""Perception nodes: beacon detector."""
 
 from setuptools import setup
 
@@ -16,7 +16,6 @@ setup(
     entry_points={
         "console_scripts": [
             "beacon_detector = evader_perception.beacon_detector:main",
-            "bore_stabilize = evader_perception.bore_stabilize:main",
         ]
     },
 )

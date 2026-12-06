@@ -8,7 +8,7 @@ ROS 2 Jazzy packages the companion image builds. How to build them is [`../READM
 | [`evader_companion`](evader_companion/README.md) | Companion assembly: launch, sim / field config, and the rqt perspective |
 | [`evader_perception`](evader_perception/README.md) | Beacon detector |
 | [`evader_estimation`](evader_estimation/README.md) | Car estimator |
-| [`evader_guidance`](evader_guidance/README.md) | Goal server (`HoverAt`, `FollowCar`, lifecycle) and the setpoint controller |
+| [`evader_guidance`](evader_guidance/README.md) | Goal server, mission client (`FollowCar`), and the setpoint controller |
 | [`evader_operator`](evader_operator/README.md) | Operator console (browser RC, cameras, FPV) |
 
 Launch order is the table in `companion.md`. Algorithms the nodes import live in [`evader-py`](../../evader-py/README.md).

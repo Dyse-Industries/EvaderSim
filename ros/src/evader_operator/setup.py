@@ -18,11 +18,15 @@ setup(
         (f"share/{package}", ["package.xml", "README.md"]),
         (
             f"share/{package}/maps",
-            [str(p) for p in (_here / package / "maps").glob("*.toml")],
+            [str(p.relative_to(_here)) for p in (_here / package / "maps").glob("*.toml")],
         ),
         (
             f"share/{package}/page",
-            [str(p) for p in (_here / package / "page").glob("*") if p.is_file()],
+            [
+                str(p.relative_to(_here))
+                for p in (_here / package / "page").glob("*")
+                if p.is_file()
+            ],
         ),
     ],
     install_requires=["setuptools"],

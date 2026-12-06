@@ -6,4 +6,5 @@
     tgt_component: 1
     system_id: 1
     component_id: 192
-    plugin_allowlist: [sys_status, sys_time, command, param, setpoint_raw, rc_io]
+    # No param plugin: same SITL bring-up race as the UAV allowlist (see uav.yaml).
+    plugin_allowlist: [sys_status, sys_time, command, setpoint_raw, rc_io]

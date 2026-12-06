@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 log = logging.getLogger(__name__)
 
@@ -43,11 +44,31 @@ def tcp_up(host: str, port: int) -> bool:
         return False
 
 
+def udp_port_bound(port: int) -> bool:
+    """True when a local UDP socket is bound to ``port`` (IPv4).
+
+    Reads ``/proc/net/udp`` so it works without ``ss`` / iproute2.
+    """
+    target = f"{port:04X}"
+    try:
+        lines = Path("/proc/net/udp").read_text().splitlines()
+    except OSError:
+        return False
+    for line in lines[1:]:
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        local = parts[1]  # ip:port in hex
+        if local.upper().endswith(f":{target}"):
+            return True
+    return False
+
+
 def main() -> int:
     """Wait until a Gazebo world is up or a TCP port accepts connections."""
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
     ap = argparse.ArgumentParser()
-    ap.add_argument("kind", choices=["gz", "tcp"])
+    ap.add_argument("kind", choices=["gz", "tcp", "udp"])
     ap.add_argument("--world")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int)
@@ -55,9 +76,11 @@ def main() -> int:
     a = ap.parse_args()
     end = time.time() + a.timeout
     while time.time() < end:
-        if (a.kind == "gz" and gz_world_up(a.world)) or (
-            a.kind == "tcp" and tcp_up(a.host, a.port)
-        ):
+        if a.kind == "gz" and gz_world_up(a.world):
+            return 0
+        if a.kind == "tcp" and tcp_up(a.host, a.port):
+            return 0
+        if a.kind == "udp" and a.port is not None and udp_port_bound(a.port):
             return 0
         time.sleep(1)
     if a.kind == "gz":

@@ -34,7 +34,7 @@ ArduCopter's position, velocity and attitude loops appear only as this lag.
 
 - **Plant pose:** position, velocity, yaw, attitude. A label. Written to the harness file, never read by a user or the filter.
 - **Reported pose:** the plant pose plus navigation error applied on the wire: a constant attitude bias per run, white attitude noise and white position noise per frame. All three are `example`, default 0 until measured. The filter and the users read only this pose. Do not encode a fixed white attitude std (for example 0.7°) as “the” tilt model; lean comes from §4.
-- A reported pose can also be missing at a capture stamp, the measurement model's dropout case. Not built in `evader_py.host.plant.quad`.
+- A reported pose can also be missing at a capture stamp. Not built in `evader_py.host.plant.quad`.
 - No pose covariance is published yet. Until one is, \(\sigma_{\mathrm{pose}}\) in `ekf-measurement-model-design.md` §4.2 still budgets image motion from the lean envelope below.
 
 ### 5.1 Provisional SITL lean envelope

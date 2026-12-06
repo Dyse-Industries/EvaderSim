@@ -28,6 +28,9 @@ export CAR_NORTH="${CAR_NORTH:-3}"
 export CAR_EAST="${CAR_EAST:-0}"
 export CAR_HEADING="${CAR_HEADING:-0}"
 export BATTERY_LOW_FRACTION="${BATTERY_LOW_FRACTION:-1.0}"
+# Browser sim auto-starts FollowCar. Smoke/track leave mission idle; track starts via service.
+export MISSION="${MISSION:-none}"
+export FOLLOW_DURATION_S="${FOLLOW_DURATION_S:-3600.0}"
 rc_tag=""
 if [ -n "${RC_FILE:-}" ]; then
   base=$(basename "$RC_FILE")

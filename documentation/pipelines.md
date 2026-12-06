@@ -39,7 +39,7 @@ flowchart LR
     end
 ```
 
-The test process and the estimate recorder mount `sim/`. They are not the companion. The browser session's `goal` service sends `FollowCar` and does not set `battery_low_fraction`. The track runner sets that parameter (default `1.0`, override with `--battery-low-fraction`).
+The test process and the estimate recorder mount `sim/`. They are not the companion. The browser session auto-starts FollowCar via `uav_mission`. Smoke/track leave `mission:=none`; track starts FollowCar through the mission services and may override `battery_low_fraction` (default `1.0`, `--battery-low-fraction`).
 
 ## Sim test
 

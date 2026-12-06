@@ -20,9 +20,10 @@ Every service shares the `gz` container's network namespace, so all ports below 
 
 | Service | Image | Profile | Does |
 | :--- | :--- | :--- | :--- |
-| `gz` | gazebo | always | `gz sim` server, headless rendering, `$WORLD_FILE` (default `assets/worlds/air_ground.sdf`). Publishes port 8090 to the host |
-| `copter` | gazebo | always | ArduCopter SITL, instance 0, JSON model, after Gazebo is up |
-| `rover` | gazebo | always | ArduRover SITL, instance 1, with `ugv.parm` and `ugv_sim.parm` |
+| `gz` | gazebo | always | `gz sim` server, headless rendering, `$WORLD_FILE` (sim default `assets/worlds/offroad_drive.sdf`; tests use `air_ground.sdf`). Healthy when pose topic and UDP 9002 are up. Publishes port 8090 to the host |
+| `car-spawn` | gazebo | always | One-shot: spawn `evadersim_car` at `$CAR_*` and wait until UDP 9012 is bound |
+| `copter` | gazebo | always | ArduCopter SITL, instance 0, JSON model, after Gazebo is healthy (port 9002) |
+| `rover` | gazebo | always | ArduRover SITL, instance 1, after `car-spawn` (port 9012), with `ugv.parm` and `ugv_sim.parm` |
 | `clock-bridge` | bridge | always | Bridges Gazebo `/clock` and the quad cameras (bore IR/RGB, forward IR/RGB, simcam) into ROS. UDP-only Fast DDS, because it runs as root and the companion does not |
 | `companion` | companion | always | `ros2 launch evader_companion companion.launch.py config:=sim` (includes `evader_operator` operator console + FPV) |
 | `truth` | gazebo | always | Gazebo ground-truth poses to `truth.jsonl` |
@@ -30,8 +31,7 @@ Every service shares the `gz` container's network namespace, so all ports below 
 | `test` | harness image | test | One procedure (`$TEST`: smoke or track). Runs `evadersim_py.runner` |
 | `gz-controls` | gazebo | sim | Play / pause / step the Gazebo world over UDP for the operator console |
 | `simcam` | gazebo | sim | Moves the world sim camera so the quad and car stay in frame |
-| `car-model-spawner` | gazebo | sim | Spawns the car at the start pose (default 3 m north), connects to both autopilots so they boot, logs the car's status text |
-| `goal` | companion | sim | Sends a one-hour `FollowCar` |
+| `car-model-spawner` | gazebo | sim | Holds serial-0 after `car-spawn`, connects to both autopilots so they boot, logs the car's status text |
 
 ## Ports
 
@@ -46,9 +46,11 @@ Every service shares the `gz` container's network namespace, so all ports below 
 
 ## World and models
 
-- `assets/worlds/air_ground.sdf`: 1 ms physics step, real-time factor 1, a 200 m ground plane, low ambient light standing in for the scene behind an 850 nm filter. The quad (`iris`) starts at the origin, nose north. The world frame is ENU. The car is spawned per case by the test runner or `car-model-spawner`.
+- `assets/worlds/offroad_drive.sdf` (sim default): same physics and spawn hooks as `air_ground`, with grass texture, mud patches, and trees for operator drive practice. The world frame is ENU. The car is spawned per case by the test runner or `car-model-spawner`.
+- `assets/worlds/air_ground.sdf` (test default): 1 ms physics step, real-time factor 1, a 200 m ground plane, low ambient light standing in for the scene behind an 850 nm filter. The quad (`iris`) starts at the origin, nose north.
 - `assets/models/iris_downcam`: `iris_with_ardupilot` plus four cameras at 30 Hz with the bore IR lens (60° HFOV): bore IR 1280×800 mono (the one the companion reads), bore RGB, forward IR and forward RGB. The other three are shown only on the browser page.
-- `assets/models/evadersim_car`: 1/8 scale Ackermann car with placeholder chassis, wheel and mass values. The beacon is 4 emissive disks in the dual-triangle layout, the same coordinates as `SIM_LED_LAYOUT_BODY` in `evader_py.estimation.scenes`. Steering on servo 1 and throttle on servo 3.
+- `assets/models/iris_with_ardupilot`: local overlay of the ArduPilot Gazebo model with `fdm_port_in` 9002 and `lock_step` 0 (avoids a dual-SITL physics freeze).
+- `assets/models/evadersim_car`: 1/8 scale Ackermann car with placeholder chassis, wheel and mass values. The beacon is 4 emissive disks in the dual-triangle layout, the same coordinates as `SIM_LED_LAYOUT_BODY` in `evader_py.estimation.scenes`. Steering on servo 1 and throttle on servo 3. `fdm_port_in` 9012, `lock_step` 0.
 
 ## Parameters
 
@@ -66,4 +68,4 @@ The browser session is the companion operator console ([`../ros/src/evader_opera
 
 ## The mount boundary
 
-The companion container mounts `sim/results/<test>/<case>/companion/` as `/log`, `evader-py` as `/opt/evader-py`, host `config/sim.yaml`, and the host `evader_operator` / `evader_estimation` packages over the image install so node edits apply without a rebuild. It does not mount `sim/` and never sees truth records. It sees camera images, MAVLink and `evader-py`. The test runner and the `estimate-recorder` do mount `sim/`; they are not the system under test.
+The companion container mounts `sim/results/<test>/<case>/companion/` as `/log`, `evader-py` as `/opt/evader-py`, host `config/sim.yaml`, and the host `evader_operator` / `evader_estimation` / `evader_perception` packages over the image install so node edits apply without a rebuild. It does not mount `sim/` and never sees truth records. It sees camera images, MAVLink and `evader-py`. The test runner and the `estimate-recorder` do mount `sim/`; they are not the system under test.

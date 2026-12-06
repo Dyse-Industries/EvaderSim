@@ -7,7 +7,7 @@ import threading
 import time
 from typing import Any
 
-from evadersim_py.wait import gz_world_up, tcp_up
+from evadersim_py.wait import gz_world_up, tcp_up, udp_port_bound
 from evadersim_py.world import spawn_car, wait_for
 
 log = logging.getLogger(__name__)
@@ -20,34 +20,48 @@ class Ports:
         """Start heartbeats on both serial-0 links."""
         self.copter, self.rover = copter, rover
         self.running = True
-        threading.Thread(target=self._run, daemon=True).start()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
 
     def _run(self) -> None:
         while self.running:
-            self.copter.mav.heartbeat_send(6, 8, 0, 0, 0)
-            self.rover.mav.heartbeat_send(6, 8, 0, 0, 0)
-            while self.copter.recv_match(blocking=False):
-                pass
-            while self.rover.recv_match(blocking=False):
-                pass
+            try:
+                self.copter.mav.heartbeat_send(6, 8, 0, 0, 0)
+                self.rover.mav.heartbeat_send(6, 8, 0, 0, 0)
+                while self.copter.recv_match(blocking=False):
+                    pass
+                while self.rover.recv_match(blocking=False):
+                    pass
+            except OSError:
+                if not self.running:
+                    return
+                raise
             time.sleep(1.0)
 
     def close(self) -> None:
-        """Stop heartbeats and close both links."""
+        """Stop heartbeats, join the pump thread, then close both links."""
         self.running = False
+        self._thread.join(timeout=2.0)
         self.copter.close()
         self.rover.close()
 
 
 def boot(world: str, pose: dict[str, float]) -> Ports | None:
-    """Wait for the world, spawn the car, and hold serial 0."""
+    """Wait for the world, ensure the car (and 9012) exist, and hold serial 0."""
     from evadersim_py import mav
 
     if not wait_for(lambda: gz_world_up(world), 300):
         log.error("Gazebo world did not come up")
         return None
-    reply = spawn_car(pose, world)
-    log.info(f"spawn reply {reply or '<none>'}")
+    # car-spawn usually creates the model; spawn here only if 9012 is still missing.
+    if udp_port_bound(9012):
+        log.info("car ArduPilotPlugin already on 9012")
+    else:
+        reply = spawn_car(pose, world)
+        log.info(f"spawn reply {reply or '<none>'}")
+    if not wait_for(lambda: udp_port_bound(9012), 120):
+        log.error("car ArduPilotPlugin port 9012 not bound")
+        return None
     if not wait_for(lambda: tcp_up("127.0.0.1", 5770), 120):
         return None
     if not wait_for(lambda: tcp_up("127.0.0.1", 5760), 120):

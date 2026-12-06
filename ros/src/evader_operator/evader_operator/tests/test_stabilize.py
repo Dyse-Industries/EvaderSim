@@ -70,68 +70,41 @@ class RelativeImageRate(unittest.TestCase):
 
 
 class ZoomCenterFilter(unittest.TestCase):
-    """EMA zoom centre holds through misses and expires after the timeout."""
+    """EMA zoom centre with relative-velocity lead."""
 
     def test_seeds_on_first_measurement(self) -> None:
         """First fix becomes the filtered centre."""
-        z = ZoomCenter(alpha=0.12, hold_s=2.5, lead_s=0.0)
+        z = ZoomCenter(alpha=0.12, lead_s=0.0)
         self.assertEqual(z.update((40.0, 20.0), now=0.0), (40.0, 20.0))
 
     def test_ema_lags_toward_new_measurement(self) -> None:
         """Small alpha moves only a fraction of the way each update."""
-        z = ZoomCenter(alpha=0.25, hold_s=2.5, lead_s=0.0)
+        z = ZoomCenter(alpha=0.25, lead_s=0.0)
         z.update((0.0, 0.0), now=0.0)
         u, v = z.update((100.0, 40.0), now=0.1)
         self.assertAlmostEqual(u, 25.0)
         self.assertAlmostEqual(v, 10.0)
 
-    def test_holds_through_missed_frames(self) -> None:
-        """Absent LED keeps the last centre until hold_s elapses."""
-        z = ZoomCenter(alpha=0.12, hold_s=2.5, lead_s=0.0)
+    def test_miss_clears_centre(self) -> None:
+        """Absent LED clears the centre."""
+        z = ZoomCenter(alpha=0.12, lead_s=0.0)
         z.update((30.0, 15.0), now=1.0)
-        self.assertEqual(z.update(None, now=2.0), (30.0, 15.0))
-        self.assertEqual(z.update(None, now=3.4), (30.0, 15.0))
-
-    def test_expires_after_hold(self) -> None:
-        """Past hold_s the centre clears and the crop is dropped."""
-        z = ZoomCenter(alpha=0.12, hold_s=2.5, lead_s=0.0)
-        z.update((30.0, 15.0), now=1.0)
-        self.assertIsNone(z.update(None, now=3.6))
-        self.assertIsNone(z.update(None, now=4.0))
+        self.assertIsNone(z.update(None, now=2.0))
 
     def test_lead_offsets_returned_centre(self) -> None:
         """Returned centre advances by lead_s times the relative image rate."""
-        z = ZoomCenter(alpha=1.0, hold_s=2.5, lead_s=0.5)
+        z = ZoomCenter(alpha=1.0, lead_s=0.5)
         u, v = z.update((100.0, 200.0), now=0.0, uv_rate=(10.0, -4.0))
-        self.assertAlmostEqual(u, 105.0)
-        self.assertAlmostEqual(v, 198.0)
-
-    def test_coasts_with_relative_rate_on_miss(self) -> None:
-        """Missed frames integrate v_car-v_quad instead of freezing the centre."""
-        z = ZoomCenter(alpha=1.0, hold_s=2.5, lead_s=0.0)
-        z.update((100.0, 200.0), now=0.0, uv_rate=(10.0, -4.0))
-        u, v = z.update(None, now=0.5, uv_rate=(10.0, -4.0))
         self.assertAlmostEqual(u, 105.0)
         self.assertAlmostEqual(v, 198.0)
 
     def test_nonfinite_rate_does_not_poison_centre(self) -> None:
         """NaN relative rate is ignored so the crop centre stays finite."""
-        z = ZoomCenter(alpha=1.0, hold_s=2.5, lead_s=0.5)
+        z = ZoomCenter(alpha=1.0, lead_s=0.5)
         u, v = z.update((100.0, 200.0), now=0.0, uv_rate=(float("nan"), 1.0))
         self.assertTrue(math.isfinite(u) and math.isfinite(v))
         self.assertAlmostEqual(u, 100.0)
         self.assertAlmostEqual(v, 200.0)
-
-
-class CenterCropGuard(unittest.TestCase):
-    """Crop centre is clamped so a lead overshoot is not a black frame."""
-
-    def test_center_crop_clamps_offscreen_centre(self) -> None:
-        """An off-image centre still keeps some source pixels in the output."""
-        img = np.zeros((40, 80, 3), dtype=np.uint8)
-        img[:, :] = (10, 20, 30)
-        out = center_crop(img, (10_000.0, -5_000.0), crop_frac=0.5)
-        self.assertTrue(np.any(out > 0))
 
 
 if __name__ == "__main__":

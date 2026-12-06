@@ -12,7 +12,7 @@ Each package under `src/` has its own short guide: [`src/README.md`](src/README.
 | `src/evader_companion/` | `launch/companion.launch.py`, `launch/rqt.launch.py`, `perspectives/evadersim.perspective`, `config/{sim,field}.yaml`, `config/mavros/`, `config/mavlink-router/`, `config/mounts/sim.yaml` (field mounts unmeasured) |
 | `src/evader_perception/` | `beacon_detector`: IR beacon blobs and pose from the bore IR camera; `beacon.py` is the solver |
 | `src/evader_estimation/` | `ugv_estimator`: the car filter on `/ugv/odom`, and `/ugv/track_status` |
-| `src/evader_guidance/` | `uav_goal_server`: the quad's MAVROS server for `HoverAt` and `FollowCar`. `uav_setpoint_controller`: the only publisher of the quad setpoints |
+| `src/evader_guidance/` | `uav_goal_server`: MAVROS server for `HoverAt` / `FollowCar`. `uav_mission`: sole FollowCar client (auto-start + operator services). `uav_setpoint_controller`: sole setpoint publisher |
 | `docker/Dockerfile` | `companion` target: ROS 2 Jazzy base, mavros, mavlink-router (pinned), the built workspace in `/opt/evader`, and `evader-py` in `/opt/.venv` with its pinned NumPy and OpenCV |
 | `compose.yaml` | `companion` (image as built) and `dev` (mounts `src/` for rebuilds) |
 

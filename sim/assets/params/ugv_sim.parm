@@ -2,6 +2,8 @@
 SIM_GPS_DISABLE 1
 # Arming checks off so the sim car arms without sensors the no-GPS setup lacks.
 ARMING_CHECK 0
+# Stick-corner disarm (full steer + idle throttle) fights the waypoint driver.
+ARMING_RUDDER 0
 # Output mapping to the Gazebo ArduPilotPlugin channels (steering on 1, throttle on 3).
 SERVO1_FUNCTION 26
 SERVO3_FUNCTION 70

@@ -6,7 +6,9 @@
     tgt_component: 1
     system_id: 1
     component_id: 191
-    plugin_allowlist: [sys_status, sys_time, command, param, local_position, imu, setpoint_position, setpoint_velocity, rc_io]
+    # No param plugin: full PARAM_REQUEST_LIST on connect races SITL baro/INS cal and
+    # floods "unsolicited param value". Mode-switch labels come from the operator maps.
+    plugin_allowlist: [sys_status, sys_time, command, local_position, imu, setpoint_position, setpoint_velocity, rc_io]
 /**/local_position:
   ros__parameters:
     frame_id: map

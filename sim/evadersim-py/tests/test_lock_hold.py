@@ -1,0 +1,59 @@
+"""Unit tests for track lock-hold counting."""
+
+from __future__ import annotations
+
+import unittest
+
+from evadersim_py.ros import TRACK_LOCKED, TRACK_LOST, LockHold
+
+
+class LockHoldTests(unittest.TestCase):
+    """LockHold acquisition and LOCKED→LOST counting."""
+
+    def test_never_locked(self) -> None:
+        """No LOCKED sample leaves lock not acquired."""
+        lock = LockHold()
+        lock.on_state(0)
+        lock.on_state(TRACK_LOST)
+        self.assertFalse(lock.acquired)
+        self.assertEqual(lock.losses, 0)
+        self.assertFalse(lock.ok)
+        snap = lock.snapshot()
+        self.assertFalse(snap["lock_acquired"])
+        self.assertEqual(snap["lock_losses"], 0)
+        self.assertIsNone(snap["locked_frac"])
+
+    def test_hold_without_loss(self) -> None:
+        """Continuous LOCKED reports ok with locked_frac 1."""
+        lock = LockHold()
+        for _ in range(5):
+            lock.on_state(TRACK_LOCKED)
+        self.assertTrue(lock.acquired)
+        self.assertEqual(lock.losses, 0)
+        self.assertTrue(lock.ok)
+        self.assertEqual(lock.snapshot()["locked_frac"], 1.0)
+
+    def test_counts_locked_to_lost(self) -> None:
+        """Each LOCKED→LOST after first lock increments losses."""
+        lock = LockHold()
+        lock.on_state(TRACK_LOCKED)
+        lock.on_state(TRACK_LOCKED)
+        lock.on_state(TRACK_LOST)
+        lock.on_state(TRACK_LOCKED)
+        lock.on_state(TRACK_LOST)
+        self.assertTrue(lock.acquired)
+        self.assertEqual(lock.losses, 2)
+        self.assertFalse(lock.ok)
+
+    def test_acquiring_to_lost_before_lock_ignored(self) -> None:
+        """LOST before the first LOCKED does not count as a loss."""
+        lock = LockHold()
+        lock.on_state(0)
+        lock.on_state(TRACK_LOST)
+        lock.on_state(TRACK_LOCKED)
+        self.assertEqual(lock.losses, 0)
+        self.assertTrue(lock.ok)
+
+
+if __name__ == "__main__":
+    unittest.main()

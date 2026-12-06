@@ -1,0 +1,27 @@
+<?xml version="1.0" ?>
+<sdf version="1.9">
+  <model name="mud_box">
+    <static>true</static>
+    <link name="link">
+      <!-- Visual-only patch: sits on the grass plane without changing drive physics. -->
+      <visual name="visual">
+        <pose>0 0 0.002 0 0 0</pose>
+        <cast_shadows>false</cast_shadows>
+        <geometry>
+          <box>
+            <size>8 10 0.004</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.35 0.28 0.2 1</ambient>
+          <diffuse>0.45 0.35 0.25 1</diffuse>
+          <pbr>
+            <metal>
+              <albedo_map>model://mud_box/materials/textures/mud_soft_leaves.png</albedo_map>
+            </metal>
+          </pbr>
+        </material>
+      </visual>
+    </link>
+  </model>
+</sdf>

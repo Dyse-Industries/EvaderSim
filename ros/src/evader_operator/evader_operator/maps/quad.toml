@@ -9,6 +9,8 @@ sitl_rc_port = 5501          # 5501 + 10 x instance
 mavlink_port = 5763
 sysid = 1                    # SYSID_THISMAV (ArduCopter default)
 mode_set = "copter"
+# FLTMODE1..6 labels for the mode switch (ArduCopter SITL defaults). Not read from mavros.
+mode_slots = ["Circle", "Land", "RTL", "Auto", "Loiter", "Stabilize"]
 
 [channels]
 1 = { axis = "right_x" }                    # roll

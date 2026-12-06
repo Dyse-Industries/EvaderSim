@@ -74,7 +74,8 @@ if [ -z "$bag_dir" ]; then
 fi
 
 bag=""
-for f in "$bag_dir"/*.mcap; do
+# Prefer an already-decompressed .mcap; rosbag2 file compression leaves *.mcap.zstd.
+for f in "$bag_dir"/*.mcap "$bag_dir"/*.mcap.zstd; do
   if [ -f "$f" ]; then
     bag=$f
     break
@@ -97,7 +98,9 @@ if [ -z "$truth" ]; then
   exit 0
 fi
 
-bag_stem="$(basename "$bag" .mcap)"
+bag_stem="$(basename "$bag")"
+bag_stem="${bag_stem%.mcap.zstd}"
+bag_stem="${bag_stem%.mcap}"
 REPLAY_OUT="${ANALYSIS_ROOT}/${STAMP:-$bag_stem}"
 
 echo "analysis: P1 bag=$bag truth=$truth out=$REPLAY_OUT"

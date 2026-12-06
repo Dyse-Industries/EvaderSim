@@ -77,6 +77,7 @@ class ChannelMap:
     mavlink_port: int = 0  # a SITL MAVLink serial port; 0 means do not read status
     mode_set: str = ""  # "copter" or "rover": which mode-number table to use
     sysid: int = 0  # the vehicle's SYSID_THISMAV; 0 means accept any autopilot
+    mode_slots: list[str] | None = None  # FLTMODE/MODE1..6 labels; None = unused
 
     @classmethod
     def load(cls, path: str | Path) -> ChannelMap:
@@ -108,6 +109,12 @@ class ChannelMap:
         mode_set = str(raw.get("mode_set", ""))
         if mode_set not in ("", "copter", "rover"):
             raise ValueError(f"{path}: mode_set {mode_set!r} is not copter or rover")
+        raw_slots = raw.get("mode_slots")
+        mode_slots: list[str] | None = None
+        if raw_slots is not None:
+            if not isinstance(raw_slots, list) or len(raw_slots) != 6:
+                raise ValueError(f"{path}: mode_slots must be a list of 6 mode names")
+            mode_slots = [str(s) for s in raw_slots]
         return cls(
             vehicle=raw["vehicle"],
             sitl_rc_port=int(raw["sitl_rc_port"]),
@@ -122,6 +129,7 @@ class ChannelMap:
             mavlink_port=int(raw.get("mavlink_port", 0)),
             mode_set=mode_set,
             sysid=int(raw.get("sysid", 0)),
+            mode_slots=mode_slots,
         )
 
 

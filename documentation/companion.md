@@ -28,6 +28,7 @@ The companion is the software that runs on the quad's Raspberry Pi 5. In the sim
 | `ugv_estimator` | `/ugv/ugv_estimator` | `evader_estimation` |
 | `uav_setpoint_controller` | `/uav/setpoint_controller` | `evader_guidance` |
 | `uav_goal_server` | `/uav/goal_server` | `evader_guidance` |
+| `uav_mission` | `/uav/mission` | `evader_guidance` |
 | `operator_bridge` | process | `evader_operator` (HTTP :8090) |
 | `fpv` | `/fpv` | `evader_operator` |
 
@@ -35,7 +36,7 @@ The launch fails if `config/mounts/<config>.yaml` is missing. Only `sim.yaml` ex
 
 ## Operator console (`evader_operator`)
 
-Serves http://0.0.0.0:8090/ on the companion (hotspot / `./evadersim sim`). Cameras are ROS Image topics; FPV publishes `/uav/fpv/bore_rgb` and `/uav/fpv/mux_rgb`. Quad sticks and arm/mode use `/uav/mavros`. Car sticks use the quad-mounted RC radio (`udp` → SITL 5511 in sim; `radio` device path open in field). Sim pause/play/step goes to `evadersim_py.gz_controls` over UDP 8091. The companion bag (MCAP zstd) records bore IR for replay but omits RGB/FPV/overview frames; those stay live on ROS for the console only.
+Serves http://0.0.0.0:8090/ on the companion (hotspot / `./evadersim sim`). Cameras are ROS Image topics; FPV publishes `/uav/fpv/bore_rgb` and `/uav/fpv/mux_rgb`. Quad sticks and arm/mode use `/uav/mavros`. Car sticks use the quad-mounted RC radio (`udp` → SITL 5511 in sim; `radio` device path open in field). Sim pause/play/step goes to `evadersim_py.gz_controls` over UDP 8091. **Follow car** and **Cancel and land** call `/uav/mission` services (no vehicle takeover required). The companion bag (MCAP zstd) records bore IR for replay but omits RGB/FPV/overview frames; those stay live on ROS for the console only.
 
 ## mavlink-router
 
@@ -45,26 +46,28 @@ Serves http://0.0.0.0:8090/ on the companion (hotspot / `./evadersim sim`). Came
 
 | Instance | Target | Companion component | Plugins |
 | :--- | :--- | :--- | :--- |
-| `/uav/mavros` | system 1 (ArduCopter) | 191 | sys_status, sys_time, command, param, local_position, imu, setpoint_position, setpoint_velocity, rc_io |
-| `/ugv/mavros` | system 2 (ArduRover) | 192 | sys_status, sys_time, command, param, setpoint_raw, rc_io |
+| `/uav/mavros` | system 1 (ArduCopter) | 191 | sys_status, sys_time, command, local_position, imu, setpoint_position, setpoint_velocity, rc_io |
+| `/ugv/mavros` | system 2 (ArduRover) | 192 | sys_status, sys_time, command, setpoint_raw, rc_io |
+
+No `param` plugin: a full PARAM_REQUEST_LIST on connect races SITL baro/INS calibration and floods `unsolicited param value`. Mode-switch labels are `mode_slots` in the operator channel maps.
 
 The quad's local position goes on TF as `map` → `uav/base_link`. The operator console drives the quad with MAVROS `rc/override` and the car through the quad-mounted RC radio (UDP to SITL in sim; field device path open).
 
 ## beacon_detector
 
-One bore IR frame in, one `BeaconObservation` out, stateless. It publishes only while the goal server has activated it. Thresholds the mono8 image, takes intensity-weighted blob centroids, solves P3P on one LED triangle, projects every LED and matches it to a blob, and keeps the pose the most LEDs agree on. The observation is in the camera optical frame (`uav/bore_ir_optical`), stamped with the frame's capture time. The solver is `evader_py.estimation.beacon` (pure, no ROS).
+One bore IR frame in, one `BeaconObservation` out, stateless. It publishes only while the goal server has activated it. Thresholds the mono8 image, takes intensity-weighted blob centroids, solves P3P on one LED triangle, projects every LED and matches it to a blob, and keeps the pose the most LEDs agree on. The observation is in the camera optical frame (`uav/bore_ir_optical`), stamped with the frame's capture time. The solver is `evader_py.estimation.beacon` (pure, no ROS). Design: [`perception/beacon-detector-design.md`](perception/beacon-detector-design.md).
 
 - Layout and triangles: `SIM_LED_LAYOUT_BODY` and `SIM_LED_TRIANGLES` from `evader_py.estimation.scenes`, the 4-LED shared-edge layout (a right triangle and an equilateral triangle on a 0.20 m shared edge).
-- `min_matched` is 4: all four LEDs must match. Match gate 3 px, pose RMS limit 1 px, at most 12 blobs. All bring-up values, not tuned on sim or field frames.
+- `min_matched` is 4: all four LEDs must match. Match gate 3 px, pose RMS limit 1 px. All bring-up values, not tuned on sim or field frames.
 - Pose covariance is not estimated (`-1`).
 
 In: `/uav/bore_ir/image_raw`, `/uav/bore_ir/camera_info`. Out: `/uav/beacon/observation`.
 
 ## ugv_estimator
 
-- Each observation waits until the camera pose and the quad pose at its capture stamp are in TF. It is dropped if they have not arrived within `tf_wait_s` (0.2 s).
+- Each observation waits until the camera pose and the quad pose at its capture stamp are in TF. It is dropped if they have not arrived within `tf_wait_s` (0.2 s). Until the first successful `map` → `uav/base_link` lookup it drops unpaired frames quietly (one INFO); after that, missing stamps WARN as before.
 - The filter (`evader_py.estimation.ekf`) starts from the detector pose placed in the map. It starts again from the next pose fix after `lost_after_s` without an associated frame. That pose is the start, not an update: the node does not call `correct_pose`. The parameter default is 0.5 s; `config/sim.yaml` sets 5.0 s so ordinary association flicker does not clear the lock.
-- On a later frame it calls `predict` with the held RC command, in steps of `process_dt_s`, up to the frame stamp, then a pixel update (`pixel_draft`, `pixel_innovation`, `apply`) on centroids that associate inside `gate_px` (default 5 px). A start frame is published before that pixel update. `predict` adds `PROCESS_NOISE_STD`.
+- On a later frame it calls `predict` with the held RC command, in steps of `process_dt_s`, up to the frame stamp, then a pixel update (`pixel_draft`, `pixel_innovation`, `apply`) on centroids that associate inside `gate_px` (default 5 px). When `stabilize` is true (default), centroids are nadir-derotated and projection uses the matching yaw-preserving camera attitude (`evader_py.estimation.stabilizer`); the detector and FPV stay on raw images. A start frame is published before that pixel update. `predict` adds `PROCESS_NOISE_STD`.
 - Publishes `/ugv/odom` and the TF `map` → `ugv/base_link` after a start and after each later frame. `x`, `y`, and yaw come from the filter. `z` is `beacon_height_m` (0.13 m in sim, the beacon origin in the car model). Pose covariance is the filter's on `x`, `y`, and yaw; `z`, roll, and pitch are `-1`. Twist `linear.x` is the filter speed with its variance; the other twist entries are `-1`.
 - Publishes `/ugv/track_status` at 10 Hz: ACQUIRING before the first start, then LOCKED, or LOST after `lost_after_s` without an associated frame. COASTING is defined in the message and not used.
 - Height above the beacon on that status is the quad height minus the pose-fix height, from the PnP range alone, and only when the frame has a valid pose. Baro fusion is not in the node. Height variance is `-1`.
@@ -80,20 +83,24 @@ First-class within-run estimand accumulator for cross-run pooling on the host ([
 - Publishes cumulative `/companion/run_stats` (`ModelParam`: estimand ID, value, status, source note) at `publish_rate_hz` (1 Hz). Host `sim/analysis/param_stats.py` takes the last sample in each bag and pools across runs.
 - Phase-2 IDs: A2, A3, A8, A10, C1, C2, C5, C8. Tilt and height come from TF (and track height when finite), not from sim truth.
 
+## uav_mission
+
+Sole `FollowCar` action client on the companion. Launch args `mission:=follow_car|none` and `follow_duration_s:=…` override config. When `mission` is `follow_car`, it sends one FollowCar after both mavros links are connected (`bringup_wait_s`, default 300 s). Local pose and arm still wait inside the goal server CONNECT/ARM phases. When `none`, it waits for `~/start_follow_car` (tests and the operator UI). `~/cancel_and_land` cancels the active goal so the server lands. Publishes latched `~/state` (`idle` / `active`).
+
 ## uav_goal_server
 
 The quad's MAVROS server. One goal at a time. It calls `/uav/mavros` for GUIDED, arm, takeoff, and land. It does not publish setpoints.
 
-On goal accept it configures and activates `beacon_detector` and `uav_setpoint_controller` (`lifecycle_msgs` `change_state`). They start Unconfigured. On goal end it publishes `idle` and deactivates them, the controller first. The car estimator is not in that set: it stays the ordinary node the launch starts.
+On goal accept it waits for CONNECT (UAV mavros connected and a local pose), then configures and activates `beacon_detector` and `uav_setpoint_controller` (`lifecycle_msgs` `change_state`). They start Unconfigured. On goal end it publishes `idle` and deactivates them, the controller first. The car estimator is not in that set: it stays the ordinary node the launch starts.
 
 It publishes `/uav/flight_phase` (`FlightPhase`, latched). `goto` and `hold` carry the hover pose. `follow` asks for the follow law. `idle` is the phase during connect, arm, takeoff, and land.
 
-It subscribes to `/ugv/track_status` and to `/uav/mavros/battery` and `/ugv/mavros/battery`. A lost track is recorded on the action feedback and the goal continues. A finite battery percentage below `battery_low_fraction` publishes `idle`, lands if the quad is already flying, and ends the goal. The fraction has no default and is not set in `sim.yaml`: no fraction is measured, and a goal is rejected until it is. A missing or negative percentage is not low.
+It subscribes to `/ugv/track_status` and to `/uav/mavros/battery` and `/ugv/mavros/battery`. A lost track is recorded on the action feedback and the goal continues. A finite battery percentage below `battery_low_fraction` publishes `idle`, lands if the quad is already flying, and ends the goal. `sim.yaml` / `field.yaml` set a bring-up fraction (1.0); no fraction is measured. A missing or negative percentage is not low.
 
-- `HoverAt`: connect, GUIDED and arm, take off to the target height, `goto` until arrival, `hold` for `hold_s`, land. Cancel or abort lands.
-- `FollowCar`: connect, arm, take off to `follow.height_m` (20 m), `follow` for `duration_s`, land. If the quad leaves GUIDED or disarms, the goal ends without landing.
+- `HoverAt`: connect, activate detector/setpoints, GUIDED and arm, take off to the target height, `goto` until arrival, `hold` for `hold_s`, land. Cancel or abort lands.
+- `FollowCar`: connect, activate detector/setpoints, arm, take off to `follow.height_m` (20 m), `follow` for `duration_s`, land. If the quad leaves GUIDED or disarms, the goal ends without landing.
 
-Taking the sticks in the browser moves an armed Guided quad to Loiter. The goal server then publishes `idle` and deactivates the controller.
+Taking the sticks in the browser moves an armed Guided quad to Loiter. The goal server then publishes `idle` and deactivates the controller (no land). Operator **Cancel and land** cancels the mission client's goal so the server lands.
 
 ## uav_setpoint_controller
 
@@ -107,8 +114,8 @@ The only publisher of `/uav/mavros/setpoint_position/local` and `/uav/mavros/set
 | `msg/TrackStatus` | estimator → goal server, setpoint controller |
 | `msg/FlightPhase` | goal server → setpoint controller |
 | `msg/ModelParam` | `/companion/run_stats` (within-run estimands). Also defined for filter calibration on `/ugv/model_param` (not published yet) |
-| `action/HoverAt` | goal server. No sim service sends it |
-| `action/FollowCar` | goal server; sent by `evadersim_py` and the sim-profile `goal` service |
+| `action/HoverAt` | goal server. No sim client sends it yet |
+| `action/FollowCar` | goal server; sent only by `uav_mission` (auto-start, operator UI, or test harness via its services) |
 
 `FollowCar.action` says `duration_s` 0 follows until canceled. The server computes the end time as now plus `duration_s`, so 0 ends FOLLOW at once and lands. Open.
 
@@ -118,6 +125,6 @@ This is the only list.
 
 - `/ugv/odom` covariance covers filter `x`, `y`, yaw, and speed. `z`, roll, and pitch stay `-1`. Track height variance is `-1`. Baro fusion is not in the node. The node does not call `correct_pose` and does not publish `/ugv/model_param`. `PROCESS_NOISE_STD` is a guess.
 - Field camera mounts, the car's field RC calibration and the SiK device path are unmeasured or unchosen.
-- Follow gains other than `kff`, the trail curve, the stale limit, and the detector thresholds are bring-up values. `kff` is 1. `battery_low_fraction` is unset: no fraction is measured.
+- Follow gains other than `kff`, the trail curve, the stale limit, and the detector thresholds are bring-up values. `kff` is 1. `battery_low_fraction` is a bring-up placeholder: no fraction is measured.
 - The car estimator is not a lifecycle node. The goal server does not activate or deactivate it.
 - The beacon layout is the 4-LED dual triangle for now. The layout optimization may replace it.

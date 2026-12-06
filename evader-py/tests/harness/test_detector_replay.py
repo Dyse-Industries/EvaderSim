@@ -1,9 +1,10 @@
-"""Before/after detector checks on pursuit-tilt P1 sim replay folders.
+"""Detector replay checks on P1 sim folders (and optional bag images).
 
 Re-runs ``detect_leds`` → ``solve_beacon`` (the same functions the ROS node
-calls) on frames synthesized from truth + bag camera pose. When a companion
-bag includes ``image_raw``, also re-detects on the recorded IR and compares
-to the bag's published observations.
+calls) on frames synthesized from truth + bag camera pose. Scores published
+bag centroids against truth projection. When a companion bag includes
+``image_raw``, also re-detects on the recorded IR and compares to published
+observations.
 """
 
 from __future__ import annotations
@@ -27,18 +28,17 @@ from evader_py.geom.geometry import CameraGeometry
 THRESHOLD = 200
 MIN_AREA = 1
 MAX_AREA = 400
-LIMITS = beacon.SolveLimits(gate_px=3.0, max_rms_px=1.0, min_matched=4, max_blobs=12)
+LIMITS = beacon.SolveLimits(gate_px=3.0, max_rms_px=1.0, min_matched=4)
 
 # Synthetic full-pipeline recovery on in-view P1 frames.
 PASS_SOLVE_FRACTION = 0.95
 PASS_RMS_PX = 1.0
 PASS_CENTROID_ERR_PX = 0.5
 PASS_POSE_ERR_M = 1.0
-# Live bag observations vs truth projection. gate_px=5 is the association
-# budget; hard sessions can sit a little over it. Catastrophic residuals fail.
+# Published bag centroids vs truth projection (measurement-input sanity).
 PASS_BAG_RESIDUAL_GOOD_PX = 5.0
 PASS_BAG_RESIDUAL_MAX_PX = 8.0
-# Bag-image redetect agreement with published centroids (when images exist).
+# Bag-image redetect vs published centroids (when images exist).
 PASS_IMAGE_AGREE_PX = 2.0
 
 
@@ -155,11 +155,10 @@ def _score_folder(folder: Path) -> dict[str, float]:
         if sol is None:
             continue
         solved += 1
-        R_hat, t_hat, _ids, rms_px = sol
+        _R_hat, t_hat, _ids, rms_px = sol
         rms.append(float(rms_px))
         true_pose = beacon_pose(state, cam_p, R, height_m)
         pose_err.append(float(np.linalg.norm(t_hat - true_pose[:3])))
-        _ = R_hat  # rotation checked via RMS + translation; tilt is weakly observed at range
 
     return {
         "eligible": float(eligible),
@@ -188,7 +187,7 @@ def test_detector_blank_image_is_negative_control() -> None:
 def test_detector_recovers_synthetic_replay_frames(
     harness_root: Path, require_path: Callable[[Path], Path]
 ) -> None:
-    """On P1 folders, truth-projected LEDs → render → detect → solve recovers the beacon."""
+    """Truth-projected LEDs → render → detect → solve recovers the beacon on P1 poses."""
     root = require_path(Path(harness_root))
     folders = _replay_folders(root)
     if not folders:
@@ -212,12 +211,7 @@ def test_detector_recovers_synthetic_replay_frames(
 def test_bag_observations_near_truth_projection(
     harness_root: Path, require_path: Callable[[Path], Path]
 ) -> None:
-    """Published bag centroids must stay near the truth projection on in-view frames.
-
-    This is the data the estimator / stabilizer / FPV consume. A median residual
-    beyond ``gate_px`` stresses association; residuals past the hard cap mean the
-    live detector output is not usable as measurement input.
-    """
+    """Published bag centroids stay near the truth projection on in-view frames."""
     root = require_path(Path(harness_root))
     folders = _replay_folders(root)
     if not folders:

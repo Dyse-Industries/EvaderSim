@@ -75,6 +75,7 @@ RUN apt-get update \
         gstreamer1.0-libav \
         gstreamer1.0-plugins-bad \
         gz-harmonic \
+        iproute2 \
         libegl1 \
         libgl1-mesa-dri \
         libgstreamer-plugins-base1.0-dev \
@@ -101,7 +102,7 @@ RUN git init /opt/ardupilot_gazebo \
 
 ENV GZ_VERSION=harmonic \
     GZ_SIM_SYSTEM_PLUGIN_PATH=/opt/ardupilot_gazebo/build \
-    GZ_SIM_RESOURCE_PATH=/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds:/sim/assets/models:/sim/assets/worlds
+    GZ_SIM_RESOURCE_PATH=/sim/assets/models:/sim/assets/worlds:/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds
 
 
 # Same base digest as the companion image.

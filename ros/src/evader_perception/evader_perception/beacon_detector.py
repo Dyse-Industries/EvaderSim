@@ -31,14 +31,11 @@ class BeaconDetector(LifecycleNode):
         self.declare_parameter("led_layout_m", SIM_LED_LAYOUT_BODY.reshape(-1).tolist())
         # LED index triples the solver may solve from, flattened.
         self.declare_parameter("led_triangles", [i for tri in SIM_LED_TRIANGLES for i in tri])
-        # Bring-up values from the dual-triangle host study (/mnt/project-files/quad-follow/led-layout/
-        # dual_tri.py, 0.3 px centroid noise): match gate, pose acceptance RMS, LEDs that must match.
-        # min_matched=4 matches the 4-LED shared-edge layout (all LEDs). Not tuned on sim or field
-        # frames. max_blobs bounds the solver's work on glints.
+        # Bring-up: match gate, pose acceptance RMS, LEDs that must match.
+        # min_matched=4 matches the 4-LED shared-edge layout. Not tuned on sim or field.
         self.declare_parameter("match_gate_px", 3.0)
         self.declare_parameter("max_rms_px", 1.0)
         self.declare_parameter("min_matched", 4)
-        self.declare_parameter("max_blobs", 12)
         p = lambda n: self.get_parameter(n).value  # noqa: E731
         self.frame = p("camera_frame")
         self.thr, self.amin, self.amax = (
@@ -50,7 +47,7 @@ class BeaconDetector(LifecycleNode):
         flat = list(p("led_triangles"))
         self.triangles = [tuple(flat[i : i + 3]) for i in range(0, len(flat), 3)]
         self.gate, self.max_rms = p("match_gate_px"), p("max_rms_px")
-        self.min_matched, self.max_blobs = p("min_matched"), p("max_blobs")
+        self.min_matched = p("min_matched")
         self.K = self.dist = None
         self.pub = None
         self.active = False
@@ -113,7 +110,7 @@ class BeaconDetector(LifecycleNode):
             self.K,
             self.dist,
             self.triangles,
-            beacon.SolveLimits(self.gate, self.max_rms, self.min_matched, self.max_blobs),
+            beacon.SolveLimits(self.gate, self.max_rms, self.min_matched),
         )
         if sol is None:
             self.pub.publish(msg.header.stamp, frame_id=self.frame, centroids_px=pts)

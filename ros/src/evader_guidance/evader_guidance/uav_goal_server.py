@@ -8,8 +8,10 @@ come from uav_setpoint_controller while /uav/flight_phase asks for them.
 
 The car estimator is not managed here. It stays the ordinary node the launch starts.
 
-HoverAt: CONNECT -> ARM -> TAKEOFF -> GOTO -> HOLD -> LAND. A cancel or abort lands.
-FollowCar: CONNECT -> ARM -> TAKEOFF (to follow.height_m) -> FOLLOW -> LAND.
+HoverAt: CONNECT -> activate detector/setpoints -> ARM -> TAKEOFF -> GOTO -> HOLD -> LAND.
+A cancel or abort lands.
+FollowCar: CONNECT -> activate detector/setpoints -> ARM -> TAKEOFF (to follow.height_m)
+-> FOLLOW -> LAND.
 A lost track is recorded and the goal continues; the setpoint controller commands zero.
 A low battery on either vehicle publishes idle, lands if the quad is flying, and ends
 the goal. Leaving GUIDED or disarming during FOLLOW ends the goal without landing.
@@ -514,8 +516,8 @@ class UavGoalServer(Node):
 
         try:
             self._raise_if_battery()
-            self._bring_up()
             self._connect(goal, t_phase, fb)
+            self._bring_up()
             q = target.pose.orientation
             if q.x == q.y == q.z == q.w == 0.0:  # no orientation given: hold the launch yaw
                 target.pose.orientation = self._snapshot()[1].pose.orientation
@@ -572,8 +574,8 @@ class UavGoalServer(Node):
         try:
             self._raise_if_battery()
             self.distance_gains = self._distance_gains()
-            self._bring_up()
             self._connect(goal, t_phase, fb)
+            self._bring_up()
             self._arm(goal, fb)
             flying = True
             self._takeoff(goal, self.distance_gains.height_m, t_phase, fb)

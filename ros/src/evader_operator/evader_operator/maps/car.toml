@@ -8,6 +8,8 @@ sitl_rc_port = 5511          # 5501 + 10 x instance
 mavlink_port = 5773
 sysid = 2                    # SYSID_THISMAV in assets/params/ugv.parm
 mode_set = "rover"
+# MODE1..6 labels for the mode switch (ArduRover SITL defaults). Not read from mavros.
+mode_slots = ["Manual", "Acro", "Steering", "Hold", "Loiter", "Auto"]
 
 [channels]
 1 = { axis = "left_x" }                                        # steering

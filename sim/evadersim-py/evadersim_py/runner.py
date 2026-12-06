@@ -7,6 +7,7 @@ import logging
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -18,10 +19,11 @@ from evadersim_py.car_driver import (
     load_rc,
     path_length_m,
 )
-from evadersim_py.record import write_json
+from evadersim_py.record import rtf_from_truth, write_json
 from evadersim_py.ros import (
     LAND_LIMIT_S,
     Flight,
+    LockHold,
     arm_start,
     battery_param,
     close_node,
@@ -32,6 +34,37 @@ from evadersim_py.ros import (
 from evadersim_py.runtime import boot
 
 log = logging.getLogger(__name__)
+
+
+def _attach_rtf(run: dict[str, Any], tru: str, t_wall_start: float, t_wall_end: float) -> None:
+    """Record RTF from truth.jsonl; mark rtf_fail when below MIN_EXPECTED_RTF."""
+    try:
+        stats = rtf_from_truth(tru, t_wall_start, t_wall_end)
+    except ValueError as exc:
+        run["rtf_error"] = str(exc)
+        log.warning("rtf: %s", exc)
+        return
+    run["rtf"] = round(stats["rtf"], 3)
+    run["sim_span_s"] = round(stats["sim_span_s"], 3)
+    run["wall_span_s"] = round(stats["wall_span_s"], 3)
+    log.info(
+        "rtf=%.3f sim_span=%.1fs wall_span=%.1fs",
+        stats["rtf"],
+        stats["sim_span_s"],
+        stats["wall_span_s"],
+    )
+    raw = os.environ.get("MIN_EXPECTED_RTF", "").strip()
+    if not raw:
+        return
+    min_rtf = float(raw)
+    run["min_expected_rtf"] = min_rtf
+    if stats["rtf"] < min_rtf:
+        run["rtf_fail"] = True
+        log.error(
+            "Sim too slow: RTF=%.2f (expected >= %.2f)",
+            stats["rtf"],
+            min_rtf,
+        )
 
 
 def load_procedure(name: str) -> dict[str, Any]:
@@ -85,15 +118,22 @@ def follow(
     import rclpy
     from rclpy.executors import MultiThreadedExecutor
 
+    from evader_interfaces.msg import TrackStatus
+
     rclpy.init()
     node = rclpy.create_node("sim_test")
     executor = MultiThreadedExecutor()
     executor.add_node(node)
     threading.Thread(target=executor.spin, daemon=True).start()
     flight = Flight(node)
+    lock = LockHold()
+    node.create_subscription(
+        TrackStatus, "/ugv/track_status", lambda msg: lock.on_state(msg.state), 10
+    )
     battery_param(node)
     arm_start(node, flight, run)
     run["step"] = "follow+drive"
+    # Tests leave mission:=none at launch; start FollowCar through the mission client.
     flight.send(float(proc["duration_s"]))
     drive(proc, pose, tru, flight, run, rows, rc_path)
     run["goal_accepted"] = bool(flight.accepted)
@@ -110,6 +150,7 @@ def follow(
         run["disarmed"] = wait_disarm(flight, min(60.0, float(LAND_LIMIT_S)))
         run["goal_done"] = bool(flight.done)
         run["goal_message"] = flight.message
+        _record_lock(run, lock)
         close_node(executor, node)
         return
     run["step"] = "wait done"
@@ -119,7 +160,20 @@ def follow(
     run["disarmed"] = wait_disarm(flight, LAND_LIMIT_S)
     if run.get("goal_done") and run["disarmed"]:
         run["step"] = "done"
+    _record_lock(run, lock)
     close_node(executor, node)
+
+
+def _record_lock(run: dict[str, Any], lock: LockHold) -> None:
+    """Write lock-hold fields; mark lock_fail when the track did not hold lock."""
+    run.update(lock.snapshot())
+    if lock.ok:
+        return
+    run["lock_fail"] = True
+    if not lock.acquired:
+        log.error("lock hold failed: never acquired LOCKED on /ugv/track_status")
+    else:
+        log.error("lock hold failed: %d LOCKED→LOST after first lock", lock.losses)
 
 
 def main() -> int:
@@ -182,13 +236,18 @@ def main() -> int:
                 "speed_mps": float(os.environ["COHORT_SPEED_MPS"]),
                 "seed": int(os.environ.get("COHORT_SEED", "0")),
             }
+        t_wall_start = time.monotonic()
         try:
             follow(proc, pose, tru, run, rows, rc_path)
         except Exception as exc:
             run["error"] = repr(exc)
             log.exception("follow failed")
+        t_wall_end = time.monotonic()
+        _attach_rtf(run, tru, t_wall_start, t_wall_end)
         write_json(str(run_dir / "run.json"), run)
         log.info(json.dumps(run))
+        if run.get("rtf_fail") or run.get("lock_fail"):
+            return 3
         return 0 if run.get("step") == "done" else 3
     finally:
         ports.close()

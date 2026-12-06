@@ -17,6 +17,7 @@ setup(
         "console_scripts": [
             "uav_goal_server = evader_guidance.uav_goal_server:main",
             "uav_setpoint_controller = evader_guidance.uav_setpoint_controller:main",
+            "uav_mission = evader_guidance.uav_mission:main",
         ]
     },
 )

@@ -13,64 +13,42 @@ import argparse
 import json
 import logging
 import socket
-import subprocess
 import sys
+from typing import Any
 
 log = logging.getLogger(__name__)
 
 
-def world_control(world: str, *, pause: bool | None = None, step: bool = False) -> bool:
-    """Call Gazebo ``/world/<name>/control``. True when Gazebo answered yes."""
-    parts: list[str] = []
+def world_control(
+    node: Any, world: str, *, pause: bool | None = None, step: bool = False, timeout_ms: int = 2000
+) -> bool:
+    """Call Gazebo ``/world/<name>/control`` on a persistent transport node."""
+    from gz.msgs10.boolean_pb2 import Boolean
+    from gz.msgs10.world_control_pb2 import WorldControl
+
+    req = WorldControl()
     if pause is not None:
-        parts.append(f"pause: {'true' if pause else 'false'}")
+        req.pause = pause
     if step:
-        parts.append("step: true")
-    if not parts:
+        req.step = True
+    if pause is None and not step:
         return False
-    req = ", ".join(parts)
-    try:
-        proc = subprocess.run(
-            [
-                "gz",
-                "service",
-                "-s",
-                f"/world/{world}/control",
-                "--reqtype",
-                "gz.msgs.WorldControl",
-                "--reptype",
-                "gz.msgs.Boolean",
-                "--timeout",
-                "2000",
-                "--req",
-                req,
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except FileNotFoundError:
-        log.error("gz is not installed")
-        return False
-    ok = proc.returncode == 0 and "true" in (proc.stdout or "").lower()
-    if not ok:
-        log.error(
-            "world control failed (%s): %s",
-            req,
-            (proc.stdout or proc.stderr or "").strip(),
-        )
-    return ok
+    ok, rep = node.request(f"/world/{world}/control", req, WorldControl, Boolean, timeout_ms)
+    succeeded = bool(ok and getattr(rep, "data", False))
+    if not succeeded:
+        log.error("world control failed (pause=%s step=%s)", pause, step)
+    return succeeded
 
 
-def apply_command(world: str, command: str) -> bool:
+def apply_command(node: Any, world: str, command: str) -> bool:
     """Apply one play/pause/step command string."""
     cmd = command.strip().lower()
     if cmd == "pause":
-        return world_control(world, pause=True)
+        return world_control(node, world, pause=True)
     if cmd in {"play", "resume"}:
-        return world_control(world, pause=False)
+        return world_control(node, world, pause=False)
     if cmd == "step":
-        return world_control(world, step=True)
+        return world_control(node, world, step=True)
     log.warning("unknown gz command %r", command)
     return False
 
@@ -84,6 +62,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--port", type=int, default=8091)
     args = ap.parse_args(argv)
 
+    from gz.transport13 import Node
+
+    node = Node()
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind((args.host, args.port))
     log.info("listening on udp %s:%d for world %s", args.host, args.port, args.world)
@@ -94,7 +75,7 @@ def main(argv: list[str] | None = None) -> None:
             command = payload.get("command", "")
         except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
             command = data.decode(errors="replace").strip()
-        ok = apply_command(args.world, command)
+        ok = apply_command(node, args.world, command)
         log.info("%s from %s -> %s", command, addr, "ok" if ok else "fail")
 
 

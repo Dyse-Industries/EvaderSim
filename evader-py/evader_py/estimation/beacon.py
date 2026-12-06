@@ -33,12 +33,11 @@ def detect_leds(img: np.ndarray, threshold: float, min_area: int, max_area: int)
 
 @dataclass(frozen=True)
 class SolveLimits:
-    """Blob gate, RMS cap, minimum matches, and the blob budget for one solve."""
+    """Blob gate, RMS cap, and minimum matches for one solve."""
 
     gate_px: float
     max_rms_px: float
     min_matched: int
-    max_blobs: int
 
 
 def solve_beacon(
@@ -52,20 +51,19 @@ def solve_beacon(
     """Match the image points to the LED layout and solve the beacon pose.
 
     For each LED triangle in ``triangles`` and each ordered choice of three blobs, P3P
-    gives up to four poses. Each pose with the beacon in front of the camera and its
-    up-axis facing the camera projects every LED; each projected LED takes the nearest
+    gives up to four poses. Each pose with the beacon in front of the camera and facing
+    the camera (``R[2, 2] < 0``) projects every LED; each projected LED takes the nearest
     unused blob within ``gate_px``. A pose is a candidate when at least ``min_matched``
     LEDs match with an RMS error of at most ``max_rms_px``: the LEDs outside the solved
-    triangle are the check on it. The best candidate has the most matches, then the most
-    level beacon: a flat beacon seen from 20 m leaves its tilt weakly observed, and the car
-    drives on the ground. More than ``max_blobs`` blobs returns None without trying.
+    triangle are the check on it. The best candidate has the most matches, then the
+    lowest RMS.
 
     Returns (R, t, ids, rms_px) or None. R, t: beacon frame in the camera optical frame.
     ids[i]: LED index of points[i], or -1 for a blob no LED matched.
     """
     points = np.asarray(points, dtype=np.float64).reshape(-1, 2)
     layout = np.asarray(layout, dtype=np.float64).reshape(-1, 3)
-    if len(points) < 3 or len(points) > limits.max_blobs:
+    if len(points) < 3:
         return None
     best = None
     for tri in triangles:
@@ -99,7 +97,7 @@ def solve_beacon(
                 rms = float(np.sqrt(np.mean(np.square(errs))))
                 if rms > limits.max_rms_px:
                     continue
-                key = (-len(errs), R[2, 2])  # most matches, then the most level beacon
+                key = (-len(errs), rms)
                 if best is None or key < best[0]:
                     best = (key, R, tvec.ravel(), ids, rms)
     return None if best is None else best[1:]

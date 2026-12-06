@@ -76,6 +76,7 @@ class Bridge:
         *,
         cameras: Cameras | None = None,
         car_radio: CarRcRadio | None = None,
+        mission: Any | None = None,
     ) -> None:
         """Build one vehicle per map and attach the car radio when given."""
         self.vehicles = {m.vehicle: Vehicle(m, VehicleInput(m)) for m in maps}
@@ -83,6 +84,7 @@ class Bridge:
         self.timeout = timeout
         self.pages: set[WebSocket] = set()
         self.cameras = cameras
+        self.mission = mission
         if car_radio is not None and "car" in self.vehicles:
             self.vehicles["car"].radio = car_radio
         else:
@@ -176,10 +178,25 @@ class Bridge:
     async def handle_control(self, v: Vehicle, msg: dict) -> None:
         """Handle one operator control action from the page."""
         action = msg.get("action")
+        ok, reason = await self.run_control(action, v)
+        if v.client is not None:
+            await v.client.send(
+                json.dumps(
+                    {
+                        "type": "control_ack",
+                        "action": action,
+                        "ok": ok,
+                        "reason": reason,
+                    }
+                )
+            )
+
+    async def run_control(self, action: str | None, v: Vehicle | None = None) -> tuple[bool, str]:
+        """Run one control action. Mission actions do not need a vehicle link."""
         ok = False
         reason = ""
         if action in {"arm", "disarm"}:
-            if v.link is None or not hasattr(v.link, "arm"):
+            if v is None or v.link is None or not hasattr(v.link, "arm"):
                 reason = "status link unavailable for this vehicle"
             else:
                 ok = await v.link.arm(action == "arm")
@@ -195,19 +212,16 @@ class Bridge:
             ok = await self.world.step()
             if not ok:
                 reason = "gz step unavailable"
+        elif action in {"start_follow_car", "cancel_and_land"}:
+            if self.mission is None:
+                reason = "mission client unavailable"
+            else:
+                ok, reason = await self.mission.call(action)
+                if ok:
+                    reason = ""
         else:
             reason = f"unknown control action {action!r}"
-        if v.client is not None:
-            await v.client.send(
-                json.dumps(
-                    {
-                        "type": "control_ack",
-                        "action": action,
-                        "ok": ok,
-                        "reason": reason,
-                    }
-                )
-            )
+        return ok, reason
 
     async def serve_client(self, ws: WebSocket) -> None:
         """Bind one WebSocket to a vehicle and read its input until the page closes."""
@@ -270,10 +284,11 @@ class Bridge:
         v.sent += 1
 
     def status(self) -> dict:
-        """Pause flag and each vehicle's connection, pulse widths, arm state, and mode."""
+        """Pause flag, mission state, and each vehicle's connection and arm/mode."""
         return {
             "type": "status",
             "paused": self.world.paused,
+            "mission": None if self.mission is None else self.mission.state,
             "vehicles": {
                 name: {
                     "connected": v.client is not None,
@@ -335,8 +350,35 @@ class Bridge:
             self.send_body(writer, "200 OK", "application/json", json.dumps(self.config()).encode())
         elif route == "/status.json":
             self.send_body(writer, "200 OK", "application/json", json.dumps(self.status()).encode())
+        elif route == "/mission" and method == "POST":
+            await self.serve_mission(reader, request, writer)
         else:
             await self.serve_file(method, path, writer)
+
+    async def serve_mission(
+        self, reader: asyncio.StreamReader, request: bytes, writer: asyncio.StreamWriter
+    ) -> None:
+        """POST JSON {action: start_follow_car|cancel_and_land}; no vehicle takeover needed."""
+        headers = {
+            k.strip().lower(): val.strip()
+            for k, _, val in (
+                line.partition(":")
+                for line in request.decode(errors="replace").split("\r\n")[1:]
+                if line
+            )
+        }
+        length = int(headers.get("content-length", "0") or "0")
+        body = b""
+        if length > 0:
+            body = await reader.readexactly(length)
+        try:
+            msg = json.loads(body.decode() or "{}")
+            action = msg.get("action")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            action = None
+        ok, reason = await self.run_control(action)
+        payload = json.dumps({"ok": ok, "action": action, "reason": reason}).encode()
+        self.send_body(writer, "200 OK", "application/json", payload)
 
     def config(self) -> dict:
         """Camera names and each vehicle's keyboard and mode-switch layout."""
@@ -500,7 +542,14 @@ def main(argv: list[str] | None = None) -> None:
         udp_port=args.gz_controls_port,
         ros_pub=gz_pub,
     )
-    bridge = Bridge(maps, world, args.timeout, cameras=cameras, car_radio=car_radio)
+    mission = None
+    if node is not None:
+        from .mission_link import MissionLink
+
+        mission = MissionLink(node)
+    bridge = Bridge(
+        maps, world, args.timeout, cameras=cameras, car_radio=car_radio, mission=mission
+    )
     if node is not None:
         from .mavros_link import MavrosLink
 
@@ -509,7 +558,7 @@ def main(argv: list[str] | None = None) -> None:
                 continue
             ns = args.uav_mavros if v.map.vehicle == "quad" else args.ugv_mavros
             # Car status when telem is up; car sticks still use the radio.
-            v.link = MavrosLink(node, ns, v.map.mode_set)
+            v.link = MavrosLink(node, ns, v.map.mode_set, v.map.mode_slots)
 
     try:
         asyncio.run(run_bridge(bridge, args.host, args.port))

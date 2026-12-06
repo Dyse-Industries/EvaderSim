@@ -11,7 +11,7 @@ To run a procedure, follow [`start.md`](start.md). What a result means is [`pipe
 ```mermaid
 flowchart LR
     subgraph SITL["SITL stack (sim/compose.yaml)"]
-        GZ["gz: Gazebo, air_ground.sdf"]
+        GZ["gz: Gazebo, offroad_drive.sdf"]
         CP["copter: ArduCopter SITL, instance 0"]
         RV["rover: ArduRover SITL, instance 1"]
         BR["clock-bridge: /clock and cameras into ROS"]
@@ -25,6 +25,7 @@ flowchart LR
         BD["beacon_detector"]
         UE["ugv_estimator"]
         GS["uav_goal_server"]
+        Mission["uav_mission"]
         SP["uav_setpoint_controller"]
         UI["evader_operator operator console"]
     end
@@ -38,6 +39,8 @@ flowchart LR
     MG -- "RC channels" --> UE
     UE -- "/ugv/odom, /ugv/track_status" --> GS
     UE -- "/ugv/odom, /ugv/track_status" --> SP
+    Mission -- "FollowCar" --> GS
+    UI -- "start / cancel_and_land" --> Mission
     GS -- "mode, arm, takeoff, land, lifecycle" --> SP
     GS -- "lifecycle" --> BD
     SP -- "position and velocity setpoints" --> MU
@@ -50,7 +53,7 @@ flowchart LR
 
 - **The companion flies the quad** and hosts the operator console. Quad sticks use MAVROS `rc/override`. Car sticks use the quad-mounted RC radio (sim remaps to SITL UDP 5511). Track tests may still write the car RC port directly.
 - **The car estimate.** `beacon_detector` solves the beacon pose in the camera optical frame. `ugv_estimator` runs `evader_py.estimation.ekf`: it starts from that pose in the map, predicts on the car's RC command, and updates from associated LED centroids. `/ugv/odom` is the filter mean. See [`companion.md`](companion.md).
-- **The quad.** `uav_goal_server` is the quad's MAVROS server: one goal at a time, GUIDED, arm, takeoff, and land. `uav_setpoint_controller` is the only publisher of position and velocity setpoints, and only while the goal has activated it. A lost track does not end the goal. A low battery on either vehicle does. Taking the sticks moves an armed Guided quad to Loiter; the goal then ends and the controller is deactivated.
+- **The quad.** `uav_mission` is the sole `FollowCar` client (auto-start, operator UI, tests). `uav_goal_server` is the MAVROS server: one goal at a time, GUIDED, arm, takeoff, and land. `uav_setpoint_controller` is the only publisher of position and velocity setpoints, and only while the goal has activated it. A lost track does not end the goal. A low battery on either vehicle does. Taking the sticks moves an armed Guided quad to Loiter without landing; operator cancel-and-land cancels the goal so the server lands.
 - **The algorithms** the nodes call live in `evader-py` and are imported, not copied. See [`algorithms.md`](algorithms.md).
 - **The boundary.** The companion does not see ground truth. The rule is [`pipelines.md`](pipelines.md).
 

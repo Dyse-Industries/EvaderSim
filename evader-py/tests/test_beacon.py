@@ -16,7 +16,7 @@ def _K_dist() -> tuple[np.ndarray, np.ndarray]:
 
 def _limits() -> beacon.SolveLimits:
     # Match beacon_detector bring-up defaults.
-    return beacon.SolveLimits(gate_px=3.0, max_rms_px=1.0, min_matched=4, max_blobs=12)
+    return beacon.SolveLimits(gate_px=3.0, max_rms_px=1.0, min_matched=4)
 
 
 def _project_leds(

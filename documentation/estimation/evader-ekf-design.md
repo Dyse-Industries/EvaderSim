@@ -5,7 +5,7 @@
 ![AI Badge](https://img.shields.io/badge/AI-Generated-red)
 ![Design Status Badge](https://img.shields.io/badge/Design%20Status-Draft-orange)
 
-> **Node status (2026-12-04).** `ugv_estimator` calls `predict` (with `PROCESS_NOISE_STD`) and a pixel update on each beacon frame. It does **not** run a timer predict, call `correct_pose`, or publish `/ugv/model_param`. Those remain package/contract items below, not shipped node behaviour. Sim `process_dt_s` is the bore IR period (≈1/30 s); host algebra checks still use 0.05 s.
+> **Node status (2026-12-05).** `ugv_estimator` calls `predict` (with `PROCESS_NOISE_STD`) on each beacon frame, then a gated `correct_pose` when `pose_valid`, else a pixel update (not both). Start from a detector pose fix is still not an update. It does **not** run a timer predict or publish `/ugv/model_param`. Sim `process_dt_s` is the bore IR period (≈1/30 s); host algebra checks still use 0.05 s.
 
 ### 1. Introduction
 
@@ -28,7 +28,7 @@
 
 - `evader-py` holds the process, the measurement, and the filter. It does not import ROS.
 - The ROS node is `ugv_estimator`. Source `ros/src/evader_estimation/evader_estimation/ugv_estimator.py`. Executable `ugv_estimator` in package `evader_estimation`. `ros/src/evader_companion/launch/companion.launch.py` starts it with node name `ugv_estimator` and namespace `ugv`. The sim companion service runs that launch with `config:=sim`.
-- The node builds `example_parameters()` on the kinematic chassis, integrator `rk2`, and `process_dt_s` from parameters (sim: bore IR frame period ≈ 1/30 s). On each associated frame it steps `predict` up to the stamp, then a pixel update. A detector pose fix starts (or restarts) the filter; that start is not `correct_pose`.
+- The node builds `example_parameters()` on the kinematic chassis, integrator `rk2`, and `process_dt_s` from parameters (sim: bore IR frame period ≈ 1/30 s). On each frame after start it steps `predict` up to the stamp, then either a gated `correct_pose` (`pose_valid`) or a pixel update (XOR). A detector pose fix starts (or restarts) the filter; that start frame is not also updated.
 - One predict and one update API serve the host and the node.
 - The node reads the beacon observation, the car's RC input, and the camera pose at the capture stamp. It reads no truth state, scenario identifier, or fault flag.
 - Working precision is float64.
@@ -56,7 +56,7 @@ class Model:
 
 - `pixel_measurement` returns a `PixelUpdate` or `NoMeasurement`. `PixelUpdate.covariance` is the measurement-noise covariance. It does not include the filter covariance.
 - `associate` pairs centroids inside a caller-supplied `gate_px`. The filter receives the paired centroids.
-- `beacon_pose` and `pose_jacobian` are one detector pose, as translation then a Rodrigues vector. `correct_pose` updates from that vector. `pose_correction` accepts no candidate until a separation is supplied, so the filter does not call it.
+- `beacon_pose` and `pose_jacobian` are one detector pose, as translation then a Rodrigues vector. `correct_pose` updates from that vector with an SO(3) residual and a default NIS gate (`POSE_NIS_GATE_95`, χ²₉₅ dof 6). The node calls it when `pose_valid`. `pose_correction` (candidate separation in the measurement package) remains unused.
 - The camera pose at the capture stamp is an input. A frame that yields `NoMeasurement` leaves the filter on its prediction.
 
 Between frames the filter repeats `Model.step` at the model's sample time. A measurement applies on the sample nearest its stamp [1], [2].
@@ -73,15 +73,16 @@ def correct_pixels(estimate, centroids_px, draft, gate_px) -> Estimate: ...
 
 
 def correct_pose(
-    estimate, measured, camera_position_m, rotation_map_from_optical, cg_height_m
-) -> Estimate: ...
+    estimate, measured, camera_position_m, rotation_map_from_optical, cg_height_m,
+    measurement_noise=None, nis_gate=POSE_NIS_GATE_95,
+) -> Estimate | None: ...
 ```
 
 - Predict replaces the motion block of the mean with `process.step` and propagates the covariance with `jacobian_step` [1]. Nothing is added. Calibration means are held.
 - `correct_pixels` keeps the centroids that associate inside `gate_px` and drops the rest. It forms the innovation covariance as `H P Hᵀ + R` and applies the innovation [1]. `R` is the centroid variance on those coordinates.
 - When `cam_sigma_px` is in the state, that value is the centroid std passed to `pixel_measurement`. When `dist_k1` through `dist_k3` are in the state, those five numbers replace the camera's distortion for the prediction.
 - The pixel Jacobian is nonzero for `X`, `Y`, `phi`, and `cg_height` when that name is present. It has no column for the distortion coefficients, the centroid std, or the IMU calibration, so the update does not correct those states.
-- `correct_pose` uses `pose_sensor_covariance()`, one 6×6 matrix, when the caller does not pass a covariance. A missing camera pose returns the estimate unchanged.
+- `correct_pose` uses `pose_sensor_covariance()`, one 6×6 matrix, when the caller does not pass a covariance. Default `nis_gate` rejects poses whose NIS exceeds χ²₉₅ for six degrees of freedom; `None` disables the gate. A missing camera pose or a gated reject returns `None`.
 - The filter owns the estimate. The package owns the process function and the measurement function.
 
 #### 4.3 Calibration state (deferred)
@@ -117,14 +118,15 @@ SITL and the field run the same node: `ugv_estimator`, from `companion.launch.py
 
 - Subscribe to `/uav/beacon/observation` (`BeaconObservation`). Look up the camera pose in TF at the capture stamp (`tf_wait_s`, default 0.2 s).
 - Subscribe to `/ugv/mavros/rc/in` and hold the latest converted `(steer, throttle)`. Before the first message the command is `(0, 0)`. Ask the car for RC_CHANNELS at `rc_rate_hz` (20 Hz in bring-up). The channel numbers and the car's RCn_MIN, TRIM, MAX and DZ are node parameters with no default; `config/sim.yaml` carries the sim car's, and the field values are unmeasured.
-- On a beacon frame with a camera pose: if there is no estimate (or lock was lost), start from the detector pose in the map and publish before the pixel update. Otherwise call `predict` in steps of `process_dt_s` up to the frame stamp, then `pixel_draft` / `pixel_innovation` / `apply` with `gate_px` (default 5). A predicted LED with no centroid is omitted. `NoMeasurement` leaves the prediction.
+- On a beacon frame with a camera pose: if there is no estimate (or lock was lost), start from the detector pose in the map and publish; that start frame is not also updated. Otherwise call `predict` in steps of `process_dt_s` up to the frame stamp, then exactly one measurement path:
+  - `pose_valid`: `correct_pose` with the default NIS gate; refresh `last_fix` only on accept.
+  - else: `pixel_draft` / `pixel_innovation` / `apply` with `gate_px` (default 5); refresh `last_fix` only when association succeeds. When `stabilize` is true, centroids are nadir-derotated and projection uses the matching camera attitude (`stabilizer-design.md`); the detector and FPV stay on raw images. A predicted LED with no centroid is omitted. `NoMeasurement` leaves the prediction.
 - Publish `/ugv/odom` and TF `map` → `ugv/base_link` after a start and after each later frame. `z` is `beacon_height_m` (0.13 m in sim).
-- `/ugv/track_status` at `status_rate_hz` (10 Hz): ACQUIRING, LOCKED, or LOST after `lost_after_s` without an associated frame. Default 0.5 s; sim sets 5.0 s.
+- `/ugv/track_status` at `status_rate_hz` (10 Hz): ACQUIRING, LOCKED, or LOST after `lost_after_s` without an accepted pose or associated pixel frame. Default 0.5 s; sim sets 5.0 s.
 
 **Not shipped (package API / later node work)**
 
 - Timer-driven `predict` between frames.
-- `correct_pose` on a detector pose when pixels do not associate.
 - `/ugv/model_param` (`ModelParam`) for calibration review on the bag.
 
 #### 4.6 When a step does not apply
@@ -136,9 +138,9 @@ SITL and the field run the same node: `ugv_estimator`, from `companion.launch.py
 
 These are the values the host check and the node use until a field or sim run replaces them. Status is `guess`, except the centroid std, which the sizing note marks `assumed`.
 
-The pose measurement noise is one 6×6 covariance, additive and white. It is diagonal. Translation 0.05 m. Rodrigues components 0.02 rad. The pixel measurement noise used on the ideal-model checks is `(0.3 px)²` on each associated centroid coordinate, independent. That value is **detector** bring-up \(\sigma_c\) only (`assumed`). It excludes pursuit-tilt image motion \(\sigma_{\mathrm{pose}}\) from `ekf-measurement-model-design.md` §4.2. Using detector-only \(R\) under SITL lean is a known model mismatch (bag `2026-12-04_19-27-34`).
+The pose measurement noise is one 6×6 covariance, additive and white. It is diagonal. Translation 0.05 m. Rodrigues components 0.02 rad. The pixel measurement noise used on the ideal-model checks is `(0.3 px)²` on each associated centroid coordinate, independent. That value is **detector** bring-up \(\sigma_c\) only (`assumed`). Using detector-only \(R\) under SITL lean is a known model mismatch (bag `2026-12-04_19-27-34`).
 
-`gate_px = 5` is valid only when inter-frame image motion is within about that gate (hover camera, or motion-compensated association). Uncompensated pursuit tilt makes `gate_px = 5` inconsistent with \(\sigma_{\mathrm{pose}}\).
+`gate_px = 5` is valid only when inter-frame image motion is within about that gate. Uncompensated pursuit tilt makes that gate inconsistent with lean image motion.
 
 `predict` adds `PROCESS_NOISE_STD` on the node and on the host replay; that addition is a bring-up guess, not part of the car dynamics model.
 
@@ -146,7 +148,8 @@ The pose measurement noise is one 6×6 covariance, additive and white. It is dia
 
 | Option | Tradeoff | Decision |
 |:-------|:---------|:---------|
-| Publish each beacon fix without a filter | No state between frames, and no place to retain a calibration | Replaced by the predict and pixel update the node runs |
+| Publish each beacon fix without a filter | No state between frames, and no place to retain a calibration | Replaced by predict plus gated pose or pixel update |
+| Pose and pixel updates on the same frame | Double-counts the same centroids into \(P\) | XOR: `pose_valid` → gated `correct_pose`, else pixels |
 | Carry the calibration inside `Odometry` | The pose message has no named parameter fields | Pose stays on `/ugv/odom`. Calibration goes on `ModelParam` |
 
 ### 6. Verification & Validation
@@ -176,7 +179,7 @@ The scripted camera pose isolates the filter, and this check closes no follow lo
 
 Same filter and process as §6.2. Camera pose comes from the quad plant under follow or a scripted acceleration so plant lean enters the SITL envelope in `../simulation/quad-plant-design.md`. Centroids are raw (no image stabilize). `gate_px = 5`. \(R\) from detector \(\sigma_c\) only. Seed set: 20. Report association rate, wrong-pair rate, NEES, and NIS.
 
-**Acceptance (pursuit-tilt raw).** Expected FAIL under the current filter: paired-frame fraction much below ideal, or NEES inside-band well below 50%, or position RMS well above 0.5 m. Negative control for the noise model. Reference: bag-matched host recreation (position RMS order 1–2 m, paired frames collapsed). Compensated-association PASS bounds wait for a Ready stabilize / predictive-gate design.
+**Acceptance (pursuit-tilt raw).** Expected FAIL under the current filter: paired-frame fraction much below ideal, or NEES inside-band well below 50%, or position RMS well above 0.5 m. Negative control for the noise model. Reference: bag-matched host recreation (position RMS order 1–2 m, paired frames collapsed). No compensated PASS threshold is claimed here.
 
 #### 6.3 SITL scenario
 
@@ -186,9 +189,9 @@ The estimator in the scenario is the `ugv_estimator` node from §4.5, the one `c
 2. Run one existing scenario. The node takes `/uav/beacon/observation`, the camera pose at the capture stamp, and `/ugv/mavros/rc/in`.
 3. Confirm the bag contains `/ugv/odom`. `/ugv/model_param` is not published yet (§4.5); calibration review on SITL waits on that topic.
 4. Leave the truth log outside the node. A comparison to truth is an offline read of that log.
-5. One run is a demonstration. Offline bag join reports numbers; it does not score a PASS on position until a Ready design claims compensation or a reduced design tilt \(\theta_d\).
+5. One run is a demonstration. Offline bag join reports numbers; it does not score a PASS on position under uncompensated lean.
 
-**Reporting fields (always, unscored until compensation exists):** tilt p95 and max; observation effective rate; fraction of inter-frame mean centroid jumps above `gate_px`; lock losses; position median and RMS; NEES and NIS fraction inside the band.
+**Reporting fields (unscored under lean):** tilt p95 and max; observation effective rate; fraction of inter-frame mean centroid jumps above `gate_px`; lock losses; position median and RMS; NEES and NIS fraction inside the band.
 
 The track and no-view procedures are scripted users. A follow scenario belongs to the follow user, not to this check.
 
@@ -206,13 +209,14 @@ The track and no-view procedures are scripted users. A follow scenario belongs t
 
 ### 8. Open Questions & Risks
 
-- The planar separation. Until it is set, `pose_correction` accepts nothing. A detector pose that is already a single pose updates through `correct_pose`.
+- `pose_correction` (measurement-package candidate separation) is unused; a separation bound is unset.
+- Rodrigues wrap near 180° looking down remains a risk for the pose residual under nadir viewing.
 - The pixel Jacobian has no column for distortion or for the noise parameters, so those states are used and recorded and are not corrected.
 - The package has no IMU measurement, so the IMU calibration is not corrected.
-- Uncompensated pursuit tilt makes `gate_px = 5` inconsistent with \(\sigma_{\mathrm{pose}}\). Either put pose motion into \(R\) with a predictive gate, or stabilize the IR image before associate. Widening the gate alone is rejected (§6.4).
+- Uncompensated pursuit tilt makes `gate_px = 5` inconsistent with lean image motion on the pixel path. Widening the gate alone is rejected (§6.4). Observation stabilize is a separate design (`stabilizer-design.md`); the live node enables it by default on the pixel path only.
 - A parked car with no RC input holds `(0, 0)`.
 - When the drone drives the car, it is a user that supplies the same manual command the filter already reads, `(steer, throttle)` on `/ugv/mavros/rc/in`. The filter does not grow a setpoint input. How the companion's command reaches the car's RC input in the field is open: MAVLink RC override through mavros `rc/override` is the candidate, and whether ArduRover accepts an override from the companion's system id is unverified.
-- Host seed set is 20 (§6.2). SITL position PASS waits for compensation or a reduced \(\theta_d\); until then bags report the §6.3 fields only.
+- Host seed set is 20 (§6.2). Bags under lean report the §6.3 fields only.
 
 ### 9. Development Plan
 
@@ -220,9 +224,8 @@ The track and no-view procedures are scripted users. A follow scenario belongs t
 |:------|:---------|:-------------|:-------|:-------|
 | 1. Filter in the model package | `evader_py.estimation.ekf`: `predict`, `correct_pixels`, `correct_pose` | FR-1, C-1 | — | Written |
 | 2. Host ideal-model runner | `python -m evader_py.host.scenario` on the example set | FR-1 | — | Written |
-| 3. Planar pose choice | `pose_correction` once a separation exists | FR-1 | — | Blocked |
-| 4. Estimator node | `ugv_estimator.py` calls `predict` and pixel update, publishes `/ugv/odom` | FR-1 | — | Written (sim/field) |
-| 5. Review topic | Publish `/ugv/model_param`; optional `correct_pose` / timer predict | FR-3 | — | Planned |
+| 3. Estimator node | `ugv_estimator.py` calls `predict` then gated `correct_pose` or pixel update (XOR), publishes `/ugv/odom` | FR-1 | — | Written (sim/field) |
+| 4. Review topic | Publish `/ugv/model_param`; optional timer predict | FR-3 | — | Planned |
 
 ### 10. Revision History
 
@@ -234,6 +237,9 @@ The track and no-view procedures are scripted users. A follow scenario belongs t
 | 1.3 | December 4, 2026 | Claude | Detector-only bring-up \(R\); pursuit-tilt host check and acceptance; SITL reporting fields; gate open item (Mr Scott, December 4). |
 | 1.4 | December 4, 2026 | Claude | Renamed document from car-ekf to evader-ekf (Mr Scott, December 4). |
 | 1.5 | December 4, 2026 | Claude | Aligned §3 / §4.5 with shipped node: frame predict + pixel update; no timer, `correct_pose`, or `model_param`; sim `lost_after_s` / `process_dt_s` (Mr Scott, December 4). |
+| 1.6 | December 5, 2026 | Claude | Strip predictive-gate / compensated-PASS fork; keep tilt FAIL as open risk. |
+| 1.7 | December 5, 2026 | Claude | Observation-level stabilize in the node before pixel update; FPV/detector raw. |
+| 1.8 | December 5, 2026 | Claude | Shipped node: gated `correct_pose` XOR pixel update; start frame unchanged. |
 
 ## References
 

@@ -9,3 +9,18 @@
     gate_px: 5.0
     publish_rate_hz: 1.0
     tf_rate_hz: 10.0
+
+# Goal server. battery_low_fraction is a placeholder; no field fraction is measured.
+/uav/goal_server:
+  ros__parameters:
+    battery_low_fraction: 1.0
+    follow:
+      height_m: 20.0
+      trail_m: [0.0, 0.0]
+
+# Mission client auto-starts FollowCar. Operator UI can start or cancel-and-land.
+/uav/mission:
+  ros__parameters:
+    mission: follow_car
+    follow_car:
+      duration_s: 3600.0

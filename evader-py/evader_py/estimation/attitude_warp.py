@@ -1,8 +1,9 @@
 """Attitude derotation for downward camera frames.
 
 Warps an image so measured camera lean matches a nadir (or smoothed)
-reference via the pinhole map ``u' ~ K R_corr K^{-1} u``. Used by the
-companion ``bore_stabilize`` node before beacon detection and FPV.
+reference via the pinhole map ``u' ~ K R_corr K^{-1} u``. Used by the FPV
+display prestep (``evader_operator.fpv``). Estimation uses centroid helpers
+in ``evader_py.estimation.stabilizer``, not this image warp, on the live path.
 """
 
 from __future__ import annotations
@@ -41,28 +42,12 @@ def nadir_base_R(R_world_from_base: np.ndarray) -> np.ndarray:
     return yaw_rotation(yaw)
 
 
-def clamp_corr_R(R_corr: np.ndarray, clamp_rad: float) -> np.ndarray:
-    """Limit the rotation angle of ``R_corr`` (axis–angle), preserving the axis."""
-    from evader_py.geom.geometry import rodrigues, rodrigues_inverse
-
-    limit = abs(float(clamp_rad))
-    R = np.asarray(R_corr, float).reshape(3, 3)
-    if not math.isfinite(limit) or limit <= 0.0:
-        return np.eye(3)
-    turn = rodrigues_inverse(R)
-    angle = float(np.linalg.norm(turn))
-    if angle <= limit or angle < 1e-14:
-        return R
-    return rodrigues(turn * (limit / angle))
-
-
 def correction_from_base(
     R_world_from_base: np.ndarray,
     R_base_from_optical: np.ndarray,
     *,
     ref: str = "nadir",
     R_smooth: np.ndarray | None = None,
-    clamp_rad: float = math.radians(25.0),
     smooth_alpha: float = 0.1,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
     """Correction and reference world-from-optical from base attitude + mount.
@@ -75,15 +60,13 @@ def correction_from_base(
     kind = str(ref).strip().lower()
     if kind == "nadir":
         R_ref = camera_R(nadir_base_R(R_base), R_mount)
-        R_corr = clamp_corr_R(R_ref.T @ R_cam, clamp_rad)
-        return R_corr, R_ref, None
+        return R_ref.T @ R_cam, R_ref, None
     if kind == "smooth":
         if R_smooth is None:
             R_ref = R_cam.copy()
         else:
             R_ref = _slerp_R(np.asarray(R_smooth, float), R_cam, float(smooth_alpha))
-        R_corr = clamp_corr_R(R_ref.T @ R_cam, clamp_rad)
-        return R_corr, R_ref, R_ref
+        return R_ref.T @ R_cam, R_ref, R_ref
     raise ValueError(f"unknown attitude ref {ref!r}")
 
 
