@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from evader_py.estimation.seeds import load_model, load_seeds
+from evader_py.estimation.model_checkpoints import load_model, load_seeds
 from evader_py.estimation.stabilizer import nadir_camera_inputs, stabilize_observations
 
 # Skip folders where yaw-only pose still associates well (no lean stress).

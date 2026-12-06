@@ -29,7 +29,7 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 try:
-    from evader_py.host.analyze.bag import CONSISTENCY_TOPICS as _TOPICS
+    from evader_py.host.analyze.companion_bag_reader import CONSISTENCY_TOPICS as _TOPICS
 except ImportError:  # host may run without the package on PYTHONPATH
     _TOPICS = (
         "/uav/bore_ir/camera_info",

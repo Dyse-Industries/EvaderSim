@@ -28,7 +28,7 @@ Related: [`../algorithms.md`](../algorithms.md), [`camera-localization-sizing.md
 
 - Algebra: `evader_py.estimation.beacon` (`detect_leds`, `solve_beacon`). No ROS imports.
 - Node: `beacon_detector` in `evader_perception`. Publishes while the goal server has activated it.
-- Layout and triangles: `SIM_LED_LAYOUT_BODY` and `SIM_LED_TRIANGLES` from `evader_py.estimation.scenes` (4-LED shared-edge layout).
+- Layout and triangles: `SIM_LED_LAYOUT_BODY` and `SIM_LED_TRIANGLES` from `evader_py.estimation.example_coefficients` (4-LED shared-edge layout).
 - Stateless per frame. Does not read UAV pose, truth, or fault flags.
 
 ```mermaid
@@ -58,6 +58,7 @@ class SolveLimits:
     gate_px: float
     max_rms_px: float
     min_matched: int
+
 
 def solve_beacon(
     points: np.ndarray,

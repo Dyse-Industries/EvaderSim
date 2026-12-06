@@ -6,9 +6,17 @@
 # Within-run estimands for host cross-run pooling (bag-parameter-stats).
 /companion/run_stats:
   ros__parameters:
-    gate_px: 5.0
+    gate_px: 12.0
     publish_rate_hz: 1.0
     tf_rate_hz: 10.0
+
+# Field-stack liveness: node graph + track_status / flight_phase heartbeats.
+/companion/health:
+  ros__parameters:
+    check_period_s: 1.0
+    startup_grace_s: 45.0
+    track_status_max_age_s: 1.0
+    log_throttle_s: 5.0
 
 # Goal server. battery_low_fraction is a placeholder; no field fraction is measured.
 /uav/goal_server:

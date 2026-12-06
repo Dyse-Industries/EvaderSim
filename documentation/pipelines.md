@@ -5,8 +5,8 @@ Three programs produce a result. They share a replay page and they do not share 
 | Pipeline | Entry | What it runs | What a number is |
 | :--- | :--- | :--- | :--- |
 | Sim test | `./evadersim test`, from `sim/` | Gazebo, both autopilots, and the companion. `evadersim_py` drives the car on `track`. | `run.json` with `step: done` (exit 0) or a timeout (`stopped_at`, exit 3). No accuracy scoring in the runner. |
-| Bag replay | `python -m evader_py.host.analyze.cli` | The recorded topics, on the host, after the stack is down. | `PASS` in `report.md` means the bag opened, the topics were present, and every parameter resolved. NEES, NIS, and tracking error are numbers. No cutoff is applied. |
-| Host runner | `python -m evader_py.host.scenario.runner` | The car model and the quad plant, in process. No Gazebo and no ROS. | NEES and NIS against a chi-square band. The band is a statistic. A single seed is a demonstration. |
+| Bag replay | `python -m evader_py.host.analyze.bag_analyze_cli` | The recorded topics, on the host, after the stack is down. | `PASS` in `report.md` means the bag opened, the topics were present, and every parameter resolved. NEES, NIS, and tracking error are numbers. No cutoff is applied. |
+| Host runner | `python -m evader_py.host.scenario.filter_scenario_runner` | The car model and the quad plant, in process. No Gazebo and no ROS. | NEES and NIS against a chi-square band. The band is a statistic. A single seed is a demonstration. |
 
 The hand steps, the result directory, and the mission fields are [start](start.md). File layouts and the bag's topics are [analysis](analysis/README.md).
 
@@ -30,8 +30,8 @@ flowchart LR
     subgraph host [Host, after the run]
         BAG[MCAP bag]
         TRUTH[truth jsonl]
-        AN[evader_py.host.analyze.cli]
-        SC[evader_py.host.scenario.runner]
+        AN[evader_py.host.analyze.bag_analyze_cli]
+        SC[evader_py.host.scenario.filter_scenario_runner]
         BAG --> AN
         TRUTH --> AN
         SC -->|ideal model| REPLAY[replay.html]
@@ -53,7 +53,7 @@ One command reruns the car filter and the follow law on a recorded bag. It does 
 
 ```bash
 cd evader-py
-python -m evader_py.host.analyze.cli path/to/bag.mcap
+python -m evader_py.host.analyze.bag_analyze_cli path/to/bag.mcap
 ```
 
 `--params` replaces only the keys that file names. `--truth` selects one truth file. The lookup order, the topic list, and the output files are [analysis](analysis/README.md).
@@ -72,8 +72,8 @@ This path does not read a bag. It steps the car model and the quad plant, runs t
 
 ```bash
 cd evader-py
-python -m evader_py.host.scenario.runner --profile slalom --runs 20 --replay
-python -m evader_py.host.scenario.replay ../sim/results/analysis/<run folder>
+python -m evader_py.host.scenario.filter_scenario_runner --profile slalom --runs 20 --replay
+python -m evader_py.host.scenario.scenario_replay_page ../sim/results/analysis/<run folder>
 ```
 
 The page says `ideal model (example parameters)`. Coefficients are the example set. The same HTML shell draws this page and the bag page. The wording comes from `run.json`.

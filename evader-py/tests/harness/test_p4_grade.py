@@ -45,7 +45,7 @@ def test_p4_verdict_contract(harness_root: Path, require_path: Callable[[Path], 
 
 @pytest.mark.p4
 def test_p4_planted_ranks_first(tmp_path: Path) -> None:
-    """P4 planted ranks first."""
+    """P4 planted truth-matching draw ranks first."""
     replay = DATA_DIR / "planted_replay"
     stamp = _load_json(replay / "source.json")["stamp"]
     mc = tmp_path / "mc"
@@ -66,6 +66,7 @@ def test_p4_planted_ranks_first(tmp_path: Path) -> None:
         json.dumps({"seed": 1, "params": {"gate_px": 5.0}, "noise": {"centroid_std_px": 0.4}})
         + "\n"
     )
+    # Planted estimates already match truth.jsonl in the fixture.
     shutil.copy(replay / "estimates.jsonl", d1 / "estimates.jsonl")
 
     out = tmp_path / "out"
@@ -83,6 +84,7 @@ def test_p4_planted_ranks_first(tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stderr
     verdict = _load_json(out / "verdict.json")
+    assert verdict["reference"] == "truth"
     assert verdict["scored_draws"][0]["draw"] == "draw_01"
 
 

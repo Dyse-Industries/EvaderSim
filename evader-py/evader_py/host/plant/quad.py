@@ -15,9 +15,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from evader_py.estimation.example_coefficients import bore_camera
 from evader_py.estimation.measurement import camera_in_map
-from evader_py.estimation.scenes import bore_camera
-from evader_py.geom.geometry import rodrigues
+from evader_py.geom.pinhole_frames import rodrigues
 
 GRAVITY = 9.80665
 

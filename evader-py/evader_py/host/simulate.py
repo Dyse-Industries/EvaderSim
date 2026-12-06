@@ -13,9 +13,9 @@ from typing import Any
 
 import numpy as np
 
+from evader_py.estimation.car_dynamics import State
 from evader_py.estimation.measurement import MeasurementModel
-from evader_py.estimation.process import State
-from evader_py.estimation.seeds import (
+from evader_py.estimation.model_checkpoints import (
     DEFAULT_ARCH,
     FilterSeeds,
     MeasurementSeeds,
@@ -24,7 +24,12 @@ from evader_py.estimation.seeds import (
     bringup_seeds,
     load_model,
 )
-from evader_py.host.pool import INITIAL_STD_KEYS, POOL_NOISE_KEYS, POOL_PARAM_KEYS
+from evader_py.host.pool import (
+    INITIAL_STD_KEYS,
+    POOL_NOISE_KEYS,
+    POOL_PARAM_KEYS,
+    PROCESS_NOISE_KEYS,
+)
 
 POSE_NAMES = ("X", "Y", "phi", "v")
 TRUTH_NAMES = ("X", "Y", "phi")
@@ -48,24 +53,30 @@ def _replay_seed(draw_seed: int, replay_id: str) -> int:
     return int.from_bytes(digest[:8], "little")
 
 
+def _pick(distributions: dict[str, Any], key: str, rng: np.random.Generator) -> float:
+    vals = distributions[key]["samples"]
+    return float(vals[int(rng.integers(0, len(vals)))])
+
+
 def _sample_draw(
     distributions: dict[str, Any], draw_seed: int
 ) -> tuple[dict[str, Any], dict[str, float]]:
     rng = np.random.default_rng(draw_seed)
     params: dict[str, Any] = {}
     for key in POOL_PARAM_KEYS:
-        vals = distributions[key]["samples"]
-        params[key] = float(vals[int(rng.integers(0, len(vals)))])
-    init_std = []
-    for key in INITIAL_STD_KEYS:
-        vals = distributions[key]["samples"]
-        init_std.append(float(vals[int(rng.integers(0, len(vals)))]))
+        params[key] = _pick(distributions, key, rng)
+    init_std = [_pick(distributions, key, rng) for key in INITIAL_STD_KEYS]
     params["initial_std"] = init_std
+    params["process_noise_std"] = {
+        name: _pick(distributions, key, rng)
+        for key, name in zip(PROCESS_NOISE_KEYS, ("X", "Y", "phi", "v"), strict=True)
+    }
 
     noise: dict[str, float] = {}
     for key in POOL_NOISE_KEYS:
-        vals = distributions[key]["samples"]
-        noise[key] = float(vals[int(rng.integers(0, len(vals)))])
+        noise[key] = _pick(distributions, key, rng)
+    # Filter R is a searched parameter (cam_sigma_px); keep it in noise for draw.json.
+    noise["cam_sigma_px"] = float(params["cam_sigma_px"])
     return params, noise
 
 
@@ -88,14 +99,17 @@ def _simulate_replay(
         measurement=MeasurementSeeds(
             beacon_height_m=float(sampled_params["beacon_height_m"]),
             gate_px=float(sampled_params["gate_px"]),
-            sigma_c_px=base_seeds.measurement.sigma_c_px,
+            sigma_c_px=float(sampled_params["cam_sigma_px"]),
             camera_intrinsics=base_params["camera_intrinsics"],
             led_positions_body_m=base_params["led_positions_body_m"],
         ),
         filter=FilterSeeds(
             initial_std=[float(v) for v in sampled_params["initial_std"]],
             lost_after_s=float(sampled_params["lost_after_s"]),
-            process_noise_std=base_seeds.filter.process_noise_std,
+            process_noise_std={
+                name: float(sampled_params["process_noise_std"][name])
+                for name in ("X", "Y", "phi", "v")
+            },
             pose_std=base_seeds.filter.pose_std,
         ),
         provenance={"replay_seed": replay_seed},

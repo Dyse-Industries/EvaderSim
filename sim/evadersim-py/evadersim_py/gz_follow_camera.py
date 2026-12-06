@@ -8,7 +8,7 @@ CLI, which floods Gazebo with ``Host unreachable`` replies).
 Transport callbacks only enqueue. One owner loop drains the mailbox and owns
 all mutable state (no locks).
 
-    python3 -m evadersim_py.simcam --world air_ground
+    python3 -m evadersim_py.gz_follow_camera --world air_ground
 """
 
 from __future__ import annotations

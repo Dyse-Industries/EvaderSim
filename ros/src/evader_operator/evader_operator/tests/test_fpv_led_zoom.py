@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from evader_operator.stabilize import (
+from evader_operator.fpv_led_zoom import (
     ZoomCenter,
     center_crop,
     focal_px,
@@ -27,6 +27,13 @@ class Stabilize(unittest.TestCase):
         u, v = com
         self.assertAlmostEqual(u, 40.0, places=0)
         self.assertAlmostEqual(v, 20.0, places=0)
+
+    def test_led_com_accepts_single_pixel_when_min_area_one(self) -> None:
+        """RGB-scale disks can be 1–3 px; min_area=1 still returns a CoM."""
+        img = np.zeros((20, 20, 3), dtype=np.uint8)
+        img[7, 11] = 255
+        self.assertEqual(led_com(img, threshold=200, min_area=1), (11.0, 7.0))
+        self.assertIsNone(led_com(img, threshold=200, min_area=4))
 
     def test_led_com_none_when_dark(self) -> None:
         """No bright pixels yields None."""
@@ -85,11 +92,18 @@ class ZoomCenterFilter(unittest.TestCase):
         self.assertAlmostEqual(u, 25.0)
         self.assertAlmostEqual(v, 10.0)
 
-    def test_miss_clears_centre(self) -> None:
-        """Absent LED clears the centre."""
-        z = ZoomCenter(alpha=0.12, lead_s=0.0)
+    def test_miss_clears_centre_when_hold_zero(self) -> None:
+        """Absent LED clears immediately when hold_s is zero."""
+        z = ZoomCenter(alpha=0.12, lead_s=0.0, hold_s=0.0)
         z.update((30.0, 15.0), now=1.0)
-        self.assertIsNone(z.update(None, now=2.0))
+        self.assertIsNone(z.update(None, now=1.0))
+
+    def test_miss_holds_then_clears(self) -> None:
+        """Absent LED keeps the last centre until hold_s, then clears."""
+        z = ZoomCenter(alpha=0.12, lead_s=0.0, hold_s=0.4)
+        z.update((30.0, 15.0), now=1.0)
+        self.assertEqual(z.update(None, now=1.2), (30.0, 15.0))
+        self.assertIsNone(z.update(None, now=1.41))
 
     def test_lead_offsets_returned_centre(self) -> None:
         """Returned centre advances by lead_s times the relative image rate."""

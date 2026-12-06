@@ -23,8 +23,8 @@ from enum import Enum, auto
 
 import numpy as np
 
-from evader_py.estimation.process import State
-from evader_py.geom.geometry import (
+from evader_py.estimation.car_dynamics import State
+from evader_py.geom.pinhole_frames import (
     CameraGeometry,
     numerical_jacobian,
     project_points,
@@ -214,6 +214,33 @@ def associate(predicted_px: np.ndarray, centroids_px: np.ndarray, gate_px: float
         used_led.add(i)
         used_centroid.add(j)
         pairs.append((i, j))
+    return pairs
+
+
+def associate_by_ids(
+    predicted_px: np.ndarray, centroids_px: np.ndarray, led_ids: Sequence[int]
+) -> list:
+    """Pair centroids to LEDs by detector ``led_ids``. ``-1`` and duplicates are skipped.
+
+    Used when the detector has already labeled the blobs. Does not apply a spatial gate:
+    the filter update absorbs the residual.
+    """
+    predicted_px = np.asarray(predicted_px, dtype=float).reshape(-1, 2)
+    centroids_px = np.asarray(centroids_px, dtype=float).reshape(-1, 2)
+    if len(led_ids) != len(centroids_px):
+        raise ValueError("led_ids length has to match the centroid count")
+    pairs = []
+    used_led: set[int] = set()
+    for blob, raw in enumerate(led_ids):
+        led = int(raw)
+        if led < 0 or led >= len(predicted_px) or led in used_led:
+            continue
+        if not np.isfinite(predicted_px[led]).all():
+            continue
+        if not np.isfinite(centroids_px[blob]).all():
+            continue
+        used_led.add(led)
+        pairs.append((led, blob))
     return pairs
 
 
@@ -479,7 +506,7 @@ class MeasurementModel:
         """Bind measurement geometry and noise from a seed checkpoint."""
         from dataclasses import replace
 
-        from evader_py.estimation.scenes import bore_camera
+        from evader_py.estimation.example_coefficients import bore_camera
 
         intr = seeds.camera_intrinsics
         self.geometry = replace(

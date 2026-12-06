@@ -10,7 +10,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 
-from . import ros_log as log
+from . import operator_logger as log
 
 COPTER_MODES = {
     0: "Stabilize",

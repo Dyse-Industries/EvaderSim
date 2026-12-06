@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Discrete extended Kalman filter for the car.
 
-The process is ``evader_py.estimation.process.Model``. A predict adds no process
+The process is ``evader_py.estimation.car_dynamics.Model``. A predict adds no process
 noise. A pixel update uses the centroids that associate, with independent
 centroid noise. A pose update uses one 6×6 measurement covariance. The
 bring-up values are guesses. None of them is a measurement of this car.
@@ -17,10 +17,12 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from evader_py.estimation.car_dynamics import Model, State
 from evader_py.estimation.measurement import (
     NoMeasurement,
     PixelUpdate,
     associate,
+    associate_by_ids,
     beacon_pose,
     pixel_measurement,
     pose_jacobian,
@@ -28,9 +30,13 @@ from evader_py.estimation.measurement import (
 from evader_py.estimation.measurement import (
     _body_in_optical as beacon_rotation,
 )
-from evader_py.estimation.process import Model, State
-from evader_py.geom.geometry import CameraGeometry, numerical_jacobian, rodrigues, rodrigues_inverse
-from evader_py.geom.record import Record
+from evader_py.geom.param_provenance import Record
+from evader_py.geom.pinhole_frames import (
+    CameraGeometry,
+    numerical_jacobian,
+    rodrigues,
+    rodrigues_inverse,
+)
 
 # Sizing-note centroid std. Bring-up value.
 BRINGUP_SIGMA_C_PX = 0.3
@@ -168,7 +174,7 @@ def predict(
 ) -> Estimate:
     """Time update. A raised ``Model.step`` leaves the estimate as it stands.
 
-    ``command`` is the car's manual command, ``evader_py.estimation.rc.manual_command``. The covariance
+    ``command`` is the car's manual command, ``evader_py.estimation.rover_manual_rc.manual_command``. The covariance
     is propagated with the Jacobian, then ``process_noise(...)`` is added. ``process_noise_std``
     defaults to ``PROCESS_NOISE_STD``; pass ``{}`` for none.
     """
@@ -288,17 +294,23 @@ def pixel_innovation(
     centroids_px: np.ndarray,
     draft: PixelUpdate | NoMeasurement,
     gate_px: float,
+    led_ids: Sequence[int] | None = None,
 ) -> Innovation | None:
-    """Innovation on the centroids that associate inside ``gate_px``.
+    """Innovation on associated centroids.
 
-    ``None`` for ``NoMeasurement`` or a frame in which nothing associates.
+    When ``led_ids`` labels the blobs (detector solve), pair by those IDs.
+    Otherwise pair greedily inside ``gate_px``. ``None`` for ``NoMeasurement``
+    or a frame in which nothing associates.
     """
     if isinstance(draft, NoMeasurement):
         return None
     if tuple(draft.names) != estimate.names:
         raise ValueError("pixel Jacobian names do not match the estimate")
     centroids = np.asarray(centroids_px, dtype=float).reshape(-1, 2)
-    pairs = associate(draft.predicted_px, centroids, gate_px)
+    if led_ids is not None and len(led_ids) == len(centroids) and any(int(i) >= 0 for i in led_ids):
+        pairs = associate_by_ids(draft.predicted_px, centroids, led_ids)
+    else:
+        pairs = associate(draft.predicted_px, centroids, gate_px)
     if not pairs:
         return None
     rows = []
@@ -324,13 +336,14 @@ def correct_pixels(
     centroids_px: np.ndarray,
     draft: PixelUpdate | NoMeasurement,
     gate_px: float,
+    led_ids: Sequence[int] | None = None,
 ) -> Estimate:
-    """Update on the centroids that associate inside ``gate_px``.
+    """Update on associated centroids (by ``led_ids`` when given, else ``gate_px``).
 
     A predicted LED with no centroid, and a centroid with no LED, are omitted.
     ``NoMeasurement``, or a frame in which nothing associates, leaves the estimate.
     """
-    innov = pixel_innovation(estimate, centroids_px, draft, gate_px)
+    innov = pixel_innovation(estimate, centroids_px, draft, gate_px, led_ids=led_ids)
     return estimate if innov is None else apply(estimate, innov)
 
 
@@ -559,8 +572,13 @@ class Estimator:
                     draft = meas.pixel_measurement(
                         State(estimate.names, estimate.mean), cam_pos, cam_rot
                     )
+                    led_ids = obs.get("led_ids")
                     innov = pixel_innovation(
-                        estimate, np.asarray(centroids, dtype=float), draft, meas.gate_px
+                        estimate,
+                        np.asarray(centroids, dtype=float),
+                        draft,
+                        meas.gate_px,
+                        led_ids=led_ids if led_ids else None,
                     )
                     if innov is not None:
                         estimate = apply(estimate, innov)

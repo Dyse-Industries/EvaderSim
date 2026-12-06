@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from evader_py.geom.record import Record, format_records
+from evader_py.geom.param_provenance import Record, format_records
 
 # Gazebo camera (+X look, +Y left, +Z up) to the optical frame
 # (x right, y down, z toward the scene).

@@ -4,7 +4,7 @@ Companion assembly: launch, sim/field config, and the rqt perspective. No algori
 
 | Path | What it is |
 | :--- | :--- |
-| `launch/companion.launch.py` | Starts mavlink-router, both mavros instances, the camera mount, and the four nodes. Argument `config:=sim` or `config:=field`. |
+| `launch/companion.launch.py` | Starts mavlink-router, both mavros instances, the camera mount, field nodes (respawn on crash), and companion health. Argument `config:=sim` or `config:=field`. |
 | `launch/rqt.launch.py` | Opens the saved rqt layout (`perspectives/evadersim.perspective`). Needs a display. |
 | `config/sim.yaml`, `config/field.yaml` | Parameters every node takes. Sim sets `use_sim_time`. |
 | `config/mavros/` | Plugin lists for `/uav/mavros` and `/ugv/mavros` |

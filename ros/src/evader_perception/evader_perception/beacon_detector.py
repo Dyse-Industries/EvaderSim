@@ -14,7 +14,7 @@ from sensor_msgs.msg import CameraInfo, Image
 
 from evader_msg_io import Ros2BeaconObservationPub
 from evader_py.estimation import beacon
-from evader_py.estimation.scenes import SIM_LED_LAYOUT_BODY, SIM_LED_TRIANGLES
+from evader_py.estimation.example_coefficients import SIM_LED_LAYOUT_BODY, SIM_LED_TRIANGLES
 
 
 class BeaconDetector(LifecycleNode):

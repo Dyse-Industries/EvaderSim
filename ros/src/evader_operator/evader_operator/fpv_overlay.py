@@ -23,12 +23,12 @@ def annotate(
     *,
     label: str | None = None,
     lines: Sequence[str] | None = None,
-    batteries: Sequence[tuple[str, float | None]] | None = None,
+    health: tuple[str, str] | None = None,
     points: Iterable[Sequence[float]] | None = None,
     boxes: Iterable[Sequence[float]] | None = None,
     seam_y: int | None = None,
 ) -> np.ndarray:
-    """Return a copy of ``img`` with optional HUD, points, boxes, and a seam line."""
+    """Return a copy of ``img`` with optional HUD, health badge, points, boxes, seam."""
     import cv2
 
     if img.ndim != 3 or img.shape[2] != 3:
@@ -53,39 +53,32 @@ def annotate(
         for line in lines:
             cv2.putText(bgr, line, (4, y), cv2.FONT_HERSHEY_SIMPLEX, 0.3, _WHITE, 1, cv2.LINE_AA)
             y += 11
-    if batteries:
-        _draw_batteries(bgr, batteries)
+    if health is not None:
+        _draw_health(bgr, health)
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
 
-def _draw_batteries(bgr: np.ndarray, batteries: Sequence[tuple[str, float | None]]) -> None:
-    """Draw named battery bars in the top-right corner."""
+def _draw_health(bgr: np.ndarray, health: tuple[str, str]) -> None:
+    """Draw the companion health badge in the top-right corner."""
     import cv2
 
-    bar_w, bar_h, gap = 40, 6, 3
+    level, text = health
+    color = _LIME if level == "ok" else _ORANGE if level == "warn" else _RED
+    scale, thickness = 0.35, 1
+    (tw, th), baseline = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, thickness)
+    pad = 3
     x1 = bgr.shape[1] - 4
-    y = 4
-    for name, pct in batteries:
-        x0 = x1 - bar_w
-        cv2.rectangle(bgr, (x0, y), (x1, y + bar_h), _WHITE, 1, cv2.LINE_AA)
-        if pct is None:
-            text = f"{name} ?"
-            color = _YELLOW
-        else:
-            fill = max(0.0, min(1.0, float(pct) / 100.0))
-            color = _LIME if fill >= 0.4 else _ORANGE if fill >= 0.2 else _RED
-            if fill > 0:
-                xf = x0 + 1 + round((bar_w - 2) * fill)
-                cv2.rectangle(bgr, (x0 + 1, y + 1), (xf, y + bar_h - 1), color, -1)
-            text = f"{name} {pct:.0f}%"
-        cv2.putText(
-            bgr,
-            text,
-            (x0 - 4 - 5 * len(text), y + bar_h),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.28,
-            color,
-            1,
-            cv2.LINE_AA,
-        )
-        y += bar_h + gap
+    x0 = max(4, x1 - tw - 2 * pad)
+    y0 = 4
+    y1 = y0 + th + baseline + 2 * pad
+    cv2.rectangle(bgr, (x0, y0), (x1, y1), color, 1, cv2.LINE_AA)
+    cv2.putText(
+        bgr,
+        text,
+        (x0 + pad, y0 + pad + th),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        scale,
+        color,
+        thickness,
+        cv2.LINE_AA,
+    )

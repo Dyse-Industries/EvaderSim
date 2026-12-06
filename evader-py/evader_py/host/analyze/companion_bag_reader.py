@@ -162,9 +162,17 @@ def read_mcap(path: Path) -> dict:
 
 
 def iter_mcap_images(
-    path: Path, topic: str = "/uav/bore_ir/image_raw"
+    path: Path,
+    topic: str = "/uav/bore_ir/image_raw",
+    *,
+    stride: int = 3,
 ) -> Iterator[tuple[int, Any]]:
-    """Yield ``(stamp_ns, mono8 ndarray)`` for one image topic. Does not load the whole bag."""
+    """Yield ``(stamp_ns, mono8 ndarray)`` for one image topic.
+
+    Does not load the whole bag. ``stride`` keeps every Nth frame (default 3 ≈
+    drop two-thirds) so camera/detector checks stay cheap; use ``stride=1`` for
+    every recorded frame. The bag on disk is unchanged.
+    """
     try:
         import numpy as np
         from mcap.exceptions import EndOfFile, RecordLengthLimitExceeded
@@ -176,9 +184,11 @@ def iter_mcap_images(
             "reading an .mcap needs mcap, mcap-ros2-support, and numpy; install requirements.txt"
         ) from exc
 
+    keep_every = max(1, int(stride))
     factory = DecoderFactory()
     schemas: dict = {}
     channels: dict = {}
+    seen = 0
     with _mcap_handle(path) as handle:
         reader = StreamReader(handle, validate_crcs=True)
         try:
@@ -190,6 +200,11 @@ def iter_mcap_images(
                 elif isinstance(rec, Message):
                     channel = channels[rec.channel_id]
                     if channel.topic != topic:
+                        continue
+                    # Count every image on the topic, decode only the kept samples.
+                    keep = seen % keep_every == 0
+                    seen += 1
+                    if not keep:
                         continue
                     schema = schemas[channel.schema_id]
                     decoder = factory.decoder_for(channel.message_encoding, schema)

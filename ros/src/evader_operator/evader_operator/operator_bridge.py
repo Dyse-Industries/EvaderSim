@@ -24,12 +24,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import ros_log as log
-from .camera import DRIVER_CAMERAS, RAW_CAMERAS, Cameras
+from . import operator_logger as log
+from .browser_websocket import ConnectionClosed, WebSocket, handshake_response
 from .car_radio import CarRcRadio, UdpCarRcRadio, make_car_radio
 from .channel_map import ChannelMap, VehicleInput
 from .gz_client import WorldControl
-from .websocket import ConnectionClosed, WebSocket, handshake_response
+from .mjpeg_camera_feeds import DRIVER_CAMERAS, RAW_CAMERAS, Cameras
 
 SEND_PERIOD = 0.02
 STATUS_PERIOD = 0.1
@@ -85,12 +85,21 @@ class Bridge:
         self.pages: set[WebSocket] = set()
         self.cameras = cameras
         self.mission = mission
+        self.health: dict[str, Any] = {"level": "ok", "checks": []}
         if car_radio is not None and "car" in self.vehicles:
             self.vehicles["car"].radio = car_radio
         else:
             for v in self.vehicles.values():
                 if v.map.vehicle == "car" and v.radio is None:
                     v.radio = UdpCarRcRadio("127.0.0.1", v.map.sitl_rc_port)
+
+    def set_health(self, snapshot: dict[str, Any] | None) -> None:
+        """Replace the latched companion health snapshot from ``/companion/health``."""
+        if not snapshot or not isinstance(snapshot, dict):
+            return
+        level = str(snapshot.get("level") or "ok")
+        checks = snapshot.get("checks") if isinstance(snapshot.get("checks"), list) else []
+        self.health = {"level": level, "checks": checks}
 
     async def fail(self, v: Vehicle, reason: str) -> None:
         """Record a controller error and pause the world."""
@@ -284,11 +293,12 @@ class Bridge:
         v.sent += 1
 
     def status(self) -> dict:
-        """Pause flag, mission state, and each vehicle's connection and arm/mode."""
+        """Pause flag, mission state, companion health, and each vehicle's link."""
         return {
             "type": "status",
             "paused": self.world.paused,
             "mission": None if self.mission is None else self.mission.state,
+            "health": self.health,
             "vehicles": {
                 name: {
                     "connected": v.client is not None,
@@ -483,7 +493,7 @@ async def run_bridge(
         await asyncio.gather(server.serve_forever(), bridge.run_loops())
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None) -> None:  # noqa: PLR0915
     """Parse arguments, start ROS when available, and run the bridge."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--map", action="append", help="vehicle map file (repeat)")
@@ -551,7 +561,24 @@ def main(argv: list[str] | None = None) -> None:
         maps, world, args.timeout, cameras=cameras, car_radio=car_radio, mission=mission
     )
     if node is not None:
+        from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
+        from std_msgs.msg import String
+
         from .mavros_link import MavrosLink
+
+        def _on_health(msg: String) -> None:
+            try:
+                bridge.set_health(json.loads(msg.data))
+            except json.JSONDecodeError:
+                log.warn("companion health JSON decode failed")
+
+        latch = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
+        node.create_subscription(String, "/companion/health", _on_health, latch)
 
         for v in bridge.vehicles.values():
             if not v.map.mode_set:

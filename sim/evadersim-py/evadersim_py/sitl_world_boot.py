@@ -7,8 +7,8 @@ import threading
 import time
 from typing import Any
 
-from evadersim_py.wait import gz_world_up, tcp_up, udp_port_bound
-from evadersim_py.world import spawn_car, wait_for
+from evadersim_py.gz_car_spawn import spawn_car, wait_for
+from evadersim_py.gz_port_ready import gz_world_up, tcp_up, udp_port_bound
 
 log = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ class Ports:
 
 def boot(world: str, pose: dict[str, float]) -> Ports | None:
     """Wait for the world, ensure the car (and 9012) exist, and hold serial 0."""
-    from evadersim_py import mav
+    from evadersim_py import mavlink_connect
 
     if not wait_for(lambda: gz_world_up(world), 300):
         log.error("Gazebo world did not come up")
@@ -66,7 +66,7 @@ def boot(world: str, pose: dict[str, float]) -> Ports | None:
         return None
     if not wait_for(lambda: tcp_up("127.0.0.1", 5760), 120):
         return None
-    rover = mav.connect("tcp:127.0.0.1:5770")
-    copter = mav.connect("tcp:127.0.0.1:5760")
+    rover = mavlink_connect.connect("tcp:127.0.0.1:5770")
+    copter = mavlink_connect.connect("tcp:127.0.0.1:5760")
     log.info("serial 0 open on both vehicles")
     return Ports(copter, rover)

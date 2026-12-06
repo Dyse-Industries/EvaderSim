@@ -7,8 +7,8 @@ import unittest
 
 import numpy as np
 
-from evader_operator.fpv import derotate_downward
-from evader_py.geom.geometry import body_rotation, optical_mount
+from evader_operator.fpv_bore_mux import derotate_downward
+from evader_py.geom.pinhole_frames import body_rotation, optical_mount
 
 
 class DerotateDownward(unittest.TestCase):

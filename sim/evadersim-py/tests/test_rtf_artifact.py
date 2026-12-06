@@ -7,7 +7,7 @@ import os
 import unittest
 from pathlib import Path
 
-from evadersim_py.record import rtf_from_truth
+from evadersim_py.harness_jsonl import rtf_from_truth
 
 # Host path under sim/; set EVADER_RTF_RUN to a results/track/<case> directory.
 _DEFAULT_HINT = Path(__file__).resolve().parents[2] / "results"

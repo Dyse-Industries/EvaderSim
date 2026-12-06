@@ -16,7 +16,8 @@ setup(
     entry_points={
         "console_scripts": [
             "ugv_estimator = evader_estimation.ugv_estimator:main",
-            "run_stats = evader_estimation.run_stats:main",
+            "run_stats = evader_estimation.run_stats_node:main",
+            "companion_health = evader_estimation.companion_health:main",
         ]
     },
 )

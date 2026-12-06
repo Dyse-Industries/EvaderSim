@@ -1,4 +1,4 @@
-"""Smoke and track procedures. Canonical entry: python3 -m evadersim_py.runner."""
+"""Smoke and track procedures. Canonical entry: python3 -m evadersim_py.smoke_track_runner."""
 
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ from evadersim_py.car_driver import (
     load_rc,
     path_length_m,
 )
-from evadersim_py.record import rtf_from_truth, write_json
-from evadersim_py.ros import (
+from evadersim_py.harness_jsonl import rtf_from_truth, write_json
+from evadersim_py.sitl_flight_helpers import (
     LAND_LIMIT_S,
     Flight,
     LockHold,
@@ -31,7 +31,7 @@ from evadersim_py.ros import (
     wait_disarm,
     wait_flag,
 )
-from evadersim_py.runtime import boot
+from evadersim_py.sitl_world_boot import boot
 
 log = logging.getLogger(__name__)
 

@@ -20,7 +20,7 @@ from rclpy.qos import qos_profile_sensor_data
 
 from evader_interfaces.msg import FlightPhase, TrackStatus
 from evader_msg_io import PHASE, Ros2PosePub, Ros2TwistPub, car_estimate_from_odom, yaw_of
-from evader_py.guidance import follow as law
+from evader_py.guidance import viewing_follow as law
 
 FOLLOW_GAINS = ("kp", "kff", "kz", "height_m", "v_max", "vz_max", "k_yaw", "yaw_rate_max")
 

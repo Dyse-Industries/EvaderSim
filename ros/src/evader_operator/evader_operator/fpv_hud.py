@@ -27,18 +27,36 @@ def hud_stamp(now: datetime | None = None, machine_id: str | None = None) -> str
     return f"{stamp}  {machine_id or MACHINE_ID}"
 
 
+def health_badge(health: dict[str, Any] | None) -> tuple[str, str]:
+    """Top-right badge ``(level, short label)`` from ``/companion/health`` JSON."""
+    if not health or not isinstance(health, dict):
+        return "warn", "health ?"
+    level = str(health.get("level") or "ok")
+    if level == "ok":
+        return "ok", "health ok"
+    checks = health.get("checks") if isinstance(health.get("checks"), list) else []
+    bad = [c for c in checks if isinstance(c, dict) and c.get("level") in ("error", "warn")]
+    if not bad:
+        return level, f"health {level}"
+    first = bad[0]
+    name = str(first.get("name") or "node")
+    # Prefer the leaf name so the badge stays readable on the crop.
+    short = name.rsplit("/", 1)[-1] if name else "node"
+    msg = str(first.get("message") or level)
+    return level, f"{short} {msg}"
+
+
 def hud_from_status(
     status: dict[str, Any] | None,
     *,
     now: datetime | None = None,
     machine_id: str | None = None,
-) -> tuple[list[str], list[tuple[str, float | None]]]:
-    """Build HUD text lines and battery bars from one status snapshot."""
+) -> tuple[list[str], tuple[str, str]]:
+    """Build left HUD lines and the top-right companion health badge."""
     lines: list[str] = [hud_stamp(now=now, machine_id=machine_id)]
     if not status:
         lines.append("status: waiting for bridge")
-        return lines, []
-    batteries: list[tuple[str, float | None]] = []
+        return lines, ("warn", "health ?")
     if status.get("paused"):
         lines.append("PAUSED")
     vehicles = status.get("vehicles") or {}
@@ -46,7 +64,6 @@ def hud_from_status(
         info = vehicles.get(name)
         if not info:
             lines.append(f"{name}: no link")
-            batteries.append((name, None))
             continue
         armed = info.get("armed")
         arm = "no link" if armed is None else ("Armed" if armed else "Disarmed")
@@ -56,6 +73,5 @@ def hud_from_status(
         err = info.get("error")
         extra = f" ERR {err}" if err else ""
         lines.append(f"{name}: {arm} {mode}{volt_s}{extra}")
-        pct = info.get("battery_pct")
-        batteries.append((name, float(pct) if isinstance(pct, (int, float)) else None))
-    return lines, batteries
+    health = status.get("health") if isinstance(status.get("health"), dict) else None
+    return lines, health_badge(health)

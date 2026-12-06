@@ -7,13 +7,11 @@ import subprocess
 import time
 from collections.abc import Callable
 
-from evadersim_py.awake import AwakeClock
-
 
 def wait_for(pred: Callable[[], bool], timeout: float) -> bool:
-    """Poll pred once a second and return whether it became true before the awake timeout."""
-    clock = AwakeClock()
-    while clock.elapsed() < timeout:
+    """Poll pred once a second and return whether it became true before timeout."""
+    end = time.time() + timeout
+    while time.time() < end:
         if pred():
             return True
         time.sleep(1)

@@ -1,6 +1,6 @@
 """EMA zoom centre with relative-velocity lead.
 
-Same filter the FPV page uses (``evader_operator.stabilize``). Kept here so
+Same filter the FPV page uses (``evader_operator.fpv_led_zoom``). Kept here so
 host analysis can replay it without importing the web UI package.
 """
 
@@ -46,8 +46,8 @@ class ZoomCenter:
 
     Fresh CoM measurements blend with a small alpha. The optional image-plane
     rate from ``v_car - v_quad`` advances the returned centre by ``lead_s`` so
-    the crop leads like a PD follower. A frame with no LED measurement clears
-    the centre.
+    the crop leads like a PD follower. A miss holds the last centre for
+    ``hold_s``, then clears (wide view).
     """
 
     def __init__(
@@ -55,13 +55,16 @@ class ZoomCenter:
         *,
         alpha: float = 0.12,
         lead_s: float = 0.25,
+        hold_s: float = 0.5,
     ) -> None:
-        """Configure EMA alpha and relative-velocity lead."""
+        """Configure EMA alpha, relative-velocity lead, and miss hold."""
         self.alpha = max(0.0, min(float(alpha), 1.0))
         self.lead_s = max(0.0, float(lead_s))
+        self.hold_s = max(0.0, float(hold_s))
         self._uv: tuple[float, float] | None = None
         self._rate: tuple[float, float] = (0.0, 0.0)
         self._last_t: float | None = None
+        self._last_meas_t: float | None = None
 
     def update(
         self,
@@ -77,19 +80,27 @@ class ZoomCenter:
         self._last_t = t
 
         if measured is None:
-            self._uv = None
-            self._rate = (0.0, 0.0)
-            return None
-
-        u, v = float(measured[0]), float(measured[1])
-        if self._uv is None:
-            self._uv = (u, v)
+            if (
+                self._uv is None
+                or self._last_meas_t is None
+                or (t - self._last_meas_t) >= self.hold_s
+            ):
+                self._uv = None
+                self._rate = (0.0, 0.0)
+                self._last_meas_t = None
+                return None
+            u, v = self._uv
         else:
-            a = self.alpha
-            pu, pv = self._uv
-            self._uv = (a * u + (1.0 - a) * pu, a * v + (1.0 - a) * pv)
+            self._last_meas_t = t
+            u, v = float(measured[0]), float(measured[1])
+            if self._uv is None:
+                self._uv = (u, v)
+            else:
+                a = self.alpha
+                pu, pv = self._uv
+                self._uv = (a * u + (1.0 - a) * pu, a * v + (1.0 - a) * pv)
+            u, v = self._uv
 
-        u, v = self._uv
         lead = self.lead_s
         if not (math.isfinite(ru) and math.isfinite(rv)):
             ru, rv = 0.0, 0.0

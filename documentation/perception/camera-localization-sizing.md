@@ -11,7 +11,7 @@ positioning outright: sun background, motion blur, and the field of view
 under pursuit tilt. Every result is a
 formula first; numbers are worked examples at the parameters in §1.
 
-> **Layout note (2026-12-04).** The formulas are current. The LED coordinates in §1 are an older 4-LED layout, kept in `evader_py.estimation.scenes` as `SIZING_NOTE_LAYOUT_BODY`. The car now carries the 4-LED dual triangle (`SIM_LED_LAYOUT_BODY`), so the closest-pair and worked-example numbers are for the older layout. See `../system.md`.
+> **Layout note (2026-12-04).** The formulas are current. The LED coordinates in §1 are an older 4-LED layout, kept in `evader_py.estimation.example_coefficients` as `SIZING_NOTE_LAYOUT_BODY`. The car now carries the 4-LED dual triangle (`SIM_LED_LAYOUT_BODY`), so the closest-pair and worked-example numbers are for the older layout. See `../system.md`.
 
 ### 1. Parameters
 
@@ -22,7 +22,7 @@ formula first; numbers are worked examples at the parameters in §1.
 | $\Theta_h$ | Horizontal FOV | $60^\circ$ (alt. $50^\circ$) | Architecture proposal; sim camera model |
 | $f$ | Focal length, px | $f = \tfrac{W/2}{\tan(\Theta_h/2)} = 1108.5$ ($1372.5$ at $50^\circ$) | Derived |
 | $Z$ | Camera-to-beacon-plane range | $10$–$25$ m, nominal $15$ m | Architecture working band |
-| $\mathbf{P}_i$ | LED layout (beacon frame, m) | $(0.18,0)$, $(-0.15,\pm0.10)$, $(-0.03,0)$ | Older sim car layout, now `SIZING_NOTE_LAYOUT_BODY` in `evader_py.estimation.scenes`; not the layout on the car |
+| $\mathbf{P}_i$ | LED layout (beacon frame, m) | $(0.18,0)$, $(-0.15,\pm0.10)$, $(-0.03,0)$ | Older sim car layout, now `SIZING_NOTE_LAYOUT_BODY` in `evader_py.estimation.example_coefficients`; not the layout on the car |
 | $N$ | LED count | 4 | Sim car model |
 | $d_{min}$ | Closest LED pair | $0.156$ m | Derived from $\mathbf{P}_i$ |
 | $\rho_{rms}$ | $\sqrt{\sum_i \lVert \mathbf{P}_i - \bar{\mathbf{P}} \rVert^2}$ | $0.304$ m | Derived from $\mathbf{P}_i$ |

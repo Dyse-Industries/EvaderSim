@@ -103,7 +103,7 @@ Unchanged: `truth.jsonl`, `estimates.jsonl`, `case.json`, the scenario logs. Gaz
 - Run id, source (`sim`, `training`, `field`), profile and case, start and end time (wall clock and sim time).
 - Software: repo commit, image digests, ArduPilot version, the parameter files loaded and their hashes.
 - World and vehicles: world file, model files, camera mount file used.
-- Control intervals per vehicle: start, end, who (companion with the user's name, operator on RC receiver, harness script, RC override by a person). The host runner writes the same field (`evader_py.host.scenario.runner`).
+- Control intervals per vehicle: start, end, who (companion with the user's name, operator on RC receiver, harness script, RC override by a person). The host runner writes the same field (`evader_py.host.scenario.filter_scenario_runner`).
 - Verdict policy: `scored` (track, no-view) or `unscored` (smoke, training, field). Exporters refuse to write a verdict for an unscored run.
 - Contents: list of files with sizes and which layer each belongs to (companion, flight controller, harness).
 

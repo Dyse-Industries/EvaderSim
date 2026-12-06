@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from evader_py.geom.geometry import body_rotation
+from evader_py.geom.pinhole_frames import body_rotation
 
 # Must match enabled ids in sim/analysis/param_inventory.json.
 ENABLED_IDS: tuple[str, ...] = ("A2", "A3", "A8", "A10", "C1", "C2", "C5", "C8")

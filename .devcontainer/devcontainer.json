@@ -23,6 +23,8 @@
       ],
       "settings": {
         "python.defaultInterpreterPath": "/opt/.venv/bin/python",
+        "ruff.path": ["/opt/.venv/bin/ruff"],
+        "ruff.configuration": "/workspace/ruff.toml",
         "python.analysis.extraPaths": [
           "/workspace/evader-py",
           "/workspace/sim/evadersim-py",

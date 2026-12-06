@@ -26,9 +26,7 @@ from evader_py.estimation.attitude_warp import (
     correction_from_base,
     quat_to_R,
 )
-from evader_py.geom.geometry import optical_mount
-
-from .annotate import annotate
+from evader_py.geom.pinhole_frames import optical_mount
 
 # Re-export for tests and callers that imported HUD helpers from this module.
 from .fpv_hud import (
@@ -36,7 +34,7 @@ from .fpv_hud import (
     hud_from_status,
     hud_stamp,  # noqa: F401
 )
-from .stabilize import (
+from .fpv_led_zoom import (
     ZoomCenter,
     center_crop,
     focal_px,
@@ -44,6 +42,7 @@ from .stabilize import (
     led_com,
     yaw_of_quat,
 )
+from .fpv_overlay import annotate
 
 # Default bore RGB mount: optical -> base_link, pitch +90 deg (sim iris_downcam).
 _DEFAULT_MOUNT_QUAT_XYZW = (0.70710678, -0.70710678, 0.0, 0.0)
@@ -172,6 +171,7 @@ def main(argv: list[str] | None = None) -> None:
     import rclpy
     from nav_msgs.msg import Odometry
     from rclpy.node import Node
+    from rclpy.qos import qos_profile_sensor_data
     from sensor_msgs.msg import Image
 
     class FpvNode(Node):
@@ -187,9 +187,12 @@ def main(argv: list[str] | None = None) -> None:
             self.declare_parameter("car_odom_topic", "/ugv/odom")
             self.declare_parameter("crop_frac", 0.75)
             self.declare_parameter("led_threshold", 220)
-            self.declare_parameter("led_min_area", 4)
+            # Sim LED disks are ~4 px on 1280×800 IR at 20 m; bore RGB is 640×360 with the
+            # same HFOV, so a disk is ~1 px radius (~3 px area). min_area=4 drops CoM there.
+            self.declare_parameter("led_min_area", 1)
             self.declare_parameter("zoom_alpha", 0.12)
             self.declare_parameter("zoom_lead_s", 0.25)
+            self.declare_parameter("zoom_hold_s", 1.0)  # keep crop after a brief LED CoM miss
             self.declare_parameter("hfov_deg", 60.0)
             self.declare_parameter("status_url", "http://127.0.0.1:8090/status.json")
             self.declare_parameter("status_period", 0.5)
@@ -221,23 +224,26 @@ def main(argv: list[str] | None = None) -> None:
             self.zoom = ZoomCenter(
                 alpha=float(g("zoom_alpha").value),
                 lead_s=float(g("zoom_lead_s").value),
+                hold_s=float(g("zoom_hold_s").value),
             )
             self.rates = OdomRates()
             self._fwd: Image | None = None
-            self._lines, self._batteries = hud_from_status(None)
+            self._lines, self._health = hud_from_status(None)
             self._last_status = 0.0
             self._frames = 0
             self._status_fail_logged = False
 
+            # Cameras and MAVROS odom are best-effort; default reliable rejects them (bag log).
+            sensor_qos = qos_profile_sensor_data
             self.pub_bore = self.create_publisher(Image, str(g("out_bore_topic").value), 10)
             self.pub_mux = self.create_publisher(Image, str(g("out_mux_topic").value), 10)
-            self.create_subscription(Image, str(g("down_topic").value), self._on_down, 10)
-            self.create_subscription(Image, str(g("forward_topic").value), self._on_fwd, 10)
+            self.create_subscription(Image, str(g("down_topic").value), self._on_down, sensor_qos)
+            self.create_subscription(Image, str(g("forward_topic").value), self._on_fwd, sensor_qos)
             self.create_subscription(
                 Odometry,
                 str(g("quad_odom_topic").value),
                 lambda m: self.rates.on_odom("quad", m),
-                10,
+                sensor_qos,
             )
             self.create_subscription(
                 Odometry,
@@ -248,7 +254,8 @@ def main(argv: list[str] | None = None) -> None:
             self.get_logger().info(
                 f"{g('down_topic').value} + {g('forward_topic').value} -> "
                 f"{g('out_bore_topic').value}, {g('out_mux_topic').value} "
-                f"attitude_stabilize={self.attitude_stabilize} ref={self.attitude_ref}"
+                f"attitude_stabilize={self.attitude_stabilize} ref={self.attitude_ref} "
+                f"led_min_area={self.led_min_area} zoom_hold_s={g('zoom_hold_s').value}"
             )
 
         def _on_fwd(self, msg: Image) -> None:
@@ -266,7 +273,7 @@ def main(argv: list[str] | None = None) -> None:
                     self._status_fail_logged = True
                 elif status is not None:
                     self._status_fail_logged = False
-                self._lines, self._batteries = hud_from_status(status)
+                self._lines, self._health = hud_from_status(status)
                 self._last_status = now
             try:
                 self._publish(msg)
@@ -307,7 +314,7 @@ def main(argv: list[str] | None = None) -> None:
                 smooth(cropped, self.sigma),
                 label="fpv bore",
                 lines=self._lines,
-                batteries=self._batteries,
+                health=self._health,
                 points=mark,
             )
             self.pub_bore.publish(to_image_msg(down, bore))
@@ -320,7 +327,7 @@ def main(argv: list[str] | None = None) -> None:
                 smooth(mux, self.sigma),
                 label="fpv mux",
                 lines=self._lines,
-                batteries=self._batteries,
+                health=self._health,
                 seam_y=seam_y,
             )
             self.pub_mux.publish(to_image_msg(down, mux))

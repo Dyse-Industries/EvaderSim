@@ -23,8 +23,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from evadersim_py import mav
-from evadersim_py.wait import gz_world_up, tcp_up, udp_port_bound
+from evadersim_py import mavlink_connect
+from evadersim_py.gz_port_ready import gz_world_up, tcp_up, udp_port_bound
 
 log = logging.getLogger(__name__)
 
@@ -94,11 +94,11 @@ def main() -> None:
         spawn_car(a.car_north, a.car_east, a.car_heading, a.world)
     host, port = a.car.split(":")[1:]
     wait_for(lambda: tcp_up(host, int(port)), 300, "the car autopilot")
-    car = mav.connect(a.car)  # the car's SITL boots once this connects
+    car = mavlink_connect.connect(a.car)  # the car's SITL boots once this connects
     log.info("car autopilot connected")
     host, port = a.quad.split(":")[1:]
     wait_for(lambda: tcp_up(host, int(port)), 300, "the quad autopilot")
-    mav.connect(a.quad)  # boots the quad's SITL; the companion arms and flies it
+    mavlink_connect.connect(a.quad)  # boots the quad's SITL; the companion arms and flies it
     log.info(
         "quad connected; the companion mission flies it. "
         "Take the sticks: Loiter without landing; Cancel and land on the operator page"

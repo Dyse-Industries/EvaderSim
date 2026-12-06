@@ -18,7 +18,7 @@ from evader_py.estimation.attitude_warp import (
     camera_R,
     nadir_base_R,
 )
-from evader_py.geom.geometry import optical_mount
+from evader_py.geom.pinhole_frames import optical_mount
 
 
 def _mount_R(seeds: Any) -> np.ndarray:

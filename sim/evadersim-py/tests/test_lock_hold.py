@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import unittest
 
-from evadersim_py.ros import TRACK_LOCKED, TRACK_LOST, LockHold
+from evadersim_py.sitl_flight_helpers import TRACK_COASTING, TRACK_LOCKED, TRACK_LOST, LockHold
 
 
 class LockHoldTests(unittest.TestCase):
-    """LockHold acquisition and LOCKED→LOST counting."""
+    """LockHold acquisition and LOST counting after first LOCKED."""
 
     def test_never_locked(self) -> None:
         """No LOCKED sample leaves lock not acquired."""
@@ -34,7 +34,7 @@ class LockHoldTests(unittest.TestCase):
         self.assertEqual(lock.snapshot()["locked_frac"], 1.0)
 
     def test_counts_locked_to_lost(self) -> None:
-        """Each LOCKED→LOST after first lock increments losses."""
+        """Each entry into LOST after first lock increments losses."""
         lock = LockHold()
         lock.on_state(TRACK_LOCKED)
         lock.on_state(TRACK_LOCKED)
@@ -43,6 +43,18 @@ class LockHoldTests(unittest.TestCase):
         lock.on_state(TRACK_LOST)
         self.assertTrue(lock.acquired)
         self.assertEqual(lock.losses, 2)
+        self.assertFalse(lock.ok)
+
+    def test_coasting_then_lost_counts(self) -> None:
+        """COASTING is not a loss; COASTING→LOST is."""
+        lock = LockHold()
+        lock.on_state(TRACK_LOCKED)
+        lock.on_state(TRACK_COASTING)
+        lock.on_state(TRACK_COASTING)
+        self.assertEqual(lock.losses, 0)
+        self.assertTrue(lock.ok)
+        lock.on_state(TRACK_LOST)
+        self.assertEqual(lock.losses, 1)
         self.assertFalse(lock.ok)
 
     def test_acquiring_to_lost_before_lock_ignored(self) -> None:

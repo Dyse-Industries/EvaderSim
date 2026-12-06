@@ -57,7 +57,7 @@ The quad's local position goes on TF as `map` → `uav/base_link`. The operator 
 
 One bore IR frame in, one `BeaconObservation` out, stateless. It publishes only while the goal server has activated it. Thresholds the mono8 image, takes intensity-weighted blob centroids, solves P3P on one LED triangle, projects every LED and matches it to a blob, and keeps the pose the most LEDs agree on. The observation is in the camera optical frame (`uav/bore_ir_optical`), stamped with the frame's capture time. The solver is `evader_py.estimation.beacon` (pure, no ROS). Design: [`perception/beacon-detector-design.md`](perception/beacon-detector-design.md).
 
-- Layout and triangles: `SIM_LED_LAYOUT_BODY` and `SIM_LED_TRIANGLES` from `evader_py.estimation.scenes`, the 4-LED shared-edge layout (a right triangle and an equilateral triangle on a 0.20 m shared edge).
+- Layout and triangles: `SIM_LED_LAYOUT_BODY` and `SIM_LED_TRIANGLES` from `evader_py.estimation.example_coefficients`, the 4-LED shared-edge layout (a right triangle and an equilateral triangle on a 0.20 m shared edge).
 - `min_matched` is 4: all four LEDs must match. Match gate 3 px, pose RMS limit 1 px. All bring-up values, not tuned on sim or field frames.
 - Pose covariance is not estimated (`-1`).
 
@@ -66,14 +66,16 @@ In: `/uav/bore_ir/image_raw`, `/uav/bore_ir/camera_info`. Out: `/uav/beacon/obse
 ## ugv_estimator
 
 - Each observation waits until the camera pose and the quad pose at its capture stamp are in TF. It is dropped if they have not arrived within `tf_wait_s` (0.2 s). Until the first successful `map` → `uav/base_link` lookup it drops unpaired frames quietly (one INFO); after that, missing stamps WARN as before.
-- The filter (`evader_py.estimation.ekf`) starts from the detector pose placed in the map. It starts again from the next pose fix after `lost_after_s` without an associated frame. That pose is the start, not an update: the node does not call `correct_pose`. The parameter default is 0.5 s; `config/sim.yaml` sets 5.0 s so ordinary association flicker does not clear the lock.
-- On a later frame it calls `predict` with the held RC command, in steps of `process_dt_s`, up to the frame stamp, then a pixel update (`pixel_draft`, `pixel_innovation`, `apply`) on centroids that associate inside `gate_px` (default 5 px). When `stabilize` is true (default), centroids are nadir-derotated and projection uses the matching yaw-preserving camera attitude (`evader_py.estimation.stabilizer`); the detector and FPV stay on raw images. A start frame is published before that pixel update. `predict` adds `PROCESS_NOISE_STD`.
-- Publishes `/ugv/odom` and the TF `map` → `ugv/base_link` after a start and after each later frame. `x`, `y`, and yaw come from the filter. `z` is `beacon_height_m` (0.13 m in sim, the beacon origin in the car model). Pose covariance is the filter's on `x`, `y`, and yaw; `z`, roll, and pitch are `-1`. Twist `linear.x` is the filter speed with its variance; the other twist entries are `-1`.
-- Publishes `/ugv/track_status` at 10 Hz: ACQUIRING before the first start, then LOCKED, or LOST after `lost_after_s` without an associated frame. COASTING is defined in the message and not used.
+- The filter (`evader_py.estimation.ekf`) starts from the detector pose placed in the map. That pose is a warm start only, not a measurement update. It starts again from the next pose fix after `lost_after_s` without an associated frame. The parameter default is 0.5 s; `config/sim.yaml` sets 5.0 s so ordinary association flicker does not clear the lock.
+- On a later frame it calls `predict` with the held RC command, in steps of `process_dt_s`, up to the frame stamp, then a pixel update (`pixel_draft`, `pixel_innovation`, `apply`) on centroids that associate inside `gate_px` (default / sim bring-up 12 px). When `stabilize` is true (default), centroids are nadir-derotated and projection uses the matching yaw-preserving camera attitude (`evader_py.estimation.stabilizer`); the detector and FPV stay on raw images. A start frame is published before that pixel update. `predict` adds `PROCESS_NOISE_STD`.
+- A timer also predicts at `process_dt_s` between beacon frames and publishes `/ugv/odom`, so the RC command coasts the estimate when detections are sparse.
+- Publishes `/ugv/odom` and the TF `map` → `ugv/base_link` after a start, after each later frame, and on the predict timer. `x`, `y`, and yaw come from the filter. `z` is `beacon_height_m` (0.13 m in sim, the beacon origin in the car model). Pose covariance is the filter's on `x`, `y`, and yaw; `z`, roll, and pitch are `-1`. Twist `linear.x` is the filter speed with its variance; the other twist entries are `-1`.
+- Publishes `/ugv/track_status` at 10 Hz: ACQUIRING before the first start; LOCKED while an association is newer than `locked_hold_s` (1.5 s in sim); COASTING while the estimate is held on RC predict without a fresh association; LOST after `lost_after_s` without an associated frame.
+- Pixel updates prefer detector `led_ids` when the solve labeled the blobs; otherwise they fall back to nearest-centroid pairing inside `gate_px`.
 - Height above the beacon on that status is the quad height minus the pose-fix height, from the PnP range alone, and only when the frame has a valid pose. Baro fusion is not in the node. Height variance is `-1`.
-- Builds the car process (`evader_py.estimation.process.Model`, kinematic, RK2, `example_parameters()`). `process_dt_s` has no default; sim sets the bore IR frame period, 1/30 s.
-- Reads the car's RC sticks from `/ugv/mavros/rc/in`, asks the car for RC_CHANNELS at 20 Hz, and converts steering and throttle as ArduRover Manual does (`evader_py.estimation.rc`). Until the first message the command is `(0, 0)`. The channel numbers and RC calibration are parameters with no default; `sim.yaml` carries the sim car's, and the field values are unmeasured.
-- Does not publish `/ugv/model_param`. The filter contract is [`estimation/evader-ekf-design.md`](estimation/evader-ekf-design.md). The node does not follow that contract's timer predict, `correct_pose`, or `model_param` items.
+- Builds the car process (`evader_py.estimation.car_dynamics.Model`, kinematic, RK2, `example_parameters()`). `process_dt_s` has no default; sim sets the bore IR frame period, 1/30 s.
+- Reads the car's RC sticks from `/ugv/mavros/rc/in`, asks the car for RC_CHANNELS at 20 Hz, and converts steering and throttle as ArduRover Manual does (`evader_py.estimation.rover_manual_rc`). Until the first message the command is `(0, 0)`. The channel numbers and RC calibration are parameters with no default; `sim.yaml` carries the sim car's, and the field values are unmeasured.
+- Does not publish `/ugv/model_param`. The filter contract is [`estimation/evader-ekf-design.md`](estimation/evader-ekf-design.md).
 
 ## run_stats
 
@@ -104,7 +106,7 @@ Taking the sticks in the browser moves an armed Guided quad to Loiter. The goal 
 
 ## uav_setpoint_controller
 
-The only publisher of `/uav/mavros/setpoint_position/local` and `/uav/mavros/setpoint_velocity/cmd_vel`. It streams only while active, the quad is armed in GUIDED, and the phase asks for it. `goto` and `hold` repeat the pose at `setpoint_rate_hz`. `follow` runs `evader_py.guidance.follow` once per `/ugv/odom`. `follow.kff` is 1, so the command at the car is the car's velocity. A lost or stale track (`follow.stale_s`, 5.0 s in sim to match `lost_after_s`) commands zero velocity for the whole gap. `idle` publishes nothing. The goal server's `follow.*` block in `sim.yaml` still carries the same gains for the installed image; the source goal server uses only `height_m` and `trail_m` for feedback distance.
+The only publisher of `/uav/mavros/setpoint_position/local` and `/uav/mavros/setpoint_velocity/cmd_vel`. It streams only while active, the quad is armed in GUIDED, and the phase asks for it. `goto` and `hold` repeat the pose at `setpoint_rate_hz`. `follow` runs `evader_py.guidance.viewing_follow` once per `/ugv/odom`. `follow.kff` is 1, so the command at the car is the car's velocity. A lost or stale track (`follow.stale_s`, 5.0 s in sim to match `lost_after_s`) commands zero velocity for the whole gap. `idle` publishes nothing. The goal server's `follow.*` block in `sim.yaml` still carries the same gains for the installed image; the source goal server uses only `height_m` and `trail_m` for feedback distance.
 
 ## Interfaces (`evader_interfaces`)
 
@@ -123,7 +125,7 @@ The only publisher of `/uav/mavros/setpoint_position/local` and `/uav/mavros/set
 
 This is the only list.
 
-- `/ugv/odom` covariance covers filter `x`, `y`, yaw, and speed. `z`, roll, and pitch stay `-1`. Track height variance is `-1`. Baro fusion is not in the node. The node does not call `correct_pose` and does not publish `/ugv/model_param`. `PROCESS_NOISE_STD` is a guess.
+- `/ugv/odom` covariance covers filter `x`, `y`, yaw, and speed. `z`, roll, and pitch stay `-1`. Track height variance is `-1`. Baro fusion is not in the node. The node does not publish `/ugv/model_param`. `PROCESS_NOISE_STD` is a guess.
 - Field camera mounts, the car's field RC calibration and the SiK device path are unmeasured or unchosen.
 - Follow gains other than `kff`, the trail curve, the stale limit, and the detector thresholds are bring-up values. `kff` is 1. `battery_low_fraction` is a bring-up placeholder: no fraction is measured.
 - The car estimator is not a lifecycle node. The goal server does not activate or deactivate it.

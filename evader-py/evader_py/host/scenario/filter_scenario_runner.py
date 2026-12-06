@@ -3,7 +3,7 @@
 
 The car follows a scripted command profile through ``Model.step``. The quad
 is ``evader_py.host.plant.quad.Plant`` (``quad-plant-design.md``), driven by a user:
-the scripted user holds a hover; the follow user runs ``evader_py.guidance.follow`` on
+the scripted user holds a hover; the follow user runs ``evader_py.guidance.viewing_follow`` on
 the filter's estimate and the quad's reported pose. Neither user reads truth.
 The bore camera on the plant pose produces LED centroids with noise, dropped
 LEDs and false centroids. The filter (``evader_py.estimation.ekf``) sees the car command, the camera pose
@@ -16,7 +16,7 @@ This is the ideal-model check of ``evader-ekf-design.md`` §6.2: the truth car
 is the model the filter is given, unless ``command_noise`` disturbs it. It
 says nothing about the Gazebo car or the field car. Results are unscored.
 
-    python -m evader_py.host.scenario.runner --profile slalom --runs 20 --out ../sim/results/analysis
+    python -m evader_py.host.scenario.filter_scenario_runner --profile slalom --runs 20 --out ../sim/results/analysis
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ from pathlib import Path
 
 import numpy as np
 
+from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model, State
 from evader_py.estimation.ekf import (
     Estimate,
     apply,
@@ -43,10 +44,13 @@ from evader_py.estimation.ekf import (
     predict,
     with_calibration,
 )
+from evader_py.estimation.example_coefficients import (
+    SIM_LED_LAYOUT_BODY,
+    bore_camera,
+    example_parameters,
+)
 from evader_py.estimation.measurement import NoMeasurement, predict_pixels
-from evader_py.estimation.process import KINEMATIC, RK2, Model, State
-from evader_py.estimation.scenes import SIM_LED_LAYOUT_BODY, bore_camera, example_parameters
-from evader_py.guidance import follow
+from evader_py.guidance import viewing_follow as follow
 from evader_py.host.plant import quad as quad_model
 from evader_py.host.stats import consistency
 
@@ -113,7 +117,9 @@ class Config:
     seed: int = 0
     dt: float = 0.05
     frame_every: int = 1  # camera frame every N filter steps
-    user: str = "scripted"  # scripted (hover) | follow (evader_py.guidance.follow on the estimate)
+    user: str = (
+        "scripted"  # scripted (hover) | follow (evader_py.guidance.viewing_follow on the estimate)
+    )
     quad_height_m: float = 15.17
     quad_tau_s: float = 0.5  # example
     quad_drag_per_m: float = 0.0  # example
@@ -241,11 +247,11 @@ class ScriptedUser:
 
 
 class FollowUser:
-    """Car: the command profile (no car law exists yet). Quad: ``evader_py.guidance.follow`` on the
+    """Car: the command profile (no car law exists yet). Quad: ``evader_py.guidance.viewing_follow`` on the
     filter's estimate and the quad's reported pose.
     """
 
-    name = "follow user (evader_py.guidance.follow)"
+    name = "follow user (evader_py.guidance.viewing_follow)"
 
     def __init__(self, config: Config) -> None:
         """Keep the command profile and the follow gains from the config."""
@@ -664,7 +670,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     log.info(f"seeds with a wrong LED pair: {s['seeds_with_wrong_pair']} of {s['runs']}")
     if a.replay:
-        from evader_py.host.scenario.replay import write_replay
+        from evader_py.host.scenario.scenario_replay_page import write_replay
 
         log.info("wrote %s", write_replay(folder))
 

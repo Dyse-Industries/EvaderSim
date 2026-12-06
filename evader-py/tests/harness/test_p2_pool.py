@@ -16,6 +16,12 @@ INITIAL_STD_KEYS = (
     "initial_std_phi",
     "initial_std_v",
 )
+PROCESS_NOISE_KEYS = (
+    "process_noise_std_X",
+    "process_noise_std_Y",
+    "process_noise_std_phi",
+    "process_noise_std_v",
+)
 HARDWARE_GEOMETRY_KEYS = (
     "steer_channel",
     "throttle_channel",
@@ -37,6 +43,10 @@ def test_p2_distributions_contract(
     distributions = json.loads(path.read_text())
     for key in INITIAL_STD_KEYS:
         assert key in distributions
+    for key in PROCESS_NOISE_KEYS:
+        assert key in distributions
+    assert "cam_sigma_px" in distributions
+    assert "centroid_std_px" in distributions
     for key in HARDWARE_GEOMETRY_KEYS:
         assert key not in distributions
     for name, entry in distributions.items():

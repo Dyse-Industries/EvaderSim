@@ -20,7 +20,7 @@ from rclpy.time import Time as RclTime
 from tf2_ros import TransformBroadcaster
 
 from evader_interfaces.msg import BeaconObservation, FlightPhase, TrackStatus
-from evader_py.guidance.follow import CarEstimate
+from evader_py.guidance.viewing_follow import CarEstimate
 
 PHASE = QoSProfile(
     history=HistoryPolicy.KEEP_LAST,

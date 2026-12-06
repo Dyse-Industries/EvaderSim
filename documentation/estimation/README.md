@@ -4,7 +4,7 @@ Written models for the car and the filter. The code is [`evader-py`](../../evade
 
 | Page | Read it for |
 | :--- | :--- |
-| [`car-dynamics-proposal.md`](car-dynamics-proposal.md) | The planar car model (`evader_py.estimation.process`) |
+| [`car-dynamics-proposal.md`](car-dynamics-proposal.md) | The planar car model (`evader_py.estimation.car_dynamics`) |
 | [`evader-ekf-design.md`](evader-ekf-design.md) | The filter contract (`evader_py.estimation.ekf`) |
 | [`ekf-measurement-model-design.md`](ekf-measurement-model-design.md) | Beacon pixels, pose, and association (`evader_py.estimation.measurement`) |
 | [`stabilizer-design.md`](stabilizer-design.md) | Nadir derotation for association / bore images |

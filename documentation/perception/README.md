@@ -10,6 +10,6 @@ Beacon geometry and how far a camera fix can be trusted. The detector that runs 
 | [`placement-noise.ipynb`](placement-noise.ipynb) | Placement noise for that sizing |
 | [`led-layout-optimization.ipynb`](led-layout-optimization.ipynb) | Layout study. Not what the car flies today. |
 
-`research/` holds cited sources. The running 4-LED layout is `SIM_LED_LAYOUT_BODY` in `evader_py.estimation.scenes`.
+`research/` holds cited sources. The running 4-LED layout is `SIM_LED_LAYOUT_BODY` in `evader_py.estimation.example_coefficients`.
 
 Back to [`../system.md`](../system.md).

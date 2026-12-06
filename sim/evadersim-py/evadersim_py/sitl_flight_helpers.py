@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from evadersim_py.record import write_json
+from evadersim_py.harness_jsonl import write_json
 
 log = logging.getLogger(__name__)
 
@@ -21,11 +21,12 @@ BATTERY_LOW_FRACTION_DEFAULT = 1.0
 
 # evader_interfaces/msg/TrackStatus.msg
 TRACK_LOCKED = 1
+TRACK_COASTING = 2
 TRACK_LOST = 3
 
 
 class LockHold:
-    """Count LOCKED→LOST after the first LOCKED (track lock-hold check)."""
+    """Count entry into LOST after the first LOCKED (track lock-hold check)."""
 
     def __init__(self) -> None:
         """Start with no lock acquired and zero losses."""
@@ -46,7 +47,8 @@ class LockHold:
         self._n_after += 1
         if state == TRACK_LOCKED:
             self._n_locked += 1
-        if self._prev == TRACK_LOCKED and state == TRACK_LOST:
+        # COASTING is an expected predict-only gap; only LOST counts as a lock loss.
+        if state == TRACK_LOST and self._prev != TRACK_LOST:
             self.losses += 1
         self._prev = state
 

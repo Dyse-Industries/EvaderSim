@@ -29,7 +29,7 @@ class RunStatsNode(Node):
         super().__init__("run_stats")
         self.declare_parameter("map_frame", "map")
         self.declare_parameter("uav_frame", "uav/base_link")
-        self.declare_parameter("gate_px", 5.0)
+        self.declare_parameter("gate_px", 12.0)
         self.declare_parameter("publish_rate_hz", 1.0)
         self.declare_parameter("tf_rate_hz", 10.0)
 

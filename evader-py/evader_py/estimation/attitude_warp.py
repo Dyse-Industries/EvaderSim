@@ -2,7 +2,7 @@
 
 Warps an image so measured camera lean matches a nadir (or smoothed)
 reference via the pinhole map ``u' ~ K R_corr K^{-1} u``. Used by the FPV
-display prestep (``evader_operator.fpv``). Estimation uses centroid helpers
+display prestep (``evader_operator.fpv_bore_mux``). Estimation uses centroid helpers
 in ``evader_py.estimation.stabilizer``, not this image warp, on the live path.
 """
 
@@ -13,7 +13,7 @@ import math
 import numpy as np
 
 from evader_py.estimation.beacon import quat_to_matrix, quat_xyzw
-from evader_py.geom.geometry import body_rotation, yaw_rotation
+from evader_py.geom.pinhole_frames import body_rotation, yaw_rotation
 
 
 def quat_to_R(x: float, y: float, z: float, w: float) -> np.ndarray:
@@ -105,7 +105,7 @@ def attitude_warp(
 
 def K_from_size(width: int, height: int, hfov_rad: float) -> tuple[float, float, float, float]:
     """``(fx, fy, cx, cy)`` with square pixels and principal point at the centre."""
-    from evader_py.geom.geometry import focal_px
+    from evader_py.geom.pinhole_frames import focal_px
 
     fx = focal_px(int(width), float(hfov_rad))
     return fx, fx, 0.5 * (int(width) - 1), 0.5 * (int(height) - 1)

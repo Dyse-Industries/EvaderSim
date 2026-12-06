@@ -5,7 +5,7 @@
 ![AI Badge](https://img.shields.io/badge/AI-Generated-red)
 ![Design Status Badge](https://img.shields.io/badge/Design%20Status-Draft-orange)
 
-> **Node status (2026-12-05).** `ugv_estimator` calls `predict` (with `PROCESS_NOISE_STD`) on each beacon frame, then a gated `correct_pose` when `pose_valid`, else a pixel update (not both). Start from a detector pose fix is still not an update. It does **not** run a timer predict or publish `/ugv/model_param`. Sim `process_dt_s` is the bore IR period (≈1/30 s); host algebra checks still use 0.05 s.
+> **Node status (2026-12-05).** `ugv_estimator` warm-starts from a detector pose fix, then `predict`s on the held RC command (beacon frames and a `process_dt_s` timer) and updates from beacon centroids inside `gate_px`. Start is not a measurement update. `/ugv/track_status` reports LOCKED / COASTING / LOST. It does **not** publish `/ugv/model_param`. Sim `process_dt_s` is the bore IR period (≈1/30 s); host algebra checks still use 0.05 s.
 
 ### 1. Introduction
 
@@ -28,7 +28,7 @@
 
 - `evader-py` holds the process, the measurement, and the filter. It does not import ROS.
 - The ROS node is `ugv_estimator`. Source `ros/src/evader_estimation/evader_estimation/ugv_estimator.py`. Executable `ugv_estimator` in package `evader_estimation`. `ros/src/evader_companion/launch/companion.launch.py` starts it with node name `ugv_estimator` and namespace `ugv`. The sim companion service runs that launch with `config:=sim`.
-- The node builds `example_parameters()` on the kinematic chassis, integrator `rk2`, and `process_dt_s` from parameters (sim: bore IR frame period ≈ 1/30 s). On each frame after start it steps `predict` up to the stamp, then either a gated `correct_pose` (`pose_valid`) or a pixel update (XOR). A detector pose fix starts (or restarts) the filter; that start frame is not also updated.
+- The node builds `example_parameters()` on the kinematic chassis, integrator `rk2`, and `process_dt_s` from parameters (sim: bore IR frame period ≈ 1/30 s). On each frame after start it steps `predict` up to the stamp, then a pixel update. A timer predicts at `process_dt_s` between frames. A detector pose fix starts (or restarts) the filter; that start frame is not also updated.
 - One predict and one update API serve the host and the node.
 - The node reads the beacon observation, the car's RC input, and the camera pose at the capture stamp. It reads no truth state, scenario identifier, or fault flag.
 - Working precision is float64.
@@ -37,7 +37,7 @@
 
 #### 4.1 Models
 
-The process is `evader_py.estimation.process.Model`. The measurement is `evader_py.estimation.measurement`.
+The process is `evader_py.estimation.car_dynamics.Model`. The measurement is `evader_py.estimation.measurement`.
 
 ```python
 class Model:
@@ -49,7 +49,7 @@ class Model:
     ) -> Array: ...
 ```
 
-- `command` is the car's manual command, `(steer, throttle)` in -1..1: the steering and throttle RC channels the car's flight controller reports on `/ugv/mavros/rc/in` (`mavros_msgs/RCIn`, from RC_CHANNELS), converted as ArduRover's Manual mode converts them (`evader_py.estimation.rc`: Rover's angle-type channel with trim and dead zone, and the steering flip while reversing). RC_CHANNELS carries an active RC override too. `steer_gain` and `throttle_gain` scale those two numbers into the lag targets. The same topic serves sim and field: a trainee, the scripted driver, a field driver, and the drone when it drives the car (a follow user, §8) all reach the car through its RC input.
+- `command` is the car's manual command, `(steer, throttle)` in -1..1: the steering and throttle RC channels the car's flight controller reports on `/ugv/mavros/rc/in` (`mavros_msgs/RCIn`, from RC_CHANNELS), converted as ArduRover's Manual mode converts them (`evader_py.estimation.rover_manual_rc`: Rover's angle-type channel with trim and dead zone, and the steering flip while reversing). RC_CHANNELS carries an active RC override too. `steer_gain` and `throttle_gain` scale those two numbers into the lag targets. The same topic serves sim and field: a trainee, the scripted driver, a field driver, and the drone when it drives the car (a follow user, §8) all reach the car through its RC input.
 - Not used: `/ugv/mavros/setpoint_raw/attitude`. ArduRover 4.5.7 applies an attitude target only in Guided, as a turn rate and a speed of thrust times the mode's default speed (Rover/GCS_Mavlink.cpp), and an armed car enters Guided only with a position estimate (Rover/mode.h, Rover/mode.cpp). This car has none (`ugv.parm`: no GPS, `EK3_SRC1_POSXY 0`). The car's servo output (`rc/out`) is downstream of Rover's slew and mixing, which the process model's delay and lag stand in for.
 - When `longitudinal_accel` is omitted, the kinematic step computes it from the achieved throttle with the dynamic force law divided by mass. A passed value overrides. The dynamic chassis does not read it. Zero longitudinal speed is a normal kinematic step and a singular dynamic step.
 - `example_parameters()` is the one coefficient set. Mass, yaw inertia, and the axle distances are the placeholder numbers in the sim model. Every other coefficient is a round number, status `example`. Nothing in the set is marked measured.
@@ -73,8 +73,13 @@ def correct_pixels(estimate, centroids_px, draft, gate_px) -> Estimate: ...
 
 
 def correct_pose(
-    estimate, measured, camera_position_m, rotation_map_from_optical, cg_height_m,
-    measurement_noise=None, nis_gate=POSE_NIS_GATE_95,
+    estimate,
+    measured,
+    camera_position_m,
+    rotation_map_from_optical,
+    cg_height_m,
+    measurement_noise=None,
+    nis_gate=POSE_NIS_GATE_95,
 ) -> Estimate | None: ...
 ```
 
@@ -112,21 +117,19 @@ The package has no IMU measurement, so the IMU names are held and published. A f
 
 #### 4.5 ROS node
 
-SITL and the field run the same node: `ugv_estimator`, from `companion.launch.py`. In the sim that launch is `config:=sim`. The node imports `evader_py.estimation.ekf`, `evader_py.estimation.process`, and `evader_py.estimation.measurement`, and does not import simulation test code. It builds the §4.1 kinematic model with `example_parameters()` and `process_dt_s`. Topics below are absolute, so the launch namespace `ugv` does not prefix them.
+SITL and the field run the same node: `ugv_estimator`, from `companion.launch.py`. In the sim that launch is `config:=sim`. The node imports `evader_py.estimation.ekf`, `evader_py.estimation.car_dynamics`, and `evader_py.estimation.measurement`, and does not import simulation test code. It builds the §4.1 kinematic model with `example_parameters()` and `process_dt_s`. Topics below are absolute, so the launch namespace `ugv` does not prefix them.
 
 **Shipped behaviour**
 
 - Subscribe to `/uav/beacon/observation` (`BeaconObservation`). Look up the camera pose in TF at the capture stamp (`tf_wait_s`, default 0.2 s).
 - Subscribe to `/ugv/mavros/rc/in` and hold the latest converted `(steer, throttle)`. Before the first message the command is `(0, 0)`. Ask the car for RC_CHANNELS at `rc_rate_hz` (20 Hz in bring-up). The channel numbers and the car's RCn_MIN, TRIM, MAX and DZ are node parameters with no default; `config/sim.yaml` carries the sim car's, and the field values are unmeasured.
-- On a beacon frame with a camera pose: if there is no estimate (or lock was lost), start from the detector pose in the map and publish; that start frame is not also updated. Otherwise call `predict` in steps of `process_dt_s` up to the frame stamp, then exactly one measurement path:
-  - `pose_valid`: `correct_pose` with the default NIS gate; refresh `last_fix` only on accept.
-  - else: `pixel_draft` / `pixel_innovation` / `apply` with `gate_px` (default 5); refresh `last_fix` only when association succeeds. When `stabilize` is true, centroids are nadir-derotated and projection uses the matching camera attitude (`stabilizer-design.md`); the detector and FPV stay on raw images. A predicted LED with no centroid is omitted. `NoMeasurement` leaves the prediction.
-- Publish `/ugv/odom` and TF `map` → `ugv/base_link` after a start and after each later frame. `z` is `beacon_height_m` (0.13 m in sim).
-- `/ugv/track_status` at `status_rate_hz` (10 Hz): ACQUIRING, LOCKED, or LOST after `lost_after_s` without an accepted pose or associated pixel frame. Default 0.5 s; sim sets 5.0 s.
+- On a beacon frame with a camera pose: if there is no estimate (or lock was lost), start from the detector pose in the map and publish; that start frame is not also updated. Otherwise call `predict` in steps of `process_dt_s` up to the frame stamp, then `pixel_draft` / `pixel_innovation` / `apply`. Prefer detector `led_ids` when present; otherwise pair inside `gate_px` (bring-up 12 px). Refresh `last_fix` when association succeeds. When `stabilize` is true, centroids are nadir-derotated and projection uses the matching camera attitude (`stabilizer-design.md`); the detector and FPV stay on raw images. A predicted LED with no centroid is omitted. `NoMeasurement` leaves the prediction.
+- A timer predicts at `process_dt_s` between frames and publishes `/ugv/odom` so RC coasts the estimate when detections are sparse.
+- Publish `/ugv/odom` and TF `map` → `ugv/base_link` after a start, after each later frame, and on the predict timer. `z` is `beacon_height_m` (0.13 m in sim).
+- `/ugv/track_status` at `status_rate_hz` (10 Hz): ACQUIRING; LOCKED while an association is newer than `locked_hold_s`; COASTING while predicting without a fresh association; LOST after `lost_after_s` without an associated frame. Default `lost_after_s` 0.5 s; sim sets 5.0 s.
 
 **Not shipped (package API / later node work)**
 
-- Timer-driven `predict` between frames.
 - `/ugv/model_param` (`ModelParam`) for calibration review on the bag.
 
 #### 4.6 When a step does not apply
@@ -148,8 +151,8 @@ The pose measurement noise is one 6×6 covariance, additive and white. It is dia
 
 | Option | Tradeoff | Decision |
 |:-------|:---------|:---------|
-| Publish each beacon fix without a filter | No state between frames, and no place to retain a calibration | Replaced by predict plus gated pose or pixel update |
-| Pose and pixel updates on the same frame | Double-counts the same centroids into \(P\) | XOR: `pose_valid` → gated `correct_pose`, else pixels |
+| Publish each beacon fix without a filter | No state between frames, and no place to retain a calibration | Replaced by RC predict plus pixel update |
+| Detector pose as the recurring measurement | Optical pose noise trips a NIS gate and starves the pixel path | Pose fix warm-starts only; centroids are the measurement |
 | Carry the calibration inside `Odometry` | The pose message has no named parameter fields | Pose stays on `/ugv/odom`. Calibration goes on `ModelParam` |
 
 ### 6. Verification & Validation
@@ -224,7 +227,7 @@ The track and no-view procedures are scripted users. A follow scenario belongs t
 |:------|:---------|:-------------|:-------|:-------|
 | 1. Filter in the model package | `evader_py.estimation.ekf`: `predict`, `correct_pixels`, `correct_pose` | FR-1, C-1 | — | Written |
 | 2. Host ideal-model runner | `python -m evader_py.host.scenario` on the example set | FR-1 | — | Written |
-| 3. Estimator node | `ugv_estimator.py` calls `predict` then gated `correct_pose` or pixel update (XOR), publishes `/ugv/odom` | FR-1 | — | Written (sim/field) |
+| 3. Estimator node | `ugv_estimator.py` warm-starts from a pose fix, predicts on RC (frames + timer), pixel-updates, publishes `/ugv/odom` and LOCKED/COASTING/LOST | FR-1 | — | Written (sim/field) |
 | 4. Review topic | Publish `/ugv/model_param`; optional timer predict | FR-3 | — | Planned |
 
 ### 10. Revision History
@@ -240,6 +243,7 @@ The track and no-view procedures are scripted users. A follow scenario belongs t
 | 1.6 | December 5, 2026 | Claude | Strip predictive-gate / compensated-PASS fork; keep tilt FAIL as open risk. |
 | 1.7 | December 5, 2026 | Claude | Observation-level stabilize in the node before pixel update; FPV/detector raw. |
 | 1.8 | December 5, 2026 | Claude | Shipped node: gated `correct_pose` XOR pixel update; start frame unchanged. |
+| 1.9 | December 5, 2026 | Claude | Drop pose XOR; RC timer predict; pixel gate 12; LOCKED/COASTING/LOST (Mr Scott, December 5). |
 
 ## References
 

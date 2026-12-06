@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Write a self-contained 3D replay page for a scenario-runner folder.
 
-    python -m evader_py.host.scenario.replay ../sim/results/analysis/analysis_slalom_<stamp>
+    python -m evader_py.host.scenario.scenario_replay_page ../sim/results/analysis/analysis_slalom_<stamp>
 
 The page has no external scripts, so it opens offline. It shows the truth
 car and the filter's estimate with its 2-sigma position ellipse, the quad
@@ -23,7 +23,7 @@ import math
 import sys
 from pathlib import Path
 
-from evader_py.estimation.scenes import bore_camera
+from evader_py.estimation.example_coefficients import bore_camera
 
 log = logging.getLogger(__name__)
 

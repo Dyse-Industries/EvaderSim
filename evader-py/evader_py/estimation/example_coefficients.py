@@ -14,8 +14,8 @@ from dataclasses import replace
 
 import numpy as np
 
-from evader_py.estimation.process import LINEAR, Parameters
-from evader_py.geom.geometry import CameraGeometry, make_camera, optical_mount
+from evader_py.estimation.car_dynamics import LINEAR, Parameters
+from evader_py.geom.pinhole_frames import CameraGeometry, make_camera, optical_mount
 
 _SDF_QUAD = "sim/assets/models/iris_downcam/model.sdf"
 _HFOV_RAD = math.pi / 3.0

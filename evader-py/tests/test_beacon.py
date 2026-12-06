@@ -6,7 +6,11 @@ import cv2
 import numpy as np
 
 from evader_py.estimation import beacon
-from evader_py.estimation.scenes import SIM_LED_LAYOUT_BODY, SIM_LED_TRIANGLES, bore_camera
+from evader_py.estimation.example_coefficients import (
+    SIM_LED_LAYOUT_BODY,
+    SIM_LED_TRIANGLES,
+    bore_camera,
+)
 
 
 def _K_dist() -> tuple[np.ndarray, np.ndarray]:

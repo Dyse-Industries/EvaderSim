@@ -113,7 +113,13 @@ fi
 REPLAY_DIRS=()
 for d in "$ANALYSIS_ROOT"/*; do
   [ -d "$d" ] || continue
-  if [ -f "$d/source.json" ] && [ -f "$d/noise.json" ] && [ -f "$d/estimates.jsonl" ]; then
+  base="$(basename "$d")"
+  # Skip pipeline outputs and quarantined evidence (sim integrity rule 10).
+  case "$base" in
+    pool_latest|mc_latest|grade_latest|quarantine|param_stats) continue ;;
+  esac
+  [ -f "$d/quarantine.json" ] && continue
+  if [ -f "$d/source.json" ] && [ -f "$d/noise.json" ] && [ -f "$d/estimates.jsonl" ] && [ -f "$d/truth.jsonl" ]; then
     REPLAY_DIRS+=("$d")
   fi
 done

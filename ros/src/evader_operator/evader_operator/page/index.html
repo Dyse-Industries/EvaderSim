@@ -20,6 +20,7 @@
   .view .none { position:absolute; inset:0; display:grid; place-items:center; color:var(--muted); }
   .btns button:disabled { opacity:0.45; cursor:not-allowed; }
   #banner { display:none; margin:12px 16px 0; padding:10px 14px; border-radius:8px; background:var(--bad); color:#fff; font-weight:600; }
+  #banner.warn { background:#b8811a; }
   aside { background:var(--panel); border-radius:8px; padding:12px; }
   h2 { font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:14px 0 8px; }
   h2:first-child { margin-top:4px; }
@@ -335,16 +336,33 @@ function connect() {
   };
 }
 
+function healthBanner(health) {
+  if (!health || !health.level || health.level === "ok") return null;
+  const bad = (health.checks || []).filter((c) => c.level === "error" || c.level === "warn");
+  const lines = bad.map((c) => `${c.name} ${c.message}`).join("; ");
+  if (health.level === "error") {
+    return { level: "error", text: `Field stack failed: ${lines || "required node is down"}` };
+  }
+  return { level: "warn", text: `Waiting for field stack: ${lines || "nodes still starting"}` };
+}
+
 function showStatus(msg) {
   lastStatus = msg;
   updateActionButtons();
   const info = msg.vehicles[VEHICLE];
   const banner = $("banner");
+  const health = healthBanner(msg.health);
   if (info && info.error) {
     banner.style.display = "block";
+    banner.classList.remove("warn");
     banner.textContent = `Simulator error, simulation paused. ${info.error}. Reconnect the keyboard page to resume.`;
+  } else if (health) {
+    banner.style.display = "block";
+    banner.classList.toggle("warn", health.level === "warn");
+    banner.textContent = health.text;
   } else {
     banner.style.display = "none";
+    banner.classList.remove("warn");
     banner.textContent = "";
   }
   $("fleet").innerHTML = fleetHtml(msg);

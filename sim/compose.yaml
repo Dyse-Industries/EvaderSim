@@ -93,7 +93,7 @@ services:
       gz:
         condition: service_healthy
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN/copter && cd $$RUN/copter && { python3 -m evadersim_py.wait gz --world $$WORLD_NAME &&
+      bash -o pipefail -c "mkdir -p $$RUN/copter && cd $$RUN/copter && { python3 -m evadersim_py.gz_port_ready gz --world $$WORLD_NAME &&
       /ardupilot/build/sitl/bin/arducopter --model JSON -I0 --wipe
       --defaults /ardupilot/Tools/autotest/default_params/copter.parm,/ardupilot/Tools/autotest/default_params/gazebo-iris.parm,/sim/assets/params/sitl_nolog.parm; } 2>&1 | tee $$RUN/copter.log"
   rover:
@@ -104,8 +104,8 @@ services:
       car-spawn:
         condition: service_completed_successfully
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN/rover && cd $$RUN/rover && { python3 -m evadersim_py.wait gz --world $$WORLD_NAME &&
-      python3 -m evadersim_py.wait udp --port 9012 --timeout 60 &&
+      bash -o pipefail -c "mkdir -p $$RUN/rover && cd $$RUN/rover && { python3 -m evadersim_py.gz_port_ready gz --world $$WORLD_NAME &&
+      python3 -m evadersim_py.gz_port_ready udp --port 9012 --timeout 60 &&
       /ardupilot/build/sitl/bin/ardurover --model JSON -I1 --wipe
       --defaults /ardupilot/Tools/autotest/default_params/rover.parm,/sim/assets/params/ugv.parm,/sim/assets/params/ugv_sim.parm,/sim/assets/params/sitl_nolog.parm; } 2>&1 | tee $$RUN/rover.log"
 
@@ -157,12 +157,15 @@ services:
       - "../evader-py:/opt/evader-py"
       # Host sim.yaml so layout-related detector params (min_matched) apply without an image rebuild.
       - "../ros/src/evader_companion/config/sim.yaml:/opt/evader/share/evader_companion/config/sim.yaml:ro"
+      # Host launch (respawn + health) without an image rebuild.
+      - "../ros/src/evader_companion/launch:/opt/evader/share/evader_companion/launch:ro"
       # Host mavros allowlists (no param plugin) without an image rebuild.
       - "../ros/src/evader_companion/config/mavros/uav.yaml:/opt/evader/share/evader_companion/config/mavros/uav.yaml:ro"
       - "../ros/src/evader_companion/config/mavros/ugv.yaml:/opt/evader/share/evader_companion/config/mavros/ugv.yaml:ro"
       # Host ROS Python packages so node edits apply without a companion image rebuild.
       - "../ros/src/evader_operator/evader_operator:/opt/evader/lib/python3.12/site-packages/evader_operator:ro"
       - "../ros/src/evader_estimation/evader_estimation:/opt/evader/lib/python3.12/site-packages/evader_estimation:ro"
+      - "../ros/src/evader_estimation/scripts/companion_health:/opt/evader/lib/evader_estimation/companion_health:ro"
       - "../ros/src/evader_perception/evader_perception:/opt/evader/lib/python3.12/site-packages/evader_perception:ro"
       - "../ros/src/evader_guidance/evader_guidance:/opt/evader/lib/python3.12/site-packages/evader_guidance:ro"
     environment:
@@ -195,7 +198,7 @@ services:
       bash -o pipefail -c "s=${STAMP:-}; s=$${s:-$$(date +%Y-%m-%d_%H-%M-%S)};
       mkdir -p $$RUN && { rm -f $$RUN/truth.jsonl &&
       ln -s truth_$$s.jsonl $$RUN/truth.jsonl &&
-      python3 -m evadersim_py.wait gz --world $$WORLD_NAME &&
+      python3 -m evadersim_py.gz_port_ready gz --world $$WORLD_NAME &&
       python3 -m evadersim_py.truth_logger --world $$WORLD_NAME --out $$RUN/truth_$$s.jsonl; } 2>&1 | tee $$RUN/truth.log"
   estimate-recorder:
     <<: *ros
@@ -233,7 +236,7 @@ services:
         condition: service_healthy
     working_dir: /sim
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m evadersim_py.wait gz --world $$WORLD_NAME &&
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m evadersim_py.gz_port_ready gz --world $$WORLD_NAME &&
       python3 -m evadersim_py.gz_controls --world $$WORLD_NAME --port 8091; } 2>&1 | tee $$RUN/gz_controls.log"
   simcam:
     <<: *gazebo
@@ -243,8 +246,8 @@ services:
         condition: service_healthy
     working_dir: /sim
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m evadersim_py.wait gz --world $$WORLD_NAME &&
-      python3 -m evadersim_py.simcam --world $$WORLD_NAME; } 2>&1 | tee $$RUN/simcam.log"
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m evadersim_py.gz_port_ready gz --world $$WORLD_NAME &&
+      python3 -m evadersim_py.gz_follow_camera --world $$WORLD_NAME; } 2>&1 | tee $$RUN/gz_follow_camera.log"
   car-model-spawner:
     <<: *gazebo
     profiles: [sim]

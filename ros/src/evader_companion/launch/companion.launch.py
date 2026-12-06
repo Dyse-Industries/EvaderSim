@@ -109,6 +109,14 @@ def recorder(context: LaunchContext) -> list:
     ]
 
 
+def field_node(**kwargs: object) -> Node:
+    """Required field node: respawn on crash so a single death does not end the stack."""
+    kwargs.setdefault("output", "screen")
+    kwargs.setdefault("respawn", True)
+    kwargs.setdefault("respawn_delay", 2.0)
+    return Node(**kwargs)
+
+
 def generate_launch_description() -> LaunchDescription:
     """Build the companion launch description."""
     config = LaunchConfiguration("config")
@@ -117,12 +125,11 @@ def generate_launch_description() -> LaunchDescription:
     router = PathJoinSubstitution([share, "config", "mavlink-router", [config, ".conf"]])
 
     def mavros(vehicle: str) -> Node:
-        return Node(
+        return field_node(
             package="mavros",
             executable="mavros_node",
             name="mavros",
             namespace=vehicle,
-            output="screen",
             parameters=[
                 params,
                 PathJoinSubstitution([share, "config", "mavros", f"{vehicle}.yaml"]),
@@ -150,18 +157,16 @@ def generate_launch_description() -> LaunchDescription:
         else:
             bridge_args += ["--car-rc-backend", "radio", "--car-rc-device", ""]
         return [
-            Node(
+            field_node(
                 package="evader_operator",
                 executable="operator_bridge",
                 name="operator_bridge",
-                output="screen",
                 arguments=bridge_args,
             ),
-            Node(
+            field_node(
                 package="evader_operator",
                 executable="fpv",
                 name="fpv",
-                output="screen",
                 parameters=[params],
             ),
         ]
@@ -208,12 +213,11 @@ def generate_launch_description() -> LaunchDescription:
             OpaqueFunction(function=mounts),
             OpaqueFunction(function=recorder),
             OpaqueFunction(function=operator_ui),
-            Node(
+            field_node(
                 package="evader_perception",
                 executable="beacon_detector",
                 name="beacon_detector",
                 namespace="uav",
-                output="screen",
                 parameters=[params],
                 remappings=[
                     ("image_raw", "/uav/bore_ir/image_raw"),
@@ -221,44 +225,46 @@ def generate_launch_description() -> LaunchDescription:
                     ("observation", "/uav/beacon/observation"),
                 ],
             ),
-            Node(
+            field_node(
                 package="evader_estimation",
                 executable="ugv_estimator",
                 name="ugv_estimator",
                 namespace="ugv",
-                output="screen",
                 parameters=[params],
             ),
-            Node(
+            field_node(
                 package="evader_estimation",
                 executable="run_stats",
                 name="run_stats",
                 namespace="companion",
-                output="screen",
                 parameters=[params],
             ),
-            Node(
+            field_node(
+                package="evader_estimation",
+                executable="companion_health",
+                name="health",
+                namespace="companion",
+                parameters=[params],
+            ),
+            field_node(
                 package="evader_guidance",
                 executable="uav_setpoint_controller",
                 name="setpoint_controller",
                 namespace="uav",
-                output="screen",
                 parameters=[params],
             ),
-            Node(
+            field_node(
                 package="evader_guidance",
                 executable="uav_goal_server",
                 name="goal_server",
                 namespace="uav",
-                output="screen",
                 parameters=[params],
             ),
-            Node(
+            field_node(
                 package="evader_guidance",
                 executable="uav_mission",
                 name="mission",
                 namespace="uav",
-                output="screen",
                 parameters=[
                     params,
                     {

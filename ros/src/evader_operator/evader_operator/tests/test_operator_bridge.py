@@ -8,13 +8,13 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from evader_operator.bridge import Bridge, Vehicle
-from evader_operator.camera import DRIVER_CAMERAS, RAW_CAMERAS
+from evader_operator.bridge_test_client import connect, send
+from evader_operator.browser_websocket import accept_key, read_frame
 from evader_operator.car_radio import UdpCarRcRadio
 from evader_operator.channel_map import ChannelMap
 from evader_operator.gz_client import WorldControl
-from evader_operator.test_client import connect, send
-from evader_operator.websocket import accept_key, read_frame
+from evader_operator.mjpeg_camera_feeds import DRIVER_CAMERAS, RAW_CAMERAS
+from evader_operator.operator_bridge import Bridge, Vehicle
 
 MAPS = Path(__file__).resolve().parent.parent / "maps"
 

@@ -37,9 +37,9 @@ Scenarios:
 
 ### 3. Technical Overview
 
-`ros2 run evader_operator fpv` is a ROS 2 node. It subscribes to bore RGB, forward RGB, quad odometry (pose + twist), and car odometry; polls the operator bridge `/status.json` on a timer; and publishes `/uav/fpv/bore_rgb` and `/uav/fpv/mux_rgb`. The console `camera.py` maps those topics to `fpv_bore` and `fpv_mux` MJPEG for the driver view.
+`ros2 run evader_operator fpv` is a ROS 2 node. It subscribes to bore RGB, forward RGB, quad odometry (pose + twist), and car odometry; polls the operator bridge `/status.json` on a timer; and publishes `/uav/fpv/bore_rgb` and `/uav/fpv/mux_rgb`. The console `mjpeg_camera_feeds.py` maps those topics to `fpv_bore` and `fpv_mux` MJPEG for the driver view.
 
-Pure image and filter math lives in `stabilize.py` (and a host mirror of the zoom filter in `evader_py.guidance.zoom` for bag analysis). HUD text is `fpv_hud.py`. Drawing is `annotate.py`. Attitude warp math is shared with [`../estimation/stabilizer-design.md`](../estimation/stabilizer-design.md).
+Pure image and filter math lives in `fpv_led_zoom.py` (and a host mirror of the zoom filter in `evader_py.guidance.fpv_zoom_center` for bag analysis). HUD text is `fpv_hud.py`. Drawing is `fpv_overlay.py`. Attitude warp math is shared with [`../estimation/stabilizer-design.md`](../estimation/stabilizer-design.md).
 
 ```mermaid
 flowchart LR
@@ -50,7 +50,7 @@ flowchart LR
   ST["bridge /status.json"] --> FPV
   FPV --> BORE["/uav/fpv/bore_rgb"]
   FPV --> MUX["/uav/fpv/mux_rgb"]
-  BORE --> PAGE[camera.py MJPEG]
+  BORE --> PAGE[mjpeg_camera_feeds.py MJPEG]
   MUX --> PAGE
 ```
 
@@ -75,7 +75,7 @@ flowchart TD
 
 ### 4. Architecture
 
-Package: `ros/src/evader_operator`. Entry point: `fpv` → `evader_operator.fpv:main`. Sibling: operator bridge (`rc-operator-input-design.md`). Upstream cameras come from the sim clock-bridge or field drivers on the topics below.
+Package: `ros/src/evader_operator`. Entry point: `fpv` → `evader_operator.fpv_bore_mux:main`. Sibling: operator bridge (`rc-operator-input-design.md`). Upstream cameras come from the sim clock-bridge or field drivers on the topics below.
 
 #### 4.1 Topics and parameters
 
@@ -163,7 +163,7 @@ def attitude_warp(
 
 Serves: requirements 2–3.
 
-Algorithm in `stabilize.py` / `evader_py.guidance.zoom`:
+Algorithm in `fpv_led_zoom.py` / `evader_py.guidance.fpv_zoom_center`:
 
 - `led_com`: threshold, connected components, area-weighted centroid.
 - `image_rate_from_rel_enu`: body-forward/left from ENU `v_rel` and yaw; `du,dv = (−fx/h)·v_left`, `(−fy/h)·v_fwd`.
@@ -186,7 +186,7 @@ Serves: requirement 6.
 
 #### 4.7 Page consumption
 
-`camera.DRIVER_CAMERAS` binds `fpv_bore` → `/uav/fpv/bore_rgb` and `fpv_mux` → `/uav/fpv/mux_rgb`. Raw cameras remain separate optional windows. JPEG quality stays in `camera.py`; FPV does not re-encode for the page.
+`mjpeg_camera_feeds.DRIVER_CAMERAS` binds `fpv_bore` → `/uav/fpv/bore_rgb` and `fpv_mux` → `/uav/fpv/mux_rgb`. Raw cameras remain separate optional windows. JPEG quality stays in `mjpeg_camera_feeds.py`; FPV does not re-encode for the page.
 
 #### 4.8 Error handling
 

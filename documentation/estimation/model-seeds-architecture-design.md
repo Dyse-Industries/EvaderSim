@@ -99,7 +99,7 @@ def load_seeds(ref: str = "bringup", *, root: Path | None = None) -> Seeds:
 
 | Layer | Module | Before | After |
 | :--- | :--- | :--- | :--- |
-| **Process** | `evader_py.estimation.process` | `Model(example_parameters(), dt, KINEMATIC, RK2)` | `ProcessModel(arch, seeds.process)` |
+| **Process** | `evader_py.estimation.car_dynamics` | `Model(example_parameters(), dt, KINEMATIC, RK2)` | `ProcessModel(arch, seeds.process)` |
 | **Measurement** | `evader_py.estimation.measurement` | Loose `geometry`, `cg_height_m`, `sigma_c_px`, `layout_m` args | `MeasurementModel(arch, seeds.measurement)` |
 | **Filter** | `evader_py.estimation.ekf` | Module globals `PROCESS_NOISE_STD`, `BRINGUP_SIGMA_C_PX` | `Estimator(arch, seeds.filter)` |
 | **ROS Node** | `ugv_estimator` | Manually constructs `Model` + `bore_camera()` + globals | `load_model("ekf_kinematic_v1")` + `load_seeds("bringup")` overlaid by ROS params |

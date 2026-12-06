@@ -14,7 +14,7 @@ from evader_py.estimation.attitude_warp import (
     stabilized_mount_R,
 )
 from evader_py.estimation.stabilizer import warp_centroids
-from evader_py.geom.geometry import optical_mount
+from evader_py.geom.pinhole_frames import optical_mount
 
 MOUNT = optical_mount(0.0, math.pi / 2.0, 0.0)
 

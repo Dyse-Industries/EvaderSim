@@ -9,7 +9,7 @@ from __future__ import annotations
 import socket
 from typing import Protocol
 
-from . import ros_log as log
+from . import operator_logger as log
 from .channel_map import CHANNEL_COUNT, rc_packet
 
 

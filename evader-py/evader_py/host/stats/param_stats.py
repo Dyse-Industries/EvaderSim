@@ -5,7 +5,7 @@ Host-side only (analysis service). Writes under ``--out``:
 
   distributions.json  runs.csv  parameters.json  sources.json  [analysis.h5]
 
-Uses ``evader_py.host.analyze.bag`` to decode bags and ``evader_py.estimation.run_stats`` only for
+Uses ``evader_py.host.analyze.companion_bag_reader`` to decode bags and ``evader_py.estimation.run_stats`` only for
 legacy ``--from-raw``. Inventory metadata: ``param_inventory.json`` beside this file.
 """
 
@@ -35,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     args = _parse(argv)
     from evader_py.estimation.run_stats import ENABLED_IDS, RunStatsAccumulator, quat_to_rpy
-    from evader_py.host.analyze.bag import open_record, session_stamp
+    from evader_py.host.analyze.companion_bag_reader import open_record, session_stamp
 
     bags = _bags(args)
     if not bags:
@@ -340,7 +340,7 @@ def _bags(args: argparse.Namespace) -> list[Path]:
 
 
 def _truth_path(bag: Path, explicit: Path | None) -> Path | None:
-    from evader_py.host.analyze.bag import session_stamp
+    from evader_py.host.analyze.companion_bag_reader import session_stamp
 
     if explicit is not None:
         path = explicit.expanduser().resolve()

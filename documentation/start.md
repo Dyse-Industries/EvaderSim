@@ -20,7 +20,7 @@ Each `./evadersim test` starts a fresh stack and tears it down after the procedu
 | Word | Means |
 | :--- | :--- |
 | Procedure | `smoke` or `track` |
-| Runner | `python3 -m evadersim_py.runner` |
+| Runner | `python3 -m evadersim_py.smoke_track_runner` |
 | Companion | ROS software that flies the quad |
 | Truth | Gazebo pose record (`truth.jsonl`) |
 

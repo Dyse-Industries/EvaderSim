@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 """Analyze one bag: the filter and the follow law, written to one folder.
 
-    python -m evader_py.host.analyze.cli path/to/bag.mcap
-    python -m evader_py.host.analyze.cli path/to/bag.mcap --params path/to/override.yaml
-    python -m evader_py.host.analyze.cli path/to/bag.mcap --params path/to/override.yaml --truth path/to/truth.jsonl
+    python -m evader_py.host.analyze.bag_analyze_cli path/to/bag.mcap
+    python -m evader_py.host.analyze.bag_analyze_cli path/to/bag.mcap --params path/to/override.yaml
+    python -m evader_py.host.analyze.bag_analyze_cli path/to/bag.mcap --params path/to/override.yaml --truth path/to/truth.jsonl
 
 Parameters come from the bag. ``--params`` replaces only the keys in that file.
 ``--truth`` is the only truth source when it is set. With no flag, truth comes
@@ -21,10 +21,14 @@ from pathlib import Path
 
 import yaml
 
-from evader_py.estimation.rc import RcChannel
-from evader_py.host.analyze.bag import CONSISTENCY_TOPICS, open_record, session_stamp
-from evader_py.host.analyze.out import write_replay_folder
-from evader_py.host.analyze.replay import build_p1_bundle
+from evader_py.estimation.rover_manual_rc import RcChannel
+from evader_py.host.analyze.bag_filter_replay import build_p1_bundle
+from evader_py.host.analyze.companion_bag_reader import (
+    CONSISTENCY_TOPICS,
+    open_record,
+    session_stamp,
+)
+from evader_py.host.analyze.replay_folder_writer import write_replay_folder
 
 log = logging.getLogger(__name__)
 

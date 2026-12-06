@@ -57,6 +57,8 @@ Bag identity. P2 lists replay folders; P4 records which replay was matched.
   "gate_px": 5.0,
   "initial_std": [0.05, 0.05, 0.02, 0.5],
   "lost_after_s": 5.0,
+  "cam_sigma_px": 0.3,
+  "process_noise_std": {"X": 0.02, "Y": 0.02, "phi": 0.02, "v": 0.2},
   "steer_channel": 1,
   "throttle_channel": 3,
   "steer_rc": [1100, 1500, 1900, 30],
@@ -67,7 +69,7 @@ Bag identity. P2 lists replay folders; P4 records which replay was matched.
 }
 ```
 
-Hard-coded known keys actually used on this bag. Numeric filter keys feed P2; hardware-mapping and camera/LED geometry keys pass through unchanged to P3 so projection is self-contained.
+Hard-coded known keys actually used on this bag. Numeric filter keys (`cam_sigma_px`, `process_noise_std`, gate, timing, initial std) feed P2; hardware-mapping and camera/LED geometry keys pass through unchanged to P3 so projection is self-contained.
 
 ### `replay_folder/inputs.jsonl`
 
@@ -143,19 +145,27 @@ Reads replay folders only. Accumulates scalar parameter samples from `params.jso
 
 - `initial_std` is expanded into four scalar keys: `initial_std_X`, `initial_std_Y`, `initial_std_phi`, `initial_std_v`.
 - Hardware-mapping and geometry keys (`steer_channel`, `throttle_channel`, `steer_rc`, `throttle_rc`, `steering_reversed_when_reversing`, `camera_intrinsics`, `led_positions_body_m`) are excluded from pooling and passed through from `REPLAY_DIR/params.json` in P3.
+- `cam_sigma_px` is pooled from each replay's recorded filter R and from that replay's `centroid_std_px` (so the search can set R to the measured residual).
+- `process_noise_std_{X,Y,phi,v}` expand each replay's recorded Q by the search scales `(0.25, 0.5, 1.0, 2.0, 4.0)` — bags do not yet identify process noise, so this is an explicit prior for ranking.
+- Folders with `quarantine.json` (or under `analysis/quarantine/`) contribute no samples.
 
 ### `pool_folder/distributions.json`
 
 ```json
 {
   "centroid_std_px": {"n": 12, "mean": 0.45, "std": 0.10, "p50": 0.42, "p95": 0.60, "max": 0.71, "samples": [0.31, 0.42, 0.55]},
+  "cam_sigma_px": {"n": 24, "mean": 0.38, "std": 0.12, "p50": 0.40, "p95": 0.60, "max": 0.71, "samples": [0.3, 0.42, 0.55]},
   "gate_px": {"n": 12, "mean": 5.0, "std": 0.0, "p50": 5.0, "p95": 5.0, "max": 5.0, "samples": [5.0, 5.0, 5.0]},
   "beacon_height_m": {"n": 12, "mean": 0.13, "std": 0.0, "p50": 0.13, "p95": 0.13, "max": 0.13, "samples": [0.13, 0.13, 0.13]},
   "process_dt_s": {"n": 12, "mean": 0.0333, "std": 0.0, "p50": 0.0333, "p95": 0.0333, "max": 0.0333, "samples": [0.0333, 0.0333, 0.0333]},
   "initial_std_X": {"n": 12, "mean": 0.05, "std": 0.0, "p50": 0.05, "p95": 0.05, "max": 0.05, "samples": [0.05, 0.05, 0.05]},
   "initial_std_Y": {"n": 12, "mean": 0.05, "std": 0.0, "p50": 0.05, "p95": 0.05, "max": 0.05, "samples": [0.05, 0.05, 0.05]},
   "initial_std_phi": {"n": 12, "mean": 0.02, "std": 0.0, "p50": 0.02, "p95": 0.02, "max": 0.02, "samples": [0.02, 0.02, 0.02]},
-  "initial_std_v": {"n": 12, "mean": 0.5, "std": 0.0, "p50": 0.5, "p95": 0.5, "max": 0.5, "samples": [0.5, 0.5, 0.5]}
+  "initial_std_v": {"n": 12, "mean": 0.5, "std": 0.0, "p50": 0.5, "p95": 0.5, "max": 0.5, "samples": [0.5, 0.5, 0.5]},
+  "process_noise_std_X": {"n": 60, "mean": 0.02, "std": 0.02, "p50": 0.02, "p95": 0.08, "max": 0.08, "samples": [0.005, 0.02, 0.08]},
+  "process_noise_std_Y": {"n": 60, "mean": 0.02, "std": 0.02, "p50": 0.02, "p95": 0.08, "max": 0.08, "samples": [0.005, 0.02, 0.08]},
+  "process_noise_std_phi": {"n": 60, "mean": 0.02, "std": 0.02, "p50": 0.02, "p95": 0.08, "max": 0.08, "samples": [0.005, 0.02, 0.08]},
+  "process_noise_std_v": {"n": 60, "mean": 0.2, "std": 0.2, "p50": 0.2, "p95": 0.8, "max": 0.8, "samples": [0.05, 0.2, 0.8]}
 }
 ```
 
@@ -178,7 +188,7 @@ python -m evader_py.host.simulate REPLAY_DIR [REPLAY_DIR ...] --pool POOL_DIR --
    - For each `REPLAY_DIR` (keyed by its `source.json` `stamp` or folder name `<replay_id>`):
      - Merge sampled parameters with pass-through hardware/geometry keys from `REPLAY_DIR/params.json`.
      - Project `truth.jsonl` LEDs using `inputs.jsonl` camera extrinsics and `params.json` intrinsics/LED layout, masked to the `led_ids` present at each step in `REPLAY_DIR/observations.jsonl`, and add Gaussian pixel noise `N(0, centroid_std_px)` using `numpy.random.default_rng(replay_seed)` where `replay_seed = int.from_bytes(hashlib.sha256(f"{draw_seed}:{replay_id}".encode("utf-8")).digest()[:8], "little")`.
-     - Run the offline filter with the sampled parameters and `REPLAY_DIR` commands/camera poses. Keep the filter's measurement-noise `cam_sigma_px` at its bring-up value (`BRINGUP_SIGMA_C_PX`, matching P1) — `centroid_std_px` corrupts the synthetic pixels only.
+     - Run the offline filter with the sampled parameters and `REPLAY_DIR` commands/camera poses. Filter measurement noise uses the sampled `cam_sigma_px`; process noise uses the sampled `process_noise_std_*`. `centroid_std_px` still corrupts the synthetic pixels.
      - Write `draw_XX/<replay_id>/estimates.jsonl`.
 
 ### `mc_folder/run.json`
@@ -200,8 +210,16 @@ python -m evader_py.host.simulate REPLAY_DIR [REPLAY_DIR ...] --pool POOL_DIR --
 ```json
 {
   "seed": 1000,
-  "params": {"gate_px": 5.0, "beacon_height_m": 0.13, "process_dt_s": 0.0333, "initial_std": [0.05, 0.05, 0.02, 0.5]},
-  "noise": {"centroid_std_px": 0.55}
+  "params": {
+    "gate_px": 5.0,
+    "beacon_height_m": 0.13,
+    "process_dt_s": 0.0333,
+    "lost_after_s": 5.0,
+    "cam_sigma_px": 0.55,
+    "initial_std": [0.05, 0.05, 0.02, 0.5],
+    "process_noise_std": {"X": 0.02, "Y": 0.02, "phi": 0.02, "v": 0.2}
+  },
+  "noise": {"centroid_std_px": 0.55, "cam_sigma_px": 0.55}
 }
 ```
 
@@ -234,31 +252,41 @@ Index for P4. No verdict here.
 python -m evader_py.host.grade REPLAY_DIR [REPLAY_DIR ...] --mc MC_DIR --out DIR
 ```
 
-Pure scoring (no simulation). For each `draw_XX` and each `REPLAY_DIR`, compute over shared timestamps between `draw_XX/<replay_id>/estimates.jsonl` and `REPLAY_DIR/estimates.jsonl`:
+Pure scoring (no simulation). For each `draw_XX` and each `REPLAY_DIR`, compute over shared timestamps between `draw_XX/<replay_id>/estimates.jsonl` and `REPLAY_DIR/truth.jsonl` (not bag estimates):
 
-- `position_rmse_m`: Euclidean RMSE over `(X, Y)` in meters.
-- `heading_rmse_rad`: wrapped-angle RMSE over `phi` in radians.
-- `nis_fraction_delta`: `|nis_fraction_inside_sim - nis_fraction_inside_bag|` (diagnostic for noise-scale agreement, since point-by-point RMSE alone can favor lower synthetic noise).
+- `position_rmse_m`: Euclidean RMSE over `(X, Y)` in meters vs truth.
+- `heading_rmse_rad`: wrapped-angle RMSE over `phi` in radians vs truth.
+- `nees_fraction_inside`: fraction of steps whose NEES on `(X, Y, phi)` falls in the single-run 95% band (consistency diagnostic).
+- `nees_fraction_delta`: `|nees_fraction_inside - 0.95|`.
 
-Aggregate each draw across the replay cohort (`mean_position_rmse_m`, `max_position_rmse_m`, `mean_heading_rmse_rad`, `mean_nis_fraction_delta`) and sort draws by ascending `mean_position_rmse_m`. Write `DIR/verdict.json` containing the full scored class; downstream tests use the top-ranked entry or feed the top-$K$ entries back into P2 for refinement.
+Aggregate each draw across the replay cohort (`mean_position_rmse_m`, `max_position_rmse_m`, `mean_heading_rmse_rad`, `mean_nees_fraction_inside`, `mean_nees_fraction_delta`) and sort draws by ascending `mean_position_rmse_m`. Write `DIR/verdict.json` containing the full scored class; downstream tests use the top-ranked entry or feed the top-$K$ entries back into P2 for refinement.
 
 ### `DIR/verdict.json`
 
 ```json
 {
   "replays": ["2026-12-03_20-55-12", "2026-12-03_21-10-04"],
+  "reference": "truth",
   "scored_draws": [
     {
       "draw": "draw_07",
       "mean_position_rmse_m": 0.08,
       "max_position_rmse_m": 0.11,
       "mean_heading_rmse_rad": 0.03,
-      "mean_nis_fraction_delta": 0.04,
-      "params": {"gate_px": 5.0, "initial_std": [0.05, 0.05, 0.02, 0.5], "process_dt_s": 0.0333333333, "beacon_height_m": 0.13},
-      "noise": {"centroid_std_px": 0.48},
+      "mean_nees_fraction_inside": 0.91,
+      "mean_nees_fraction_delta": 0.04,
+      "params": {
+        "gate_px": 5.0,
+        "initial_std": [0.05, 0.05, 0.02, 0.5],
+        "process_dt_s": 0.0333333333,
+        "beacon_height_m": 0.13,
+        "cam_sigma_px": 0.48,
+        "process_noise_std": {"X": 0.02, "Y": 0.02, "phi": 0.02, "v": 0.2}
+      },
+      "noise": {"centroid_std_px": 0.48, "cam_sigma_px": 0.48},
       "per_replay": {
-        "2026-12-03_20-55-12": {"position_rmse_m": 0.05, "heading_rmse_rad": 0.02, "nis_fraction_delta": 0.03},
-        "2026-12-03_21-10-04": {"position_rmse_m": 0.11, "heading_rmse_rad": 0.04, "nis_fraction_delta": 0.05}
+        "2026-12-03_20-55-12": {"position_rmse_m": 0.05, "heading_rmse_rad": 0.02, "nees_fraction_inside": 0.93, "nees_fraction_delta": 0.02},
+        "2026-12-03_21-10-04": {"position_rmse_m": 0.11, "heading_rmse_rad": 0.04, "nees_fraction_inside": 0.89, "nees_fraction_delta": 0.06}
       }
     }
   ]
@@ -272,14 +300,14 @@ Aggregate each draw across the replay cohort (`mean_position_rmse_m`, `max_posit
 ## Negative Control
 
 1. **Absurd-noise pool:** A pool whose `centroid_std_px` samples are all `20.0` px yields a large `scored_draws[0]["mean_position_rmse_m"]` and fails any tight match check.
-2. **Planted draw (pytest):** Plant one MC draw whose `estimates.jsonl` matches `REPLAY_DIR/estimates.jsonl` (or uses the target replay's exact parameters and zeroed residual) alongside perturbed draws, and assert that the planted draw ranks first.
+2. **Planted draw (pytest):** Plant one MC draw whose `estimates.jsonl` matches `REPLAY_DIR/truth.jsonl` (fixture estimates already sit on truth) alongside a perturbed draw, and assert that the planted draw ranks first.
 
 ---
 
 ## Assertions
 
 - **Field-derived parameter distributions:** P2 aggregates many bags into one distribution per parameter; P3 samples those distributions independently.
-- **Replay match:** P4 selects the draw whose simulated filter trajectory is closest to the target bag's replay estimates.
+- **Truth match:** P4 selects the draw whose simulated filter trajectory is closest to harness truth.
 - **Evaluator sanity:** Planted-draw and absurd-noise negative controls verify ranking behavior.
 
 ## Explicit Non-Goals
@@ -296,4 +324,4 @@ Aggregate each draw across the replay cohort (`mean_position_rmse_m`, `max_posit
 2. P1 `replay_folder` (including per-replay `noise.json` and pass-through camera/LED geometry in `params.json`).
 3. P2 `distributions.json` (one object per scalar parameter).
 4. P3 `simulate` (deterministic seeded draws from `distributions.json` onto one replay's truth, inputs, and `led_ids` mask).
-5. P4 `grade` (`position_rmse_m` ranking + `heading_rmse_rad` / `nis_fraction_delta` diagnostics → `DIR/verdict.json`, plus pytest negative controls).
+5. P4 `grade` (`position_rmse_m` vs truth ranking + `heading_rmse_rad` / NEES diagnostics → `DIR/verdict.json`, plus pytest negative controls).

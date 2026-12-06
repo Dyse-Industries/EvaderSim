@@ -39,7 +39,7 @@ Streams the command reads:
 | `/uav/bore_ir/camera_info` | Intrinsics. The node uses `k[0]` as the focal length and does not apply the distortion coefficients. |
 | `/tf_static` | Mount chain from `uav/base_link` to the observation frame. |
 | `/tf` | `map` → `uav/base_link` at the capture stamp. Translation is linear between samples. Rotation is a slerp. |
-| `/ugv/mavros/rc/in` | Latest stick message at or before the frame, converted by `evader_py.estimation.rc.manual_command`. `(0, 0)` before the first message. |
+| `/ugv/mavros/rc/in` | Latest stick message at or before the frame, converted by `evader_py.estimation.rover_manual_rc.manual_command`. `(0, 0)` before the first message. |
 | `/uav/beacon/observation` | Centroids, detector `led_id`, and the pose fix. |
 | `/ugv/odom` | The message the node published. Compared to the offline mean at the same stamp. |
 | `/uav/mavros/setpoint_velocity/cmd_vel` | Map-frame velocity command, drawn on the replay. The filter does not read it. |
@@ -50,9 +50,9 @@ One command replays a bag. It reruns the car filter and `follow_command` on the 
 
 ```bash
 cd evader-py
-python -m evader_py.host.analyze.cli path/to/bag.mcap
-python -m evader_py.host.analyze.cli path/to/bag.mcap --params path/to/override.yaml
-python -m evader_py.host.analyze.cli path/to/bag.mcap --params path/to/override.yaml --truth path/to/truth.jsonl
+python -m evader_py.host.analyze.bag_analyze_cli path/to/bag.mcap
+python -m evader_py.host.analyze.bag_analyze_cli path/to/bag.mcap --params path/to/override.yaml
+python -m evader_py.host.analyze.bag_analyze_cli path/to/bag.mcap --params path/to/override.yaml --truth path/to/truth.jsonl
 ```
 
 The bag is an `.mcap` or a `frames.jsonl` extract of the same streams. Reading an `.mcap` needs `mcap` and `mcap-ros2-support` from `requirements.txt`. That reader stays on the host. The companion image does not install it. An extract does not need it.
@@ -79,12 +79,12 @@ The checks stop at the first failure. The failure writes `source.json` and `repo
 
 ## Host scenario runner
 
-This path does not read a SITL bag. `evader_py.host.scenario.runner` steps the car model and the quad plant, runs the filter on synthesized centroids, and joins truth afterwards. Output goes to `sim/results/analysis/analysis_<profile>_<stamp>/`, also gitignored. `--replay` writes `replay.html` in that folder.
+This path does not read a SITL bag. `evader_py.host.scenario.filter_scenario_runner` steps the car model and the quad plant, runs the filter on synthesized centroids, and joins truth afterwards. Output goes to `sim/results/analysis/analysis_<profile>_<stamp>/`, also gitignored. `--replay` writes `replay.html` in that folder.
 
 ```bash
 cd evader-py
-python -m evader_py.host.scenario.runner --profile slalom --runs 20 --replay
-python -m evader_py.host.scenario.replay ../sim/results/analysis/<run folder>
+python -m evader_py.host.scenario.filter_scenario_runner --profile slalom --runs 20 --replay
+python -m evader_py.host.scenario.scenario_replay_page ../sim/results/analysis/<run folder>
 ```
 
 That page says `ideal model (example parameters)`. Its quad is the host plant, its command and viewing setpoint come from the scripted or follow user, and a red pair is a centroid the runner knows came from a different LED. The same HTML shell draws both pages. The wording comes from `run.json`.

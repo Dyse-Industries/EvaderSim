@@ -1,7 +1,7 @@
 """Block until a Gazebo world is publishing or a TCP port accepts connections.
 
-python3 -m evadersim_py.wait gz --world air_ground
-python3 -m evadersim_py.wait tcp --port 5760
+python3 -m evadersim_py.gz_port_ready gz --world air_ground
+python3 -m evadersim_py.gz_port_ready tcp --port 5760
 """
 
 import argparse

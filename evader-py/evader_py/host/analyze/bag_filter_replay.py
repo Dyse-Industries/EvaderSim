@@ -13,7 +13,10 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model, State
 from evader_py.estimation.ekf import (
+    BRINGUP_SIGMA_C_PX,
+    PROCESS_NOISE_STD,
     Estimate,
     Innovation,
     apply,
@@ -22,13 +25,16 @@ from evader_py.estimation.ekf import (
     predict,
     with_calibration,
 )
+from evader_py.estimation.example_coefficients import (
+    SIM_LED_LAYOUT_BODY,
+    bore_camera,
+    example_parameters,
+)
 from evader_py.estimation.measurement import NoMeasurement, camera_in_map, predict_pixels
-from evader_py.estimation.process import KINEMATIC, RK2, Model, State
-from evader_py.estimation.rc import RcChannel, manual_command
-from evader_py.estimation.scenes import SIM_LED_LAYOUT_BODY, bore_camera, example_parameters
-from evader_py.geom.geometry import CameraGeometry, body_rotation, make_camera, optical_mount
-from evader_py.guidance import follow
-from evader_py.guidance.zoom import ZoomCenter, image_rate_from_rel_enu
+from evader_py.estimation.rover_manual_rc import RcChannel, manual_command
+from evader_py.geom.pinhole_frames import CameraGeometry, body_rotation, make_camera, optical_mount
+from evader_py.guidance import viewing_follow as follow
+from evader_py.guidance.fpv_zoom_center import ZoomCenter, image_rate_from_rel_enu
 from evader_py.host.stats import consistency, tracking
 
 POSE_NAMES = ("X", "Y", "phi", "v")
@@ -49,12 +55,24 @@ def build_p1_bundle(data: dict, params: dict, truth_rows: list[dict]) -> dict:
     layout = np.asarray(SIM_LED_LAYOUT_BODY, float)
     beacon_height_m = float(params["beacon_height_m"])
 
+    cam_sigma = float(params.get("cam_sigma_px", BRINGUP_SIGMA_C_PX))
+    if not math.isfinite(cam_sigma) or cam_sigma <= 0.0:
+        cam_sigma = float(BRINGUP_SIGMA_C_PX)
+    process_noise = {name: float(PROCESS_NOISE_STD[name]) for name in ("X", "Y", "phi", "v")}
+    raw_q = params.get("process_noise_std")
+    if isinstance(raw_q, dict):
+        for name in process_noise:
+            if name in raw_q and math.isfinite(float(raw_q[name])) and float(raw_q[name]) >= 0.0:
+                process_noise[name] = float(raw_q[name])
+
     params_out = {
         "process_dt_s": float(params["process_dt_s"]),
         "beacon_height_m": beacon_height_m,
         "gate_px": float(params["gate_px"]),
         "initial_std": [float(v) for v in params["initial_std"]],
         "lost_after_s": float(params["lost_after_s"]),
+        "cam_sigma_px": cam_sigma,
+        "process_noise_std": process_noise,
         "steer_channel": int(params["steer_channel"]),
         "throttle_channel": int(params["throttle_channel"]),
         "steer_rc": [int(v) for v in params["steer_rc"]],
@@ -477,7 +495,14 @@ def _update(
 ) -> Innovation | None:
     if started or not obs["centroids"]:
         return None
-    return pixel_innovation(estimate, np.asarray(obs["centroids"], float), draft, gate_px)
+    led_ids = obs.get("led_ids")
+    return pixel_innovation(
+        estimate,
+        np.asarray(obs["centroids"], float),
+        draft,
+        gate_px,
+        led_ids=led_ids if led_ids else None,
+    )
 
 
 def _filter_row(

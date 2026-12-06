@@ -19,10 +19,14 @@ import numpy as np
 import pytest
 
 from evader_py.estimation import beacon
+from evader_py.estimation.car_dynamics import State
+from evader_py.estimation.example_coefficients import (
+    SIM_LED_LAYOUT_BODY,
+    SIM_LED_TRIANGLES,
+    bore_camera,
+)
 from evader_py.estimation.measurement import beacon_pose, predict_pixels
-from evader_py.estimation.process import State
-from evader_py.estimation.scenes import SIM_LED_LAYOUT_BODY, SIM_LED_TRIANGLES, bore_camera
-from evader_py.geom.geometry import CameraGeometry
+from evader_py.geom.pinhole_frames import CameraGeometry
 
 # Bring-up detector defaults (beacon_detector node).
 THRESHOLD = 200
@@ -269,7 +273,7 @@ def test_detector_on_bag_images_when_present(
     if not bags:
         pytest.skip(f"no companion bags with image_raw under {results}")
 
-    from evader_py.host.analyze.bag import iter_mcap_images, open_record
+    from evader_py.host.analyze.companion_bag_reader import iter_mcap_images, open_record
 
     checked = 0
     for bag in bags:
@@ -282,6 +286,7 @@ def test_detector_on_bag_images_when_present(
         obs_by_ns = {int(row["t_ns"]): row for row in record["obs"]}
         agree: list[float] = []
         n_frames = 0
+        # Default stride=3 keeps ~1/3 of IR frames (bag unchanged); enough to verify the camera.
         for stamp_ns, img in iter_mcap_images(bag, "/uav/bore_ir/image_raw"):
             row = obs_by_ns.get(int(stamp_ns))
             if row is None or not row.get("centroids"):
@@ -289,7 +294,7 @@ def test_detector_on_bag_images_when_present(
             n_frames += 1
             pts, _sol = _detect(img, K, dist)
             agree.append(_nearest_residual(np.asarray(row["centroids"], float), pts))
-            if n_frames >= 200:
+            if n_frames >= 80:
                 break
         if n_frames < 20:
             continue

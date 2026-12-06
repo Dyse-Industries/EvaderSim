@@ -10,16 +10,16 @@ Written models are linked below, not copied here.
 
 | Module | Called by | Does | Written model |
 | :--- | :--- | :--- | :--- |
-| `estimation.scenes` | `beacon_detector`, `ugv_estimator` | Coefficient set, sim cameras, beacon layouts. Nothing measured | none |
-| `estimation.process` | `ugv_estimator` | Planar car: delay, scale, lag, kinematic or single-track chassis | [`estimation/car-dynamics-proposal.md`](estimation/car-dynamics-proposal.md) |
+| `estimation.example_coefficients` | `beacon_detector`, `ugv_estimator` | Coefficient set, sim cameras, beacon layouts. Nothing measured | none |
+| `estimation.car_dynamics` | `ugv_estimator` | Planar car: delay, scale, lag, kinematic or single-track chassis | [`estimation/car-dynamics-proposal.md`](estimation/car-dynamics-proposal.md) |
 | `estimation.ekf` | `ugv_estimator` | Predict, then pixel update on associated centroids | [`estimation/evader-ekf-design.md`](estimation/evader-ekf-design.md) |
-| `estimation.rc` | `ugv_estimator` | Manual command from RC channels (ArduRover Manual) | none |
+| `estimation.rover_manual_rc` | `ugv_estimator` | Manual command from RC channels (ArduRover Manual) | none |
 | `estimation.beacon` | `beacon_detector` | LED blobs → P3P pose in the optical frame | [`perception/beacon-detector-design.md`](perception/beacon-detector-design.md) |
 | `estimation.stabilizer` / `attitude_warp` | `ugv_estimator` / FPV | Nadir derotation of centroids (estimation) or bore images (display) | [`estimation/stabilizer-design.md`](estimation/stabilizer-design.md) |
 | `estimation.run_stats` | `run_stats` | Within-run estimand accumulator (companion publishes; host pools) | [`estimation/bag-parameter-stats-design.md`](estimation/bag-parameter-stats-design.md) |
-| `guidance.follow` | `uav_setpoint_controller`, `uav_goal_server` | Viewing setpoint and velocity / yaw-rate command | none |
+| `guidance.viewing_follow` | `uav_setpoint_controller`, `uav_goal_server` | Viewing setpoint and velocity / yaw-rate command | none |
 
-`geom.geometry` and `geom.record` are used by process and scenes.
+`geom.pinhole_frames` and `geom.param_provenance` are used by car dynamics and example coefficients.
 
 ## Host modules
 
@@ -32,12 +32,12 @@ Written models are linked below, not copied here.
 | `host.stats.param_stats` | Pool bags into one analysis folder | [`estimation/bag-parameter-stats-design.md`](estimation/bag-parameter-stats-design.md) |
 | `host.scenario` | Multi-seed runner and offline 3D replay page | same |
 | `host.analyze` | One bag → filter/follow folder and replay page | same |
-| `guidance.zoom` | FPV zoom centre (host replay parity) | none |
+| `guidance.fpv_zoom_center` | FPV zoom centre (host replay parity) | none |
 
 ```bash
 python -m evader_py.host.analyze
 python -m evader_py.host.scenario
-python -m evader_py.host.scenario.replay
+python -m evader_py.host.scenario.scenario_replay_page
 python -m evader_py.host.stats.param_stats
 ```
 

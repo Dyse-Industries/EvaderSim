@@ -1,4 +1,4 @@
-"""P4 — Score MC draws against the replay cohort.
+"""P4 — Score MC draws against replay truth.
 
 python -m evader_py.host.grade REPLAY_DIR [REPLAY_DIR ...] --mc MC_DIR --out DIR
 """
@@ -16,47 +16,74 @@ import numpy as np
 from evader_py.host.simulate import _read_jsonl, _replay_id
 from evader_py.host.stats import consistency
 
+NEES_NAMES = ("X", "Y", "phi")
+NEES_TARGET_FRACTION = 0.95
 
-def _nis_fraction_inside(rows: list[dict[str, Any]]) -> float:
-    nis = np.array(
-        [math.nan if r.get("nis") is None else float(r["nis"]) for r in rows], dtype=float
-    )
-    dof = np.array([float(r.get("nis_dof", 0)) for r in rows], dtype=float)
-    if nis.size == 0:
+
+def _nees_fraction_inside(
+    estimates: list[dict[str, Any]], truth_rows: list[dict[str, Any]]
+) -> float:
+    truth_by_t = {round(float(r["t"]), 6): r for r in truth_rows}
+    values: list[float] = []
+    dofs: list[float] = []
+    for row in estimates:
+        truth = truth_by_t.get(round(float(row["t"]), 6))
+        if truth is None:
+            continue
+        mean = np.asarray(row["mean"], dtype=float)
+        cov = np.asarray(row["covariance"], dtype=float).reshape(len(mean), len(mean))
+        try:
+            value = consistency.nees(
+                row["names"],
+                mean,
+                cov,
+                truth["names"],
+                np.asarray(truth["state"], dtype=float),
+                on=NEES_NAMES,
+            )
+        except (KeyError, ValueError):
+            continue
+        if math.isfinite(value):
+            values.append(float(value))
+            dofs.append(float(len(NEES_NAMES)))
+    if not values:
         return 0.0
-    frac = float(consistency.summarize(nis.reshape(1, -1), dof.reshape(1, -1))["fraction_inside"])
+    frac = float(
+        consistency.summarize(
+            np.asarray(values, dtype=float).reshape(1, -1),
+            np.asarray(dofs, dtype=float).reshape(1, -1),
+        )["fraction_inside"]
+    )
     return frac if math.isfinite(frac) else 0.0
 
 
-def _score_pair(
-    bag_est: list[dict[str, Any]],
+def _score_against_truth(
     sim_est: list[dict[str, Any]],
-    bag_nis_frac: float | None = None,
+    truth_rows: list[dict[str, Any]],
 ) -> dict[str, float]:
-    bag_by_t = {round(float(r["t"]), 6): r for r in bag_est}
-    sim_by_t = {round(float(r["t"]), 6): r for r in sim_est}
-    shared = sorted(set(bag_by_t) & set(sim_by_t))
-    if not shared:
-        raise ValueError("no shared timestamps between replay and simulated estimates")
-
+    truth_by_t = {round(float(r["t"]), 6): r["state"] for r in truth_rows}
     pos_sq: list[float] = []
     hdg_sq: list[float] = []
-    for t_key in shared:
-        bm = bag_by_t[t_key]["mean"]
-        sm = sim_by_t[t_key]["mean"]
-        dx = float(sm[0]) - float(bm[0])
-        dy = float(sm[1]) - float(bm[1])
-        dphi = math.remainder(float(sm[2]) - float(bm[2]), 2.0 * math.pi)
+    for row in sim_est:
+        state = truth_by_t.get(round(float(row["t"]), 6))
+        if state is None:
+            continue
+        sm = row["mean"]
+        dx = float(sm[0]) - float(state[0])
+        dy = float(sm[1]) - float(state[1])
+        dphi = math.remainder(float(sm[2]) - float(state[2]), 2.0 * math.pi)
         pos_sq.append(dx * dx + dy * dy)
         hdg_sq.append(dphi * dphi)
 
-    sim_nis_frac = _nis_fraction_inside(sim_est)
-    ref_nis_frac = _nis_fraction_inside(bag_est) if bag_nis_frac is None else bag_nis_frac
+    if not pos_sq:
+        raise ValueError("no shared timestamps between simulated estimates and truth")
 
+    nees_frac = _nees_fraction_inside(sim_est, truth_rows)
     return {
         "position_rmse_m": float(math.sqrt(sum(pos_sq) / len(pos_sq))),
         "heading_rmse_rad": float(math.sqrt(sum(hdg_sq) / len(hdg_sq))),
-        "nis_fraction_delta": float(abs(sim_nis_frac - ref_nis_frac)),
+        "nees_fraction_inside": nees_frac,
+        "nees_fraction_delta": float(abs(nees_frac - NEES_TARGET_FRACTION)),
     }
 
 
@@ -65,17 +92,11 @@ def grade_mc(
     mc_dir: Path,
     out_dir: Path,
 ) -> dict[str, Any]:
-    """Score every ``draw_*`` in ``mc_dir`` across ``replay_dirs`` and write ``verdict.json``."""
+    """Score every ``draw_*`` in ``mc_dir`` against each replay's ``truth.jsonl``."""
     replay_ids = [_replay_id(rdir) for rdir in replay_dirs]
-    bag_estimates: dict[str, list[dict[str, Any]]] = {}
-    bag_nis_fracs: dict[str, float | None] = {}
+    truths: dict[str, list[dict[str, Any]]] = {}
     for rdir, rid in zip(replay_dirs, replay_ids, strict=True):
-        bag_estimates[rid] = _read_jsonl(rdir / "estimates.jsonl")
-        metrics_path = rdir / "metrics.json"
-        if metrics_path.is_file():
-            bag_nis_fracs[rid] = float(json.loads(metrics_path.read_text())["nis_fraction_inside"])
-        else:
-            bag_nis_fracs[rid] = None
+        truths[rid] = _read_jsonl(rdir / "truth.jsonl")
 
     draw_dirs = sorted(p for p in mc_dir.iterdir() if p.is_dir() and p.name.startswith("draw_"))
     if not draw_dirs:
@@ -87,18 +108,20 @@ def grade_mc(
         per_replay: dict[str, dict[str, float]] = {}
         for rid in replay_ids:
             sim_est = _read_jsonl(ddir / rid / "estimates.jsonl")
-            per_replay[rid] = _score_pair(bag_estimates[rid], sim_est, bag_nis_fracs[rid])
+            per_replay[rid] = _score_against_truth(sim_est, truths[rid])
 
         pos_vals = [m["position_rmse_m"] for m in per_replay.values()]
         hdg_vals = [m["heading_rmse_rad"] for m in per_replay.values()]
-        nis_vals = [m["nis_fraction_delta"] for m in per_replay.values()]
+        nees_vals = [m["nees_fraction_inside"] for m in per_replay.values()]
+        nees_delta = [m["nees_fraction_delta"] for m in per_replay.values()]
         scored_draws.append(
             {
                 "draw": ddir.name,
                 "mean_position_rmse_m": float(sum(pos_vals) / len(pos_vals)),
                 "max_position_rmse_m": float(max(pos_vals)),
                 "mean_heading_rmse_rad": float(sum(hdg_vals) / len(hdg_vals)),
-                "mean_nis_fraction_delta": float(sum(nis_vals) / len(nis_vals)),
+                "mean_nees_fraction_inside": float(sum(nees_vals) / len(nees_vals)),
+                "mean_nees_fraction_delta": float(sum(nees_delta) / len(nees_delta)),
                 "params": draw_meta["params"],
                 "noise": draw_meta["noise"],
                 "per_replay": per_replay,
@@ -108,6 +131,7 @@ def grade_mc(
     scored_draws.sort(key=lambda row: row["mean_position_rmse_m"])
     verdict = {
         "replays": replay_ids,
+        "reference": "truth",
         "scored_draws": scored_draws,
     }
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -119,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
     """CLI entry point for P4 grade."""
     parser = argparse.ArgumentParser(
         prog="python -m evader_py.host.grade",
-        description="Score MC draws against replay estimates across a cohort",
+        description="Score MC draws against replay truth across a cohort",
     )
     parser.add_argument("replay_dirs", nargs="+", type=Path, help="P1 replay_folder paths")
     parser.add_argument("--mc", required=True, type=Path, help="P3 mc_folder path")

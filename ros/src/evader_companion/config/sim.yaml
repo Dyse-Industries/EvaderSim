@@ -11,9 +11,17 @@
 # Within-run estimands for host cross-run pooling (bag-parameter-stats).
 /companion/run_stats:
   ros__parameters:
-    gate_px: 5.0
+    gate_px: 12.0
     publish_rate_hz: 1.0
     tf_rate_hz: 10.0
+
+# Field-stack liveness: node graph + track_status / flight_phase heartbeats.
+/companion/health:
+  ros__parameters:
+    check_period_s: 1.0
+    startup_grace_s: 45.0
+    track_status_max_age_s: 1.0
+    log_throttle_s: 5.0
 
 # The car estimator's RC input: the sim car's channel map (evader_operator maps/car.toml) and
 # ArduRover's default RCn_MIN, RCn_TRIM, RCn_MAX, RCn_DZ, which ugv.parm does not change.
@@ -24,14 +32,20 @@
     steer_rc: [1100, 1500, 1900, 30]
     throttle_rc: [1100, 1500, 1900, 30]
     # Car filter. Process step = the bore IR camera's frame period (iris_downcam/model.sdf
-    # update_rate 30), so each frame is about one predict step.
+    # update_rate 30), so each frame is about one predict step. A timer predicts at this
+    # rate between beacon frames so RC coasts the estimate when detections are sparse.
     process_dt_s: 0.0333333333
     # Beacon frame origin (car base_link) above the map's z = 0: evadersim_car/model.sdf base_link
     # pose z 0.13 over the model origin. Assumes the map's z = 0 is the ground; not verified.
     beacon_height_m: 0.13
+    # Nearest-centroid association gate (bring-up 10–15 px).
+    gate_px: 12.0
     # Keep predicting on RC through brief association gaps. 0.5 s cleared the filter during
     # ordinary flicker and zeroed the follow command while the car drove out of the FOV.
     lost_after_s: 5.0
+    # Age since last association still reported as LOCKED; then COASTING until lost_after_s.
+    # Longer than the sparse beacon rate so ordinary gaps stay LOCKED, not LOCK/COAST flicker.
+    locked_hold_s: 1.5
     # Nadir-derotate centroids before associate. Detector and FPV stay on raw images.
     stabilize: true
     # Same mount as config/mounts/sim.yaml bore_ir (optical -> base_link).

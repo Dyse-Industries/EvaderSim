@@ -59,7 +59,7 @@ Inside the companion shell:
 ```bash
 ros2 topic list
 ros2 topic echo /ugv/odom             # car position and heading from the drone
-ros2 topic echo /ugv/track_status     # tracking state: 0 acquiring, 1 locked, 2 coasting, 3 lost
+ros2 topic echo /ugv/track_status     # 0 acquiring, 1 locked, 2 coasting (RC predict), 3 lost
 ros2 topic echo /uav/beacon/observation --no-arr   # beacon detections, without the pixel lists
 ros2 topic hz /uav/bore_ir/image_raw  # downward IR camera frame rate
 ros2 topic echo /ugv/mavros/state     # car autopilot: armed flag and mode

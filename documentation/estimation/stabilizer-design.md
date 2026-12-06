@@ -70,6 +70,7 @@ def stabilize_observations(
     seeds: Any,
 ) -> list[dict]: ...
 
+
 def nadir_camera_inputs(inputs: Sequence[dict], seeds: Any) -> list[dict]: ...
 ```
 
@@ -121,7 +122,7 @@ def nadir_camera_inputs(inputs: Sequence[dict], seeds: Any) -> list[dict]: ...
 | 1. Attitude math | `attitude_warp`, observation stabilizer | Written |
 | 2. Host flag | `Estimator.run(stabilize=True)` | Written |
 | 3. Estimator wire | `ugv_estimator` observation-level stabilize | Written |
-| 4. FPV display | attitude warp prestep in `evader_operator.fpv` | Written |
+| 4. FPV display | attitude warp prestep in `evader_operator.fpv_bore_mux` | Written |
 
 ---
 

@@ -10,7 +10,7 @@ The quad from a command to a pose, for host checks. It replaces the analysis run
 
 ## 2. Input
 
-The command the companion already sends: `/uav/mavros/setpoint_velocity/cmd_vel` (`geometry_msgs/TwistStamped`), an ENU velocity and an ENU yaw rate. Today the `FollowCar` goal in `uav_goal_server` publishes it through `evader_py.guidance.follow.follow_command`. A yaw rate, not a yaw angle, because that is what the topic carries.
+The command the companion already sends: `/uav/mavros/setpoint_velocity/cmd_vel` (`geometry_msgs/TwistStamped`), an ENU velocity and an ENU yaw rate. Today the `FollowCar` goal in `uav_goal_server` publishes it through `evader_py.guidance.viewing_follow.follow_command`. A yaw rate, not a yaw angle, because that is what the topic carries.
 
 ## 3. Step
 

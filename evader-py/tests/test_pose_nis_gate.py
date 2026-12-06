@@ -5,9 +5,9 @@ from __future__ import annotations
 import numpy as np
 
 from evader_py.estimation import ekf
+from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model, State
+from evader_py.estimation.example_coefficients import example_parameters
 from evader_py.estimation.measurement import beacon_pose
-from evader_py.estimation.process import KINEMATIC, RK2, Model, State
-from evader_py.estimation.scenes import example_parameters
 
 
 def _estimate() -> tuple[ekf.Estimate, np.ndarray, np.ndarray, float]:

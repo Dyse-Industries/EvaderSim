@@ -19,7 +19,7 @@ Run commands from this `sim/` directory.
 ## Runner contract
 
 - Procedures are hard-coded: `smoke` and `track`.
-- Canonical entrypoint: `python3 -m evadersim_py.runner`.
+- Canonical entrypoint: `python3 -m evadersim_py.smoke_track_runner`.
 - Track sets `battery_low_fraction` to `1.0` by default.
 - Track arms both vehicles at startup and drives independently of the goal server.
 - No scoring in the runner. `run.json` is the pass/fail record.
@@ -61,7 +61,7 @@ Exit `0` when `step: done`. Timeouts and `MIN_EXPECTED_RTF` failures return `3`.
 
 | Path | Role |
 | :--- | :--- |
-| `evadersim-py/` | Sim helpers package (`evadersim_py` import): runner, wait, truth, estimates, control, simcam, gz_controls |
+| `evadersim-py/` | Sim helpers package (`evadersim_py` import): smoke/track runner, Gazebo ready/spawn, truth, estimates, car driver, follow camera, gz_controls |
 | `scripts/` | Thin wrappers used by the compose test service |
 | `analysis/` | Post-run launch (`run.sh`) + optional watcher; see `analysis/README.md` |
 | `assets/` | Static sim content: `params/`, `worlds/`, `models/` |

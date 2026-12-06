@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from evader_py.estimation.scenes import SIM_LED_LAYOUT_BODY, bore_camera
+from evader_py.estimation.example_coefficients import SIM_LED_LAYOUT_BODY, bore_camera
 
 DEFAULT_ARCH = "ekf_kinematic_v1"
 
@@ -115,6 +115,8 @@ def load_seeds(ref: str = "bringup", *, root: Path | None = None) -> Seeds:
         base = bringup_seeds()
         p = top["params"]
         n = top["noise"]
+        sigma = float(n.get("cam_sigma_px", p.get("cam_sigma_px", n["centroid_std_px"])))
+        q = p.get("process_noise_std") or base.filter.process_noise_std
         return Seeds(
             arch=DEFAULT_ARCH,
             version=str(top["draw"]),
@@ -122,20 +124,21 @@ def load_seeds(ref: str = "bringup", *, root: Path | None = None) -> Seeds:
             measurement=MeasurementSeeds(
                 beacon_height_m=float(p["beacon_height_m"]),
                 gate_px=float(p["gate_px"]),
-                sigma_c_px=float(n["centroid_std_px"]),
+                sigma_c_px=sigma,
                 camera_intrinsics=base.measurement.camera_intrinsics,
                 led_positions_body_m=base.measurement.led_positions_body_m,
             ),
             filter=FilterSeeds(
                 initial_std=[float(v) for v in p["initial_std"]],
                 lost_after_s=float(p.get("lost_after_s", base.filter.lost_after_s)),
-                process_noise_std=base.filter.process_noise_std,
+                process_noise_std={name: float(q[name]) for name in ("X", "Y", "phi", "v")},
                 pose_std=base.filter.pose_std,
             ),
             provenance={
                 "source": str(verdict_path),
                 "draw": top["draw"],
                 "mean_position_rmse_m": top["mean_position_rmse_m"],
+                "reference": verdict.get("reference", "truth"),
             },
         )
 

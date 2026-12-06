@@ -12,7 +12,7 @@ import json
 import socket
 from typing import Any
 
-from . import ros_log as log
+from . import operator_logger as log
 
 
 class WorldControl:

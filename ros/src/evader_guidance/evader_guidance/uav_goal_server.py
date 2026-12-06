@@ -45,7 +45,7 @@ from sensor_msgs.msg import BatteryState
 from evader_interfaces.action import FollowCar, HoverAt
 from evader_interfaces.msg import FlightPhase, TrackStatus
 from evader_msg_io import Ros2FlightPhasePub, car_estimate_from_odom
-from evader_py.guidance import follow as law
+from evader_py.guidance import viewing_follow as law
 
 LOCAL_POSITION_NED = 32
 ATTITUDE_QUATERNION = 31

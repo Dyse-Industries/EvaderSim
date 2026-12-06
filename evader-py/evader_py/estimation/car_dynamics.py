@@ -13,7 +13,7 @@ plane, and heading is measured from X toward Y. In the estimator's ENU map,
 X is east and Y is north.
 
 No parameter has a default value. ``example_parameters`` in
-``evader_py.estimation.scenes`` is the one coefficient set: sim-model values replace
+``evader_py.estimation.example_coefficients`` is the one coefficient set: sim-model values replace
 the round numbers wherever the sim model has them. On the kinematic chassis,
 an omitted longitudinal acceleration is the dynamic force law divided by mass.
 """
@@ -27,8 +27,8 @@ from typing import Any
 
 import numpy as np
 
-from evader_py.geom.geometry import numerical_jacobian
-from evader_py.geom.record import Record, format_records
+from evader_py.geom.param_provenance import Record, format_records
+from evader_py.geom.pinhole_frames import numerical_jacobian
 
 DYNAMIC = "dynamic"
 KINEMATIC = "kinematic"
@@ -451,7 +451,7 @@ class Model:
     def from_seeds(cls, seeds: object, *, parameters: Parameters | None = None) -> Model:
         """Construct a kinematic RK2 process model from ``ProcessSeeds``."""
         if parameters is None:
-            from evader_py.estimation.scenes import example_parameters
+            from evader_py.estimation.example_coefficients import example_parameters
 
             parameters = example_parameters()
         return cls(parameters, float(seeds.dt_s), KINEMATIC, RK2)

@@ -18,6 +18,7 @@ import rclpy
 from nav_msgs.msg import Odometry
 from rclpy.duration import Duration
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from tf2_ros import Buffer, TransformException, TransformListener
 
@@ -40,7 +41,9 @@ class Recorder(Node):
         self.listener = TransformListener(self.tf, self, spin_thread=True)
         self.obs = {}  # stamp ns -> (n_blobs, range_m, reproj_px)
         self.fixes = {}  # stamp ns -> fix record waiting for its observation or quad pose
-        self.create_subscription(BeaconObservation, "/uav/beacon/observation", self.on_obs, 50)
+        self.create_subscription(
+            BeaconObservation, "/uav/beacon/observation", self.on_obs, qos_profile_sensor_data
+        )
         self.create_subscription(Odometry, "/ugv/odom", self.on_odom, 50)
         self.create_timer(0.02, self.flush)
 

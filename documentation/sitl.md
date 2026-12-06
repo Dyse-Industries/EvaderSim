@@ -28,7 +28,7 @@ Every service shares the `gz` container's network namespace, so all ports below 
 | `companion` | companion | always | `ros2 launch evader_companion companion.launch.py config:=sim` (includes `evader_operator` operator console + FPV) |
 | `truth` | gazebo | always | Gazebo ground-truth poses to `truth.jsonl` |
 | `estimate-recorder` | companion | test | `/ugv/odom` to `estimates.jsonl`, in local NED, with the quad position at the fix stamp |
-| `test` | harness image | test | One procedure (`$TEST`: smoke or track). Runs `evadersim_py.runner` |
+| `test` | harness image | test | One procedure (`$TEST`: smoke or track). Runs `evadersim_py.smoke_track_runner` |
 | `gz-controls` | gazebo | sim | Play / pause / step the Gazebo world over UDP for the operator console |
 | `simcam` | gazebo | sim | Moves the world sim camera so the quad and car stay in frame |
 | `car-model-spawner` | gazebo | sim | Holds serial-0 after `car-spawn`, connects to both autopilots so they boot, logs the car's status text |
@@ -50,7 +50,7 @@ Every service shares the `gz` container's network namespace, so all ports below 
 - `assets/worlds/air_ground.sdf` (test default): 1 ms physics step, real-time factor 1, a 200 m ground plane, low ambient light standing in for the scene behind an 850 nm filter. The quad (`iris`) starts at the origin, nose north.
 - `assets/models/iris_downcam`: `iris_with_ardupilot` plus four cameras at 30 Hz with the bore IR lens (60° HFOV): bore IR 1280×800 mono (the one the companion reads), bore RGB, forward IR and forward RGB. The other three are shown only on the browser page.
 - `assets/models/iris_with_ardupilot`: local overlay of the ArduPilot Gazebo model with `fdm_port_in` 9002 and `lock_step` 0 (avoids a dual-SITL physics freeze).
-- `assets/models/evadersim_car`: 1/8 scale Ackermann car with placeholder chassis, wheel and mass values. The beacon is 4 emissive disks in the dual-triangle layout, the same coordinates as `SIM_LED_LAYOUT_BODY` in `evader_py.estimation.scenes`. Steering on servo 1 and throttle on servo 3. `fdm_port_in` 9012, `lock_step` 0.
+- `assets/models/evadersim_car`: 1/8 scale Ackermann car with placeholder chassis, wheel and mass values. The beacon is 4 emissive disks in the dual-triangle layout, the same coordinates as `SIM_LED_LAYOUT_BODY` in `evader_py.estimation.example_coefficients`. Steering on servo 1 and throttle on servo 3. `fdm_port_in` 9012, `lock_step` 0.
 
 ## Parameters
 

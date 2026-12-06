@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from evader_operator.channel_map import CHANNEL_COUNT, PWM_UNSET, axis_to_pwm, rc_packet
-from evadersim_py.record import load
+from evadersim_py.harness_jsonl import load
 
 CAR_RC = ("127.0.0.1", 5511)
 STEER_CH, THROTTLE_CH, MODE_CH, MODE_POS1 = 1, 3, 8, 1165

@@ -6,11 +6,13 @@ Runs on the companion (`config:=sim` or `config:=field`) at http://0.0.0.0:8090/
 
 | Piece | Role |
 | :--- | :--- |
-| `bridge.py` (`operator_bridge`) | HTTP/WebSocket page; quad RC via MAVROS override; car RC via `CarRcRadio` |
+| `operator_bridge.py` (`operator_bridge`) | HTTP/WebSocket page; quad RC via MAVROS override; car RC via `CarRcRadio` |
 | `mission_link.py` | Follow car / cancel-and-land via `/uav/mission` services |
 | `car_radio.py` | Car radio backends: `udp` (SITL 5511 in sim) or `radio` (field device stub) |
-| `camera.py` | ROS `sensor_msgs/Image` → MJPEG |
-| `fpv.py` | Attitude-derotate then LED-centered bore/mux FPV on `/uav/fpv/*` ([design](../../../documentation/simulation/fpv-design.md)) |
+| `mjpeg_camera_feeds.py` | ROS `sensor_msgs/Image` → MJPEG |
+| `fpv_bore_mux.py` (`fpv`) | Attitude-derotate then LED-centered bore/mux FPV on `/uav/fpv/*` ([design](../../../documentation/simulation/fpv-design.md)) |
+| `fpv_led_zoom.py` | LED CoM crop + ZoomCenter EMA / lead for FPV centering |
+| `fpv_overlay.py` | HUD glyphs on FPV RGB |
 | `mavros_link.py` | Arm/mode/battery and RC override through MAVROS |
 | `gz_client.py` | Sim-only pause/play/step client → `evadersim_py.gz_controls` |
 | `maps/` | Per-vehicle channel maps |
