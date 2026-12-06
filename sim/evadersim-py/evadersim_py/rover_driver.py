@@ -16,7 +16,7 @@ from typing import Any, TextIO
 from evader_operator.channel_map import CHANNEL_COUNT, PWM_UNSET, axis_to_pwm, rc_packet
 from evadersim_py.harness_jsonl import load
 
-CAR_RC = ("127.0.0.1", 5511)
+ROVER_RC = ("127.0.0.1", 5511)
 STEER_CH, THROTTLE_CH, MODE_CH, MODE_POS1 = 1, 3, 8, 1165
 STEER_GAIN = 1.5
 SPEED_KP, SPEED_KI, THROTTLE_MAX = 0.3, 0.3, 0.8
@@ -128,7 +128,7 @@ def leg_limit_sim_s(dist_m: float, speed_mps: float) -> float:
 
 
 class TruthTailer:
-    """Incrementally tail truth.jsonl for O(1) car_state lookups."""
+    """Incrementally tail truth.jsonl for O(1) rover_state lookups."""
 
     def __init__(self, path: str, maxlen: int = 64) -> None:
         """Open a truth.jsonl path and keep the last ``maxlen`` car states."""
@@ -189,8 +189,8 @@ class TruthTailer:
                 break
             if stripped := line.strip():
                 row = json.loads(stripped)
-                if "car" in row:
-                    self._rows.append((float(row["sim_time"]), row["car"]))
+                if "rover" in row:
+                    self._rows.append((float(row["sim_time"]), row["rover"]))
 
     def state(self) -> tuple[float, dict[str, float], float] | None:
         """Latest (sim_time, car pose, speed over the last 0.1 s)."""
@@ -219,20 +219,20 @@ def _tailer_ctx(tru: str, tailer: TruthTailer | None) -> Iterator[TruthTailer]:
         yield owned
 
 
-def car_state(path: str) -> tuple[float, dict[str, float], float] | None:
-    """One-shot (sim time, car pose, speed over the last 0.1 s) from a truth file."""
-    rows = [r for r in load(path) if "car" in r]
+def rover_state(path: str) -> tuple[float, dict[str, float], float] | None:
+    """One-shot (sim time, rover pose, speed over the last 0.1 s) from a truth file."""
+    rows = [r for r in load(path) if "rover" in r]
     if len(rows) < 2:
         return None
-    t, car = rows[-1]["sim_time"], rows[-1]["car"]
-    t0, c0 = rows[0]["sim_time"], rows[0]["car"]
+    t, pose = rows[-1]["sim_time"], rows[-1]["rover"]
+    t0, c0 = rows[0]["sim_time"], rows[0]["rover"]
     for older in reversed(rows):
         if t - older["sim_time"] >= 0.1:
-            t0, c0 = older["sim_time"], older["car"]
+            t0, c0 = older["sim_time"], older["rover"]
             break
     dt = t - t0
-    speed = math.hypot(car["n"] - c0["n"], car["e"] - c0["e"]) / dt if dt > 0 else 0.0
-    return t, car, speed
+    speed = math.hypot(pose["n"] - c0["n"], pose["e"] - c0["e"]) / dt if dt > 0 else 0.0
+    return t, pose, speed
 
 
 class Sticks:
@@ -251,7 +251,7 @@ class Sticks:
             pwm[STEER_CH - 1] = axis_to_pwm(self.steer)
             pwm[THROTTLE_CH - 1] = axis_to_pwm(self.throttle)
             pwm[MODE_CH - 1] = MODE_POS1
-            self.sock.sendto(rc_packet(pwm), CAR_RC)
+            self.sock.sendto(rc_packet(pwm), ROVER_RC)
             time.sleep(0.02)
 
     def set(self, steer: float, throttle: float) -> None:
@@ -259,9 +259,13 @@ class Sticks:
         self.steer, self.throttle = steer, throttle
 
     def stop(self) -> None:
-        """Zero the sticks and stop sending."""
+        """Zero the sticks and keep sending idle frames before stopping.
+
+        SITL latches the last RC packet. Stopping the sender while throttle is
+        non-zero leaves the car creeping for the rest of the follow.
+        """
         self.set(0.0, 0.0)
-        time.sleep(0.05)
+        time.sleep(0.5)
         self.running = False
 
 
@@ -370,12 +374,21 @@ def drive_leg(  # noqa: PLR0913
     stop: Callable[[], bool],
     tailer: TruthTailer | None = None,
     leg_limit_sim_s: float = LEG_LIMIT_S,
+    allow: Callable[[], bool] | None = None,
 ) -> bool:
-    """Steer to one point from truth. Returns True on arrival."""
+    """Steer to one point from truth. Returns True on arrival.
+
+    When ``allow`` is set and returns False (rover arm DISARM), hold idle sticks and
+    do not advance the idle/leg watchdog until allow is true again.
+    """
     with _tailer_ctx(tru, tailer) as owned:
         watchdog = _LegWatchdog(geofence, target, run, leg_limit_sim_s=leg_limit_sim_s)
         integ, t_prev = 0.0, None
         while not stop():
+            if allow is not None and not allow():
+                sticks.set(0.0, 0.0)
+                time.sleep(0.02)
+                continue
             state = owned.state()
             if state is None:
                 if watchdog.check_no_truth():
@@ -483,7 +496,7 @@ def wait_sim(
             run["sim_stalled"] = {"reason": "wait_sim_timeout", "wall_s": budget}
 
 
-def apply_drive(
+def apply_drive(  # noqa: PLR0913
     drive: dict[str, Any],
     pose: dict[str, float],
     tru: str,
@@ -492,6 +505,7 @@ def apply_drive(
     run: dict[str, Any],
     rows: list[dict[str, float]] | None = None,
     rc_path: str = "",
+    allow: Callable[[], bool] | None = None,
 ) -> None:
     """Play the RC rows, follow cohort waypoints, or steer one leg ahead of start."""
     with TruthTailer(tru) as tailer:
@@ -521,6 +535,7 @@ def apply_drive(
                     done,
                     tailer=tailer,
                     leg_limit_sim_s=leg_limit_sim_s(dist_m, speed),
+                    allow=allow,
                 ):
                     arrived += 1
                     prev_n, prev_e = tgt[0], tgt[1]
@@ -540,6 +555,7 @@ def apply_drive(
                 done,
                 tailer=tailer,
                 leg_limit_sim_s=leg_limit_sim_s(dist_m, speed),
+                allow=allow,
             )
         sticks.set(0.0, 0.0)
         wait_sim(tru, float(drive.get("stop_s", 0)), stop=done, tailer=tailer, run=run)

@@ -13,8 +13,11 @@ A cancel or abort lands.
 FollowCar: CONNECT -> activate detector/setpoints -> ARM -> TAKEOFF (to follow.height_m)
 -> FOLLOW -> LAND.
 A lost track is recorded and the goal continues; the setpoint controller commands zero.
-A low battery on either vehicle publishes idle, lands if the quad is flying, and ends
-the goal. Leaving GUIDED or disarming during FOLLOW ends the goal without landing.
+During FOLLOW the server publishes /uav/rover_arm_command (ARM while LOCKED/COASTING,
+DISARM otherwise) so stick forward cannot drive a disarmed rover. Outside FOLLOW it
+forces DISARM, then RELEASE when idle. A low battery on either vehicle publishes idle,
+lands if the quad is flying, and ends the goal. Leaving GUIDED or disarming during
+FOLLOW ends the goal without landing.
 
 All autopilot traffic goes through mavros under the `mavros` namespace prefix.
 """
@@ -42,8 +45,9 @@ from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import BatteryState
 
+from evader_guidance.rover_arm_policy import DISARM, ROVER_ARM_COMMAND
 from evader_interfaces.action import FollowCar, HoverAt
-from evader_interfaces.msg import FlightPhase, TrackStatus
+from evader_interfaces.msg import FlightPhase, RoverArmCommand, TrackStatus
 from evader_msg_io import Ros2FlightPhasePub, car_estimate_from_odom
 from evader_py.guidance import viewing_follow as law
 
@@ -97,8 +101,10 @@ class UavGoalServer(Node):
         self.uav_low = False
         self.ugv_low = False
         self.landing = False
+        self.following = False
         self.distance_gains = None
         self.last_phase = None
+        self._rover_arm_cmd = RoverArmCommand.RELEASE
         self.create_subscription(State, f"{ns}/state", self._on_state, 10, callback_group=cb)
         self.create_subscription(
             PoseStamped,
@@ -126,6 +132,18 @@ class UavGoalServer(Node):
             callback_group=cb,
         )
         self.phase_pub = Ros2FlightPhasePub(self, "/uav/flight_phase")
+        from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
+
+        latch = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
+        self._rover_arm_pub = self.create_publisher(
+            RoverArmCommand, "/uav/rover_arm_command", latch
+        )
+        self._publish_rover_arm(RoverArmCommand.RELEASE)
         self.life = {
             node: (
                 self.create_client(GetState, f"{node}/get_state", callback_group=cb),
@@ -181,8 +199,45 @@ class UavGoalServer(Node):
             changed = lost != self.track_lost
             self.track = msg
             self.track_lost = lost
+            following = self.following
+            idle = not self.busy
+            track_state = int(msg.state)
         if changed:
             self.get_logger().info("track lost" if lost else "track held")
+        self._sync_rover_arm(following=following, idle=idle, track_state=track_state)
+
+    def _publish_rover_arm(self, command: int) -> None:
+        """Latch one RoverArmCommand value if it changed."""
+        command = int(command)
+        if command == self._rover_arm_cmd:
+            return
+        self._rover_arm_cmd = command
+        msg = RoverArmCommand()
+        msg.command = command
+        self._rover_arm_pub.publish(msg)
+        names = {
+            RoverArmCommand.RELEASE: "RELEASE",
+            RoverArmCommand.DISARM: "DISARM",
+            RoverArmCommand.ARM: "ARM",
+        }
+        self.get_logger().info(f"rover_arm_command {names.get(command, command)}")
+
+    def _sync_rover_arm(
+        self,
+        *,
+        following: bool | None = None,
+        idle: bool | None = None,
+        track_state: int | None = None,
+    ) -> None:
+        """Recompute and publish the rover arm command from FollowCar state."""
+        with self.lock:
+            if following is None:
+                following = self.following
+            if idle is None:
+                idle = not self.busy
+            if track_state is None:
+                track_state = int(self.track.state) if self.track is not None else None
+        self._publish_rover_arm(ROVER_ARM_COMMAND.get((following, idle, track_state), DISARM))
 
     def _on_battery(self, vehicle: str, msg: BatteryState) -> None:
         """Remember a low battery. A missing or negative percentage is unknown, not low."""
@@ -557,7 +612,9 @@ class UavGoalServer(Node):
     def _execute_follow(self, goal: ServerGoalHandle) -> FollowCar.Result:
         self.busy = True
         self.landing = False
+        self.following = False
         self.last_phase = None
+        self._sync_rover_arm()
         t_phase = self.get_parameter("phase_timeout_s").value
         result = FollowCar.Result()
         fb = FollowCar.Feedback
@@ -583,7 +640,10 @@ class UavGoalServer(Node):
             def tick() -> None:
                 if self._released():
                     raise Released("FOLLOW: quad left GUIDED or disarmed; left to the pilot")
+                self._sync_rover_arm()
 
+            self.following = True
+            self._sync_rover_arm()
             self._set_phase(FlightPhase.FOLLOW)
             t_end = self._now_s() + goal.request.duration_s
             self._wait(
@@ -595,6 +655,8 @@ class UavGoalServer(Node):
                 tick=tick,
                 fb_type=fb,
             )
+            self.following = False
+            self._sync_rover_arm()
             landed = self._land(goal, fb)
             result.success, result.message = landed, "LAND: disarmed" if landed else "LAND: timeout"
             goal.succeed() if landed else goal.abort()
@@ -610,9 +672,11 @@ class UavGoalServer(Node):
                 result.message += "; landed" if landed else "; land timeout"
             goal.canceled() if goal.is_cancel_requested else goal.abort()
         finally:
+            self.following = False
             self.distance_gains = None
             self._bring_down()
             self.busy = False
+            self._sync_rover_arm()
         self.get_logger().info(result.message)
         return result
 

@@ -11,7 +11,7 @@ from evadersim_py.harness_jsonl import rtf_from_truth
 
 
 def _write_truth(path: Path, sim_times: list[float]) -> None:
-    rows = [{"sim_time": t, "car": {"n": 0.0, "e": 0.0, "yaw_ned": 0.0}} for t in sim_times]
+    rows = [{"sim_time": t, "rover": {"n": 0.0, "e": 0.0, "yaw_ned": 0.0}} for t in sim_times]
     path.write_text("".join(json.dumps(r) + "\n" for r in rows))
 
 

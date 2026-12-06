@@ -132,12 +132,12 @@ cd sim
 open http://localhost:8090/
 ```
 
-- `./evadersim sim` is `docker compose -p sim --profile sim up -d`. It runs Gazebo, the quad (instance 0), the car (instance 1), the companion, the rc-bridge and a `car-model-spawner` service. `./evadersim log` follows container output. Logs also go to `sim/results/sim/session/`; no results or verdicts are written.
+- `./evadersim sim` is `docker compose -p sim --profile sim up -d`. It runs Gazebo, the quad (instance 0), the rover (instance 1), the companion, the rc-bridge and a `rover-model-spawner` service. `./evadersim log` follows container output. Logs also go to `sim/results/sim/session/`; no results or verdicts are written.
 - The companion flies the quad. Take the sticks: the bridge moves an armed Guided quad to Loiter, and the goal server stops sending.
 - The control page also serves four drone camera views as MJPEG at `/camera/<name>.mjpg`: straight-down RGB, straight-down IR, forward RGB and forward IR (`sim/evader_operator/camera.py`).
-- `sim/evadersim-py/evadersim_py/car_model_spawner.py` spawns the car 3 m north and connects to the car's autopilot on MAVLink TCP 5770; the car's SITL does not boot until something connects there. It connects to the quad so that SITL boots, prints "the car is yours", stays connected and logs the car's status text.
-- It does not wait for the car to report pre-arm passing: the car's parameters disable arming checks, so it never does, and it prints "Warning: Arming Checks Disabled".
-- Only `car-model-spawner`'s connection holds port 5770. A second observer connects to the car's second serial port, 5772.
+- `sim/evadersim-py/evadersim_py/rover_model_spawner.py` spawns the rover 3 m north and connects to the rover's autopilot on MAVLink TCP 5770; the rover's SITL does not boot until something connects there. It connects to the quad so that SITL boots, prints "the rover is yours", stays connected and logs the rover's status text.
+- It does not wait for the rover to report pre-arm passing: the rover's parameters disable arming checks, so it never does, and it prints "Warning: Arming Checks Disabled".
+- Only `rover-model-spawner`'s connection holds port 5770. A second observer connects to the rover's second serial port, 5772.
 
 ---
 

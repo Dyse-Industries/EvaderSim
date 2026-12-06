@@ -11,15 +11,15 @@ import time
 from pathlib import Path
 from typing import Any
 
-from evadersim_py.car_driver import (
+from evadersim_py.harness_jsonl import rtf_from_truth, write_json
+from evadersim_py.rover_driver import (
     Sticks,
     apply_drive,
-    car_state,
     cohort_waypoints,
     load_rc,
     path_length_m,
+    rover_state,
 )
-from evadersim_py.harness_jsonl import rtf_from_truth, write_json
 from evadersim_py.sitl_flight_helpers import (
     LAND_LIMIT_S,
     Flight,
@@ -34,6 +34,11 @@ from evadersim_py.sitl_flight_helpers import (
 from evadersim_py.sitl_world_boot import boot
 
 log = logging.getLogger(__name__)
+
+# Goal server arms the rover only after LOCKED; wait for /uav/rover_arm_command ARM.
+ROVER_ARM_BEFORE_DRIVE_S = 120.0
+# RoverArmCommand.msg
+_ROVER_ARM = 2
 
 
 def _attach_rtf(run: dict[str, Any], tru: str, t_wall_start: float, t_wall_end: float) -> None:
@@ -73,7 +78,7 @@ def load_procedure(name: str) -> dict[str, Any]:
         "smoke": {"goal": "none"},
         "track": {
             "goal": "follow",
-            "duration_s": 150.0,
+            "duration_s": 240.0,
             "altitude_m": 20.0,
             "drive": {"distance_m": 4.0, "speed_mps": 1.5, "stop_s": 1.0},
         },
@@ -83,7 +88,7 @@ def load_procedure(name: str) -> dict[str, Any]:
     return procedures[name]
 
 
-def drive(
+def drive(  # noqa: PLR0913
     proc: dict[str, Any],
     pose: dict[str, float],
     tru: str,
@@ -91,22 +96,38 @@ def drive(
     run: dict[str, Any],
     rows: list[dict[str, float]] | None = None,
     rc_path: str = "",
+    *,
+    sticks: Sticks | None = None,
+    allow: Any | None = None,
 ) -> None:
-    """Drive the car after startup arm. No visibility branch."""
+    """Drive the car while FollowCar may ARM the rover. No visibility branch."""
     drive_cfg = proc.get("drive")
     if not drive_cfg:
         return
-    sticks = Sticks()
+    own_sticks = sticks is None
+    if own_sticks:
+        sticks = Sticks()
     run["step"] = "drive"
-    state = car_state(tru)
+    state = rover_state(tru)
     run["drive_start_sim"] = state[0] if state else None
-    apply_drive(drive_cfg, pose, tru, lambda: flight.done, sticks, run, rows, rc_path)
-    state = car_state(tru)
+    apply_drive(
+        drive_cfg,
+        pose,
+        tru,
+        lambda: flight.done,
+        sticks,
+        run,
+        rows,
+        rc_path,
+        allow=allow,
+    )
+    state = rover_state(tru)
     run["drive_end_sim"] = state[0] if state else None
-    sticks.stop()
+    if own_sticks:
+        sticks.stop()
 
 
-def follow(
+def follow(  # noqa: PLR0915
     proc: dict[str, Any],
     pose: dict[str, float],
     tru: str,
@@ -114,11 +135,13 @@ def follow(
     rows: list[dict[str, float]] | None = None,
     rc_path: str = "",
 ) -> None:
-    """Send FollowCar, drive independently, then wait for landing."""
+    """Send FollowCar, drive when the goal server ARMs the rover, then wait for landing."""
     import rclpy
+    from mavros_msgs.msg import State
     from rclpy.executors import MultiThreadedExecutor
+    from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 
-    from evader_interfaces.msg import TrackStatus
+    from evader_interfaces.msg import RoverArmCommand, TrackStatus
 
     rclpy.init()
     node = rclpy.create_node("sim_test")
@@ -127,17 +150,61 @@ def follow(
     threading.Thread(target=executor.spin, daemon=True).start()
     flight = Flight(node)
     lock = LockHold()
+    rover_arm = {"command": RoverArmCommand.RELEASE}
     node.create_subscription(
         TrackStatus, "/ugv/track_status", lambda msg: lock.on_state(msg.state), 10
     )
+
+    def _freeze_lock_after_follow(msg: Any) -> None:
+        # Once the quad leaves GUIDED (LAND/RTL/…), sight is out of scope.
+        mode = str(getattr(msg, "mode", "") or "").upper()
+        if lock.acquired and mode and mode != "GUIDED":
+            lock.freeze()
+
+    def _on_rover_arm(msg: RoverArmCommand) -> None:
+        rover_arm["command"] = int(msg.command)
+
+    latch = QoSProfile(
+        history=HistoryPolicy.KEEP_LAST,
+        depth=1,
+        reliability=ReliabilityPolicy.RELIABLE,
+        durability=DurabilityPolicy.TRANSIENT_LOCAL,
+    )
+    node.create_subscription(State, "/uav/mavros/state", _freeze_lock_after_follow, 10)
+    node.create_subscription(RoverArmCommand, "/uav/rover_arm_command", _on_rover_arm, latch)
     battery_param(node)
     arm_start(node, flight, run)
     run["step"] = "follow+drive"
     # Tests leave mission:=none at launch; start FollowCar through the mission client.
     flight.send(float(proc["duration_s"]))
-    drive(proc, pose, tru, flight, run, rows, rc_path)
     run["goal_accepted"] = bool(flight.accepted)
     run["goal_message"] = flight.message
+    sticks = Sticks()
+    log.info("waiting for rover ARM before drive (%.0fs)", ROVER_ARM_BEFORE_DRIVE_S)
+    run["rover_arm_before_drive"] = wait_flag(
+        lambda: rover_arm["command"] == _ROVER_ARM, ROVER_ARM_BEFORE_DRIVE_S
+    )
+    if not run["rover_arm_before_drive"]:
+        run["no_progress"] = {
+            "reason": "no_rover_arm_before_drive",
+            "wait_s": ROVER_ARM_BEFORE_DRIVE_S,
+            "rover_arm_command": rover_arm["command"],
+        }
+        log.error("no RoverArmCommand ARM before drive")
+        sticks.stop()
+    else:
+        drive(
+            proc,
+            pose,
+            tru,
+            flight,
+            run,
+            rows,
+            rc_path,
+            sticks=sticks,
+            allow=lambda: rover_arm["command"] == _ROVER_ARM,
+        )
+        sticks.stop()
     aborted = bool(run.get("no_progress") or run.get("sim_stalled") or run.get("left_area"))
     if aborted:
         reason = (run.get("no_progress") or {}).get("reason") or (
@@ -146,6 +213,7 @@ def follow(
         flight.cancel(f"aborted:{reason}")
         log.info(f"aborting early ({reason})")
         run["step"] = "aborted"
+        lock.freeze()
         # Short land wait: do not burn the full FollowCar duration when stuck.
         run["disarmed"] = wait_disarm(flight, min(60.0, float(LAND_LIMIT_S)))
         run["goal_done"] = bool(flight.done)
@@ -156,6 +224,8 @@ def follow(
     run["step"] = "wait done"
     run["goal_done"] = wait_flag(lambda: flight.done, float(proc["duration_s"]) + LAND_LIMIT_S + 30)
     run["goal_message"] = flight.message
+    # Mission idle / LAND: stop scoring lock and end once the quad is on the ground.
+    lock.freeze()
     run["step"] = "land"
     run["disarmed"] = wait_disarm(flight, LAND_LIMIT_S)
     if run.get("goal_done") and run["disarmed"]:
@@ -186,9 +256,9 @@ def main() -> int:
     run_dir = Path(os.environ.get("RUN", f"results/{name}"))
     run_dir.mkdir(parents=True, exist_ok=True)
     pose = {
-        "n": float(os.environ.get("CAR_NORTH", "3")),
-        "e": float(os.environ.get("CAR_EAST", "0")),
-        "yaw_deg": float(os.environ.get("CAR_HEADING", "0")),
+        "n": float(os.environ.get("ROVER_NORTH", "3")),
+        "e": float(os.environ.get("ROVER_EAST", "0")),
+        "yaw_deg": float(os.environ.get("ROVER_HEADING", "0")),
     }
     world = os.environ.get("WORLD_NAME", "air_ground")
     rc_path = os.environ.get("RC_FILE", "")
@@ -210,7 +280,10 @@ def main() -> int:
         drive_cfg["speed_mps"] = speed_mps
         drive_cfg.setdefault("stop_s", 1.0)
         length = path_length_m(waypoints, pose)
-        proc["duration_s"] = max(float(proc["duration_s"]), length / max(speed_mps, 0.1) + 90.0)
+        proc["duration_s"] = max(
+            float(proc["duration_s"]),
+            length / max(speed_mps, 0.1) + ROVER_ARM_BEFORE_DRIVE_S + 90.0,
+        )
         log.info(
             "shape=%s size=%.1fm speed=%.2fm/s seed=%d waypoints=%d duration_s=%.1f",
             shape,

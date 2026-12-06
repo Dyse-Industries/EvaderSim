@@ -355,7 +355,7 @@ def _truth_line(line: str) -> dict | None:
 def _truth_row(row: dict) -> bool:
     try:
         float(row["sim_time"])
-        for body in (row["car"], row["iris"]):
+        for body in (row["rover"], row["iris"]):
             for key in ("n", "e", "d", "yaw_ned", "roll_enu", "pitch_enu"):
                 float(body[key])
     except (KeyError, TypeError, ValueError):

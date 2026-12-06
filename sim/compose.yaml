@@ -1,6 +1,6 @@
 # One stack, project name sim. Run from sim/. ./evadersim is the short form.
 #   ./evadersim sim                          browser session at http://localhost:8090/
-#   ./evadersim test <smoke|track|all> [--car-north N] [--car-east E] [--car-heading H]
+#   ./evadersim test <smoke|track|all> [--rover-north N] [--rover-east E] [--rover-heading H]
 #                                    [--world FILE] [--rc FILE] [--battery-low-fraction F]
 #   ./evadersim attach                       shell in the running companion
 #   ./evadersim rqt                          rqt on the companion image (XQuartz)
@@ -23,9 +23,9 @@ x-env: &env
   ROS_DOMAIN_ID: "11"
   WORLD_FILE: ${WORLD_FILE:-/sim/assets/worlds/air_ground.sdf}
   WORLD_NAME: ${WORLD_NAME:-air_ground}
-  CAR_NORTH: ${CAR_NORTH:-3}
-  CAR_EAST: ${CAR_EAST:-0}
-  CAR_HEADING: ${CAR_HEADING:-0}
+  ROVER_NORTH: ${ROVER_NORTH:-3}
+  ROVER_EAST: ${ROVER_EAST:-0}
+  ROVER_HEADING: ${ROVER_HEADING:-0}
   RC_FILE: ${RC_FILE:-}
   BATTERY_LOW_FRACTION: ${BATTERY_LOW_FRACTION:-1.0}
   # Companion mission client (follow_car | none). Smoke sets none; track sets duration.
@@ -71,29 +71,36 @@ services:
     ports: ["127.0.0.1:8090:8090"]
     command: >
       bash -o pipefail -c "mkdir -p $$RUN && { gz sim -s -r -v1 --headless-rendering $$WORLD_FILE; } 2>&1 | tee $$RUN/gz.log"
-    # Pose topic + iris JSON port 9002. Rover port 9012 waits for car-spawn.
+    # Pose topic + iris JSON port 9002. Rover port 9012 waits for rover-spawn.
     healthcheck:
       test: ["CMD", "bash", "/sim/scripts/gz_ready.sh"]
-      interval: 2s
+      interval: 1s
       timeout: 5s
       retries: 90
       start_period: 5s
-  # Spawn the car as soon as Gazebo is healthy so 9012 binds before rover SITL needs JSON.
-  car-spawn:
+  # Spawn the rover as soon as Gazebo is healthy so 9012 binds before rover SITL needs JSON.
+  rover-spawn:
     <<: *gazebo
     depends_on:
       gz:
         condition: service_healthy
     working_dir: /sim
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { /sim/scripts/car_spawn.sh; } 2>&1 | tee $$RUN/car-spawn.log"
+      bash -o pipefail -c "mkdir -p $$RUN && { /sim/scripts/rover_spawn.sh; } 2>&1 | tee $$RUN/rover-spawn.log"
   copter:
     <<: *gazebo
     depends_on:
       gz:
         condition: service_healthy
+    # gz is already healthy; start SITL immediately. Health = MAVLink TCP 5760 listening.
+    healthcheck:
+      test: ["CMD", "bash", "/sim/scripts/tcp_ready.sh", "5760"]
+      interval: 1s
+      timeout: 2s
+      retries: 120
+      start_period: 2s
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN/copter && cd $$RUN/copter && { python3 -m evadersim_py.gz_port_ready gz --world $$WORLD_NAME &&
+      bash -o pipefail -c "mkdir -p $$RUN/copter && cd $$RUN/copter && {
       /ardupilot/build/sitl/bin/arducopter --model JSON -I0 --wipe
       --defaults /ardupilot/Tools/autotest/default_params/copter.parm,/ardupilot/Tools/autotest/default_params/gazebo-iris.parm,/sim/assets/params/sitl_nolog.parm; } 2>&1 | tee $$RUN/copter.log"
   rover:
@@ -101,11 +108,17 @@ services:
     depends_on:
       gz:
         condition: service_healthy
-      car-spawn:
+      rover-spawn:
         condition: service_completed_successfully
+    # rover-spawn already waited for UDP 9012. Health = MAVLink TCP 5770 listening.
+    healthcheck:
+      test: ["CMD", "bash", "/sim/scripts/tcp_ready.sh", "5770"]
+      interval: 1s
+      timeout: 2s
+      retries: 120
+      start_period: 2s
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN/rover && cd $$RUN/rover && { python3 -m evadersim_py.gz_port_ready gz --world $$WORLD_NAME &&
-      python3 -m evadersim_py.gz_port_ready udp --port 9012 --timeout 60 &&
+      bash -o pipefail -c "mkdir -p $$RUN/rover && cd $$RUN/rover && {
       /ardupilot/build/sitl/bin/ardurover --model JSON -I1 --wipe
       --defaults /ardupilot/Tools/autotest/default_params/rover.parm,/sim/assets/params/ugv.parm,/sim/assets/params/ugv_sim.parm,/sim/assets/params/sitl_nolog.parm; } 2>&1 | tee $$RUN/rover.log"
 
@@ -155,6 +168,8 @@ services:
     volumes:
       - "./results/${TEST:-sim}/${CASE:-session}/companion:/log"
       - "../evader-py:/opt/evader-py"
+      # Host entrypoint (editable reinstall guard) without an image rebuild.
+      - "../ros/docker/entrypoint.sh:/entrypoint.sh:ro"
       # Host sim.yaml so layout-related detector params (min_matched) apply without an image rebuild.
       - "../ros/src/evader_companion/config/sim.yaml:/opt/evader/share/evader_companion/config/sim.yaml:ro"
       # Host launch (respawn + health) without an image rebuild.
@@ -173,16 +188,25 @@ services:
       MISSION: ${MISSION:-follow_car}
       FOLLOW_DURATION_S: ${FOLLOW_DURATION_S:-3600.0}
       BATTERY_LOW_FRACTION: ${BATTERY_LOW_FRACTION:-1.0}
-    depends_on: [copter, rover, clock-bridge]
+      RECORD: ${RECORD:-true}
+    depends_on:
+      copter:
+        condition: service_healthy
+      rover:
+        condition: service_healthy
+      clock-bridge:
+        condition: service_started
     # Stop like Ctrl-C: exec makes ros2 launch the process that gets the signal, and it then
     # stops every node and lets ros2 bag close the bag (metadata.yaml). The grace period
     # covers launch's own SIGINT, SIGTERM, SIGKILL escalation (5 s each by default).
+    # Smoke sets COMPANION_STOP_GRACE=10s when record:=false.
     stop_signal: SIGINT
-    stop_grace_period: 30s
+    stop_grace_period: ${COMPANION_STOP_GRACE:-30s}
     command: >
       bash -c "s=${STAMP:-}; s=$${s:-$$(date +%Y-%m-%d_%H-%M-%S)};
       exec ros2 launch evader_companion companion.launch.py config:=sim
       mission:=$${MISSION:-follow_car} follow_duration_s:=$${FOLLOW_DURATION_S:-3600.0}
+      record:=$${RECORD:-true}
       bag_stamp:=$$s bag_label:=${TEST:-sim}_${CASE:-session} > >(tee /log/companion.log) 2>&1"
 
   # --- truth and estimate records ----------------------------------------------------------
@@ -198,7 +222,6 @@ services:
       bash -o pipefail -c "s=${STAMP:-}; s=$${s:-$$(date +%Y-%m-%d_%H-%M-%S)};
       mkdir -p $$RUN && { rm -f $$RUN/truth.jsonl &&
       ln -s truth_$$s.jsonl $$RUN/truth.jsonl &&
-      python3 -m evadersim_py.gz_port_ready gz --world $$WORLD_NAME &&
       python3 -m evadersim_py.truth_logger --world $$WORLD_NAME --out $$RUN/truth_$$s.jsonl; } 2>&1 | tee $$RUN/truth.log"
   estimate-recorder:
     <<: *ros
@@ -236,7 +259,7 @@ services:
         condition: service_healthy
     working_dir: /sim
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m evadersim_py.gz_port_ready gz --world $$WORLD_NAME &&
+      bash -o pipefail -c "mkdir -p $$RUN && {
       python3 -m evadersim_py.gz_controls --world $$WORLD_NAME --port 8091; } 2>&1 | tee $$RUN/gz_controls.log"
   simcam:
     <<: *gazebo
@@ -246,14 +269,14 @@ services:
         condition: service_healthy
     working_dir: /sim
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m evadersim_py.gz_port_ready gz --world $$WORLD_NAME &&
+      bash -o pipefail -c "mkdir -p $$RUN && {
       python3 -m evadersim_py.gz_follow_camera --world $$WORLD_NAME; } 2>&1 | tee $$RUN/gz_follow_camera.log"
-  car-model-spawner:
+  rover-model-spawner:
     <<: *gazebo
     profiles: [sim]
-    # car-spawn already created the model; this holds serial-0 and relays status text.
+    # rover-spawn already created the model; this holds serial-0 and relays status text.
     depends_on:
-      car-spawn:
+      rover-spawn:
         condition: service_completed_successfully
       copter:
         condition: service_started
@@ -261,8 +284,8 @@ services:
         condition: service_started
     working_dir: /sim
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m evadersim_py.car_model_spawner --world $$WORLD_NAME
-      --car-north $$CAR_NORTH --car-east $$CAR_EAST --car-heading $$CAR_HEADING; } 2>&1 | tee $$RUN/car-model-spawner.log"
+      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m evadersim_py.rover_model_spawner --world $$WORLD_NAME
+      --rover-north $$ROVER_NORTH --rover-east $$ROVER_EAST --rover-heading $$ROVER_HEADING; } 2>&1 | tee $$RUN/rover-model-spawner.log"
 
   # --- post-run analysis (not the companion; may join truth). Tools go in analysis/run.sh. ---
   analysis:

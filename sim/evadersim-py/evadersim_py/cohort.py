@@ -44,6 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     cases = list(product(args.shapes, args.sizes, args.speeds, range(args.seeds)))
     log.info("cohort: %d cases", len(cases))
 
+    failed: list[tuple[str, int]] = []
     for shape, size, speed, seed in cases:
         case_name = f"cohort_{shape}_{size}_{speed}_s{seed}"
         env = os.environ.copy()
@@ -69,8 +70,17 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.dry_run:
             continue
-        subprocess.run(["bash", str(RUN_SET), "track"], env=env, cwd=ROOT, check=True)
+        result = subprocess.run(["bash", str(RUN_SET), "track"], env=env, cwd=ROOT, check=False)
+        if result.returncode != 0:
+            log.error("case failed: %s (exit %s)", case_name, result.returncode)
+            failed.append((case_name, result.returncode))
 
+    if failed:
+        log.error("cohort: %d/%d cases failed", len(failed), len(cases))
+        for name, code in failed:
+            log.error("  %s -> %s", name, code)
+        return 1
+    log.info("cohort: %d/%d cases passed", len(cases), len(cases))
     return 0
 
 

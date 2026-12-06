@@ -30,6 +30,7 @@ from .car_radio import CarRcRadio, UdpCarRcRadio, make_car_radio
 from .channel_map import ChannelMap, VehicleInput
 from .gz_client import WorldControl
 from .mjpeg_camera_feeds import DRIVER_CAMERAS, RAW_CAMERAS, Cameras
+from .rover_arm_authority import RoverArmAuthority
 
 SEND_PERIOD = 0.02
 STATUS_PERIOD = 0.1
@@ -86,6 +87,9 @@ class Bridge:
         self.cameras = cameras
         self.mission = mission
         self.health: dict[str, Any] = {"level": "ok", "checks": []}
+        self.track: str | None = None
+        self.phase: str | None = None
+        self.rover_arm = RoverArmAuthority()
         if car_radio is not None and "car" in self.vehicles:
             self.vehicles["car"].radio = car_radio
         else:
@@ -100,6 +104,26 @@ class Bridge:
         level = str(snapshot.get("level") or "ok")
         checks = snapshot.get("checks") if isinstance(snapshot.get("checks"), list) else []
         self.health = {"level": level, "checks": checks}
+
+    def set_track(self, state: int | str | None) -> None:
+        """Latch ``/ugv/track_status`` as an ACQUIRING/LOCKED/COASTING/LOST label."""
+        names = {0: "ACQUIRING", 1: "LOCKED", 2: "COASTING", 3: "LOST"}
+        if state is None:
+            return
+        if isinstance(state, str):
+            label = state.strip().upper()
+            if label in names.values():
+                self.track = label
+            return
+        self.track = names.get(int(state))
+
+    def set_phase(self, phase: str | None) -> None:
+        """Latch ``/uav/flight_phase`` from the goal server."""
+        if phase is None:
+            return
+        text = str(phase).strip()
+        if text:
+            self.phase = text
 
     async def fail(self, v: Vehicle, reason: str) -> None:
         """Record a controller error and pause the world."""
@@ -269,6 +293,17 @@ class Bridge:
 
     async def tick(self, dt: float) -> None:
         """Send each live vehicle's RC, and fail one that has gone quiet."""
+        await self._apply_rover_arm()
+        # DISARM with no car controller still needs idle RC so SITL cannot latch throttle.
+        car = self.vehicles.get("car")
+        if (
+            car is not None
+            and self.rover_arm.desired_armed() is False
+            and car.client is None
+            and not car.started
+        ):
+            car.input.center()
+            self._send(car)
         now = time.monotonic()
         for v in self.vehicles.values():
             if v.released and v.client is None:
@@ -284,8 +319,22 @@ class Bridge:
                 v.input.step_keys(dt)
             self._send(v)
 
+    async def _apply_rover_arm(self) -> None:
+        """Force ugv arm/disarm to match the latched RoverArmCommand."""
+        want = self.rover_arm.desired_armed()
+        if want is None:
+            return
+        car = self.vehicles.get("car")
+        if car is None or car.link is None or not hasattr(car.link, "arm"):
+            return
+        if car.link.armed is None or bool(car.link.armed) == want:
+            return
+        await car.link.arm(want)
+
     def _send(self, v: Vehicle) -> None:
         pwm = v.input.pwm()
+        if v.map.vehicle == "car":
+            pwm = self.rover_arm.gate_pwm(pwm)
         if v.radio is not None:
             v.radio.send(pwm)
         elif v.link is not None and hasattr(v.link, "send_rc"):
@@ -293,12 +342,15 @@ class Bridge:
         v.sent += 1
 
     def status(self) -> dict:
-        """Pause flag, mission state, companion health, and each vehicle's link."""
+        """Pause flag, mission, health, track, goal phase, and each vehicle's link."""
         return {
             "type": "status",
             "paused": self.world.paused,
             "mission": None if self.mission is None else self.mission.state,
+            "goal": None if self.mission is None else (self.mission.goal_phase or None),
             "health": self.health,
+            "track": self.track,
+            "phase": self.phase,
             "vehicles": {
                 name: {
                     "connected": v.client is not None,
@@ -579,6 +631,26 @@ def main(argv: list[str] | None = None) -> None:  # noqa: PLR0915
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
         node.create_subscription(String, "/companion/health", _on_health, latch)
+
+        try:
+            from evader_interfaces.msg import FlightPhase, RoverArmCommand, TrackStatus
+
+            def _on_track(msg: TrackStatus) -> None:
+                bridge.set_track(int(msg.state))
+
+            def _on_phase(msg: FlightPhase) -> None:
+                bridge.set_phase(str(msg.phase))
+
+            def _on_rover_arm(msg: RoverArmCommand) -> None:
+                bridge.rover_arm.set_command(int(msg.command))
+
+            node.create_subscription(TrackStatus, "/ugv/track_status", _on_track, 10)
+            node.create_subscription(FlightPhase, "/uav/flight_phase", _on_phase, latch)
+            node.create_subscription(
+                RoverArmCommand, "/uav/rover_arm_command", _on_rover_arm, latch
+            )
+        except ImportError:
+            log.warn("evader_interfaces unavailable; track/phase/rover_arm status omitted")
 
         for v in bridge.vehicles.values():
             if not v.map.mode_set:

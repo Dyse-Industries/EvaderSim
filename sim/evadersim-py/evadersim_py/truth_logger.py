@@ -25,7 +25,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     ap = argparse.ArgumentParser()
     ap.add_argument("--world", default="air_ground")
-    ap.add_argument("--models", default="car,iris")
+    ap.add_argument("--models", default="rover,iris")
     ap.add_argument("--period", type=float, default=0.02, help="min sim seconds between records")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()

@@ -37,7 +37,7 @@ This starts Gazebo, both autopilots, the companion and the browser controller in
 Wait for this line in the log, about a minute after start-up on the Mac:
 
 ```
-car-model-spawner: the car is yours; arm it with throttle at zero and steering held right
+rover-model-spawner: the rover is yours; arm it with throttle at zero and steering held right
 ```
 
 The companion auto-starts FollowCar once both autopilots are connected and the quad has a local pose: it arms, climbs and follows the car. The operator page can start FollowCar again or cancel-and-land.

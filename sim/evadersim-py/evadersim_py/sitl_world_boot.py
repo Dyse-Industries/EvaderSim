@@ -1,4 +1,4 @@
-"""Boot the world, spawn the car, and hold SITL serial 0."""
+"""Boot the world, spawn the rover, and hold SITL serial 0."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ import threading
 import time
 from typing import Any
 
-from evadersim_py.gz_car_spawn import spawn_car, wait_for
 from evadersim_py.gz_port_ready import gz_world_up, tcp_up, udp_port_bound
+from evadersim_py.gz_rover_spawn import spawn_rover, wait_for
 
 log = logging.getLogger(__name__)
 
@@ -47,20 +47,20 @@ class Ports:
 
 
 def boot(world: str, pose: dict[str, float]) -> Ports | None:
-    """Wait for the world, ensure the car (and 9012) exist, and hold serial 0."""
+    """Wait for the world, ensure the rover (and 9012) exist, and hold serial 0."""
     from evadersim_py import mavlink_connect
 
     if not wait_for(lambda: gz_world_up(world), 300):
         log.error("Gazebo world did not come up")
         return None
-    # car-spawn usually creates the model; spawn here only if 9012 is still missing.
+    # rover-spawn usually creates the model; spawn here only if 9012 is still missing.
     if udp_port_bound(9012):
-        log.info("car ArduPilotPlugin already on 9012")
+        log.info("rover ArduPilotPlugin already on 9012")
     else:
-        reply = spawn_car(pose, world)
+        reply = spawn_rover(pose, world)
         log.info(f"spawn reply {reply or '<none>'}")
     if not wait_for(lambda: udp_port_bound(9012), 120):
-        log.error("car ArduPilotPlugin port 9012 not bound")
+        log.error("rover ArduPilotPlugin port 9012 not bound")
         return None
     if not wait_for(lambda: tcp_up("127.0.0.1", 5770), 120):
         return None

@@ -10,7 +10,7 @@
        Emissive white disks (cylinder axis +Z) stand in for 850 nm LEDs seen through a bandpass filter.
        Radius 0.035 m is a sim stand-in sized so a 20 m nadir OV9281-class view (~fx 1108) yields about
        a 4 px disk; not a measured lamp diameter. Shortest layout pitch is 0.20 m, so disks stay separated. -->
-  <model name="evadersim_car">
+  <model name="evadersim_rover">
     <link name="base_link">
       <pose>0 0 0.13 0 0 0</pose>
       <inertial><mass>3.0</mass><inertia><ixx>0.03</ixx><iyy>0.08</iyy><izz>0.1</izz></inertia></inertial>

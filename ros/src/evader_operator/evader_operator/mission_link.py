@@ -11,17 +11,29 @@ class MissionLink:
 
     def __init__(self, node: Any) -> None:
         """Subscribe to mission state and create service clients."""
+        from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
         from std_msgs.msg import String
         from std_srvs.srv import Trigger
 
         self.state = "idle"
+        self.goal_phase = ""
         self._node = node
         self._start = node.create_client(Trigger, "/uav/mission/start_follow_car")
         self._cancel = node.create_client(Trigger, "/uav/mission/cancel_and_land")
-        node.create_subscription(String, "/uav/mission/state", self._on_state, 10)
+        latch = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
+        node.create_subscription(String, "/uav/mission/state", self._on_state, latch)
+        node.create_subscription(String, "/uav/mission/goal_phase", self._on_goal_phase, latch)
 
     def _on_state(self, msg: Any) -> None:
         self.state = str(msg.data)
+
+    def _on_goal_phase(self, msg: Any) -> None:
+        self.goal_phase = str(msg.data or "")
 
     async def call(self, action: str) -> tuple[bool, str]:
         """Call start_follow_car or cancel_and_land. Returns (ok, message)."""

@@ -15,7 +15,7 @@ flowchart LR
         CP["copter: ArduCopter SITL, instance 0"]
         RV["rover: ArduRover SITL, instance 1"]
         BR["clock-bridge: /clock and cameras into ROS"]
-        OPS["sim helpers: gz-controls, simcam, car-model-spawner"]
+        OPS["sim helpers: gz-controls, simcam, rover-model-spawner"]
         RUNS["test runs: evadersim_py"]
     end
     subgraph COMP["companion container (field image)"]

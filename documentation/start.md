@@ -64,7 +64,7 @@ Run both:
 
 | Flag | Default |
 | :--- | :--- |
-| `--car-north`, `--car-east`, `--car-heading` | `3`, `0`, `0` |
+| `--rover-north`, `--rover-east`, `--rover-heading` | `3`, `0`, `0` |
 | `--world FILE` | `assets/worlds/offroad_drive.sdf` (`air_ground` for `./evadersim test`) |
 | `--rc FILE` | unset (track only) |
 | `--battery-low-fraction F` | `1.0` |

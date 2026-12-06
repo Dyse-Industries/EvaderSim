@@ -136,13 +136,13 @@ def _drain(inbox: queue.SimpleQueue) -> list[Any]:
 
 
 def main() -> None:
-    """Follow iris and car poses and keep simcam framed on them."""
+    """Follow iris and rover poses and keep simcam framed on them."""
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--world", default="air_ground")
     ap.add_argument("--model", default="simcam")
     ap.add_argument("--quad", default="iris")
-    ap.add_argument("--car", default="car")
+    ap.add_argument("--rover", default="rover")
     ap.add_argument("--period", type=float, default=0.2, help="min seconds between pose updates")
     args = ap.parse_args()
 
@@ -150,7 +150,7 @@ def main() -> None:
     from gz.transport13 import Node
 
     inbox: queue.SimpleQueue[Any] = queue.SimpleQueue()
-    latest: dict[str, Vec3 | None] = {args.quad: None, args.car: None}
+    latest: dict[str, Vec3 | None] = {args.quad: None, args.rover: None}
     last_send = 0.0
     failures = 0
 
@@ -161,7 +161,7 @@ def main() -> None:
     log.info(
         "framing %s/%s -> %s from %s every %.2f s",
         args.quad,
-        args.car,
+        args.rover,
         args.model,
         topic,
         args.period,
@@ -181,7 +181,7 @@ def main() -> None:
             if now - last_send < args.period:
                 continue
             last_send = now
-            iris, car = latest[args.quad], latest[args.car]
+            iris, car = latest[args.quad], latest[args.rover]
             if iris is None and car is None:
                 continue
             if set_model_pose(node, args.world, args.model, framing_pose(iris, car)):

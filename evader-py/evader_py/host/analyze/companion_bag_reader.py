@@ -278,7 +278,7 @@ def _take_truth_msg(data: dict, msg: object) -> None:
     if not isinstance(text, str):
         return
     row = json.loads(text)
-    if "sim_time" in row and "car" in row and "iris" in row:
+    if "sim_time" in row and "rover" in row and "iris" in row:
         data["truth"].append(row)
 
 

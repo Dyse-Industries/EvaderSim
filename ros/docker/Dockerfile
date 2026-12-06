@@ -88,7 +88,8 @@ RUN . /opt/ros/jazzy/setup.sh \
 # come first. rclpy is added by the ROS setup the entrypoint sources.
 COPY evader-py /opt/evader-py
 RUN python3 -m venv --system-site-packages /opt/.venv \
- && /opt/.venv/bin/pip install --no-cache-dir -e '/opt/evader-py[test]'
+ && /opt/.venv/bin/pip install --no-cache-dir -e '/opt/evader-py[test]' \
+ && sha256sum /opt/evader-py/pyproject.toml | awk '{print $1}' > /opt/evader/.evader-py-pyproject-fp
 
 # Fails the build when any evader-py test fails.
 RUN cd /opt/evader-py && /opt/.venv/bin/python -m pytest -q -p no:cacheprovider tests

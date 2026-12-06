@@ -634,9 +634,9 @@ def _truth_table(rows: list[dict]) -> dict:
     ordered = sorted(rows, key=lambda row: row["sim_time"])
     return {
         "t": np.array([row["sim_time"] for row in ordered], float),
-        "X": np.array([row["car"]["e"] for row in ordered], float),
-        "Y": np.array([row["car"]["n"] for row in ordered], float),
-        "phi": np.unwrap([math.pi / 2.0 - row["car"]["yaw_ned"] for row in ordered]),
+        "X": np.array([row["rover"]["e"] for row in ordered], float),
+        "Y": np.array([row["rover"]["n"] for row in ordered], float),
+        "phi": np.unwrap([math.pi / 2.0 - row["rover"]["yaw_ned"] for row in ordered]),
         "quad_z": np.array([-row["iris"]["d"] for row in ordered], float),
         "iris_e": np.array([row["iris"]["e"] for row in ordered], float),
         "iris_n": np.array([row["iris"]["n"] for row in ordered], float),

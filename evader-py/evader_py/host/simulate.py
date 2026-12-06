@@ -1,6 +1,6 @@
 """P3 — Monte Carlo simulation from pooled parameter distributions.
 
-python -m evader_py.host.simulate REPLAY_DIR [REPLAY_DIR ...] --pool POOL_DIR --draws N [--seed INT] --out DIR
+python -m evader_py.host.simulate REPLAY_DIR [REPLAY_DIR ...] --pool POOL_DIR --draws N [--seed INT] [--jobs N] --out DIR
 """
 
 from __future__ import annotations
@@ -8,6 +8,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -141,25 +143,78 @@ def _simulate_replay(
     return model.run(inputs, synth_obs, seeds, truth_rows=truth_rows, rng=rng)
 
 
+def _execute_draw(job: dict[str, Any]) -> None:
+    """Run one MC draw and write ``draw_XX/`` under ``out_dir`` (process-pool worker)."""
+    draw_index = int(job["draw_index"])
+    draw_seed = int(job["draw_seed"])
+    width = int(job["width"])
+    out_dir = Path(job["out_dir"])
+    replay_dirs = [Path(p) for p in job["replay_dirs"]]
+    replay_ids: list[str] = list(job["replay_ids"])
+    distributions: dict[str, Any] = job["distributions"]
+
+    sampled_params, sampled_noise = _sample_draw(distributions, draw_seed)
+    draw_dir = out_dir / f"draw_{draw_index:0{width}d}"
+    draw_dir.mkdir(parents=True, exist_ok=True)
+    (draw_dir / "draw.json").write_text(
+        json.dumps(
+            {
+                "seed": draw_seed,
+                "params": sampled_params,
+                "noise": sampled_noise,
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    for rdir, rid in zip(replay_dirs, replay_ids, strict=True):
+        r_seed = _replay_seed(draw_seed, rid)
+        rows = _simulate_replay(rdir, sampled_params, sampled_noise["centroid_std_px"], r_seed)
+        r_out = draw_dir / rid
+        r_out.mkdir(parents=True, exist_ok=True)
+        with (r_out / "estimates.jsonl").open("w") as handle:
+            for row in rows:
+                handle.write(json.dumps(row) + "\n")
+
+
+def _default_jobs(draws: int) -> int:
+    return max(1, min(draws, os.cpu_count() or 1))
+
+
 def run_simulate(
     replay_dirs: list[Path],
     pool_dir: Path,
     draws: int,
     out_dir: Path,
     seed: int = 0,
+    jobs: int | None = None,
 ) -> dict[str, Any]:
-    """Run ``draws`` MC samples from ``pool_dir/distributions.json`` across ``replay_dirs``."""
+    """Run ``draws`` MC samples from ``pool_dir/distributions.json`` across ``replay_dirs``.
+
+    Draws are independent and run in a process pool when ``jobs`` > 1 (default: one
+    worker per CPU, capped by ``draws``). Output for a given ``seed`` and draw index
+    is byte-identical regardless of ``jobs``.
+    """
+    if draws < 1:
+        raise ValueError("draws must be >= 1")
+    workers = _default_jobs(draws) if jobs is None else int(jobs)
+    if workers < 1:
+        raise ValueError("jobs must be >= 1")
+    workers = min(workers, draws)
+
     distributions = json.loads((pool_dir / "distributions.json").read_text())
     out_dir.mkdir(parents=True, exist_ok=True)
     replay_ids = [_replay_id(rdir) for rdir in replay_dirs]
+    replay_dir_strs = [str(r) for r in replay_dirs]
 
     (out_dir / "run.json").write_text(
         json.dumps(
             {
-                "replay_dirs": [str(r) for r in replay_dirs],
+                "replay_dirs": replay_dir_strs,
                 "pool_dir": str(pool_dir),
                 "draws": draws,
                 "seed": seed,
+                "jobs": workers,
                 "sample": "independent_from_distributions",
             },
             indent=2,
@@ -168,34 +223,30 @@ def run_simulate(
     )
 
     width = max(2, len(str(draws - 1)))
-    for d in range(draws):
-        draw_seed = seed + d
-        sampled_params, sampled_noise = _sample_draw(distributions, draw_seed)
-        draw_dir = out_dir / f"draw_{d:0{width}d}"
-        draw_dir.mkdir(parents=True, exist_ok=True)
-        (draw_dir / "draw.json").write_text(
-            json.dumps(
-                {
-                    "seed": draw_seed,
-                    "params": sampled_params,
-                    "noise": sampled_noise,
-                },
-                indent=2,
-            )
-            + "\n"
-        )
-        for rdir, rid in zip(replay_dirs, replay_ids, strict=True):
-            r_seed = _replay_seed(draw_seed, rid)
-            rows = _simulate_replay(rdir, sampled_params, sampled_noise["centroid_std_px"], r_seed)
-            r_out = draw_dir / rid
-            r_out.mkdir(parents=True, exist_ok=True)
-            with (r_out / "estimates.jsonl").open("w") as handle:
-                for row in rows:
-                    handle.write(json.dumps(row) + "\n")
+    draw_jobs = [
+        {
+            "draw_index": d,
+            "draw_seed": seed + d,
+            "width": width,
+            "out_dir": str(out_dir),
+            "replay_dirs": replay_dir_strs,
+            "replay_ids": replay_ids,
+            "distributions": distributions,
+        }
+        for d in range(draws)
+    ]
+
+    if workers == 1:
+        for job in draw_jobs:
+            _execute_draw(job)
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as executor:
+            list(executor.map(_execute_draw, draw_jobs))
 
     summary = {
         "draws": draws,
         "seed": seed,
+        "jobs": workers,
         "replays": replay_ids,
         "pool_dir": str(pool_dir),
     }
@@ -213,9 +264,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pool", required=True, type=Path, help="P2 pool directory")
     parser.add_argument("--draws", required=True, type=int, help="Number of MC draws")
     parser.add_argument("--seed", type=int, default=0, help="Base RNG seed (default: 0)")
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=None,
+        help="Parallel draw workers (default: min(draws, CPU count))",
+    )
     parser.add_argument("--out", required=True, type=Path, help="Output MC directory")
     args = parser.parse_args(argv)
-    run_simulate(args.replay_dirs, args.pool, args.draws, args.out, seed=args.seed)
+    run_simulate(
+        args.replay_dirs,
+        args.pool,
+        args.draws,
+        args.out,
+        seed=args.seed,
+        jobs=args.jobs,
+    )
     return 0
 
 

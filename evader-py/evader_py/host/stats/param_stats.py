@@ -365,7 +365,7 @@ def _read_truth(path: Path) -> list[dict]:
         if not line.strip():
             continue
         row = json.loads(line)
-        if isinstance(row, dict) and "sim_time" in row and "iris" in row and "car" in row:
+        if isinstance(row, dict) and "sim_time" in row and "iris" in row and "rover" in row:
             row.pop("kind", None)
             rows.append(row)
     if not rows:

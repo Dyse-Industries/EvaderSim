@@ -62,6 +62,8 @@
 <main>
   <div class="view" id="viewbox"><img id="view" alt=""><div class="none" id="noview">No view</div></div>
   <aside>
+    <h2>Companion</h2>
+    <div id="stack"><dl><dt>Health</dt><dd>—</dd><dt>Track</dt><dd>—</dd><dt>Status</dt><dd>—</dd></dl></div>
     <h2>Car</h2>
     <div id="fleet"><p class="arm sub">No link</p></div>
     <h2>Actions</h2>
@@ -162,6 +164,49 @@ function fleetHtml(msg) {
   const mode = v.mode || "no mode";
   return `<p class="arm ${v.armed ? "ok" : ""}">${v.armed ? "Armed" : "Disarmed"}</p>`
     + `<p class="now">Mode <b>${mode}</b></p>`;
+}
+
+function healthLabel(health) {
+  if (!health || !health.level) return "—";
+  if (health.level === "ok") return "ok";
+  const bad = (health.checks || []).filter((c) => c.level === "error" || c.level === "warn");
+  if (!bad.length) return health.level;
+  const first = bad[0];
+  const name = (first.name || "node").split("/").pop();
+  return `${name} ${first.message || health.level}`;
+}
+
+const ACTIVITY = {
+  CONNECT: "Connecting", ARM: "Arming", TAKEOFF: "Taking off",
+  FOLLOW: "Following", HOLD: "Holding", LAND: "Landing",
+};
+// Flight-phase law as a mark (not the same word as Status).
+const PHASE_MARK = { idle: "○", goto: "→", hold: "■", follow: "◎" };
+
+function activityLabel(msg) {
+  const goal = String((msg && msg.goal) || "").trim().toUpperCase();
+  if (ACTIVITY[goal]) return ACTIVITY[goal];
+  if (String((msg && msg.mission) || "").toLowerCase() === "active") return "Following";
+  return "Idle";
+}
+
+function phaseMark(msg) {
+  const key = String((msg && msg.phase) || "").trim().toLowerCase();
+  return PHASE_MARK[key] || "·";
+}
+
+function stackHtml(msg) {
+  const health = healthLabel(msg && msg.health);
+  const track = (msg && msg.track) || "—";
+  const status = `${activityLabel(msg)} ${phaseMark(msg)}`;
+  const hl = msg && msg.health && msg.health.level;
+  const healthCls = hl === "ok" ? "ok" : (hl === "warn" || hl === "error" ? "bad" : "");
+  const trackCls = track === "LOCKED" ? "ok" : (track === "LOST" ? "bad" : "");
+  return `<dl>`
+    + `<dt>Health</dt><dd class="${healthCls}">${health}</dd>`
+    + `<dt>Track</dt><dd class="${trackCls}">${track}</dd>`
+    + `<dt>Status</dt><dd>${status}</dd>`
+    + `</dl>`;
 }
 
 function cameraLabel(name) {
@@ -365,6 +410,7 @@ function showStatus(msg) {
     banner.classList.remove("warn");
     banner.textContent = "";
   }
+  $("stack").innerHTML = stackHtml(msg);
   $("fleet").innerHTML = fleetHtml(msg);
   $("modes").innerHTML = modeList(msg);
   if (!info || !info.connected) {

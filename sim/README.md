@@ -9,9 +9,11 @@ Run commands from this `sim/` directory.
 | :--- | :--- |
 | `./evadersim sim` | Start the browser session in the background; open http://localhost:8090/ |
 | `./evadersim log` | Follow compose logs for the running session |
-| `./evadersim test smoke` | One smoke run on a fresh stack |
+| `./evadersim test smoke` | One smoke run on a fresh stack (`record:=false`) |
 | `./evadersim test track` | One track run on a fresh stack |
 | `./evadersim test all` | `smoke` then `track`, each on a fresh stack |
+| `EVADER_SKIP_BUILD=1` | Skip companion/harness image rebuild |
+| `EVADER_FORCE_BUILD=1` | Rebuild even when images already exist |
 | `./evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
 | `./evadersim stop` / `down` | Stop containers; one-shot post-run analysis |
 | `./evadersim prune [--yes]` | List or delete companion bags that fail the analyze topic gate |
@@ -21,11 +23,12 @@ Run commands from this `sim/` directory.
 - Procedures are hard-coded: `smoke` and `track`.
 - Canonical entrypoint: `python3 -m evadersim_py.smoke_track_runner`.
 - Track sets `battery_low_fraction` to `1.0` by default.
-- Track arms both vehicles at startup and drives independently of the goal server.
+- Track waits for FCU ready, starts FollowCar, and drives when `/uav/rover_arm_command`
+  is `ARM` (goal server arms the rover from track lock). Quad arming stays on the goal server.
 - No scoring in the runner. `run.json` is the pass/fail record.
 - Track records `rtf` from `truth.jsonl` sim span over the procedure wall clock.
   Set `MIN_EXPECTED_RTF` (e.g. `0.8`) to fail the run when RTF is below that floor.
-- Gazebo must be healthy (pose topic + UDP 9002) before SITL starts. `car-spawn`
+- Gazebo must be healthy (pose topic + UDP 9002) before SITL starts. `rover-spawn`
   binds UDP 9012 before `rover`. Both ArduPilot plugins use `lock_step` 0.
 - Hot-path Gazebo helpers (`simcam` set_pose, `gz_controls` play/pause/step) use a
   long-lived `gz.transport13.Node.request(...)` instead of spawning `gz service`
@@ -39,7 +42,7 @@ Run commands from this `sim/` directory.
 
 | Flag | Default |
 | :--- | :--- |
-| `--car-north`, `--car-east`, `--car-heading` | 3 m north, 0 east, heading 0 |
+| `--rover-north`, `--rover-east`, `--rover-heading` | 3 m north, 0 east, heading 0 |
 | `--world FILE` | `assets/worlds/offroad_drive.sdf` (`air_ground` for `./evadersim test`) |
 | `--rc FILE` | none; track only |
 | `--battery-low-fraction F` | `1.0` in tests |

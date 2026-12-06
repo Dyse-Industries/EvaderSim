@@ -15,9 +15,12 @@ from evadersim_py.harness_jsonl import write_json
 log = logging.getLogger(__name__)
 
 ARM_LIMIT_S = 30
+ARM_SETTLE_S = 2.0
 LAND_LIMIT_S = 180
 LINK_TIMEOUT_S = 300
 BATTERY_LOW_FRACTION_DEFAULT = 1.0
+# mavlink MAV_STATE: BOOT=1, CALIBRATING=2, STANDBY=3, ACTIVE=4
+_MAV_STATE_STANDBY = 3
 
 # evader_interfaces/msg/TrackStatus.msg
 TRACK_LOCKED = 1
@@ -26,7 +29,11 @@ TRACK_LOST = 3
 
 
 class LockHold:
-    """Count entry into LOST after the first LOCKED (track lock-hold check)."""
+    """Count entry into LOST after the first LOCKED (track lock-hold check).
+
+    Scoring covers follow only. Call ``freeze()`` when the quad enters LAND or the
+    mission goes idle so a landing sight gap does not fail the hold check.
+    """
 
     def __init__(self) -> None:
         """Start with no lock acquired and zero losses."""
@@ -35,9 +42,16 @@ class LockHold:
         self._prev: int | None = None
         self._n_after = 0
         self._n_locked = 0
+        self._frozen = False
+
+    def freeze(self) -> None:
+        """Stop ingesting; landing / idle sight loss is out of scope."""
+        self._frozen = True
 
     def on_state(self, state: int) -> None:
         """Ingest one /ugv/track_status.state sample."""
+        if self._frozen:
+            return
         state = int(state)
         if not self.acquired:
             if state == TRACK_LOCKED:
@@ -67,7 +81,7 @@ class LockHold:
 
     @property
     def ok(self) -> bool:
-        """True when lock was acquired and never lost afterward."""
+        """True when lock was acquired and never lost afterward (before freeze)."""
         return self.acquired and self.losses == 0
 
 
@@ -78,6 +92,36 @@ def wait_flag(flag: Callable[[], bool], timeout_s: float, step_s: float = 0.05) 
         if flag():
             return True
         time.sleep(step_s)
+    return False
+
+
+def fcu_ready(state: Any) -> bool:
+    """True when mavros State is past boot/calibration and reports a flight mode."""
+    if state is None or not bool(getattr(state, "connected", False)):
+        return False
+    status = int(getattr(state, "system_status", 0) or 0)
+    if status < _MAV_STATE_STANDBY:
+        return False
+    mode = str(getattr(state, "mode", "") or "")
+    return bool(mode) and mode.upper() != "INITIALISING"
+
+
+def wait_armed_sticky(
+    is_armed: Callable[[], bool], timeout_s: float, settle_s: float = ARM_SETTLE_S
+) -> bool:
+    """True when armed stays true for settle_s within timeout_s."""
+    end = time.time() + timeout_s
+    since: float | None = None
+    while time.time() < end:
+        if is_armed():
+            now = time.time()
+            if since is None:
+                since = now
+            elif now - since >= settle_s:
+                return True
+        else:
+            since = None
+        time.sleep(0.05)
     return False
 
 
@@ -244,32 +288,76 @@ class Flight:
         self.done = True
 
 
+def _mavros_call(node: Any, srv_type: type, name: str, req: Any, timeout_s: float = 10) -> Any:
+    """One mavros service call; None on missing service or timeout."""
+    cli = node.create_client(srv_type, name)
+    if not cli.wait_for_service(timeout_sec=timeout_s):
+        return None
+    fut = cli.call_async(req)
+    end = time.time() + timeout_s
+    while not fut.done() and time.time() < end:
+        time.sleep(0.05)
+    return fut.result() if fut.done() else None
+
+
+def ensure_ugv_armed(
+    node: Any,
+    flight: Flight,
+    run: dict[str, Any],
+    *,
+    armed_key: str,
+    sent_key: str,
+) -> bool:
+    """Arm the car and require it to stay armed past calibration races."""
+    from mavros_msgs.srv import CommandBool
+
+    if not wait_flag(lambda: fcu_ready(flight.ugv), ARM_LIMIT_S):
+        run[armed_key] = False
+        run[sent_key] = False
+        log.error("ugv FCU not ready to arm")
+        return False
+    sent = bool(run.get(sent_key))
+    end = time.time() + ARM_LIMIT_S
+    while time.time() < end:
+        if not flight.ugv_armed:
+            reply = _mavros_call(
+                node, CommandBool, "/ugv/mavros/cmd/arming", CommandBool.Request(value=True)
+            )
+            sent = sent or bool(reply and reply.success)
+            run[sent_key] = sent
+        remain = end - time.time()
+        if remain < ARM_SETTLE_S:
+            break
+        if wait_armed_sticky(lambda: flight.ugv_armed, min(ARM_SETTLE_S + 0.5, remain)):
+            run[armed_key] = True
+            run[sent_key] = sent
+            return True
+        time.sleep(0.2)
+    run[armed_key] = False
+    run[sent_key] = sent
+    log.error("ugv did not stay armed")
+    return False
+
+
 def arm_start(node: Any, flight: Flight, run: dict[str, Any]) -> None:
-    """GUIDED + arm both vehicles at startup for track."""
-    from mavros_msgs.srv import CommandBool, SetMode
+    """Wait until both FCUs are past calibration before FollowCar.
 
-    def call(srv_type: type, name: str, req: Any, timeout_s: float = 10) -> Any:
-        cli = node.create_client(srv_type, name)
-        if not cli.wait_for_service(timeout_sec=timeout_s):
-            return None
-        fut = cli.call_async(req)
-        end = time.time() + timeout_s
-        while not fut.done() and time.time() < end:
-            time.sleep(0.05)
-        return fut.result() if fut.done() else None
-
-    mode = call(SetMode, "/uav/mavros/set_mode", SetMode.Request(custom_mode="GUIDED"))
-    run["uav_guided_sent"] = bool(mode and mode.mode_sent)
-    uav = call(CommandBool, "/uav/mavros/cmd/arming", CommandBool.Request(value=True))
-    ugv = call(CommandBool, "/ugv/mavros/cmd/arming", CommandBool.Request(value=True))
-    run["uav_arm_sent"] = bool(uav and uav.success)
-    run["ugv_arm_sent"] = bool(ugv and ugv.success)
-    run["uav_armed_start"] = wait_flag(lambda: flight.uav_armed, ARM_LIMIT_S)
-    run["ugv_armed_start"] = wait_flag(lambda: flight.ugv_armed, ARM_LIMIT_S)
+    Quad and rover arming are owned by the goal server (``/uav/rover_arm_command``
+    for the car). The harness does not arm either vehicle.
+    """
+    del node  # retained for call-site compatibility
+    run["ugv_ready"] = wait_flag(lambda: fcu_ready(flight.ugv), ARM_LIMIT_S)
+    run["uav_ready"] = wait_flag(lambda: fcu_ready(flight.uav), ARM_LIMIT_S)
 
 
 def wait_disarm(flight: Flight, limit_s: float) -> bool:
-    """Wait until the quad arms, then until it disarms."""
+    """Wait until the quad arms, then until it disarms.
+
+    When the mission is already idle and the quad is disarmed (land finished before
+    this wait started), return True immediately.
+    """
+    if flight.done and flight.uav is not None and not flight.uav_armed:
+        return True
     end = time.time() + limit_s
     while time.time() < end:
         if flight.uav_armed:

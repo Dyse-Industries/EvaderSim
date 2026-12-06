@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from evadersim_py import car_driver as cd
-from evadersim_py.car_driver import (
+from evadersim_py import rover_driver as cd
+from evadersim_py.rover_driver import (
     TruthTailer,
     apply_drive,
     drive_leg,
@@ -22,7 +22,7 @@ from evadersim_py.car_driver import (
 
 
 def _car_row(sim_t: float, n: float, e: float, yaw: float = 0.0) -> dict[str, Any]:
-    return {"sim_time": sim_t, "car": {"n": n, "e": e, "yaw_ned": yaw}}
+    return {"sim_time": sim_t, "rover": {"n": n, "e": e, "yaw_ned": yaw}}
 
 
 def _write_truth(path: Path, rows: list[dict[str, Any]]) -> None:
@@ -253,6 +253,44 @@ class DriveLegAborts(unittest.TestCase):
             self.assertFalse(ok)
             self.assertEqual(run["no_progress"]["reason"], "car_idle")
 
+    def test_allow_false_pauses_without_idle_abort(self) -> None:
+        """DISARM (allow false) holds idle and does not trip car_idle."""
+        sim_t = {"t": 0.0}
+        ticks = {"n": 0}
+
+        def advancing(_self: TruthTailer) -> tuple[float, dict[str, float], float] | None:
+            sim_t["t"] += 0.25
+            return sim_t["t"], {"n": 0.0, "e": 0.0, "yaw_ned": 0.0}, 0.0
+
+        def allow() -> bool:
+            ticks["n"] += 1
+            return False
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(cd, "IDLE_SIM_S", 0.5),
+            patch.object(cd, "NO_TRUTH_WALL_S", 60.0),
+            patch.object(TruthTailer, "state", advancing),
+        ):
+            path = Path(tmp) / "truth.jsonl"
+            path.write_text("")
+            run: dict[str, Any] = {}
+            sticks = FakeSticks()
+            ok = drive_leg(
+                sticks,
+                str(path),
+                [10.0, 0.0],
+                1.0,
+                {"n": 0.0, "e": 0.0},
+                run,
+                stop=lambda: ticks["n"] > 20,
+                leg_limit_sim_s=120.0,
+                allow=allow,
+            )
+            self.assertFalse(ok)
+            self.assertNotIn("no_progress", run)
+            self.assertTrue(all(s == 0.0 and t == 0.0 for s, t in sticks.calls))
+
     def test_sim_stall_abort(self) -> None:
         """Frozen sim time beyond SIM_STALL_WALL_S records sim_stalled."""
         with (
@@ -284,7 +322,7 @@ class MonotonicClock(unittest.TestCase):
     def test_watchdog_uses_monotonic(self) -> None:
         """Watchdog deadlines are anchored to time.monotonic."""
         run: dict[str, Any] = {}
-        with patch("evadersim_py.car_driver.time.monotonic", return_value=100.0) as mono:
+        with patch("evadersim_py.rover_driver.time.monotonic", return_value=100.0) as mono:
             wd = cd._LegWatchdog({"n": 0.0, "e": 0.0}, [1.0, 0.0], run)
             mono.assert_called()
             self.assertAlmostEqual(wd._truth_deadline, 100.0 + cd.NO_TRUTH_WALL_S)

@@ -66,6 +66,18 @@ class LockHoldTests(unittest.TestCase):
         self.assertEqual(lock.losses, 0)
         self.assertTrue(lock.ok)
 
+    def test_freeze_ignores_landing_lost(self) -> None:
+        """LOST after freeze (landing) does not fail the hold check."""
+        lock = LockHold()
+        lock.on_state(TRACK_LOCKED)
+        lock.on_state(TRACK_LOCKED)
+        lock.freeze()
+        lock.on_state(TRACK_COASTING)
+        lock.on_state(TRACK_LOST)
+        self.assertEqual(lock.losses, 0)
+        self.assertTrue(lock.ok)
+        self.assertEqual(lock.snapshot()["locked_frac"], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

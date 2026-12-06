@@ -41,7 +41,7 @@ SIM_LED_LAYOUT_BODY = np.array(
 )
 SIM_LED_TRIANGLES = ((0, 1, 3), (0, 1, 2))  # right triangle, equilateral
 SIM_LED_SOURCE = (
-    "sim/assets/models/evadersim_car/model.sdf visual poses in base_link "
+    "sim/assets/models/evadersim_rover/model.sdf visual poses in base_link "
     "(4-LED shared-edge right + equilateral); "
     "the file marks the model as a placeholder, and base_link is not a measured center of gravity"
 )
@@ -73,7 +73,7 @@ TRIANGLE_LAYOUT_SOURCE = (
 
 
 _ROUND_SOURCE = "round number; the sim model does not set this coefficient. Not a field fit"
-_CAR_SDF = "sim/assets/models/evadersim_car/model.sdf"
+_ROVER_SDF = "sim/assets/models/evadersim_rover/model.sdf"
 
 
 def sim_body_mass_placeholder() -> tuple:
@@ -82,7 +82,7 @@ def sim_body_mass_placeholder() -> tuple:
     The single-track model wants one rigid mass. The sim body link is 3 kg
     and the wheels are separate links, so this number is not that mass.
     """
-    return 3.0, f"{_CAR_SDF} base_link mass; file says the value is a placeholder"
+    return 3.0, f"{_ROVER_SDF} base_link mass; file says the value is a placeholder"
 
 
 def example_parameters() -> Parameters:
@@ -94,11 +94,11 @@ def example_parameters() -> Parameters:
     """
     mass, mass_source = sim_body_mass_placeholder()
     inertia_source = (
-        f"{_CAR_SDF} base_link inertia izz; the wheels are separate links, "
+        f"{_ROVER_SDF} base_link inertia izz; the wheels are separate links, "
         "so this is not the single-track yaw inertia. The file says the value is a placeholder"
     )
     axle_source = (
-        f"{_CAR_SDF} wheel poses at x = 0.16 and x = -0.16 in base_link; "
+        f"{_ROVER_SDF} wheel poses at x = 0.16 and x = -0.16 in base_link; "
         "the body origin is not a measured center of gravity. "
         "The file says the chassis values are placeholders"
     )

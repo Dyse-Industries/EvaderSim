@@ -33,6 +33,7 @@ CASE="${CASE:-session}"
 STAMP="${STAMP:-}"
 MC_DRAWS="${MC_DRAWS:-20}"
 MC_SEED="${MC_SEED:-0}"
+MC_JOBS="${MC_JOBS:-}"
 PYTHON="${PYTHON:-/opt/venv/bin/python}"
 if [ ! -x "$PYTHON" ]; then
   PYTHON=python3
@@ -108,7 +109,18 @@ p1=("$PYTHON" -m evader_py.host.analyze "$bag" --truth "$truth" --out "$REPLAY_O
 if [ -f "$PARAMS" ]; then
   p1+=(--params "$PARAMS")
 fi
+set +e
 "${p1[@]}"
+p1_status=$?
+set -e
+if [ "$p1_status" -ne 0 ]; then
+  # Empty bags (no filter steps) are a track outcome, not a Compose failure.
+  # Quarantine the attempted out dir so P2-P4 skip it; keep exit 0 for the one-shot.
+  mkdir -p "$REPLAY_OUT"
+  printf '%s\n' "{\"reason\":\"p1_failed\",\"status\":${p1_status}}" >"$REPLAY_OUT/quarantine.json"
+  echo "analysis: P1 failed (exit $p1_status); quarantined $REPLAY_OUT (skipping P2-P4 refresh)" >&2
+  exit 0
+fi
 
 REPLAY_DIRS=()
 for d in "$ANALYSIS_ROOT"/*; do
@@ -136,8 +148,12 @@ GRADE_OUT="${ANALYSIS_ROOT}/grade_latest"
 echo "analysis: P2 pool (${#REPLAY_DIRS[@]} replays) -> $POOL_OUT"
 "$PYTHON" -m evader_py.host.pool "${REPLAY_DIRS[@]}" --out "$POOL_OUT"
 
-echo "analysis: P3 simulate (draws=$MC_DRAWS seed=$MC_SEED) -> $MC_OUT"
-"$PYTHON" -m evader_py.host.simulate "${REPLAY_DIRS[@]}" --pool "$POOL_OUT" --draws "$MC_DRAWS" --seed "$MC_SEED" --out "$MC_OUT"
+echo "analysis: P3 simulate (draws=$MC_DRAWS seed=$MC_SEED jobs=${MC_JOBS:-auto}) -> $MC_OUT"
+p3=("$PYTHON" -m evader_py.host.simulate "${REPLAY_DIRS[@]}" --pool "$POOL_OUT" --draws "$MC_DRAWS" --seed "$MC_SEED" --out "$MC_OUT")
+if [ -n "$MC_JOBS" ]; then
+  p3+=(--jobs "$MC_JOBS")
+fi
+"${p3[@]}"
 
 echo "analysis: P4 grade -> $GRADE_OUT"
 "$PYTHON" -m evader_py.host.grade "${REPLAY_DIRS[@]}" --mc "$MC_OUT" --out "$GRADE_OUT"

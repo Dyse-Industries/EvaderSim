@@ -228,11 +228,23 @@ class BridgeFlow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.world.calls, [])
 
     async def test_status_reports_link_fields(self) -> None:
-        """Status reports link fields."""
-        car = self.bridge.status()["vehicles"]["car"]
+        """Status reports link fields plus latched track/phase/health."""
+        snap = self.bridge.status()
+        car = snap["vehicles"]["car"]
         self.assertIsNone(car["armed"])
         self.assertIsNone(car["mode"])
         self.assertIsNone(car["modes"])
+        self.assertEqual(snap["health"]["level"], "ok")
+        self.assertIsNone(snap["track"])
+        self.assertIsNone(snap["phase"])
+        self.assertIsNone(snap["goal"])
+        self.bridge.set_track(1)
+        self.bridge.set_phase("follow")
+        self.bridge.set_health({"level": "warn", "checks": []})
+        snap = self.bridge.status()
+        self.assertEqual(snap["track"], "LOCKED")
+        self.assertEqual(snap["phase"], "follow")
+        self.assertEqual(snap["health"]["level"], "warn")
         cfg = self.bridge.config()
         mode = cfg["vehicles"]["car"]["mode"]
         self.assertEqual(mode["channel"], 8)

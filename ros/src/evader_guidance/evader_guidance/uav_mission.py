@@ -48,6 +48,7 @@ class UavMission(Node):
         self._done = True
         self._message = ""
         self._state = STATE_IDLE
+        self._goal_phase = ""
         self._uav_connected = False
         self._ugv_connected = False
         self._waiting_logged = False
@@ -57,7 +58,9 @@ class UavMission(Node):
             reliability=ReliabilityPolicy.RELIABLE,
         )
         self._state_pub = self.create_publisher(String, "~/state", state_qos)
+        self._phase_pub = self.create_publisher(String, "~/goal_phase", state_qos)
         self._publish_state(STATE_IDLE)
+        self._publish_goal_phase("")
         self._client = ActionClient(
             self, FollowCar, "/uav/goal_server/follow_car", callback_group=cb
         )
@@ -126,6 +129,18 @@ class UavMission(Node):
         self._state = state
         self._state_pub.publish(String(data=state))
 
+    def _publish_goal_phase(self, phase: str) -> None:
+        """Latch the goal-server action feedback phase for the operator UI."""
+        self._goal_phase = phase
+        self._phase_pub.publish(String(data=phase))
+
+    def _on_feedback(self, feedback_msg: Any) -> None:
+        """Forward FollowCar feedback.phase (CONNECT/ARM/TAKEOFF/FOLLOW/LAND)."""
+        feedback = getattr(feedback_msg, "feedback", None)
+        phase = str(getattr(feedback, "phase", "") or "")
+        if phase and phase != self._goal_phase:
+            self._publish_goal_phase(phase)
+
     def _on_start(self, _req: Trigger.Request, res: Trigger.Response) -> Trigger.Response:
         """Start FollowCar when idle."""
         ok, message = self._start_follow("operator")
@@ -150,7 +165,6 @@ class UavMission(Node):
         goal = FollowCar.Goal()
         goal.duration_s = duration
         self.get_logger().info(f"sending FollowCar duration_s={duration:.1f} ({reason})")
-        send_fut = self._client.send_goal_async(goal)
         done = threading.Event()
         result: dict[str, object] = {}
 
@@ -164,6 +178,7 @@ class UavMission(Node):
                     self._done = True
                     self._message = "goal rejected"
                     self._publish_state(STATE_IDLE)
+                    self._publish_goal_phase("")
                 done.set()
                 return
             with self._lock:
@@ -176,6 +191,7 @@ class UavMission(Node):
             done.set()
             handle.get_result_async().add_done_callback(self._on_result)
 
+        send_fut = self._client.send_goal_async(goal, feedback_callback=self._on_feedback)
         send_fut.add_done_callback(on_goal)
         if not done.wait(timeout=wait_s):
             return False, "goal accept timed out"
@@ -189,6 +205,7 @@ class UavMission(Node):
             self._done = True
             self._message = message
             self._publish_state(STATE_IDLE)
+            self._publish_goal_phase("")
         self.get_logger().info(f"FollowCar finished: {message}")
 
     def _cancel(self, reason: str) -> tuple[bool, str]:

@@ -35,7 +35,7 @@
     # update_rate 30), so each frame is about one predict step. A timer predicts at this
     # rate between beacon frames so RC coasts the estimate when detections are sparse.
     process_dt_s: 0.0333333333
-    # Beacon frame origin (car base_link) above the map's z = 0: evadersim_car/model.sdf base_link
+    # Beacon frame origin (car base_link) above the map's z = 0: evadersim_rover/model.sdf base_link
     # pose z 0.13 over the model origin. Assumes the map's z = 0 is the ground; not verified.
     beacon_height_m: 0.13
     # Nearest-centroid association gate (bring-up 10–15 px).

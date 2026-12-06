@@ -36,7 +36,7 @@ The launch fails if `config/mounts/<config>.yaml` is missing. Only `sim.yaml` ex
 
 ## Operator console (`evader_operator`)
 
-Serves http://0.0.0.0:8090/ on the companion (hotspot / `./evadersim sim`). Cameras are ROS Image topics; FPV publishes `/uav/fpv/bore_rgb` and `/uav/fpv/mux_rgb`. Quad sticks and arm/mode use `/uav/mavros`. Car sticks use the quad-mounted RC radio (`udp` → SITL 5511 in sim; `radio` device path open in field). Sim pause/play/step goes to `evadersim_py.gz_controls` over UDP 8091. **Follow car** and **Cancel and land** call `/uav/mission` services (no vehicle takeover required). The companion bag (MCAP zstd) records bore IR for replay but omits RGB/FPV/overview frames; those stay live on ROS for the console only.
+Serves http://0.0.0.0:8090/ on the companion (hotspot / `./evadersim sim`). Cameras are ROS Image topics; FPV publishes `/uav/fpv/bore_rgb` and `/uav/fpv/mux_rgb`. Quad sticks and arm/mode use `/uav/mavros`. Car sticks use the quad-mounted RC radio (`udp` → SITL 5511 in sim; `radio` device path open in field). The bridge also applies `/uav/rover_arm_command`: forced disarm idles outbound car RC so stick forward cannot drive. Sim pause/play/step goes to `evadersim_py.gz_controls` over UDP 8091. **Follow car** and **Cancel and land** call `/uav/mission` services (no vehicle takeover required). The companion bag (MCAP zstd) records bore IR for replay but omits RGB/FPV/overview frames; those stay live on ROS for the console only.
 
 ## mavlink-router
 
@@ -99,6 +99,8 @@ It publishes `/uav/flight_phase` (`FlightPhase`, latched). `goto` and `hold` car
 
 It subscribes to `/ugv/track_status` and to `/uav/mavros/battery` and `/ugv/mavros/battery`. A lost track is recorded on the action feedback and the goal continues. A finite battery percentage below `battery_low_fraction` publishes `idle`, lands if the quad is already flying, and ends the goal. `sim.yaml` / `field.yaml` set a bring-up fraction (1.0); no fraction is measured. A missing or negative percentage is not low.
 
+It publishes latched `/uav/rover_arm_command` (`RoverArmCommand`: `RELEASE`, `DISARM`, `ARM`). During `FollowCar` FOLLOW it forces `ARM` while the track is LOCKED or COASTING and `DISARM` otherwise (ACQUIRING/LOST). Outside FOLLOW it forces `DISARM`, then `RELEASE` when idle. A lost track does not end the goal; it only disarms the rover. The operator bridge applies the command through `/ugv/mavros/cmd/arming` and idles outbound car RC on `DISARM`, so stick/controller forward cannot drive through a forced disarm.
+
 - `HoverAt`: connect, activate detector/setpoints, GUIDED and arm, take off to the target height, `goto` until arrival, `hold` for `hold_s`, land. Cancel or abort lands.
 - `FollowCar`: connect, activate detector/setpoints, arm, take off to `follow.height_m` (20 m), `follow` for `duration_s`, land. If the quad leaves GUIDED or disarms, the goal ends without landing.
 
@@ -115,6 +117,7 @@ The only publisher of `/uav/mavros/setpoint_position/local` and `/uav/mavros/set
 | `msg/BeaconObservation` | detector → estimator |
 | `msg/TrackStatus` | estimator → goal server, setpoint controller |
 | `msg/FlightPhase` | goal server → setpoint controller |
+| `msg/RoverArmCommand` | goal server → operator bridge (and track harness); forced rover arm/disarm during FollowCar |
 | `msg/ModelParam` | `/companion/run_stats` (within-run estimands). Also defined for filter calibration on `/ugv/model_param` (not published yet) |
 | `action/HoverAt` | goal server. No sim client sends it yet |
 | `action/FollowCar` | goal server; sent only by `uav_mission` (auto-start, operator UI, or test harness via its services) |

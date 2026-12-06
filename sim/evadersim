@@ -35,7 +35,7 @@ usage: evadersim <verb> [args]
       run one procedure via ./scripts/run_set.sh
   cohort [--shapes ...] [--sizes ...] [--speeds ...] [--seeds N] [--dry-run]
       run closed-path cohort sweep (rectangle, triangle, asterisk) and P1-P4 analysis
-      start flags (sim and test): --car-north N --car-east E --car-heading DEG
+      start flags (sim and test): --rover-north N --rover-east E --rover-heading DEG
       --world FILE --rc FILE [--battery-low-fraction F]
       FILE is under this directory. The world name is the file stem and must match
       the sdf world name. Default pose is 3 m north, heading 0. Default world is
@@ -236,9 +236,9 @@ attach_companion() {
 }
 
 # Start state shared by the session and the tests. Paths stay under this directory.
-CAR_NORTH=3
-CAR_EAST=0
-CAR_HEADING=0
+ROVER_NORTH=3
+ROVER_EAST=0
+ROVER_HEADING=0
 WORLD_FILE=/sim/assets/worlds/air_ground.sdf
 WORLD_NAME=air_ground
 RC_FILE=
@@ -282,9 +282,9 @@ parse_start() {
   POS=()
   while [ $# -gt 0 ]; do
     case $1 in
-      --car-north) CAR_NORTH=$2; shift 2 ;;
-      --car-east) CAR_EAST=$2; shift 2 ;;
-      --car-heading) CAR_HEADING=$2; shift 2 ;;
+      --rover-north) ROVER_NORTH=$2; shift 2 ;;
+      --rover-east) ROVER_EAST=$2; shift 2 ;;
+      --rover-heading) ROVER_HEADING=$2; shift 2 ;;
       --world) set_world "$2"; shift 2 ;;
       --rc) set_rc "$2"; shift 2 ;;
       --battery-low-fraction) BATTERY_LOW_FRACTION=$2; shift 2 ;;
@@ -295,7 +295,7 @@ parse_start() {
 
 export_start() {
   BATTERY_LOW_FRACTION="${BATTERY_LOW_FRACTION:-1.0}"
-  export CAR_NORTH CAR_EAST CAR_HEADING WORLD_FILE WORLD_NAME RC_FILE BATTERY_LOW_FRACTION
+  export ROVER_NORTH ROVER_EAST ROVER_HEADING WORLD_FILE WORLD_NAME RC_FILE BATTERY_LOW_FRACTION
 }
 
 cmd=${1:-}

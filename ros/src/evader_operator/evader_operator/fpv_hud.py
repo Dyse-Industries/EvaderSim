@@ -11,6 +11,39 @@ from typing import Any
 
 MACHINE_ID = socket.gethostname()
 
+# Goal-server action step → one operator word (mission idle/active collapses into this).
+_ACTIVITY = {
+    "CONNECT": "Connecting",
+    "ARM": "Arming",
+    "TAKEOFF": "Taking off",
+    "FOLLOW": "Following",
+    "HOLD": "Holding",
+    "LAND": "Landing",
+}
+# Flight-phase law; ASCII so OpenCV Hershey can draw the FPV overlay.
+_PHASE_MARK = {
+    "idle": "-",
+    "goto": ">",
+    "hold": "=",
+    "follow": "*",
+}
+
+
+def activity_label(goal: str | None, mission: str | None) -> str:
+    """One word for the active goal step, else Idle / Following from mission state."""
+    key = str(goal or "").strip().upper()
+    if key in _ACTIVITY:
+        return _ACTIVITY[key]
+    if str(mission or "").strip().lower() == "active":
+        return "Following"
+    return "Idle"
+
+
+def phase_mark(phase: str | None) -> str:
+    """Compact flight-phase mark for the FPV overlay (ASCII)."""
+    key = str(phase or "").strip().lower()
+    return _PHASE_MARK.get(key, "?")
+
 
 def fetch_status(url: str) -> dict[str, Any] | None:
     """Read one bridge status snapshot, or None when the bridge is not up."""
@@ -59,6 +92,13 @@ def hud_from_status(
         return lines, ("warn", "health ?")
     if status.get("paused"):
         lines.append("PAUSED")
+    track = status.get("track") or "—"
+    activity = activity_label(
+        status.get("goal") if isinstance(status.get("goal"), str) else None,
+        status.get("mission") if isinstance(status.get("mission"), str) else None,
+    )
+    mark = phase_mark(status.get("phase") if isinstance(status.get("phase"), str) else None)
+    lines.append(f"{track}  {activity}  {mark}")
     vehicles = status.get("vehicles") or {}
     for name in ("quad", "car"):
         info = vehicles.get(name)

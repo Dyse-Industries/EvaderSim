@@ -36,7 +36,7 @@ def test_p3_mc_contract(harness_root: Path, require_path: Callable[[Path], Path]
 
 @pytest.mark.p3
 def test_p3_seed_determinism(tmp_path: Path) -> None:
-    """Same --seed → byte-identical draw_XX/<replay_id>/estimates.jsonl."""
+    """Same --seed → byte-identical draw_XX/<replay_id>/estimates.jsonl across jobs."""
     replay = DATA_DIR / "planted_replay"
     stamp = json.loads((replay / "source.json").read_text())["stamp"]
     pool = tmp_path / "pool"
@@ -44,8 +44,8 @@ def test_p3_seed_determinism(tmp_path: Path) -> None:
     assert r1.returncode == 0, r1.stderr
 
     draws = 2
-    outs = []
-    for name in ("a", "b"):
+    outs: list[Path] = []
+    for name, jobs in (("serial", "1"), ("parallel", "2"), ("parallel_again", "2")):
         out = tmp_path / name
         result = _run(
             [
@@ -59,6 +59,8 @@ def test_p3_seed_determinism(tmp_path: Path) -> None:
                 str(draws),
                 "--seed",
                 "7",
+                "--jobs",
+                jobs,
                 "--out",
                 str(out),
             ]
@@ -66,14 +68,15 @@ def test_p3_seed_determinism(tmp_path: Path) -> None:
         assert result.returncode == 0, result.stderr
         outs.append(out)
 
-    left, right = outs
+    baseline = outs[0]
     compared = 0
-    for i in range(draws):
-        rel = Path(f"draw_{i:02d}") / stamp / "estimates.jsonl"
-        a = left / rel
-        b = right / rel
-        assert a.is_file(), f"missing {rel} in first run"
-        assert b.is_file(), f"missing {rel} in second run"
-        assert filecmp.cmp(a, b, shallow=False), f"{rel} differs across same-seed runs"
-        compared += 1
-    assert compared == draws
+    for other in outs[1:]:
+        for i in range(draws):
+            rel = Path(f"draw_{i:02d}") / stamp / "estimates.jsonl"
+            a = baseline / rel
+            b = other / rel
+            assert a.is_file(), f"missing {rel} in serial run"
+            assert b.is_file(), f"missing {rel} in {other.name}"
+            assert filecmp.cmp(a, b, shallow=False), f"{rel} differs ({other.name} vs serial)"
+            compared += 1
+    assert compared == draws * (len(outs) - 1)

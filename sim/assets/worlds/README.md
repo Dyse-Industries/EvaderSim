@@ -7,6 +7,6 @@ Compose and `./evadersim` take `--world` under `sim/`. File stem must match `<wo
 | World | Use |
 | :--- | :--- |
 | `offroad_drive.sdf` | Sim default: flat grass texture, mud patches, trees for operator drive practice. |
-| `air_ground.sdf` | Test default: dark flat ground (IR stand-in). |
+| `air_ground.sdf` | Test default: dark flat grid ground (IR stand-in). |
 
-Scenery models for `offroad_drive` live under `../models/` (`grass_plane`, `mud_box`, `Oak tree`, `Pine Tree`; Fuel OpenRobotics textures/meshes).
+Scenery models live under `../models/` (`grid_plane` for `air_ground`; `grass_plane`, `mud_box`, `Oak tree`, `Pine Tree` for `offroad_drive`; Fuel OpenRobotics textures/meshes where noted).
