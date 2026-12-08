@@ -12,7 +12,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[4]
 RUN_SET = ROOT / "sim" / "scripts" / "run_set.sh"
 
 SHAPES = ("rectangle", "triangle", "asterisk")
@@ -56,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
                 "COHORT_SIZE_M": str(SIZES[size]),
                 "COHORT_SPEED_MPS": str(SPEEDS[speed]),
                 "COHORT_SEED": str(seed),
-                "PYTHONPATH": f"{ROOT / 'sim' / 'evadersim-py'}:{ROOT / 'ros' / 'src' / 'evader_operator'}:{env.get('PYTHONPATH', '')}".rstrip(
+                "PYTHONPATH": f"{ROOT / 'sim' / 'evadersim-py' / 'src'}:{ROOT / 'ros' / 'src' / 'evader_operator'}:{env.get('PYTHONPATH', '')}".rstrip(
                     ":"
                 ),
             }

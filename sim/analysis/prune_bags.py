@@ -6,7 +6,7 @@ A bag directory under ``**/companion/<stamp>_*/`` is corrupt when it has no
 omits any ``CONSISTENCY_TOPICS`` entry (same gate as ``evader_py.host.analyze``).
 
 Open bags (no ``metadata.yaml``) are left alone unless ``--open`` is set, so a
-live recorder is not deleted by a standalone prune. ``./evadersim stop|down``
+live recorder is not deleted by a standalone prune. ``evadersim stop|down``
 does not invoke this script.
 
 Default is dry-run; pass ``--yes`` to delete. Also removes stamp-matched

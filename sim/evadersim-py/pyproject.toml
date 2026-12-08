@@ -16,6 +16,7 @@ test = ["pytest==9.2.0"]
 evadersim = "evadersim_py.cli:main"
 
 [tool.setuptools.packages.find]
+where = ["src"]
 include = ["evadersim_py*"]
 
 [tool.pytest.ini_options]

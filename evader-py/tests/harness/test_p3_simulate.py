@@ -20,18 +20,34 @@ def _run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
 
 @pytest.mark.p3
 def test_p3_mc_contract(harness_root: Path, require_path: Callable[[Path], Path]) -> None:
-    """P3 mc contract."""
+    """P3 mc contract (single-version flat or multi-version cohorts.json)."""
     mc = require_path(harness_root / "mc_latest")
-    run = json.loads(require_path(mc / "run.json").read_text())
-    summary = json.loads(require_path(mc / "summary.json").read_text())
-    n = int(run["draws"])
-    assert summary["draws"] == n
-    width = max(2, len(str(n - 1)))
-    for i in range(n):
-        draw = mc / f"draw_{i:0{width}d}"
-        assert (draw / "draw.json").is_file()
-        estimates = list(draw.glob("*/estimates.jsonl"))
-        assert estimates, f"{draw.name}: missing estimates.jsonl"
+    cohorts_path = mc / "cohorts.json"
+    if cohorts_path.is_file():
+        cohorts = json.loads(cohorts_path.read_text()).get("cohorts", {})
+        assert cohorts, "mc_latest/cohorts.json has no version cohorts"
+        mc_dirs = [
+            require_path(
+                Path(info["mc_dir"])
+                if Path(info["mc_dir"]).is_absolute()
+                else (mc / info["mc_dir"]).resolve()
+            )
+            for info in cohorts.values()
+        ]
+    else:
+        mc_dirs = [mc]
+
+    for mdir in mc_dirs:
+        run = json.loads(require_path(mdir / "run.json").read_text())
+        summary = json.loads(require_path(mdir / "summary.json").read_text())
+        n = int(run["draws"])
+        assert summary["draws"] == n
+        width = max(2, len(str(n - 1)))
+        for i in range(n):
+            draw = mdir / f"draw_{i:0{width}d}"
+            assert (draw / "draw.json").is_file()
+            estimates = list(draw.glob("*/estimates.jsonl"))
+            assert estimates, f"{draw.name}: missing estimates.jsonl"
 
 
 @pytest.mark.p3

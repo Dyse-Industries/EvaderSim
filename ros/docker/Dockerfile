@@ -72,7 +72,7 @@ COPY --from=mavlink-router /usr/local/bin/mavlink-routerd /usr/local/bin/mavlink
 ENV RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
     PIP_BREAK_SYSTEM_PACKAGES=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PYTHONPATH=/opt/evader-py
+    PYTHONPATH=/opt/evader-py/src
 
 COPY ros/src /ws/src
 RUN . /opt/ros/jazzy/setup.sh \

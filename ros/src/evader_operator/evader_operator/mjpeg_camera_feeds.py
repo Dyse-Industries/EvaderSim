@@ -36,13 +36,14 @@ class CameraFeed:
 
     def __init__(self, node: Any, topic: str) -> None:
         """Subscribe to one Image topic and keep its latest JPEG."""
+        from rclpy.qos import qos_profile_sensor_data
         from sensor_msgs.msg import Image
 
         self.topic = topic
         self.jpeg: bytes | None = None
         self.count = 0
         self.changed = threading.Condition()
-        node.create_subscription(Image, topic, self._on_image, 10)
+        node.create_subscription(Image, topic, self._on_image, qos_profile_sensor_data)
         log.info("camera %s subscribed", topic)
 
     def _on_image(self, msg: Any) -> None:

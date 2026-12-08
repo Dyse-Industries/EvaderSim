@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import time
 from collections.abc import Callable
@@ -23,9 +24,30 @@ BATTERY_LOW_FRACTION_DEFAULT = 1.0
 _MAV_STATE_STANDBY = 3
 
 # evader_interfaces/msg/TrackStatus.msg
+TRACK_ACQUIRING = 0
 TRACK_LOCKED = 1
 TRACK_COASTING = 2
 TRACK_LOST = 3
+
+_TRACK_NAMES = {
+    TRACK_ACQUIRING: "ACQUIRING",
+    TRACK_LOCKED: "LOCKED",
+    TRACK_COASTING: "COASTING",
+    TRACK_LOST: "LOST",
+}
+# mavros_msgs/msg/ExtendedState.msg
+_LANDED_NAMES = {
+    1: "ON_GROUND",
+    2: "IN_AIR",
+    3: "TAKEOFF",
+    4: "LANDING",
+}
+# evader_interfaces/msg/RoverArmCommand.msg
+_ROVER_ARM_NAMES = {
+    0: "RELEASE",
+    1: "DISARM",
+    2: "ARM",
+}
 
 
 class LockHold:
@@ -83,6 +105,82 @@ class LockHold:
     def ok(self) -> bool:
         """True when lock was acquired and never lost afterward (before freeze)."""
         return self.acquired and self.losses == 0
+
+
+class TelemetryLogger:
+    """Log takeoff/landing, tracking, and rover-arm state transitions."""
+
+    def __init__(self, logger: logging.Logger | None = None) -> None:
+        """Initialize transition state and target logger."""
+        self._log = logger or log
+        self._uav: str | None = None
+        self._landed: str | None = None
+        self._track: str | None = None
+        self._height_m: float | None = None
+        self._rover_arm: str | None = None
+
+    def on_uav_state(self, armed: bool, mode: str) -> None:
+        """Log UAV armed/mode transitions."""
+        curr = f"{'ARMED' if armed else 'DISARMED'}/{(mode or 'UNKNOWN').upper()}"
+        if curr == self._uav:
+            return
+        if self._uav is None:
+            self._log.info("uav: %s", curr)
+        else:
+            self._log.info("uav: %s -> %s", self._uav, curr)
+        self._uav = curr
+
+    def on_extended_state(self, landed_state: int) -> None:
+        """Log MAVROS ExtendedState landed_state transitions."""
+        curr = _LANDED_NAMES.get(int(landed_state))
+        if curr is None or curr == self._landed:
+            return
+        if self._landed is None:
+            self._log.info("uav landed: %s", curr)
+        else:
+            self._log.info("uav landed: %s -> %s", self._landed, curr)
+        self._landed = curr
+
+    def on_track_status(self, state: int, height_m: float | None = None, losses: int = 0) -> None:
+        """Log /ugv/track_status state transitions."""
+        if height_m is not None and math.isfinite(height_m):
+            self._height_m = float(height_m)
+        curr = _TRACK_NAMES.get(int(state), str(int(state)))
+        if curr == self._track:
+            return
+        details: list[str] = []
+        if self._height_m is not None:
+            details.append(f"h={self._height_m:.1f}m")
+        if losses > 0 or int(state) == TRACK_LOST:
+            details.append(f"losses={losses}")
+        suffix = f" ({', '.join(details)})" if details else ""
+        if self._track is None:
+            self._log.info("track: %s%s", curr, suffix)
+        else:
+            self._log.info("track: %s -> %s%s", self._track, curr, suffix)
+        self._track = curr
+
+    def on_rover_arm(self, command: int) -> None:
+        """Log /uav/rover_arm_command transitions."""
+        curr = _ROVER_ARM_NAMES.get(int(command), str(int(command)))
+        if curr == self._rover_arm:
+            return
+        if self._rover_arm is None:
+            self._log.info("rover_arm: %s", curr)
+        else:
+            self._log.info("rover_arm: %s -> %s", self._rover_arm, curr)
+        self._rover_arm = curr
+
+    def status_line(self, step: str) -> str:
+        """Format a compact one-line status snapshot for periodic heartbeats."""
+        parts = [f"step={step}", f"uav={self._uav or 'UNKNOWN'}"]
+        if self._landed is not None:
+            parts.append(f"landed={self._landed}")
+        if self._height_m is not None:
+            parts.append(f"h={self._height_m:.1f}m")
+        parts.append(f"track={self._track or 'NONE'}")
+        parts.append(f"rover_arm={self._rover_arm or 'NONE'}")
+        return "status: " + " ".join(parts)
 
 
 def wait_flag(flag: Callable[[], bool], timeout_s: float, step_s: float = 0.05) -> bool:

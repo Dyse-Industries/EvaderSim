@@ -13,7 +13,7 @@ flowchart LR
   sim -->|runs| companion
 ```
 
-`evader-companion:ide` is `evader-companion:dev` plus `git`. Cursor's language server runs in that container. The repository is bind-mounted at `/workspace`. [`sim/compose.yaml`](sim/compose.yaml) and [`ros/compose.yaml`](ros/compose.yaml) keep using `evader-companion:dev`. `./evadersim sim` does not start the editor container.
+`evader-companion:ide` is `evader-companion:dev` plus `git`. Cursor's language server runs in that container. The repository is bind-mounted at `/workspace`. [`sim/compose.yaml`](sim/compose.yaml) and [`ros/compose.yaml`](ros/compose.yaml) keep using `evader-companion:dev`. `evadersim sim` does not start the editor container.
 
 The host `.venv` is for host tools and pytest (`matplotlib`, `mcap` via `evader-py[analyze]`). The container interpreter is `/opt/.venv/bin/python`: NumPy, OpenCV, and `evader-py` as the companion image pins them.
 
@@ -22,7 +22,7 @@ The host `.venv` is for host tools and pytest (`matplotlib`, `mcap` via `evader-
 Build the companion image first, from `sim/`:
 
 ```bash
-./evadersim build companion
+evadersim build companion
 ```
 
 In Cursor, **Dev Containers: Reopen in Container**. After a companion rebuild, **Dev Containers: Rebuild Container**. The `ide` tag does not follow the base tag until that rebuild.
@@ -56,7 +56,7 @@ The same list is `python.analysis.extraPaths`. Edits in the mount win over the c
 
 `LD_LIBRARY_PATH` in the editor image names `aarch64-linux-gnu`, which is what this companion image printed. Recapture `printenv` when the companion environment changes, and put the new values in [`.devcontainer/Dockerfile`](.devcontainer/Dockerfile).
 
-`./evadersim` builds the companion image as the host user. The editor image keeps that user. There is no `pyrightconfig.json` at the repository root: those Linux paths would be wrong in a window that is not the dev container.
+`evadersim` builds the companion image as the host user. The editor image keeps that user. There is no `pyrightconfig.json` at the repository root: those Linux paths would be wrong in a window that is not the dev container.
 
 Members that exist only on a pybind extension have no Python source. The wrappers and the generated messages do.
 

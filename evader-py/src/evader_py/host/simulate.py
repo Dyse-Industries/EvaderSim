@@ -407,7 +407,8 @@ def run_simulate(
     if len(grouped) == 1:
         vkey, vdirs = next(iter(grouped.items()))
         if cohorts_meta and vkey in cohorts_meta:
-            dist_path = Path(cohorts_meta[vkey]["distributions_path"])
+            raw_dist = Path(cohorts_meta[vkey]["distributions_path"])
+            dist_path = raw_dist if raw_dist.is_absolute() else (pool_dir / raw_dist).resolve()
         else:
             dist_path = pool_dir / "distributions.json"
         distributions = json.loads(dist_path.read_text())
@@ -416,7 +417,7 @@ def run_simulate(
             vdirs,
             distributions,
             version_key=vkey,
-            pool_source=str(dist_path),
+            pool_source=os.path.relpath(dist_path.resolve(), out_dir.resolve()),
             draws=draws,
             out_dir=out_dir,
             seed=seed,
@@ -440,14 +441,15 @@ def run_simulate(
     for vkey, vdirs in sorted(grouped.items()):
         if vkey not in cohorts_meta:
             raise ValueError(f"missing pooled distributions for version_key {vkey!r}")
-        dist_path = Path(cohorts_meta[vkey]["distributions_path"])
+        raw_dist = Path(cohorts_meta[vkey]["distributions_path"])
+        dist_path = raw_dist if raw_dist.is_absolute() else (pool_dir / raw_dist).resolve()
         distributions = json.loads(dist_path.read_text())
         c_out = out_dir / vkey
         cohort_summaries[vkey] = _run_cohort_simulate(
             vdirs,
             distributions,
             version_key=vkey,
-            pool_source=str(dist_path),
+            pool_source=os.path.relpath(dist_path.resolve(), c_out.resolve()),
             draws=draws,
             out_dir=c_out,
             seed=seed,
@@ -455,10 +457,7 @@ def run_simulate(
         )
 
     cohorts_payload = {
-        "cohorts": {
-            vkey: {"mc_dir": str((out_dir / vkey).resolve()), **summary}
-            for vkey, summary in cohort_summaries.items()
-        }
+        "cohorts": {vkey: {"mc_dir": vkey, **summary} for vkey, summary in cohort_summaries.items()}
     }
     (out_dir / "cohorts.json").write_text(json.dumps(cohorts_payload, indent=2) + "\n")
     return cohorts_payload

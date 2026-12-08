@@ -32,15 +32,31 @@ def _write_jsonl(path: Path, rows: list[dict]) -> None:
 
 @pytest.mark.p4
 def test_p4_verdict_contract(harness_root: Path, require_path: Callable[[Path], Path]) -> None:
-    """P4 verdict contract."""
-    path = require_path(harness_root / "grade_latest" / "verdict.json")
-    verdict = _load_json(path)
-    scored = verdict["scored_draws"]
-    rmses = [row["mean_position_rmse_m"] for row in scored]
-    assert rmses == sorted(rmses)
-    for row in scored:
-        for rid in verdict["replays"]:
-            assert rid in row["per_replay"]
+    """P4 verdict contract (single-version flat or multi-version cohorts.json)."""
+    grade_dir = require_path(harness_root / "grade_latest")
+    cohorts_path = grade_dir / "cohorts.json"
+    if cohorts_path.is_file():
+        cohorts = json.loads(cohorts_path.read_text()).get("cohorts", {})
+        assert cohorts, "grade_latest/cohorts.json has no version cohorts"
+        verdict_paths = [
+            require_path(
+                Path(info["verdict_path"])
+                if Path(info["verdict_path"]).is_absolute()
+                else (grade_dir / info["verdict_path"]).resolve()
+            )
+            for info in cohorts.values()
+        ]
+    else:
+        verdict_paths = [require_path(grade_dir / "verdict.json")]
+
+    for path in verdict_paths:
+        verdict = _load_json(path)
+        scored = verdict["scored_draws"]
+        rmses = [row["mean_position_rmse_m"] for row in scored]
+        assert rmses == sorted(rmses)
+        for row in scored:
+            for rid in verdict["replays"]:
+                assert rid in row["per_replay"]
 
 
 @pytest.mark.p4

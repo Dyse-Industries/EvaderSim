@@ -12,7 +12,7 @@
 # LD_LIBRARY_PATH names aarch64-linux-gnu because that is what this companion
 # image printed. Recapture printenv when the companion environment changes.
 #
-# Keep the companion image user (./evadersim bakes host uid/gid). Do not retarget
+# Keep the companion image user (evadersim bakes host uid/gid). Do not retarget
 # USER from localEnv:USER: that variable is unset inside the container, so a
 # rebuild-from-container would pass an empty remoteUser and fail to attach.
 

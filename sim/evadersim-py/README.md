@@ -1,6 +1,6 @@
 # evadersim-py
 
-Import name: `evadersim_py`. **Sim harness only**: smoke/track procedures, Gazebo wait/spawn, truth and estimate recorders, follow camera and pause/play. It lives under `sim/` and is on the harness image’s `PYTHONPATH` (`/sim/evadersim-py`). Nothing here flies on the Pi.
+Import name: `evadersim_py`. **Sim harness only**: smoke/track procedures, Gazebo wait/spawn, truth and estimate recorders, follow camera and pause/play. It lives under `sim/` and is on the harness image’s `PYTHONPATH` (`/sim/evadersim-py/src`). Nothing here flies on the Pi.
 
 The other Python package, [`evader-py`](../../evader-py/README.md) (`evader_py`), holds the **algorithms the companion imports** (beacon solve, EKF, follow). Prefer that package for filter, detection, or guidance changes; use this one to boot SITL, drive a scripted car, or write `truth.jsonl` / `estimates.jsonl`.
 

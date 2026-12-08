@@ -1,0 +1,211 @@
+"""Offline tests verifying Monte Carlo parameter learning (P3 simulate -> P4 grade).
+
+Each scenario is defined solely by a ``ScenarioSpec`` constant passed to one generic
+``run_scenario`` runner. No runner logic branches on scenario identity.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from evader_py.estimation.car_dynamics import car_descriptor
+from evader_py.estimation.defaults import SIM_LED_LAYOUT_BODY, bore_camera, example_parameters
+from evader_py.geom.pinhole_frames import beacon_descriptor, camera_descriptor
+from evader_py.host.descriptors import write_descriptors_dir
+from evader_py.host.grade import grade_mc
+from evader_py.host.manifest import build_run_manifest
+from evader_py.host.simulate import run_simulate
+
+CANDIDATE_CAM_SIGMA_PX: tuple[float, ...] = (0.1, 5.0, 100.0)
+FIXED_Q_XY = 0.05
+CAMERA_HEIGHT_M = 2.25
+BEACON_HEIGHT_M = 0.13
+CAMERA_ROT_NADIR_FLAT: list[float] = [
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    -1.0,
+    0.0,
+    0.0,
+    0.0,
+    -1.0,
+]
+
+
+@dataclass(frozen=True)
+class ScenarioSpec:
+    """Pure-data specification for one offline parameter-learning scenario."""
+
+    name: str
+    n_steps: int
+    dt_s: float
+    truth_vel_mps: tuple[float, float]
+    centroid_std_px: float
+    candidate_cam_sigma_px: tuple[float, ...]
+    expected_cam_sigma_px: float
+    draws: int
+    seed: int
+
+
+SCENARIOS: tuple[ScenarioSpec, ...] = (
+    ScenarioSpec(
+        name="trust_model_noisy_camera",
+        n_steps=20,
+        dt_s=0.1,
+        truth_vel_mps=(0.0, 0.0),
+        centroid_std_px=25.0,
+        candidate_cam_sigma_px=CANDIDATE_CAM_SIGMA_PX,
+        expected_cam_sigma_px=100.0,
+        draws=18,
+        seed=0,
+    ),
+    ScenarioSpec(
+        name="trust_camera_unmodeled_motion",
+        n_steps=20,
+        dt_s=0.1,
+        truth_vel_mps=(2.0, 0.0),
+        centroid_std_px=0.05,
+        candidate_cam_sigma_px=CANDIDATE_CAM_SIGMA_PX,
+        expected_cam_sigma_px=0.1,
+        draws=18,
+        seed=0,
+    ),
+    ScenarioSpec(
+        name="balanced_motion_and_noise",
+        n_steps=20,
+        dt_s=0.1,
+        truth_vel_mps=(0.4, 0.0),
+        centroid_std_px=5.0,
+        candidate_cam_sigma_px=CANDIDATE_CAM_SIGMA_PX,
+        expected_cam_sigma_px=5.0,
+        draws=18,
+        seed=0,
+    ),
+)
+
+
+def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
+    """Write ``rows`` as newline-delimited JSON."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+
+def _dist_entry(samples: tuple[float, ...]) -> dict[str, Any]:
+    """Build one minimal P2 distribution entry from ``samples``."""
+    return {"n": len(samples), "samples": [float(v) for v in samples]}
+
+
+def _build_replay_dir(spec: ScenarioSpec, replay_dir: Path) -> None:
+    """Generate a synthetic structured replay directory purely from ``spec``."""
+    cam = bore_camera()
+    descriptors = {
+        "car": car_descriptor(example_parameters(), dt_s=spec.dt_s),
+        "camera": camera_descriptor(cam),
+        "beacon": beacon_descriptor(BEACON_HEIGHT_M, SIM_LED_LAYOUT_BODY),
+    }
+    write_descriptors_dir(replay_dir / "models", descriptors)
+    manifest = build_run_manifest(
+        spec.name,
+        descriptors,
+        env_sw={"env": {"scenario": spec.name}, "sw": {"git_commit": "offline"}},
+    )
+    (replay_dir / "manifest.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+    )
+
+    inputs: list[dict[str, Any]] = []
+    observations: list[dict[str, Any]] = []
+    truth: list[dict[str, Any]] = []
+    vx, vy = spec.truth_vel_mps
+    for step in range(spec.n_steps):
+        t = round(step * spec.dt_s, 6)
+        x = vx * t
+        y = vy * t
+        inputs.append(
+            {
+                "t": t,
+                "command": [0.0, 0.0],
+                "camera_position_m": [x, y, CAMERA_HEIGHT_M],
+                "camera_rotation_3x3": CAMERA_ROT_NADIR_FLAT,
+            }
+        )
+        observations.append({"t": t, "centroids": [], "led_ids": [0, 1, 2, 3]})
+        truth.append({"t": t, "names": ["X", "Y", "phi"], "state": [x, y, 0.0]})
+
+    series = replay_dir / "series"
+    _write_jsonl(series / "inputs.jsonl", inputs)
+    _write_jsonl(series / "observations.jsonl", observations)
+    _write_jsonl(series / "truth.jsonl", truth)
+
+
+def _build_pool_dir(spec: ScenarioSpec, pool_dir: Path) -> None:
+    """Write a candidate P2 ``distributions.json`` purely from ``spec``."""
+    pool_dir.mkdir(parents=True, exist_ok=True)
+    distributions = {
+        "centroid_std_px": _dist_entry((spec.centroid_std_px,)),
+        "process_dt_s": _dist_entry((spec.dt_s,)),
+        "beacon_height_m": _dist_entry((BEACON_HEIGHT_M,)),
+        "gate_px": _dist_entry((200.0,)),
+        "lost_after_s": _dist_entry((10.0,)),
+        "cam_sigma_px": _dist_entry(spec.candidate_cam_sigma_px),
+        "initial_std_X": _dist_entry((0.02,)),
+        "initial_std_Y": _dist_entry((0.02,)),
+        "initial_std_phi": _dist_entry((0.01,)),
+        "initial_std_v": _dist_entry((0.05,)),
+        "process_noise_std_X": _dist_entry((FIXED_Q_XY,)),
+        "process_noise_std_Y": _dist_entry((FIXED_Q_XY,)),
+        "process_noise_std_phi": _dist_entry((0.01,)),
+        "process_noise_std_v": _dist_entry((0.05,)),
+    }
+    (pool_dir / "distributions.json").write_text(
+        json.dumps(distributions, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def run_scenario(spec: ScenarioSpec, root: Path) -> dict[str, Any]:
+    """Run one offline P3->P4 parameter-learning scenario from ``spec`` and return the verdict."""
+    replay_dir = root / "replay"
+    pool_dir = root / "pool"
+    mc_dir = root / "mc"
+    grade_dir = root / "grade"
+    _build_replay_dir(spec, replay_dir)
+    _build_pool_dir(spec, pool_dir)
+    run_simulate([replay_dir], pool_dir, spec.draws, mc_dir, seed=spec.seed, jobs=1)
+    return grade_mc([replay_dir], mc_dir, grade_dir)
+
+
+@pytest.fixture(scope="module")
+def scenario_verdicts(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, Any]]:
+    """Run each scenario once per test module and cache its P4 verdict."""
+    base = tmp_path_factory.mktemp("parameter_learning")
+    return {spec.name: run_scenario(spec, base / spec.name) for spec in SCENARIOS}
+
+
+@pytest.mark.parametrize("spec", SCENARIOS, ids=lambda s: s.name)
+def test_mc_selects_expected_parameter_set(
+    spec: ScenarioSpec, scenario_verdicts: dict[str, dict[str, Any]]
+) -> None:
+    """P4 top-ranked MC draw selects the expected high-contrast parameter set."""
+    verdict = scenario_verdicts[spec.name]
+    best = verdict["scored_draws"][0]
+    worst = verdict["scored_draws"][-1]
+
+    assert best["params"]["cam_sigma_px"] == pytest.approx(spec.expected_cam_sigma_px)
+    assert worst["mean_position_rmse_m"] > best["mean_position_rmse_m"] * 1.5
+
+
+def test_mc_selected_parameter_sets_are_distinct(
+    scenario_verdicts: dict[str, dict[str, Any]],
+) -> None:
+    """The three scenarios select three distinct parameter regimes."""
+    winners = [
+        float(scenario_verdicts[spec.name]["scored_draws"][0]["params"]["cam_sigma_px"])
+        for spec in SCENARIOS
+    ]
+    assert len(set(winners)) == len(SCENARIOS)

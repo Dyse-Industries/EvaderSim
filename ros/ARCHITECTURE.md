@@ -36,7 +36,7 @@ The launch fails if `config/mounts/<config>.yaml` is missing. Only `sim.yaml` ex
 
 ## Operator console (`evader_operator`)
 
-Serves http://0.0.0.0:8090/ on the companion (hotspot / `./evadersim sim`). Cameras are ROS Image topics; FPV publishes `/uav/fpv/bore_rgb` and `/uav/fpv/mux_rgb`. Quad sticks and arm/mode use `/uav/mavros`. Car sticks use the quad-mounted RC radio (`udp` → SITL 5511 in sim; `radio` device path open in field). The bridge also applies `/uav/rover_arm_command`: forced disarm idles outbound car RC so stick forward cannot drive. Sim pause/play/step goes to `evadersim_py.gz_controls` over UDP 8091. **Follow car** and **Cancel and land** call `/uav/mission` services (no vehicle takeover required). The companion bag (MCAP zstd) records bore IR for replay but omits RGB/FPV/overview frames; those stay live on ROS for the console only.
+Serves http://0.0.0.0:8090/ on the companion (hotspot / `evadersim sim`). Cameras are ROS Image topics; FPV publishes `/uav/fpv/bore_rgb` and `/uav/fpv/mux_rgb`. Quad sticks and arm/mode use `/uav/mavros`. Car sticks use the quad-mounted RC radio (`udp` → SITL 5511 in sim; `radio` device path open in field). The bridge also applies `/uav/rover_arm_command`: forced disarm idles outbound car RC so stick forward cannot drive. Sim pause/play/step goes to `evadersim_py.gz_controls` over UDP 8091. **Follow car** and **Cancel and land** call `/uav/mission` services (no vehicle takeover required). The companion bag (MCAP zstd) records bore IR for replay but omits RGB/FPV/overview frames; those stay live on ROS for the console only.
 
 ## mavlink-router
 

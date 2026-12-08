@@ -173,7 +173,7 @@ RUN python3 -m venv /opt/venv \
 
 ENV VIRTUAL_ENV=/opt/venv \
     PATH="/opt/venv/bin:${PATH}" \
-    PYTHONPATH=/opt/evader-py \
+    PYTHONPATH=/opt/evader-py/src \
     PYTHONUNBUFFERED=1
 
 WORKDIR /sim

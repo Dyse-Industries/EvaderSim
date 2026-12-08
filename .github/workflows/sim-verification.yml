@@ -50,6 +50,12 @@ jobs:
         run: |
           python -m pytest evader-py/tests -q --tb=short
           python -m pytest sim/evadersim-py/tests/test_container_env.py -q --tb=short
+          PYTHONPATH="evader-py/src:ros/src/evader_operator:ros/src/evader_guidance:ros/src/evader_estimation" \
+            python -m pytest \
+              ros/src/evader_operator/evader_operator/tests \
+              ros/src/evader_guidance/tests \
+              ros/src/evader_estimation/evader_estimation/tests \
+              -q --tb=short
 
   # ---------------------------------------------------------------------------
   # Decide whether a scheduled nightly should re-run Gazebo.
@@ -211,6 +217,12 @@ jobs:
           det = os.environ.get("DETECTOR_STATUS", "SKIP")
           det_metrics = "_missing artifacts_"
           pool_path = root / "pool_latest" / "distributions.json"
+          pool_cohorts = root / "pool_latest" / "cohorts.json"
+          if not pool_path.is_file() and pool_cohorts.is_file():
+              first = next(iter(json.loads(pool_cohorts.read_text()).get("cohorts", {}).values()), None)
+              if first and first.get("distributions_path"):
+                  p = Path(first["distributions_path"])
+                  pool_path = p if p.is_absolute() else (pool_cohorts.parent / p).resolve()
           if pool_path.is_file():
               dist = json.loads(pool_path.read_text())
               cs = dist.get("centroid_std_px", {})
@@ -236,6 +248,12 @@ jobs:
           est = os.environ.get("ESTIMATOR_STATUS", "SKIP")
           est_metrics = "_missing verdict_"
           verdict_path = root / "grade_latest" / "verdict.json"
+          grade_cohorts = root / "grade_latest" / "cohorts.json"
+          if not verdict_path.is_file() and grade_cohorts.is_file():
+              first = next(iter(json.loads(grade_cohorts.read_text()).get("cohorts", {}).values()), None)
+              if first and first.get("verdict_path"):
+                  p = Path(first["verdict_path"])
+                  verdict_path = p if p.is_absolute() else (grade_cohorts.parent / p).resolve()
           if verdict_path.is_file():
               top = json.loads(verdict_path.read_text())["scored_draws"][0]
               est_metrics = (

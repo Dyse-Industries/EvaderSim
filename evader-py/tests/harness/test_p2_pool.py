@@ -43,20 +43,36 @@ ENTRY_KEYS = ("n", "mean", "std", "p50", "p95", "max", "samples")
 def test_p2_distributions_contract(
     harness_root: Path, require_path: Callable[[Path], Path]
 ) -> None:
-    """P2 distributions contract."""
-    path = require_path(harness_root / "pool_latest" / "distributions.json")
-    distributions = json.loads(path.read_text())
-    for key in INITIAL_STD_KEYS:
-        assert key in distributions
-    for key in PROCESS_NOISE_KEYS:
-        assert key in distributions
-    assert "cam_sigma_px" in distributions
-    assert "centroid_std_px" in distributions
-    for key in HARDWARE_GEOMETRY_KEYS:
-        assert key not in distributions
-    for name, entry in distributions.items():
-        for field in ENTRY_KEYS:
-            assert field in entry, f"{name}: missing {field}"
+    """P2 distributions contract (single-version flat or multi-version cohorts.json)."""
+    pool_dir = require_path(harness_root / "pool_latest")
+    cohorts_path = pool_dir / "cohorts.json"
+    if cohorts_path.is_file():
+        cohorts = json.loads(cohorts_path.read_text()).get("cohorts", {})
+        assert cohorts, "cohorts.json has no version cohorts"
+        dist_paths = [
+            require_path(
+                Path(info["distributions_path"])
+                if Path(info["distributions_path"]).is_absolute()
+                else (pool_dir / info["distributions_path"]).resolve()
+            )
+            for info in cohorts.values()
+        ]
+    else:
+        dist_paths = [require_path(pool_dir / "distributions.json")]
+
+    for path in dist_paths:
+        distributions = json.loads(path.read_text())
+        for key in INITIAL_STD_KEYS:
+            assert key in distributions
+        for key in PROCESS_NOISE_KEYS:
+            assert key in distributions
+        assert "cam_sigma_px" in distributions
+        assert "centroid_std_px" in distributions
+        for key in HARDWARE_GEOMETRY_KEYS:
+            assert key not in distributions
+        for name, entry in distributions.items():
+            for field in ENTRY_KEYS:
+                assert field in entry, f"{name}: missing {field}"
 
 
 @pytest.mark.p2

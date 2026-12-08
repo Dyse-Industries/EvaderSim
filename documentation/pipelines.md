@@ -5,7 +5,7 @@ Four pipelines cover the full loop from hardware/design configs to scored runs. 
 | Pipeline | Stage | Entry | What it runs | What it produces |
 | :--- | :--- | :--- | :--- | :--- |
 | Design automation | Pre-run | `python -m evader_py.host.design` | **Declare** → **Fit** → **Synthesize** across registered models (thread-pooled per stage with stage barriers) | Validated `models/<name>.json` descriptors and `design_manifest.json` (consumed by companion and host) |
-| Sim test | Run | `./evadersim test`, from `sim/` | Gazebo, both autopilots, and the companion. `evadersim_py` drives the car on `track`. | `run.json` with `step: done` (exit 0) or a timeout (`stopped_at`, exit 3). No accuracy scoring in the runner. |
+| Sim test | Run | `evadersim test`, from `sim/` | Gazebo, both autopilots, and the companion. `evadersim_py` drives the car on `track`. | `run.json` with `step: done` (exit 0) or a timeout (`stopped_at`, exit 3). No accuracy scoring in the runner. |
 | Bag replay (P1–P4) | Post-run | `python -m evader_py.host.analyze` | Generic P1–P4 plugin runner over recorded bags (thread-pooled per stage with stage barriers) | `runs/<run_id>/` (`manifest.json`, `models/`, `stats/`, `series/*.jsonl`) and pooled `versions/<version_key>/`. Exit 0 on valid bag + truth, exit 1 on failure. |
 | Host runner | Offline | `python -m evader_py.host.scenario.filter_scenario_runner` | The car model and the quad plant, in process. No Gazebo and no ROS. | NEES and NIS against a chi-square band. The band is a statistic. A single seed is a demonstration. |
 
@@ -72,7 +72,7 @@ The [modelling core](modelling-core-design.md) defines the common model lifecycl
 
 - **Pre-run** runs on the host and writes `config/` and `models/` before `compose up`.
 - **Run (`sim` / `test` profiles):** `gz`, `copter`, `rover`, `clock-bridge`, `companion` (mounts `config/sim.yaml` and `evader-py`, never `sim/`), `truth`, and `test` (`evadersim_py`).
-- **Post-run (`analysis` service):** `sim/analysis/run.sh` (or `watch.sh`) triggers P1–P4 (`analyze` → `pool` → `simulate` → `grade`) on closed bags after `./evadersim stop` or `./evadersim test`.
+- **Post-run (`analysis` service):** `sim/analysis/run.sh` (or `watch.sh`) triggers P1–P4 (`analyze` → `pool` → `simulate` → `grade`) on closed bags after `evadersim stop` or `evadersim test`.
 
 ## Who sees truth
 

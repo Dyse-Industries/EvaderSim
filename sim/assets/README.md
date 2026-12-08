@@ -4,7 +4,7 @@ Static simulation content (not Python): Gazebo worlds, Gazebo models (`model://â
 
 ## Worlds (`worlds/`)
 
-`./evadersim sim` defaults to `offroad_drive.sdf`; `./evadersim test` and `scripts/run_set.sh` default to `air_ground.sdf`. Compose and `./evadersim` take `--world` under `sim/`. File stem must match `<world name>`.
+`evadersim sim` defaults to `offroad_drive.sdf`; `evadersim test` and `scripts/run_set.sh` default to `air_ground.sdf`. Compose and `evadersim` take `--world` under `sim/`. File stem must match `<world name>`.
 
 | World | Use |
 | :--- | :--- |

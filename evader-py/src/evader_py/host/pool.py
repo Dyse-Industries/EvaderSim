@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -402,8 +403,8 @@ def pool_replays(
         vkey: {
             "n_runs": info["manifest"]["n_runs"],
             "runs": info["manifest"]["runs"],
-            "version_dir": info["version_dir"],
-            "distributions_path": info["distributions_path"],
+            "version_dir": os.path.relpath(info["version_dir"], out_dir.resolve()),
+            "distributions_path": os.path.relpath(info["distributions_path"], out_dir.resolve()),
         }
         for vkey, info in sorted(by_version.items())
     }

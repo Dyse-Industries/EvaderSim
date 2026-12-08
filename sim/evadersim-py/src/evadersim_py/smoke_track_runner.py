@@ -24,6 +24,7 @@ from evadersim_py.sitl_flight_helpers import (
     LAND_LIMIT_S,
     Flight,
     LockHold,
+    TelemetryLogger,
     arm_start,
     battery_param,
     close_node,
@@ -37,6 +38,7 @@ log = logging.getLogger(__name__)
 
 # Goal server arms the rover only after LOCKED; wait for /uav/rover_arm_command ARM.
 ROVER_ARM_BEFORE_DRIVE_S = 120.0
+STATUS_HEARTBEAT_S = 15.0
 # RoverArmCommand.msg
 _ROVER_ARM = 2
 
@@ -137,7 +139,7 @@ def follow(  # noqa: PLR0915
 ) -> None:
     """Send FollowCar, drive when the goal server ARMs the rover, then wait for landing."""
     import rclpy
-    from mavros_msgs.msg import State
+    from mavros_msgs.msg import ExtendedState, State
     from rclpy.executors import MultiThreadedExecutor
     from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 
@@ -150,19 +152,33 @@ def follow(  # noqa: PLR0915
     threading.Thread(target=executor.spin, daemon=True).start()
     flight = Flight(node)
     lock = LockHold()
+    telemetry = TelemetryLogger(log)
     rover_arm = {"command": RoverArmCommand.RELEASE}
-    node.create_subscription(
-        TrackStatus, "/ugv/track_status", lambda msg: lock.on_state(msg.state), 10
-    )
 
-    def _freeze_lock_after_follow(msg: Any) -> None:
+    def _on_track_status(msg: TrackStatus) -> None:
+        lock.on_state(msg.state)
+        telemetry.on_track_status(
+            msg.state,
+            getattr(msg, "height_above_beacon_m", None),
+            lock.losses,
+        )
+
+    node.create_subscription(TrackStatus, "/ugv/track_status", _on_track_status, 10)
+
+    def _on_uav_state(msg: Any) -> None:
         # Once the quad leaves GUIDED (LAND/RTL/…), sight is out of scope.
         mode = str(getattr(msg, "mode", "") or "").upper()
+        telemetry.on_uav_state(bool(getattr(msg, "armed", False)), mode)
         if lock.acquired and mode and mode != "GUIDED":
             lock.freeze()
 
+    def _on_extended_state(msg: ExtendedState) -> None:
+        telemetry.on_extended_state(int(msg.landed_state))
+
     def _on_rover_arm(msg: RoverArmCommand) -> None:
-        rover_arm["command"] = int(msg.command)
+        cmd = int(msg.command)
+        rover_arm["command"] = cmd
+        telemetry.on_rover_arm(cmd)
 
     latch = QoSProfile(
         history=HistoryPolicy.KEEP_LAST,
@@ -170,68 +186,81 @@ def follow(  # noqa: PLR0915
         reliability=ReliabilityPolicy.RELIABLE,
         durability=DurabilityPolicy.TRANSIENT_LOCAL,
     )
-    node.create_subscription(State, "/uav/mavros/state", _freeze_lock_after_follow, 10)
+    node.create_subscription(State, "/uav/mavros/state", _on_uav_state, 10)
+    node.create_subscription(ExtendedState, "/uav/mavros/extended_state", _on_extended_state, 10)
     node.create_subscription(RoverArmCommand, "/uav/rover_arm_command", _on_rover_arm, latch)
-    battery_param(node)
-    arm_start(node, flight, run)
-    run["step"] = "follow+drive"
-    # Tests leave mission:=none at launch; start FollowCar through the mission client.
-    flight.send(float(proc["duration_s"]))
-    run["goal_accepted"] = bool(flight.accepted)
-    run["goal_message"] = flight.message
-    sticks = Sticks()
-    log.info("waiting for rover ARM before drive (%.0fs)", ROVER_ARM_BEFORE_DRIVE_S)
-    run["rover_arm_before_drive"] = wait_flag(
-        lambda: rover_arm["command"] == _ROVER_ARM, ROVER_ARM_BEFORE_DRIVE_S
-    )
-    if not run["rover_arm_before_drive"]:
-        run["no_progress"] = {
-            "reason": "no_rover_arm_before_drive",
-            "wait_s": ROVER_ARM_BEFORE_DRIVE_S,
-            "rover_arm_command": rover_arm["command"],
-        }
-        log.error("no RoverArmCommand ARM before drive")
-        sticks.stop()
-    else:
-        drive(
-            proc,
-            pose,
-            tru,
-            flight,
-            run,
-            rows,
-            rc_path,
-            sticks=sticks,
-            allow=lambda: rover_arm["command"] == _ROVER_ARM,
-        )
-        sticks.stop()
-    aborted = bool(run.get("no_progress") or run.get("sim_stalled") or run.get("left_area"))
-    if aborted:
-        reason = (run.get("no_progress") or {}).get("reason") or (
-            "sim_stalled" if run.get("sim_stalled") else "left_area"
-        )
-        flight.cancel(f"aborted:{reason}")
-        log.info(f"aborting early ({reason})")
-        run["step"] = "aborted"
-        lock.freeze()
-        # Short land wait: do not burn the full FollowCar duration when stuck.
-        run["disarmed"] = wait_disarm(flight, min(60.0, float(LAND_LIMIT_S)))
-        run["goal_done"] = bool(flight.done)
+
+    stop_heartbeat = threading.Event()
+
+    def _heartbeat() -> None:
+        while not stop_heartbeat.wait(STATUS_HEARTBEAT_S):
+            log.info(telemetry.status_line(str(run.get("step", "unknown"))))
+
+    threading.Thread(target=_heartbeat, daemon=True).start()
+    try:
+        battery_param(node)
+        arm_start(node, flight, run)
+        run["step"] = "follow+drive"
+        # Tests leave mission:=none at launch; start FollowCar through the mission client.
+        flight.send(float(proc["duration_s"]))
+        run["goal_accepted"] = bool(flight.accepted)
         run["goal_message"] = flight.message
+        sticks = Sticks()
+        log.info("waiting for rover ARM before drive (%.0fs)", ROVER_ARM_BEFORE_DRIVE_S)
+        run["rover_arm_before_drive"] = wait_flag(
+            lambda: rover_arm["command"] == _ROVER_ARM, ROVER_ARM_BEFORE_DRIVE_S
+        )
+        if not run["rover_arm_before_drive"]:
+            run["no_progress"] = {
+                "reason": "no_rover_arm_before_drive",
+                "wait_s": ROVER_ARM_BEFORE_DRIVE_S,
+                "rover_arm_command": rover_arm["command"],
+            }
+            log.error("no RoverArmCommand ARM before drive")
+            sticks.stop()
+        else:
+            drive(
+                proc,
+                pose,
+                tru,
+                flight,
+                run,
+                rows,
+                rc_path,
+                sticks=sticks,
+                allow=lambda: rover_arm["command"] == _ROVER_ARM,
+            )
+            sticks.stop()
+        aborted = bool(run.get("no_progress") or run.get("sim_stalled") or run.get("left_area"))
+        if aborted:
+            reason = (run.get("no_progress") or {}).get("reason") or (
+                "sim_stalled" if run.get("sim_stalled") else "left_area"
+            )
+            flight.cancel(f"aborted:{reason}")
+            log.info(f"aborting early ({reason})")
+            run["step"] = "aborted"
+            lock.freeze()
+            # Short land wait: do not burn the full FollowCar duration when stuck.
+            run["disarmed"] = wait_disarm(flight, min(60.0, float(LAND_LIMIT_S)))
+            run["goal_done"] = bool(flight.done)
+            run["goal_message"] = flight.message
+            _record_lock(run, lock)
+            return
+        run["step"] = "wait done"
+        run["goal_done"] = wait_flag(
+            lambda: flight.done, float(proc["duration_s"]) + LAND_LIMIT_S + 30
+        )
+        run["goal_message"] = flight.message
+        # Mission idle / LAND: stop scoring lock and end once the quad is on the ground.
+        lock.freeze()
+        run["step"] = "land"
+        run["disarmed"] = wait_disarm(flight, LAND_LIMIT_S)
+        if run.get("goal_done") and run["disarmed"]:
+            run["step"] = "done"
         _record_lock(run, lock)
+    finally:
+        stop_heartbeat.set()
         close_node(executor, node)
-        return
-    run["step"] = "wait done"
-    run["goal_done"] = wait_flag(lambda: flight.done, float(proc["duration_s"]) + LAND_LIMIT_S + 30)
-    run["goal_message"] = flight.message
-    # Mission idle / LAND: stop scoring lock and end once the quad is on the ground.
-    lock.freeze()
-    run["step"] = "land"
-    run["disarmed"] = wait_disarm(flight, LAND_LIMIT_S)
-    if run.get("goal_done") and run["disarmed"]:
-        run["step"] = "done"
-    _record_lock(run, lock)
-    close_node(executor, node)
 
 
 def _record_lock(run: dict[str, Any], lock: LockHold) -> None:

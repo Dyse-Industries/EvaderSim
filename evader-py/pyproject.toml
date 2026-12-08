@@ -17,6 +17,7 @@ analyze = ["matplotlib", "mcap==1.7.0", "mcap-ros2-support==0.7.0", "pyyaml"]
 test = ["pytest==9.2.0"]
 
 [tool.setuptools.packages.find]
+where = ["src"]
 include = ["evader_py*"]
 
 [tool.pytest.ini_options]

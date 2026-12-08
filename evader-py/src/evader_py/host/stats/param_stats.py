@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 
 _HERE = Path(__file__).resolve().parent
-_ROOT = _HERE.parents[3]  # …/evader_py/host/stats → repo root
+_ROOT = _HERE.parents[4]  # …/src/evader_py/host/stats → repo root
 _DEFAULT_INVENTORY = _HERE / "param_inventory.json"
 _DEFAULT_OUT = _ROOT / "sim" / "results" / "analysis" / "param_stats" / "latest"
 

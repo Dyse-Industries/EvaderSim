@@ -20,12 +20,12 @@ if [ -d "$SIM_ROOT/../evader-py" ]; then
   RUN="${RUN:-${REPO_ROOT}/sim/results/${TEST:-sim}/${CASE:-session}}"
   ANALYSIS_ROOT="${ANALYSIS_ROOT:-${REPO_ROOT}/sim/results/analysis}"
   PARAMS="${PARAMS:-${REPO_ROOT}/ros/src/evader_companion/config/sim.yaml}"
-  export PYTHONPATH="${REPO_ROOT}/evader-py${PYTHONPATH:+:$PYTHONPATH}"
+  export PYTHONPATH="${REPO_ROOT}/evader-py/src${PYTHONPATH:+:$PYTHONPATH}"
 else
   RUN="${RUN:-${SIM_ROOT}/results/${TEST:-sim}/${CASE:-session}}"
   ANALYSIS_ROOT="${ANALYSIS_ROOT:-${SIM_ROOT}/results/analysis}"
   PARAMS="${PARAMS:-/opt/sim.yaml}"
-  export PYTHONPATH="/opt/evader-py${PYTHONPATH:+:$PYTHONPATH}"
+  export PYTHONPATH="/opt/evader-py/src${PYTHONPATH:+:$PYTHONPATH}"
 fi
 
 TEST="${TEST:-sim}"
@@ -152,4 +152,8 @@ fi
 echo "analysis: P4 grade -> $GRADE_OUT"
 "$PYTHON" -m evader_py.host.grade "${REPLAY_DIRS[@]}" --mc "$MC_OUT" --out "$GRADE_OUT"
 
-echo "analysis: done grade=$GRADE_OUT/verdict.json"
+if [ -f "$GRADE_OUT/cohorts.json" ]; then
+  echo "analysis: done grade=$GRADE_OUT/cohorts.json"
+else
+  echo "analysis: done grade=$GRADE_OUT/verdict.json"
+fi

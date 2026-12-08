@@ -5,3 +5,4 @@ matplotlib==3.11.2
 mcap==1.7.0
 mcap-ros2-support==0.7.0
 -e ./evader-py[analyze]
+-e ./sim/evadersim-py

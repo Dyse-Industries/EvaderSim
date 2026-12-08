@@ -7,16 +7,16 @@ Run commands from this `sim/` directory.
 
 | Command | Runs |
 | :--- | :--- |
-| `./evadersim sim` | Start the browser session in the background; open http://localhost:8090/ |
-| `./evadersim log` | Follow compose logs for the running session |
-| `./evadersim test smoke` | One smoke run on a fresh stack (`record:=false`) |
-| `./evadersim test track` | One track run on a fresh stack |
-| `./evadersim test all` | `smoke` then `track`, each on a fresh stack |
+| `evadersim sim` | Start the browser session in the background; open http://localhost:8090/ |
+| `evadersim log` | Follow compose logs for the running session |
+| `evadersim test smoke` | One smoke run on a fresh stack (`record:=false`) |
+| `evadersim test track` | One track run on a fresh stack |
+| `evadersim test all` | `smoke` then `track`, each on a fresh stack |
 | `EVADER_SKIP_BUILD=1` | Skip companion/harness image rebuild |
 | `EVADER_FORCE_BUILD=1` | Rebuild even when images already exist |
-| `./evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
-| `./evadersim stop` / `down` | Stop containers; one-shot post-run analysis |
-| `./evadersim prune [--yes]` | List or delete companion bags that fail the analyze topic gate |
+| `evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
+| `evadersim stop` / `down` | Stop containers; one-shot post-run analysis |
+| `evadersim prune [--yes]` | List or delete companion bags that fail the analyze topic gate |
 
 ## Images
 
@@ -26,7 +26,7 @@ Run commands from this `sim/` directory.
 | `evader:gazebo` | target `gazebo` | `sitl` plus Gazebo Harmonic, the `ardupilot_gazebo` plugin (`ARDUPILOT_GAZEBO_REF`), and the same OpenCV pin as `evader-py` |
 | `evader:bridge` | target `bridge` | ROS 2 Jazzy `ros_gz_bridge`. No Gazebo |
 | `evader:harness` | target `harness`, built on the companion image | Test image: Gazebo client and pymavlink on the companion image. Runs `evadersim_py`. Root, Fast DDS on UDP. Not the field image |
-| `evader-companion:dev` | `ros/docker/Dockerfile`, context the repository root | The field companion image, including rqt. The SITL stack starts it; its contents are in [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md). `./evadersim rqt` runs `ros2 launch evader_companion rqt.launch.py` on this image |
+| `evader-companion:dev` | `ros/docker/Dockerfile`, context the repository root | The field companion image, including rqt. The SITL stack starts it; its contents are in [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md). `evadersim rqt` runs `ros2 launch evader_companion rqt.launch.py` on this image |
 
 ## Services
 
@@ -83,7 +83,7 @@ Every service shares the `gz` container's network namespace, so all ports below 
 | Flag | Default |
 | :--- | :--- |
 | `--rover-north`, `--rover-east`, `--rover-heading` | 3 m north, 0 east, heading 0 |
-| `--world FILE` | `assets/worlds/offroad_drive.sdf` (`air_ground` for `./evadersim test`) |
+| `--world FILE` | `assets/worlds/offroad_drive.sdf` (`air_ground` for `evadersim test`) |
 | `--rc FILE` | none; track only |
 | `--battery-low-fraction F` | `1.0` in tests |
 
@@ -119,8 +119,8 @@ The companion container mounts `sim/results/<test>/<case>/companion/` as `/log`,
 
 ## Service + scripts
 
-- `/sim/scripts/run_set.sh smoke|track` (host: one fresh stack; used by `./evadersim test`)
+- `/sim/scripts/run_set.sh smoke|track` (host: one fresh stack; used by `evadersim test`)
 - `/sim/scripts/run_case.sh smoke|track` (in-container procedure)
 - `/sim/scripts/run_all_cases.sh`
 
-From the host: `./evadersim test all`.
+From the host: `evadersim test all`.

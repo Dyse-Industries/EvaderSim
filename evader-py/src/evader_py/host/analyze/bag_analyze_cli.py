@@ -291,7 +291,7 @@ def analysis_root() -> Path:
     starts = [Path.cwd(), Path(__file__).resolve()]
     for start in starts:
         for parent in (start, *start.parents):
-            if (parent / "evader-py" / "evader_py").is_dir() and (parent / "sim").is_dir():
+            if (parent / "evader-py" / "src" / "evader_py").is_dir() and (parent / "sim").is_dir():
                 return parent / "sim" / "results" / "analysis"
     return Path.cwd()
 

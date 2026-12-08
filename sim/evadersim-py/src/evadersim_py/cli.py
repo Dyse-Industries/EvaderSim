@@ -84,7 +84,7 @@ def _resolve_sim_dir() -> Path:
             return candidate.resolve()
 
     pkg_dir = Path(__file__).resolve().parent
-    for candidate in (pkg_dir.parent.parent, Path("/workspace/sim"), Path("/sim")):
+    for candidate in (pkg_dir.parents[2], Path("/workspace/sim"), Path("/sim")):
         if (candidate / "compose.yaml").is_file():
             return candidate.resolve()
 

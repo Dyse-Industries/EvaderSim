@@ -1,10 +1,10 @@
-# One stack, project name sim. Run from sim/. ./evadersim is the short form.
-#   ./evadersim sim                          browser session at http://localhost:8090/
-#   ./evadersim test <smoke|track|all> [--rover-north N] [--rover-east E] [--rover-heading H]
+# One stack, project name sim. Run from sim/. evadersim is the short form.
+#   evadersim sim                          browser session at http://localhost:8090/
+#   evadersim test <smoke|track|all> [--rover-north N] [--rover-east E] [--rover-heading H]
 #                                    [--world FILE] [--rc FILE] [--battery-low-fraction F]
-#   ./evadersim attach                       shell in the running companion
-#   ./evadersim rqt                          rqt on the companion image (XQuartz)
-#   ./evadersim stop
+#   evadersim attach                       shell in the running companion
+#   evadersim rqt                          rqt on the companion image (XQuartz)
+#   evadersim stop
 # Profiles only select services. sim is the browser session. test is one procedure.
 # The companion starts in every run and auto-starts FollowCar (mission client).
 # The operator console can start FollowCar or cancel-and-land. Taking the sticks
@@ -15,7 +15,7 @@
 # --ipc host on the Pi. Each service tees its output to <service>.log in $RUN.
 
 x-env: &env
-  PYTHONPATH: /sim/evadersim-py
+  PYTHONPATH: /sim/evadersim-py/src
   PYTHONUNBUFFERED: "1"
   TEST: ${TEST:-}
   CASE: ${CASE:-session}
@@ -31,7 +31,7 @@ x-env: &env
   # Companion mission client (follow_car | none). Smoke sets none; track sets duration.
   MISSION: ${MISSION:-follow_car}
   FOLLOW_DURATION_S: ${FOLLOW_DURATION_S:-3600.0}
-  # Closed-path cohort sweep (./evadersim cohort). Empty = default single-leg track.
+  # Closed-path cohort sweep (evadersim cohort). Empty = default single-leg track.
   COHORT_SHAPE: ${COHORT_SHAPE:-}
   COHORT_SIZE_M: ${COHORT_SIZE_M:-}
   COHORT_SPEED_MPS: ${COHORT_SPEED_MPS:-}
@@ -132,7 +132,7 @@ services:
     # companion user cannot lock and drop the UDP copy. UDP only keeps
     # use_sim_time moving in the companion.
     environment:
-      PYTHONPATH: /sim/evadersim-py
+      PYTHONPATH: /sim/evadersim-py/src
       PYTHONUNBUFFERED: "1"
       RUN: "/sim/results/${TEST:-sim}/${CASE:-session}"
       ROS_DOMAIN_ID: "11"
@@ -144,16 +144,7 @@ services:
         condition: service_healthy
     command: >
       bash -o pipefail -c "mkdir -p $$RUN && { ros2 run ros_gz_bridge parameter_bridge
-      /clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock
-      /downcam/image@sensor_msgs/msg/Image[gz.msgs.Image
-      /downcam/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo
-      /borecam_rgb/image@sensor_msgs/msg/Image[gz.msgs.Image
-      /simcam/image@sensor_msgs/msg/Image[gz.msgs.Image
-      --ros-args
-      -r /downcam/image:=/uav/bore_ir/image_raw
-      -r /downcam/camera_info:=/uav/bore_ir/camera_info
-      -r /borecam_rgb/image:=/uav/bore_rgb/image_raw
-      -r /simcam/image:=/sim/overview/image_raw; } 2>&1 | tee $$RUN/clock.log"
+      --ros-args -p config_file:=/sim/assets/bridge.yaml; } 2>&1 | tee $$RUN/clock.log"
   # The system under test mounts its log folder and the evader-py tree. It does not mount sim/.
   companion:
     <<: *ros
@@ -299,13 +290,13 @@ services:
     environment:
       <<: *env
       STAMP: ${STAMP:-}
-      PYTHONPATH: /opt/evader-py
+      PYTHONPATH: /opt/evader-py/src
       EVADER_SKIP_ANALYSIS: ${EVADER_SKIP_ANALYSIS:-0}
     working_dir: /sim
     init: true
     command: ["/sim/analysis/run.sh"]
 
-  # Optional thin watcher. Not started by ./evadersim sim. ./evadersim stop tears it down via profile.
+  # Optional thin watcher. Not started by evadersim sim. evadersim stop tears it down via profile.
   analysis-watch:
     image: evader:analysis
     build: { context: docker, dockerfile: Dockerfile, target: analysis }
@@ -316,7 +307,7 @@ services:
       - "../ros/src/evader_companion/config/sim.yaml:/opt/sim.yaml:ro"
     environment:
       <<: *env
-      PYTHONPATH: /opt/evader-py
+      PYTHONPATH: /opt/evader-py/src
       EVADER_SKIP_ANALYSIS: ${EVADER_SKIP_ANALYSIS:-0}
       ANALYSIS_POLL_S: ${ANALYSIS_POLL_S:-15}
     working_dir: /sim

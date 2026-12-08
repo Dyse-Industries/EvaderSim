@@ -167,12 +167,13 @@ def grade_mc(
         for vkey, vdirs in sorted(grouped.items()):
             if vkey not in mc_cohorts:
                 raise ValueError(f"missing MC cohort for version_key {vkey!r}")
-            c_mc = Path(mc_cohorts[vkey]["mc_dir"])
+            raw_mc = Path(mc_cohorts[vkey]["mc_dir"])
+            c_mc = raw_mc if raw_mc.is_absolute() else (mc_dir / raw_mc).resolve()
             verdicts[vkey] = _grade_cohort(vdirs, c_mc, out_dir / vkey, version_key=vkey)
         cohorts_out = {
             "cohorts": {
                 vkey: {
-                    "verdict_path": str((out_dir / vkey / "verdict.json").resolve()),
+                    "verdict_path": f"{vkey}/verdict.json",
                     "replays": v["replays"],
                     "top_draw": v["scored_draws"][0]["draw"],
                     "top_mean_position_rmse_m": v["scored_draws"][0]["mean_position_rmse_m"],

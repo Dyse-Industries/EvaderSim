@@ -48,7 +48,7 @@
       <pose degrees="true">-8 -4 25 0 55 25</pose>
       <link name="simcam_link">
         <sensor name="simcam" type="camera">
-          <always_on>1</always_on>
+          <always_on>0</always_on>
           <update_rate>5</update_rate>
           <topic>simcam/image</topic>
           <camera>

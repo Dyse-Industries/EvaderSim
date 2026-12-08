@@ -9,21 +9,21 @@ cd sim
 ## 1. Build the containers
 
 ```bash
-./evadersim build gz clock-bridge companion
+evadersim build gz clock-bridge companion
 ```
 
 That builds Gazebo with ArduPilot SITL, the ROS clock and camera bridge, and the companion (the same image that runs on the drone's Raspberry Pi, including rqt). The first build takes a while because it compiles ArduPilot.
 
-After you edit the companion code, `./evadersim build` on its own rebuilds just the companion.
+After you edit the companion code, `evadersim build` on its own rebuilds just the companion.
 
 ## 2. Start the containers
 
 ```bash
-./evadersim sim
-./evadersim log
+evadersim sim
+evadersim log
 ```
 
-This starts Gazebo, both autopilots, the companion and the browser controller in the background. `./evadersim log` follows container output; each service also writes one to `results/sim/session/`.
+This starts Gazebo, both autopilots, the companion and the browser controller in the background. `evadersim log` follows container output; each service also writes one to `results/sim/session/`.
 
 Wait for this line in the log, about a minute after start-up on the Mac:
 
@@ -38,7 +38,7 @@ The companion auto-starts FollowCar once both autopilots are connected and the q
 In a second terminal, from `sim/`:
 
 ```bash
-./evadersim attach
+evadersim attach
 ```
 
 This opens a shell in the running companion container with ROS 2 and the workspace already sourced.
@@ -56,7 +56,7 @@ ros2 topic hz /uav/bore_ir/image_raw  # downward IR camera frame rate
 ros2 topic echo /ugv/mavros/state     # car autopilot: armed flag and mode
 ```
 
-You can also run one command without opening a shell, for example `./evadersim attach ros2 topic list`.
+You can also run one command without opening a shell, for example `evadersim attach ros2 topic list`.
 
 ## 5. Open the browser controller
 
@@ -84,7 +84,7 @@ rqt draws on the Mac through XQuartz. One-time setup: in XQuartz, go to Settings
 Each time, with XQuartz open and the sim running, from `sim/`:
 
 ```bash
-./evadersim rqt
+evadersim rqt
 ```
 
 The viewer joins the Gazebo container's network, so it is on the same ROS network as the companion. It uses UDP only, the same setting as the clock bridge, because the viewer runs as root and the companion does not.
@@ -102,16 +102,16 @@ The saved layout, `ros/src/evader_companion/perspectives/evadersim.perspective`,
 
 Bore IR/RGB, forward IR/RGB, and the sim overview camera are bridged into ROS for the companion operator console.
 
-To change the saved layout, run `./evadersim rqt write`, rearrange the views, then use **Perspectives**, then **Export**, and save over `/opt/evader/share/evader_companion/perspectives/evadersim.perspective`.
+To change the saved layout, run `evadersim rqt write`, rearrange the views, then use **Perspectives**, then **Export**, and save over `/opt/evader/share/evader_companion/perspectives/evadersim.perspective`.
 
 ## Stop
 
 ```bash
-./evadersim stop
+evadersim stop
 ```
 
 Logs from the session stay in `sim/results/sim/session/`. The companion also writes an MCAP bag there, and the harness writes `truth_<stamp>.jsonl` beside it. For post-run replay, see [`pipelines.md`](pipelines.md). Interactive model notebooks are in [`../analysis/README.md`](../analysis/README.md).
 
 ## Automated tests
 
-`./evadersim test smoke` and `./evadersim test track` each start a fresh stack, run one procedure, and tear it down. `./evadersim test all` runs both in order. See [`../sim/README.md`](../sim/README.md) for flags and runner details.
+`evadersim test smoke` and `evadersim test track` each start a fresh stack, run one procedure, and tear it down. `evadersim test all` runs both in order. See [`../sim/README.md`](../sim/README.md) for flags and runner details.

@@ -1,6 +1,6 @@
 #!/bin/bash
 # One procedure, one fresh stack. Pose, world, and an optional RC file come from the environment.
-# Usage (from sim/), normally via ./evadersim test:
+# Usage (from sim/), normally via evadersim test:
 #   ./scripts/run_set.sh smoke
 #   ./scripts/run_set.sh track
 cd "$(dirname "$0")/.."
