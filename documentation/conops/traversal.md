@@ -21,8 +21,10 @@ The core tactical problem is **following a path that was drawn without knowledge
 
 This concept of operations supports two primary use cases:
 
-1. **Scout-and-guide operations:** An aerial vehicle provides overhead situational awareness, offboard localization, and command relay for a low-cost, sensor-light ground vehicle crossing ground that has not been mapped.
-2. **Mapless navigation benchmarking:** A repeatable testbed for evaluating visual-inertial tracking (RGB and IR), offboard guidance over a radio link, and path-following planners that must avoid terrain and moving obstacles discovered during the run.
+1. **Scout-and-guide operations:** An aerial vehicle provides overhead situational awareness, off-board localization, and command relay for a low-cost, sensor-light ground vehicle crossing ground that has not been mapped.
+2. **Mapless navigation benchmarking:** A repeatable testbed for evaluating visual-inertial tracking (RGB and IR), off-board guidance over a radio link, and path-following planners that must avoid terrain and moving obstacles discovered during the run.
+
+**Off-board** means off the rover. The computer that localizes the rover and plans its moves is the companion on the quad, which sends steering and throttle to the rover over a radio link. The rover runs only ArduRover on its flight controller.
 
 ## Vehicles
 
@@ -35,7 +37,7 @@ This concept of operations supports two primary use cases:
 The quadcopter acts as the team's eyes and planner while the rover acts as the ground effector.
 
 1. **Overhead perception and localization:** The quadcopter holds an elevated view above the rover and moves with it along the path. Using its bore and forward IR + RGB feeds, the companion computer continuously tracks the rover's position and heading. At the same time the quadcopter maps the ground ahead, the adverse terrain, and the dynamic obstacles. The nominal path and the destination are known at launch. The terrain and the obstacles are not.
-2. **Offboard planning and radio control:** The companion computer computes a trajectory that follows the nominal path where the ground allows and leaves it where adverse terrain or a dynamic obstacle blocks it, then returns to it and continues to the destination. Steering and throttle commands are streamed continuously to the ArduRover over the quadcopter's onboard radio.
+2. **Off-board planning and radio control:** The companion computer computes a trajectory that follows the nominal path where the ground allows and leaves it where adverse terrain or a dynamic obstacle blocks it, then returns to it and continues to the destination. Steering and throttle commands are streamed continuously to the ArduRover over the quadcopter's onboard radio.
 
 ```mermaid
 flowchart LR
@@ -53,9 +55,9 @@ flowchart LR
 
     subgraph Quad["Quadcopter (ArduCopter + Companion)"]
         CAM["4x Cameras<br/>Bore IR+RGB / Forward IR+RGB"]
-        PERC["Companion: Perception &<br/>Offboard Localization"]
+        PERC["Companion: Perception &<br/>Rover Localization"]
         PLAN["Companion: Path-Following &<br/>Avoidance Planner"]
-        RAD["Onboard Radio Link"]
+        RAD["Quad-to-Rover Radio Link"]
         CAM --> PERC --> PLAN --> RAD
     end
 

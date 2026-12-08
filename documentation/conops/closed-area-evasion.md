@@ -20,8 +20,10 @@ The core tactical problem is an **asymmetric pursuit-evasion mismatch**:
 
 This concept of operations supports two primary use cases:
 
-1. **GPS-denied scout-and-relay operations:** An aerial vehicle provides persistent overhead situational awareness, offboard localization, and command relay for a low-cost, sensor-light ground vehicle operating in contested, indoor, or urban-canyon spaces.
-2. **Autonomous pursuit-evasion benchmarking:** A repeatable testbed for evaluating visual-inertial tracking (RGB and IR), offboard guidance over a radio link, and reactive evasion planners against holonomic pursuers using lead-pursuit guidance.
+1. **GPS-denied scout-and-relay operations:** An aerial vehicle provides persistent overhead situational awareness, off-board localization, and command relay for a low-cost, sensor-light ground vehicle operating in contested, indoor, or urban-canyon spaces.
+2. **Autonomous pursuit-evasion benchmarking:** A repeatable testbed for evaluating visual-inertial tracking (RGB and IR), off-board guidance over a radio link, and reactive evasion planners against holonomic pursuers using lead-pursuit guidance.
+
+**Off-board** means off the rover. The computer that localizes the rover and plans its moves is the companion on the quad, which sends steering and throttle to the rover over a radio link. The rover runs only ArduRover on its flight controller.
 
 ## Vehicles
 
@@ -37,7 +39,7 @@ This concept of operations supports two primary use cases:
 The quadcopter acts as the team's eyes and planner while the rover acts as the high-speed ground effector.
 
 1. **Overhead perception and localization:** The quadcopter maintains an elevated hover or slow tracking pattern above rover. Using its bore and forward IR + RGB feeds, the companion computer continuously directs the rover's position and heading. Simulataneously the quadcopter maps the arena, obstacles and adverserial agents. The arena is known at launch and obstacles _may_ be known at launch (expect the unexpected). An underestimate of the number of agents is known at launch (if it says 1, there is at least 1).
-2. **Planning and radio control:** The companion computer computes a trajectory that minimizes the probability of getting stuck. Steering and throttle commands are streamed continuously to the ArduRover over the quadcopter's onboard radio. A ground control station or user outside the arena may connect to the companion through wifi.
+2. **Planning and radio control:** The companion computer computes a trajectory that minimizes the probability of getting stuck. Steering and throttle commands are streamed continuously to the ArduRover over the radio link on the quadcopter. A ground control station or user outside the arena may connect to the companion through wifi.
 
 
 ```mermaid
@@ -52,9 +54,9 @@ flowchart LR
 
     subgraph Quad["Quadcopter (ArduCopter + Companion)"]
         CAM["4x Cameras<br/>Bore IR+RGB / Forward IR+RGB"]
-        PERC["Companion: Perception &<br/>Offboard Localization"]
+        PERC["Companion: Perception &<br/>Rover Localization"]
         PLAN["Companion: Evasion &<br/>Corner-Avoidance Planner"]
-        RAD["Onboard Radio Link"]
+        RAD["Quad-to-Rover Radio Link"]
         CAM --> PERC --> PLAN --> RAD
     end
 

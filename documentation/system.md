@@ -2,7 +2,7 @@
 
 **Status:** Describes the tree as of 2026-12-08 · Light, not traced. Where this page and the code differ, the code is right and this page is stale.
 
-The running system is one companion ROS 2 graph inside the SITL container stack. A quad (ArduCopter) flies over a 1/8 scale car (ArduRover) with no GPS. The quad's bore IR camera sees a 4-LED infrared beacon on the car's roof, and the companion turns each frame into the car's pose in the map frame. The same companion image runs on the Raspberry Pi 5; sim and field differ only by `config:=sim` or `config:=field`.
+The running system is one companion ROS 2 graph inside the SITL container stack. A quad (ArduCopter) flies over a 1/8 scale car (ArduRover) with no GPS. The quad's bore IR camera sees a 4-LED infrared beacon on the car's roof, and the companion turns each frame into the car's pose in the map frame. The same companion image runs on the Raspberry Pi 5; sim and field differ only by `config:=sim` or `config:=field`. Evasion and traversal planning are off-board too: they will run on the quad's companion, never on the rover.
 
 To run a procedure, follow [`quickstart.md`](quickstart.md). What a result means is [`pipelines.md`](pipelines.md). The rqt layout is [`../ros/src/evader_companion/perspectives/evadersim.perspective`](../ros/src/evader_companion/perspectives/evadersim.perspective).
 

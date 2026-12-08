@@ -7,8 +7,8 @@ Start the sim first: [`quickstart.md`](quickstart.md). What the three pipelines 
 | Page | Covers |
 | :--- | :--- |
 | [`quickstart.md`](quickstart.md) | Docker build, browser driving session, rqt, and smoke/track tests |
+| [`roadmap.md`](roadmap.md) | High-level project priorities: ConOps scenario gymnasium, operator training UI, fitting, and autonomy |
 | [`system.md`](system.md) | The stack that runs and component boundaries |
-| [`modelling-core-design.md`](modelling-core-design.md) | Model lifecycle, descriptor format, consumer responsibilities, and shared utilities |
 | [`pipelines.md`](pipelines.md) | Scored sim, bag replay, and the host runner |
 
 ## Design & research

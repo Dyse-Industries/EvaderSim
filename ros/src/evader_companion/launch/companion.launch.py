@@ -147,8 +147,13 @@ def quad_description(context: LaunchContext) -> list:
 
 
 # RGB streams stay live for the operator. The vehicle trails and the sim poses they
-# are built from are Foxglove-only: a path republishes its whole history.
+# are built from are Foxglove-only: a path republishes its whole history. Generated
+# views (the IR reproduction, the semantic image, the detector-pose markers) are left
+# out too: replay draws them again from the recorded inputs.
 _BAG_EXCLUDE = (
+    "/uav/bore_ir/reproduction",
+    "/uav/bore_ir/semantic_image",
+    "/uav/beacon/pose_reprojection",
     "/uav/bore_rgb/image_raw",
     "/uav/fwd_rgb/image_raw",
     "/uav/fpv/bore_rgb",
@@ -162,7 +167,7 @@ _BAG_EXCLUDE = (
 
 
 def recorder(context: LaunchContext) -> list:
-    """MCAP+zstd bag of all topics except RGB streams and the Foxglove trails.
+    """MCAP+zstd bag of all topics except RGB streams, Foxglove trails and generated views.
 
     Bore IR stays full rate for detector replay. Same in sim and field.
     """
@@ -289,7 +294,7 @@ def generate_launch_description() -> LaunchDescription:
         ]
 
     def debug_view(context: LaunchContext) -> list:
-        """Developer views: the bore debug image, detector-pose markers, and Foxglove."""
+        """Developer views: the IR reproduction and semantic image, detector-pose markers, Foxglove."""
         rover = context.launch_configurations["rover_model"]
         node_params: list = [params]
         if rover:
@@ -300,7 +305,7 @@ def generate_launch_description() -> LaunchDescription:
                 executable="bore_debug_view",
                 name="bore_debug_view",
                 namespace="uav",
-                parameters=[params],
+                parameters=node_params,
             ),
             field_node(
                 package="evader_perception",

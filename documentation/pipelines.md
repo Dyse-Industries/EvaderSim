@@ -54,7 +54,7 @@ evader score --root R:
 
 ## Model Contract Template
 
-The [modelling core](modelling-core-design.md) defines the common model lifecycle and descriptor semantics. Each model design specifies the inputs and outputs of the stages it participates in:
+Each model design specifies the inputs and outputs of the stages it participates in:
 
 | Stage | Inputs (Files / Params) | Outputs (Files & Params) |
 | :--- | :--- | :--- |

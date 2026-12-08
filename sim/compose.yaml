@@ -156,6 +156,8 @@ services:
       GZ_PARTITION: ${GZ_PARTITION:-evader}
       GZ_VERSION: harmonic
       FASTDDS_BUILTIN_TRANSPORTS: UDPv4
+      # Paces the bore image writer (see the file). BRIDGE_DDS_PROFILE= (empty) turns it off.
+      FASTRTPS_DEFAULT_PROFILES_FILE: ${BRIDGE_DDS_PROFILE-/sim/assets/fastdds_bridge_images.xml}
     depends_on:
       gz:
         condition: service_healthy

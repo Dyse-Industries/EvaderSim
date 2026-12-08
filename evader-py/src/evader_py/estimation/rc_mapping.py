@@ -64,12 +64,17 @@ def manual_command(
 
     ``steering_reversed_when_reversing`` is Rover's default pilot steer type
     (PILOT_STEER_TYPE 0): with negative throttle the steering sign flips.
+
+    The returned steer is in the car model's sign: positive turns left
+    (counter-clockwise seen from above, the map's positive yaw). Rover's
+    steering input is the opposite: above trim turns right. Verified on the
+    2026-12-07 sweep truth: RC 2000 turned the sim rover clockwise.
     """
     throttle_value = channel_angle(throttle_pwm, throttle)
     steer_value = channel_angle(steer_pwm, steer)
     if steering_reversed_when_reversing and throttle_value < 0.0:
         steer_value = -steer_value
-    return steer_value, throttle_value
+    return -steer_value, throttle_value
 
 
 ROVER_DEFAULT_CHANNEL = RcChannel(minimum=1100, trim=1500, maximum=1900, dead_zone=30)

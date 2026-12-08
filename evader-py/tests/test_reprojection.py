@@ -1,4 +1,4 @@
-"""The estimator's per-frame reprojection and the bore debug image drawn from it."""
+"""The estimator's per-frame reprojection and the bore semantic image drawn from it."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model
 from evader_py.estimation.defaults import SIM_LED_LAYOUT_BODY, bore_camera, example_parameters
 from evader_py.estimation.reprojection import (
     UNIDENTIFIED_BGR,
-    draw_bore_debug,
+    draw_bore_semantic,
     frame_reprojection,
     led_color,
 )
@@ -87,7 +87,7 @@ def test_no_association_keeps_the_prediction_and_no_pairs() -> None:
     np.testing.assert_allclose(frame.reprojected_px, draft.predicted_px)
 
 
-def test_debug_image_draws_blobs_rings_and_text() -> None:
+def test_semantic_image_draws_blobs_rings_and_text() -> None:
     """Blob dots take their LED colour, unidentified blobs grey; the rings follow the estimate."""
     _, _, frame = _frame(1.0)
     geometry = _geometry()
@@ -95,7 +95,7 @@ def test_debug_image_draws_blobs_rings_and_text() -> None:
     blobs = frame.centroids_px
     ids = list(frame.matched_led_ids)
     ids[-1] = -1
-    image = draw_bore_debug(
+    image = draw_bore_semantic(
         gray,
         blobs_px=blobs,
         blob_led_ids=ids,
@@ -112,10 +112,10 @@ def test_debug_image_draws_blobs_rings_and_text() -> None:
     assert image[:30, :300].any()  # the status text
 
 
-def test_debug_image_without_estimate() -> None:
+def test_semantic_image_without_estimate() -> None:
     """No reprojection (estimator not running): detections only, no failure."""
     gray = np.full((40, 60), 10, dtype=np.uint8)
-    image = draw_bore_debug(
+    image = draw_bore_semantic(
         gray,
         blobs_px=np.array([[30.0, 20.0]]),
         blob_led_ids=None,

@@ -26,7 +26,8 @@ The process command is the car's manual command: its steering and throttle RC
 channels as the car's flight controller reports them on /ugv/mavros/rc/in
 (RC_CHANNELS, which carries an active RC override too), converted as ArduRover's
 Manual mode converts them (evader_py.estimation.rc_mapping). The node asks the car for RC_CHANNELS
-at rc_rate_hz. Until the first message the command is (0, 0).
+at rc_rate_hz and repeats the request until the messages arrive at that rate. Until the first
+message the command is (0, 0).
 """
 
 import collections
@@ -185,7 +186,9 @@ class UgvEstimator(Node):
         self.create_subscription(RCIn, "/ugv/mavros/rc/in", self.on_rc, 10)
         self.command = (0.0, 0.0)  # (steer, throttle) for predict; held between RC messages
         self.cli_interval = self.create_client(MessageInterval, "/ugv/mavros/set_message_interval")
-        self.rc_requested = False
+        self.rc_pending = False  # a rate request is waiting for its reply
+        self.rc_requests = 0
+        self.rc_stamps = collections.deque(maxlen=10)  # header stamps (s) of the last RC messages
         self.rc_timer = self.create_timer(2.0, self.request_rc)
         self.create_timer(1.0 / p("pair_rate_hz"), self.pair)
         self.create_timer(self.process.dt, self.on_predict_timer)
@@ -210,29 +213,50 @@ class UgvEstimator(Node):
         )
 
     def request_rc(self) -> None:
-        """Ask the car for RC_CHANNELS (message 65) until it accepts. Never blocks."""
-        if self.rc_requested or not self.cli_interval.service_is_ready():
+        """Ask the car for RC_CHANNELS (message 65) until it arrives at rc_rate_hz. Never blocks.
+
+        The service reply alone is not proof. In the 2026-12-07 sweep the reply said success
+        while the car sent no COMMAND_ACK and RC_CHANNELS stayed at 1 Hz in 26 of 54 runs.
+        So the rate the node receives decides, and the request repeats until it holds.
+        """
+        if self.rc_pending or not self.cli_interval.service_is_ready():
             return
-        self.rc_requested = True
+        if self._rc_rate_holds():
+            self.rc_timer.cancel()
+            self.get_logger().info(f"RC_CHANNELS arriving at {self.rc_rate_hz:g} Hz")
+            return
+        if self.rc_requests:
+            self.get_logger().warn(
+                "RC_CHANNELS still slower than rc_rate_hz; asking the car again",
+                throttle_duration_sec=10.0,
+            )
+        self.rc_requests += 1
+        self.rc_pending = True
         future = self.cli_interval.call_async(
             MessageInterval.Request(message_id=65, message_rate=self.rc_rate_hz)
         )
         future.add_done_callback(self.on_rc_interval)
 
     def on_rc_interval(self, future: Future) -> None:
-        """Accept the RC rate or retry when the car rejects it."""
+        """Let the timer check the rate again. A refused request is an error worth a warning."""
+        self.rc_pending = False
         result = future.result()
-        if result is not None and result.success:
-            self.rc_timer.cancel()
-            self.get_logger().info(f"RC_CHANNELS rate {self.rc_rate_hz:g} Hz accepted")
-            return
-        self.rc_requested = False
-        self.get_logger().warn(
-            "car did not accept the RC_CHANNELS rate request; retrying", throttle_duration_sec=10.0
-        )
+        if result is None or not result.success:
+            self.get_logger().warn(
+                "car did not accept the RC_CHANNELS rate request; retrying",
+                throttle_duration_sec=10.0,
+            )
+
+    def _rc_rate_holds(self) -> bool:
+        """True once the median gap of the last RC messages is within 1.5 rate periods."""
+        if len(self.rc_stamps) < self.rc_stamps.maxlen:
+            return False
+        gaps = np.diff(np.asarray(self.rc_stamps, dtype=float))
+        return float(np.median(gaps)) <= 1.5 / self.rc_rate_hz
 
     def on_rc(self, msg: RCIn) -> None:
         """Store the manual steer and throttle command from the car's RC input."""
+        self.rc_stamps.append(msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9)
         n = max(self.steer_ch, self.throttle_ch)
         if len(msg.channels) < n:
             return

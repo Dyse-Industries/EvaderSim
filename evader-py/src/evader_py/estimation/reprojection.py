@@ -1,9 +1,10 @@
-"""The rover estimate reprojected into one bore frame, and the debug image drawn from it.
+"""The rover estimate reprojected into one bore frame, and the semantic image drawn from it.
 
 The rover estimator calls :func:`frame_reprojection` after each frame's update and publishes
-the result (``evader_interfaces/RoverReprojection``). The companion's debug view node, and
-offline bag replay, call :func:`draw_bore_debug` to draw it over the bore IR image: what the
-camera should show at the estimated pose, next to what the detector found.
+the result (``evader_interfaces/RoverReprojection``). The companion's debug view node calls
+:func:`draw_bore_semantic` to annotate the bore IR image with it: LED ids, the estimate's
+LEDs, the update's pairs. The pixel reproduction of the frame is
+:mod:`evader_py.estimation.ir_reproduction`.
 """
 
 from __future__ import annotations
@@ -110,7 +111,7 @@ def _pt(p: Sequence[float]) -> tuple[int, int]:
     return round(float(p[0])), round(float(p[1]))
 
 
-def draw_bore_debug(
+def draw_bore_semantic(
     gray: np.ndarray,
     *,
     blobs_px: np.ndarray,

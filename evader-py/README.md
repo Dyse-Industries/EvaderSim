@@ -29,8 +29,8 @@ Nodes import `estimation` and `guidance`. Everything under `host` stays off the 
 
 | Module | Does | Written model |
 | :--- | :--- | :--- |
-| `host.descriptors` | Pure-stdlib JSON descriptor read/write and component registry | [`modelling-core-design.md`](../documentation/modelling-core-design.md) |
-| `host.manifest` | Pure-stdlib manifest hashing, `group_id`, and weights-tag/SHA-256 checks | [`modelling-core-design.md`](../documentation/modelling-core-design.md) |
+| `host.descriptors` | Pure-stdlib JSON descriptor read/write and component registry | [`pipelines.md`](../documentation/pipelines.md) |
+| `host.manifest` | Pure-stdlib manifest hashing, `group_id`, and weights-tag/SHA-256 checks | [`pipelines.md`](../documentation/pipelines.md) |
 | `host.pipeline` | Generic thread-pooled stage runner (`run_prerun`, `run_stage_pool`) | [`pipelines.md`](../documentation/pipelines.md) |
 | `host.design` | Pre-run `Declare → Fit → Synthesize` (`.parm` parsing + validated `models/*.json`) | [`pipelines.md`](../documentation/pipelines.md) |
 | `host.analyzers` | Thread-pooled per-model and mission behavioral analyzers (P1) | [`pipelines.md`](../documentation/pipelines.md) |

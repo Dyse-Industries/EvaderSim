@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  Sim only: the clock-bridge container's Fast DDS profile.
+  The bore IR images (1280x800, about 1 MB) leave the bridge as a burst of UDP
+  fragments. In the 2026-12-07 sweep the detector and the bag recorder each
+  lost a different two thirds of them, so the loss is per subscriber, in DDS
+  delivery, not at the bridge. A flow controller paces the image writer so
+  each receiver's socket buffer can drain between fragments.
+  Pacing: 128 KiB per 3 ms (about 42 MB/s) covers 30 Hz x 1 MB.
+-->
+<dds xmlns="http://www.eprosima.com">
+  <profiles>
+    <participant profile_name="clock_bridge" is_default_profile="true">
+      <rtps>
+        <flow_controller_descriptor_list>
+          <flow_controller_descriptor>
+            <name>image_pacing</name>
+            <scheduler>FIFO</scheduler>
+            <max_bytes_per_period>131072</max_bytes_per_period>
+            <period_ms>3</period_ms>
+          </flow_controller_descriptor>
+        </flow_controller_descriptor_list>
+      </rtps>
+    </participant>
+    <data_writer profile_name="/uav/bore_ir/image_raw">
+      <qos>
+        <publishMode>
+          <kind>ASYNCHRONOUS</kind>
+          <flow_controller_name>image_pacing</flow_controller_name>
+        </publishMode>
+      </qos>
+    </data_writer>
+  </profiles>
+</dds>

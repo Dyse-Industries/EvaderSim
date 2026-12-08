@@ -17,6 +17,12 @@
     rover_model: evadersim_rover
     led_radius_m: 0.035
 
+# IR reproduction and semantic image: the same rover as the estimator.
+/uav/bore_debug_view:
+  ros__parameters:
+    rover_model: evadersim_rover
+    led_radius_m: 0.035
+
 # Within-run estimands for host cross-run pooling (bag-parameter-stats).
 /companion/run_stats:
   ros__parameters:

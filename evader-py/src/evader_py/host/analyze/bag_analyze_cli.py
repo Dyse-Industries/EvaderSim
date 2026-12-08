@@ -48,6 +48,7 @@ from evader_py.host.analyze.companion_bag_reader import (
     open_record,
     session_stamp,
 )
+from evader_py.host.analyze.ir_replay import write_ir_replay
 from evader_py.host.analyze.replay_folder_writer import write_json, write_replay_folder
 from evader_py.host.analyzers import analyze_all
 from evader_py.host.manifest import build_run_manifest, find_env_sw_for_bag
@@ -180,8 +181,13 @@ def execute(
     truth_path: str | Path | None = None,
     *,
     out: str | Path,
+    ir: bool = False,
 ) -> int:
-    """Run P1 replay on one bag. Returns 0 when the replay_folder was written, 1 on failure."""
+    """Run P1 replay on one bag. Returns 0 when the replay_folder was written, 1 on failure.
+
+    With ``ir``, also compare every recorded bore IR frame with the measurement model's
+    reproduction and write the upsampled reproduction MCAP (``ir_replay.write_ir_replay``).
+    """
     path = Path(bag)
     run_id = session_stamp(path.name)
     dest = Path(out)
@@ -293,6 +299,12 @@ def execute(
         model_stats=model_stats,
         mission_stats=mission_stats,
     )
+    if ir:
+        try:
+            summary = write_ir_replay(path, data, bundle, dest, upsample=True)
+            log.info("analyze: ir comparison %s", json.dumps(summary))
+        except Exception as exc:  # the replay folder is already written; report and go on
+            log.error("analyze: ir comparison failed: %s", exc)
     return 0
 
 

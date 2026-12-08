@@ -9,5 +9,6 @@ Requirements and the host plant. How to start the containers and what each conta
 | [`fpv-design.md`](fpv-design.md) | Driver FPV streams, mux, and HUD |
 | [`fpv-stabilization-research.md`](fpv-stabilization-research.md) | Research: FPV attitude de-rotation, de-blur, and LED-CoM zoom |
 | [`bevy-rapier-sitl-design.md`](bevy-rapier-sitl-design.md) | Proposal to replace Gazebo with Bevy + Rapier3D and Dyse Robotics URDFs. |
+| [`ml-model-backend-proposal.md`](ml-model-backend-proposal.md) | Proposal: opt-in ML/TensorFlow backend at the artifact boundary (deferred). |
 
 Back to [`../README.md`](../README.md).

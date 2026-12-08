@@ -55,6 +55,12 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--truth", type=Path, help="with --bag: truth jsonl")
     p.add_argument("--params", type=Path, help="yaml overlay; replaces only the keys it contains")
     p.add_argument("--out", type=Path, help="output folder instead of <root>/runs/<stamp>/")
+    p.add_argument(
+        "--ir",
+        action="store_true",
+        help="also compare each bore IR frame with its reproduction (ir_compare.jsonl) "
+        "and write the reproduction at every camera_info stamp (ir_reproduction.mcap)",
+    )
 
     p = sub.add_parser("score", help="pool, sample and grade every analyzed run")
     p.add_argument("--root", type=Path, required=True, help="analysis root")
@@ -114,7 +120,7 @@ def _analyze(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         bag, truth, stamp = args.bag, args.truth, session_stamp(args.bag.name)
     out = args.out if args.out is not None else args.root / "runs" / stamp
     log.info("analyze: bag=%s truth=%s out=%s", bag, truth, out)
-    return execute(bag, args.params, truth, out=out)
+    return execute(bag, args.params, truth, out=out, ir=args.ir)
 
 
 def _runs(root: Path) -> list[Path]:

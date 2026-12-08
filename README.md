@@ -3,7 +3,7 @@
 ![Status: Prototype](https://img.shields.io/badge/status-prototype-orange)
 ![Layer: 3](https://img.shields.io/badge/layer-3-blue)
 
-A quadcopter (ArduCopter) flies above a 1/8 scale RC car (ArduRover) and tracks an infrared beacon on the car's roof. The car has **no GPS**: its position and heading come from the drone's camera. This repository holds the simulation, the companion computer software that runs on the drone, the `evader-py` algorithms, and the host analysis tools.
+A quadcopter (ArduCopter) flies above a 1/8 scale RC car (ArduRover) and tracks an infrared beacon on the car's roof. The car has **no GPS**: its position and heading come from the drone's camera. This repository holds the simulation, the companion computer software that runs on the drone, the `evader-py` algorithms, and the host analysis tools. Evasion is **off-board**: the planning computer is the companion on the quad, which drives the rover over a radio link. The rover carries no companion computer.
 
 ![sim](image.png)
 
@@ -12,6 +12,7 @@ A quadcopter (ArduCopter) flies above a 1/8 scale RC car (ArduRover) and tracks 
 | Document | Covers |
 | :--- | :--- |
 | [`documentation/quickstart.md`](documentation/quickstart.md) | Build containers, run the sim, drive the car, open rqt, and run smoke/track tests |
+| [`documentation/roadmap.md`](documentation/roadmap.md) | High-level project roadmap: ConOps scenario gymnasium, operator training UI, fitting, and autonomy |
 | [`documentation/system.md`](documentation/system.md) | The stack that runs, component boundaries, and architecture diagram |
 | [`documentation/pipelines.md`](documentation/pipelines.md) | Data flow across sim tests, bag replay, and the host scenario runner |
 | [`documentation/README.md`](documentation/README.md) | Design docs for estimation, perception, simulation, ADRs, and conops |

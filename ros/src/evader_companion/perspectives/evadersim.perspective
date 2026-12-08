@@ -11,7 +11,7 @@
         "state": {
           "repr(QByteArray.hex)": "QtCore.QByteArray(b'000000ff00000000fd0000000300000000000003c000000384fc0200000001fc00000000000003840000010a00fffffffc0100000002fb0000004c007200710074005f0063006f006e0073006f006c0065005f005f0043006f006e0073006f006c0065005f005f0031005f005f0043006f006e0073006f006c006500570069006400670065007401000000000000012b0000005600fffffffc00000131000002bb0000007500fffffffc0200000004fb0000005a007200710074005f0069006d006100670065005f0076006900650077005f005f0049006d0061006700650056006900650077005f005f0031005f005f0049006d00610067006500560069006500770057006900640067006500740100000000000000dd0000003e00fffffffb0000005a007200710074005f0069006d006100670065005f0076006900650077005f005f0049006d0061006700650056006900650077005f005f0032005f005f0049006d006100670065005600690065007700570069006400670065007401000000e3000000dc0000003e00fffffffb0000005a007200710074005f0069006d006100670065005f0076006900650077005f005f0049006d0061006700650056006900650077005f005f0033005f005f0049006d006100670065005600690065007700570069006400670065007401000001c5000000dd0000003e00fffffffb0000005a007200710074005f0069006d006100670065005f0076006900650077005f005f0049006d0061006700650056006900650077005f005f0034005f005f0049006d006100670065005600690065007700570069006400670065007401000002a8000000dc0000003e00ffffff00000001000003c000000384fc0200000002fb00000042007200710074005f0070006c006f0074005f005f0050006c006f0074005f005f0031005f005f00440061007400610050006c006f00740057006900640067006500740100000000000001c20000003e00fffffffb00000042007200710074005f0070006c006f0074005f005f0050006c006f0074005f005f0032005f005f00440061007400610050006c006f007400570069006400670065007401000001c5000001c20000003e00ffffff000000030000078000000146fc0100000002fb00000044007200710074005f00670072006100700068005f005f0052006f007300470072006100700068005f005f0031005f005f0052006f007300470072006100700068005500690000000000000003b00000007800fffffffb0000004c007200710074005f0074006f007000690063005f005f0054006f0070006900630050006c007500670069006e005f005f0031005f005f0054006f00700069006300570069006400670065007400000003b6000004160000008300ffffff000000000000038400000004000000040000000800000008fc000000010000000300000000')",
           "type": "repr(QByteArray.hex)",
-          "pretty-print": "console+images (50%) | plots (50%); plots stacked; graph/topic hidden"
+          "pretty-print": "console+images (fpv mux, sim IR, semantic) (50%) | plots (50%); plots stacked; graph/topic hidden"
         }
       },
       "groups": {
@@ -29,7 +29,7 @@
     "pluginmanager": {
       "keys": {
         "running-plugins": {
-          "repr": "{'rqt_console/Console': [1], 'rqt_graph/RosGraph': [1], 'rqt_image_view/ImageView': [1, 2], 'rqt_plot/Plot': [1, 2], 'rqt_topic/TopicPlugin': [1]}",
+          "repr": "{'rqt_console/Console': [1], 'rqt_graph/RosGraph': [1], 'rqt_image_view/ImageView': [1, 2, 3], 'rqt_plot/Plot': [1, 2], 'rqt_topic/TopicPlugin': [1]}",
           "type": "repr"
         }
       },
@@ -268,7 +268,7 @@
                   "type": "repr"
                 },
                 "topic": {
-                  "repr": "'/uav/bore_ir/debug_image'",
+                  "repr": "'/uav/fpv/mux_rgb'",
                   "type": "repr"
                 },
                 "zoom1": {
@@ -339,7 +339,78 @@
                   "type": "repr"
                 },
                 "topic": {
-                  "repr": "'/uav/fpv/mux_rgb'",
+                  "repr": "'/uav/bore_ir/image_raw'",
+                  "type": "repr"
+                },
+                "zoom1": {
+                  "repr": "False",
+                  "type": "repr"
+                }
+              },
+              "groups": {}
+            }
+          }
+        },
+        "plugin__rqt_image_view__ImageView__3": {
+          "keys": {},
+          "groups": {
+            "dock_widget__ImageViewWidget": {
+              "keys": {
+                "dock_widget_title": {
+                  "repr": "'Image View (3)'",
+                  "type": "repr"
+                },
+                "dockable": {
+                  "repr": "True",
+                  "type": "repr"
+                },
+                "parent": {
+                  "repr": "None",
+                  "type": "repr"
+                }
+              },
+              "groups": {}
+            },
+            "plugin": {
+              "keys": {
+                "color_scheme": {
+                  "repr": "-1",
+                  "type": "repr"
+                },
+                "dynamic_range": {
+                  "repr": "False",
+                  "type": "repr"
+                },
+                "max_range": {
+                  "repr": "10.0",
+                  "type": "repr"
+                },
+                "mouse_pub_topic": {
+                  "repr": "''",
+                  "type": "repr"
+                },
+                "num_gridlines": {
+                  "repr": "0",
+                  "type": "repr"
+                },
+                "publish_click_location": {
+                  "repr": "False",
+                  "type": "repr"
+                },
+                "rotate": {
+                  "repr": "0",
+                  "type": "repr"
+                },
+                "smooth_image": {
+                  "repr": "False",
+                  "type": "repr"
+                },
+                "toolbar_hidden": {
+                  "repr": "False",
+                  "type": "repr"
+                },
+                "topic": {
+                  "repr": "'/uav/bore_ir/semantic_image'",
                   "type": "repr"
                 },
                 "zoom1": {
