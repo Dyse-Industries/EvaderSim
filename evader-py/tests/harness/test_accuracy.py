@@ -1,4 +1,4 @@
-"""Accuracy gates with placeholder limits: the live estimate and the cohort's selected draw.
+"""Accuracy gates with placeholder limits: the live estimate and the group's selected draw.
 
 The limits live in ``evader_py.host.grade`` and are placeholders until the sizing work sets
 them. These tests fail on numbers, unlike the contract tests beside them.
@@ -70,17 +70,17 @@ def test_p1_live_estimate_accuracy(
 
 
 @pytest.mark.p4
-def test_p4_cohort_accuracy(harness_root: Path, require_path: Callable[[Path], Path]) -> None:
-    """Each cohort's selected draw: RMSE under the placeholder limit and NEES in band."""
-    cohorts = require_path(harness_root / "cohorts")
-    verdicts = sorted(cohorts.glob("*/grade/verdict.json"))
+def test_p4_group_accuracy(harness_root: Path, require_path: Callable[[Path], Path]) -> None:
+    """Each group's selected draw: RMSE under the placeholder limit and NEES in band."""
+    groups = require_path(harness_root / "groups")
+    verdicts = sorted(groups.glob("*/grade/verdict.json"))
     if not verdicts:
-        require_path(cohorts / "missing_verdict")
+        require_path(groups / "missing_verdict")
     lo, hi = NEES_BAND
     for path in verdicts:
         verdict = json.loads(path.read_text())
         top = verdict["scored_draws"][0]
-        cid = verdict["cohort_id"]
+        cid = verdict["group_id"]
         assert top["mean_position_rmse_m"] <= SELECTED_DRAW_RMSE_LIMIT_M, (
             f"{cid}: selected draw RMSE {top['mean_position_rmse_m']:.3f} m > placeholder "
             f"{SELECTED_DRAW_RMSE_LIMIT_M} m"

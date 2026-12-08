@@ -39,10 +39,10 @@ from evader_py.geom.pinhole_frames import (
 )
 
 # Filter R centroid std (px). Tuned from follow-lean bag residual std on version
-# ea2b92459a12e04c rectangle cohort (det residual mean ~4.1 px; prior sizing-note
+# ea2b92459a12e04c rectangle group (det residual mean ~4.1 px; prior sizing-note
 # 0.3 was detector-only and left NEES far too low).
 BRINGUP_SIGMA_C_PX = 4.1
-SIGMA_SOURCE = "cohort centroid residual std, ea2b92459a12e04c rectangle follow bags; was camera-localization-sizing.md 0.3"
+SIGMA_SOURCE = "group centroid residual std, ea2b92459a12e04c rectangle follow bags; was camera-localization-sizing.md 0.3"
 GUESS_SOURCE = "bring-up scale; tune on field and sim runs; not a measurement"
 
 # Initial standard deviation of a calibration name. Not added on a predict.

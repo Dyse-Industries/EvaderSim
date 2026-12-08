@@ -1,6 +1,6 @@
 # Analysis
 
-Interactive GNC and algorithm notebooks. Post-run scored analysis stays in `sim/results/analysis/` and `sim/analysis/`.
+Interactive GNC and algorithm notebooks. Post-run scored analysis is the `evader` command (evader-py); its output is under `sim/results/analysis/`.
 
 ## Component notebooks (`notebooks/`)
 

@@ -134,7 +134,7 @@ class UgvEstimator(Node):
         self.declare_parameter("led_layout_m", Parameter.Type.DOUBLE_ARRAY)
         self.declare_parameter("gate_px", 15.0)  # nearest-centroid gate; bring-up 10–15 px
         # Centroid measurement std (px) written into cam_sigma_px at start. Default tracks
-        # ekf.BRINGUP_SIGMA_C_PX (cohort residual ~4.1 px under follow lean).
+        # ekf.BRINGUP_SIGMA_C_PX (group residual ~4.1 px under follow lean).
         self.declare_parameter("cam_sigma_px", ekf.BRINGUP_SIGMA_C_PX)
         # Start std of X, Y (m), phi (rad), v (m/s). Guesses; the other states start exact.
         self.declare_parameter("initial_std", [0.05, 0.05, 0.02, 0.5])

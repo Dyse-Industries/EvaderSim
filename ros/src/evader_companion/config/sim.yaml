@@ -52,7 +52,7 @@
     rover_model: evadersim_rover
     # Nearest-centroid association gate (bring-up 10–15 px). Raised with cam_sigma_px.
     gate_px: 15.0
-    # Centroid measurement std written into filter R. Cohort residual std on
+    # Centroid measurement std written into filter R. Group residual std on
     # ea2b92459a12e04c rectangle follow bags mean ~4.1 px (was sizing-note 0.3).
     cam_sigma_px: 4.1
     # Keep predicting on RC through brief association gaps. 0.5 s cleared the filter during

@@ -30,20 +30,20 @@ Nodes import `estimation` and `guidance`. Everything under `host` stays off the 
 | Module | Does | Written model |
 | :--- | :--- | :--- |
 | `host.descriptors` | Pure-stdlib JSON descriptor read/write and component registry | [`modelling-core-design.md`](../documentation/modelling-core-design.md) |
-| `host.manifest` | Pure-stdlib manifest hashing, `cohort_id`, and weights-tag/SHA-256 checks | [`modelling-core-design.md`](../documentation/modelling-core-design.md) |
+| `host.manifest` | Pure-stdlib manifest hashing, `group_id`, and weights-tag/SHA-256 checks | [`modelling-core-design.md`](../documentation/modelling-core-design.md) |
 | `host.pipeline` | Generic thread-pooled stage runner (`run_prerun`, `run_stage_pool`) | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.design` | Pre-run `Declare → Fit → Synthesize` CLI (`.parm` parsing + validated `models/*.json`) | [`pipelines.md`](../documentation/pipelines.md) |
+| `host.design` | Pre-run `Declare → Fit → Synthesize` (`.parm` parsing + validated `models/*.json`) | [`pipelines.md`](../documentation/pipelines.md) |
 | `host.analyzers` | Thread-pooled per-model and mission behavioral analyzers (P1) | [`pipelines.md`](../documentation/pipelines.md) |
 | `host.plant.quad` | Host quad plant | [`quad-plant-design.md`](../documentation/simulation/quad-plant-design.md) |
 | `host.stats.consistency` | NEES, NIS, chi-square bands (statistics, not pass lines) | [`pipelines.md`](../documentation/pipelines.md) |
 | `host.stats.tracking` | Viewing-setpoint error after a position loop | [`pipelines.md`](../documentation/pipelines.md) |
 | `host.stats.param_stats` | Pool bags into one analysis folder | [`pipelines.md`](../documentation/pipelines.md) |
 | `host.scenario` | Multi-seed runner and offline 3D replay page | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.postrun` | Post-run orchestrator (default P1; optional P2–P4) | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.analyze` | P1: One bag → structured `runs/<run_id>/` replay folder | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.pool` | P2: Cohort pooling by `cohort_id` into `cohorts/<id>/`, `run_placement.json`, MC distributions | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.simulate` | P3: Monte Carlo replay simulation into `cohorts/<id>/mc/` | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.grade` | P4: Score MC draws against truth into `cohorts/<id>/grade/verdict.json` | [`pipelines.md`](../documentation/pipelines.md) |
+| `host.analyze` | One bag → structured `runs/<stamp>/` replay folder; finds a sim run folder's bag and truth | [`pipelines.md`](../documentation/pipelines.md) |
+| `host.pool` | Pooling by `group_id` into `groups/<id>/`, `run_placement.json`, sampling distributions | [`pipelines.md`](../documentation/pipelines.md) |
+| `host.sample` | Latin hypercube draws from the pooled distributions, replayed into `groups/<id>/mc/` | [`pipelines.md`](../documentation/pipelines.md) |
+| `host.grade` | Grade the draws against truth into `groups/<id>/grade/verdict.json` |
+| `host.prune` | Bags that fail the analyze topic gate; runs with an old manifest schema | [`pipelines.md`](../documentation/pipelines.md) | [`pipelines.md`](../documentation/pipelines.md) |
 
 ## Install
 
@@ -63,17 +63,29 @@ The formatter and the style check are host tools. Python versions and style rule
 .venv/bin/pre-commit install
 ```
 
-## Host CLI & tests
+## The evader command
+
+`pip install -e "./evader-py[analyze]"` puts `evader` on the path (`python -m evader_py` is the same). It reads bags and result folders and never starts the sim; `evadersim` calls it through the analysis container (`evader-py/docker/Dockerfile`). `--root` is an analysis root: `runs/<stamp>/` per analyzed bag, `groups/<group_id>/` per group of runs with the same model, environment and software hashes.
 
 ```bash
-python -m evader_py.host.design CONFIG.json --out DIR [--jobs N]
-python -m evader_py.host.postrun --analysis-root DIR --bag BAG --truth PATH [--stages p1]
-python -m evader_py.host.postrun --analysis-root DIR --stages p2-p4 [--draws N]
-python -m evader_py.host.analyze BAG [--truth PATH] [--params PATH] [--out DIR]
-python -m evader_py.host.pool REPLAY_DIR ... --out DIR
-python -m evader_py.host.simulate REPLAY_DIR ... --pool POOL_DIR --draws N [--seed INT] --out DIR
-python -m evader_py.host.grade REPLAY_DIR ... --mc MC_DIR --out DIR
+evader analyze --root DIR --run RUN_DIR [--stamp STAMP] [--params PATH]   # a sim run folder
+evader analyze --root DIR --bag BAG [--truth PATH] [--params PATH]        # one bag
+evader score --root DIR [--draws 20] [--seed 0] [--world ideal|realistic] [--jobs N]
+evader pool --root DIR          # score's steps one at a time: pool, sample, grade
+evader sample --root DIR [--draws N] [--seed N] [--world W] [--jobs N]
+evader grade --root DIR
+evader design CONFIG.json --out DIR [--jobs N]
+evader scenario --profile slalom --runs 20 --out DIR [--replay]
+evader scenario-page FOLDER
+evader prune bags --results DIR [--open] [--yes]   # dry run without --yes
+evader prune stale --root DIR [--yes]
+```
 
+`score` is pool, then sample, then grade, over every valid folder in `runs/`.
+
+## Tests
+
+```bash
 .venv/bin/python -m pytest evader-py/tests
 pytest evader-py/tests/harness                                  # CI: synthetics + skip missing live artifacts
 pytest evader-py/tests/harness --harness-require                # pipeline health gate after a real run

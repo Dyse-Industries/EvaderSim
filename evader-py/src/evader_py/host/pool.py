@@ -1,11 +1,10 @@
-"""P2 — Pool per-run models and stats by cohort_id into cohort distributions and placement.
+"""Pool per-run models and stats by group_id into group distributions and placement.
 
-python -m evader_py.host.pool REPLAY_DIR [REPLAY_DIR ...] --cohorts-out DIR
+Run as ``evader pool`` (or as the first step of ``evader score``).
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import math
 from collections import defaultdict
@@ -16,7 +15,7 @@ import numpy as np
 
 from evader_py.estimation.ekf import BRINGUP_SIGMA_C_PX, PROCESS_NOISE_STD
 from evader_py.host.descriptors import COMPONENT_NAMES, CONTROLLER_NAMES
-from evader_py.host.replay_io import group_by_cohort
+from evader_py.host.replay_io import split_by_group
 from evader_py.host.stats.fits import fit_placement_inputs, pool_fits
 
 POOL_PARAM_KEYS = (
@@ -40,7 +39,7 @@ PROCESS_NOISE_KEYS = (
 )
 POOL_NOISE_KEYS = ("centroid_std_px",)
 
-# Search candidates for process noise: these multiples of the cohort's configured value.
+# Search candidates for process noise: these multiples of the group's configured value.
 PROCESS_NOISE_SEARCH_SCALES = (0.25, 0.5, 1.0, 2.0, 4.0)
 CAM_SIGMA_FROM_CENTROID = True
 
@@ -97,7 +96,7 @@ def _compute_placement(
     run_ids: list[str],
     pooled_stats: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    """Compute descriptive per-run placement (delta, percentile, robust z) vs cohort.
+    """Compute descriptive per-run placement (delta, percentile, robust z) vs group.
 
     Purely descriptive: emits no boolean verdict or pass/fail cutoff.
     """
@@ -122,8 +121,8 @@ def _compute_placement(
                 rz = 0.0
             per_run.setdefault(rid, {})[stat_key] = {
                 "value": float(val),
-                "cohort_n": n,
-                "cohort_median": median,
+                "group_n": n,
+                "group_median": median,
                 "delta_from_median": delta,
                 "percentile_rank": pct,
                 "robust_z": rz,
@@ -202,19 +201,19 @@ def _summary(vals: list[float]) -> dict[str, Any]:
 
 
 def _one_value(key: str, vals: list[float], rdirs: list[Path]) -> float:
-    """The cohort's configured value; runs in one cohort must agree on it."""
+    """The group's configured value; runs in one group must agree on it."""
     first = vals[0]
     for v, rdir in zip(vals, rdirs, strict=True):
         if not math.isclose(v, first, rel_tol=1e-9, abs_tol=1e-12):
-            raise ValueError(f"configured {key} differs inside the cohort: {first} vs {v} ({rdir})")
+            raise ValueError(f"configured {key} differs inside the group: {first} vs {v} ({rdir})")
     return float(first)
 
 
 def _compute_mc_distributions(rdirs: list[Path]) -> dict[str, Any]:
-    """Split one cohort's inputs to the MC step into measured, configured and search blocks.
+    """Split one group's inputs to the MC step into measured, configured and search blocks.
 
     - ``measured``: values the runs measured, one sample per run (``centroid_std_px``).
-    - ``configured``: the cohort's constant filter settings, one value each.
+    - ``configured``: the group's constant filter settings, one value each.
     - ``search``: candidate values the MC step searches over: process noise at
       ``PROCESS_NOISE_SEARCH_SCALES`` times the configured value, and ``cam_sigma_px`` at the
       configured value and the measured median.
@@ -263,27 +262,27 @@ def _compute_mc_distributions(rdirs: list[Path]) -> dict[str, Any]:
     return {"measured": measured_out, "configured": configured, "search": search}
 
 
-def pool_cohorts(replay_dirs: list[Path], cohorts_dir: Path) -> dict[str, dict[str, Any]]:
-    """Group runs by ``cohort_id`` and write per-cohort distributions, models, stats, and placement."""
+def pool_groups(replay_dirs: list[Path], groups_dir: Path) -> dict[str, dict[str, Any]]:
+    """Group runs by ``group_id`` and write per-group distributions, models, stats, and placement."""
     valid = [rdir for rdir in replay_dirs if not (rdir / "quarantine.json").is_file()]
-    grouped = group_by_cohort(valid)
+    grouped = split_by_group(valid)
 
     written: dict[str, dict[str, Any]] = {}
     for cid, rdirs in grouped.items():
-        cdir = cohorts_dir / cid
+        cdir = groups_dir / cid
         cdir.mkdir(parents=True, exist_ok=True)
 
         run_ids = [_run_id_of(d) for d in rdirs]
         first_manifest = _read_json_if(rdirs[0] / "manifest.json") or {}
-        cohort_manifest = {
-            "cohort_id": cid,
+        group_manifest = {
+            "group_id": cid,
             "n_runs": len(rdirs),
             "runs": run_ids,
             "model": first_manifest.get("model"),
             "env": first_manifest.get("env"),
             "sw": first_manifest.get("sw"),
         }
-        (cdir / "manifest.json").write_text(json.dumps(cohort_manifest, indent=2) + "\n")
+        (cdir / "manifest.json").write_text(json.dumps(group_manifest, indent=2) + "\n")
 
         distributions = _compute_mc_distributions(rdirs)
         (cdir / "distributions.json").write_text(json.dumps(distributions, indent=2) + "\n")
@@ -366,7 +365,7 @@ def pool_cohorts(replay_dirs: list[Path], cohorts_dir: Path) -> dict[str, dict[s
                 [(rid, doc.get("metrics", {})) for rid, doc in mission_docs]
             )
             pooled_mission = {
-                "cohort_id": cid,
+                "group_id": cid,
                 "n_runs": len(mission_docs),
                 "metrics": pooled_mission_metrics,
             }
@@ -378,40 +377,40 @@ def pool_cohorts(replay_dirs: list[Path], cohorts_dir: Path) -> dict[str, dict[s
                 all_placement_inputs[f"mission.{mkey}"] = summary
 
         placement = _compute_placement(run_ids, all_placement_inputs)
-        placement["cohort_id"] = cid
+        placement["group_id"] = cid
         (cdir / "run_placement.json").write_text(json.dumps(placement, indent=2) + "\n")
         written[cid] = {
-            "manifest": cohort_manifest,
+            "manifest": group_manifest,
             "distributions": distributions,
-            "cohort_dir": str(cdir.resolve()),
+            "group_dir": str(cdir.resolve()),
             "placement": placement,
         }
 
     return written
 
 
-def write_cohort_index(cohorts_dir: Path, by_cohort: dict[str, dict[str, Any]]) -> Path:
-    """Write ``index.json`` beside ``cohorts_dir`` listing cohort ids and run counts."""
-    index_path = cohorts_dir.parent / "index.json"
+def write_group_index(groups_dir: Path, by_group: dict[str, dict[str, Any]]) -> Path:
+    """Write ``index.json`` beside ``groups_dir`` listing group ids and run counts."""
+    index_path = groups_dir.parent / "index.json"
     index = {
-        "cohorts": {
+        "groups": {
             cid: {
                 "n_runs": info["manifest"]["n_runs"],
                 "runs": info["manifest"]["runs"],
-                "cohort_dir": cid,
+                "group_dir": cid,
             }
-            for cid, info in sorted(by_cohort.items())
+            for cid, info in sorted(by_group.items())
         }
     }
     index_path.write_text(json.dumps(index, indent=2) + "\n")
     return index_path
 
 
-def pool_replays(replay_dirs: list[Path], cohorts_dir: Path) -> dict[str, Any]:
-    """Pool ``replay_dirs`` into ``cohorts_dir/<cohort_id>/`` and refresh root ``index.json``.
+def pool_replays(replay_dirs: list[Path], groups_dir: Path) -> dict[str, Any]:
+    """Pool ``replay_dirs`` into ``groups_dir/<group_id>/`` and refresh root ``index.json``.
 
-    Each cohort directory receives ``distributions.json``, pooled models/stats, and
-    ``run_placement.json``. Returns a map of ``cohort_id`` → distributions.
+    Each group directory receives ``distributions.json``, pooled models/stats, and
+    ``run_placement.json``. Returns a map of ``group_id`` → distributions.
     """
     if not replay_dirs:
         raise ValueError("at least one REPLAY_DIR is required")
@@ -420,29 +419,7 @@ def pool_replays(replay_dirs: list[Path], cohorts_dir: Path) -> dict[str, Any]:
     if not valid_dirs:
         raise ValueError("no valid replay directories after quarantine filter")
 
-    cohorts_dir.mkdir(parents=True, exist_ok=True)
-    by_cohort = pool_cohorts(valid_dirs, cohorts_dir)
-    write_cohort_index(cohorts_dir, by_cohort)
-    return {cid: info["distributions"] for cid, info in by_cohort.items()}
-
-
-def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for P2 pool."""
-    parser = argparse.ArgumentParser(
-        prog="python -m evader_py.host.pool",
-        description="Pool replay folders into per-cohort models, stats, placement, and MC distributions",
-    )
-    parser.add_argument("replay_dirs", nargs="+", type=Path, help="P1 replay_folder paths")
-    parser.add_argument(
-        "--cohorts-out",
-        required=True,
-        type=Path,
-        help="Output root for cohorts/<cohort_id>/",
-    )
-    args = parser.parse_args(argv)
-    pool_replays(args.replay_dirs, args.cohorts_out)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    groups_dir.mkdir(parents=True, exist_ok=True)
+    by_group = pool_groups(valid_dirs, groups_dir)
+    write_group_index(groups_dir, by_group)
+    return {cid: info["distributions"] for cid, info in by_group.items()}

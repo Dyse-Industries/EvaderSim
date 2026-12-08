@@ -16,7 +16,7 @@ This is the ideal-model check of ``evader-ekf-design.md`` §6.2: the truth car
 is the model the filter is given, unless ``command_noise`` disturbs it. It
 says nothing about the Gazebo car or the field car. Results are unscored.
 
-    python -m evader_py.host.scenario.filter_scenario_runner --profile slalom --runs 20 --out ../sim/results/analysis
+    evader scenario --profile slalom --runs 20 --out RESULTS
 """
 
 from __future__ import annotations
@@ -28,7 +28,6 @@ import logging
 import math
 import os
 import subprocess
-import sys
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -600,9 +599,8 @@ def _json_default(value: np.ndarray | np.floating | np.integer) -> list | float 
 
 def main(argv: Sequence[str] | None = None) -> None:
     """Run one scenario set from the command line and log the consistency summary."""
-    logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     defaults = Config()
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(prog="evader scenario", description=__doc__.split("\n\n")[0])
     parser.add_argument("--profile", choices=sorted(PROFILES), default=defaults.profile)
     parser.add_argument("--runs", type=int, default=defaults.runs)
     parser.add_argument("--seed", type=int, default=defaults.seed)
@@ -632,10 +630,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         metavar=("X", "Y", "PHI", "V"),
     )
     parser.add_argument("--layout", help="JSON file with an N×3 LED layout in the body frame")
-    parser.add_argument(
-        "--out",
-        default=str(Path(__file__).parent / ".." / ".." / "sim" / "results" / "analysis"),
-    )
+    parser.add_argument("--out", required=True, help="folder for analysis_<profile>_<stamp>/")
     parser.add_argument("--replay", action="store_true", help="also write replay.html")
     a = parser.parse_args(argv)
     config = Config(
@@ -673,7 +668,3 @@ def main(argv: Sequence[str] | None = None) -> None:
         from evader_py.host.scenario.scenario_replay_page import write_replay
 
         log.info("wrote %s", write_replay(folder))
-
-
-if __name__ == "__main__":
-    main()

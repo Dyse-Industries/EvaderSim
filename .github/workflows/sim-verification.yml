@@ -1,5 +1,5 @@
-# Sim verification: harness on PR; full cohort+gates on merge to main.
-# Nightly Gazebo runs only when main has moved since the last successful cohort.
+# Sim verification: harness on PR; full sweep+gates on merge to main.
+# Nightly Gazebo runs only when main has moved since the last successful sweep.
 # Component status tables land in $GITHUB_STEP_SUMMARY; pool/grade dirs upload as artifacts.
 name: Sim Verification
 
@@ -8,7 +8,7 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    # Nightly 08:00 UTC — skipped when main is unchanged since last successful cohort
+    # Nightly 08:00 UTC — skipped when main is unchanged since last successful sweep
     - cron: "0 8 * * *"
   workflow_dispatch:
 
@@ -77,14 +77,14 @@ jobs:
           fetch-depth: 1
           ref: main
 
-      - name: Run only if main moved since last successful cohort
+      - name: Run only if main moved since last successful sweep
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           head_sha="$(git rev-parse HEAD)"
-          # Latest successful run of this workflow that executed the cohort job on main.
+          # Latest successful run of this workflow that executed the sweep job on main.
           last_sha="$(
             gh run list \
               --workflow "${{ github.workflow }}" \
@@ -95,7 +95,7 @@ jobs:
               --jq '[.[] | select(.event == "push" or .event == "schedule" or .event == "workflow_dispatch")] | .[0].headSha // empty'
           )"
           echo "main HEAD:  ${head_sha}"
-          echo "last success cohort SHA: ${last_sha:-<none>}"
+          echo "last success sweep SHA: ${last_sha:-<none>}"
           if [[ -n "${last_sha}" && "${last_sha}" == "${head_sha}" ]]; then
             echo "No updates on main since last successful run; skip nightly Gazebo."
             echo "should_run=false" >> "$GITHUB_OUTPUT"
@@ -105,11 +105,11 @@ jobs:
           fi
 
   # ---------------------------------------------------------------------------
-  # Cohort Generation → P1–P4 → per-component gates
+  # Sweep → evader analyze per case → evader score → per-component gates
   # Merge to main, manual dispatch, or nightly when main has new commits.
   # ---------------------------------------------------------------------------
-  cohort-pipeline:
-    name: Cohort + component gates
+  sweep-pipeline:
+    name: Sweep + component gates
     needs: [nightly-guard]
     # always(): nightly-guard is skipped on push/dispatch; still allow those paths.
     if: >
@@ -152,19 +152,20 @@ jobs:
         run: |
           evadersim build companion test analysis
 
-      - name: Cohort generation + P1–P4 analysis
+      - name: Sweep, each case analyzed
         run: |
-          evadersim cohort \
+          evadersim sweep \
             --shapes rectangle triangle asterisk \
             --sizes small medium \
             --speeds nominal fast \
-            --seeds 1
+            --seeds 1 \
+            --no-score
         env:
           EVADER_ANALYSIS_STRICT: "1"
 
-      - name: Heavy rover matched case
+      - name: Heavy rover matched case, then evader score over both rovers
         run: |
-          evadersim cohort \
+          evadersim sweep \
             --shapes rectangle \
             --sizes medium \
             --speeds nominal \
@@ -181,7 +182,7 @@ jobs:
           python -m pytest \
             evader-py/tests/harness/test_p1_replay.py \
             evader-py/tests/harness/test_p2_pool.py \
-            evader-py/tests/harness/test_p3_simulate.py \
+            evader-py/tests/harness/test_p3_sample.py \
             evader-py/tests/harness/test_p4_grade.py \
             evader-py/tests/harness/test_accuracy.py \
             --harness-root="${ANALYSIS_ROOT}" \
@@ -242,11 +243,11 @@ jobs:
               "| :--- | :---: | :--- |",
           ]
 
-          # Detector: P2 pool + P1 residual counts
+          # Detector: pooled distributions + per-run residual counts
           det = os.environ.get("DETECTOR_STATUS", "SKIP")
           det_metrics = "_missing artifacts_"
-          cohorts_dir = root / "cohorts"
-          pool_path = next(iter(sorted(cohorts_dir.glob("*/distributions.json"))), None)
+          groups_dir = root / "groups"
+          pool_path = next(iter(sorted(groups_dir.glob("*/distributions.json"))), None)
           if pool_path is not None and pool_path.is_file():
               dist = json.loads(pool_path.read_text())
               cs = (dist.get("measured") or {}).get("centroid_std_px", {})
@@ -268,10 +269,10 @@ jobs:
               )
           lines.append(f"| **Detector** | {det} | {det_metrics} |")
 
-          # Estimator: P4 top draw
+          # Estimator: top graded draw
           est = os.environ.get("ESTIMATOR_STATUS", "SKIP")
           est_metrics = "_missing verdict_"
-          verdict_path = next(iter(sorted(cohorts_dir.glob("*/grade/verdict.json"))), None)
+          verdict_path = next(iter(sorted(groups_dir.glob("*/grade/verdict.json"))), None)
           if verdict_path is not None and verdict_path.is_file():
               from evader_py.host.grade import NEES_BAND, SELECTED_DRAW_RMSE_LIMIT_M
 
@@ -303,7 +304,7 @@ jobs:
               plat_metrics = f"rover_models={sorted(models)}; gate → {plat}"
           lines.append(f"| **Rover platform** | {plat} | {plat_metrics} |")
 
-          lines.extend(["", f"Artifacts under `{root}/cohorts/`."])
+          lines.extend(["", f"Artifacts under `{root}/groups/`."])
           summary = "\n".join(lines) + "\n"
           path = os.environ["GITHUB_STEP_SUMMARY"]
           with open(path, "a", encoding="utf-8") as fh:
@@ -311,13 +312,13 @@ jobs:
           print(summary)
           PY
 
-      - name: Upload cohorts
+      - name: Upload groups
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: sim-verification-${{ github.run_id }}
           path: |
-            ${{ env.ANALYSIS_ROOT }}/cohorts/
+            ${{ env.ANALYSIS_ROOT }}/groups/
           if-no-files-found: warn
           retention-days: 14
 

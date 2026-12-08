@@ -70,16 +70,16 @@ def _wrap_pi(angle: float) -> float:
     return math.atan2(math.sin(angle), math.cos(angle))
 
 
-def cohort_waypoints(
+def path_waypoints(
     shape: str, size_m: float, pose: dict[str, float], seed: int
 ) -> list[list[float]]:
-    """Closed-path targets in north/east for a cohort shape.
+    """Closed-path targets in north/east for a sweep shape.
 
     ``size_m`` is the characteristic length (rectangle side, triangle side, asterisk
     spoke length). ``seed`` rotates the pattern by ``seed * π/4``.
     """
     if size_m <= 0:
-        raise ValueError(f"COHORT_SIZE_M must be positive, got {size_m}")
+        raise ValueError(f"SWEEP_SIZE_M must be positive, got {size_m}")
     yaw = math.radians(pose["yaw_deg"]) + seed * (math.pi / 4.0)
     cn, ce = float(pose["n"]), float(pose["e"])
     pts: list[tuple[float, float]]
@@ -108,7 +108,7 @@ def cohort_waypoints(
             pts.append((tip_n, tip_e))
             pts.append((0.0, 0.0))
     else:
-        raise ValueError(f"unknown COHORT_SHAPE {shape!r}; expected rectangle|triangle|asterisk")
+        raise ValueError(f"unknown SWEEP_SHAPE {shape!r}; expected rectangle|triangle|asterisk")
     return [[cn + n, ce + e] for n, e in pts]
 
 
@@ -507,7 +507,7 @@ def apply_drive(  # noqa: PLR0913
     rc_path: str = "",
     allow: Callable[[], bool] | None = None,
 ) -> None:
-    """Play the RC rows, follow cohort waypoints, or steer one leg ahead of start."""
+    """Play the RC rows, follow sweep waypoints, or steer one leg ahead of start."""
     with TruthTailer(tru) as tailer:
         if rows is not None:
             run["rc_file"] = rc_path
@@ -517,7 +517,7 @@ def apply_drive(  # noqa: PLR0913
         speed = float(drive["speed_mps"])
         waypoints = drive.get("waypoints")
         if waypoints:
-            run["cohort_waypoints"] = len(waypoints)
+            run["path_waypoints"] = len(waypoints)
             arrived = 0
             prev_n, prev_e = float(pose["n"]), float(pose["e"])
             for target in waypoints:

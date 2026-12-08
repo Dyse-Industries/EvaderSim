@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Write a self-contained 3D replay page for a scenario-runner folder.
 
-    python -m evader_py.host.scenario.scenario_replay_page ../sim/results/analysis/analysis_slalom_<stamp>
+    evader scenario-page RESULTS/analysis_slalom_<stamp>
 
 The page has no external scripts, so it opens offline. It shows the truth
 car and the filter's estimate with its 2-sigma position ellipse, the quad
@@ -16,11 +16,9 @@ page keeps the scenario-runner wording and the bore camera.
 
 from __future__ import annotations
 
-import argparse
 import json
 import logging
 import math
-import sys
 from pathlib import Path
 
 from evader_py.estimation.defaults import bore_camera
@@ -131,16 +129,6 @@ def write_replay(folder: str, out: str | None = None) -> str:
     out = out or str(Path(folder) / "replay.html")
     Path(out).write_text(_PAGE.replace("/*DATA*/null", json.dumps(data, separators=(",", ":"))))
     return out
-
-
-def main() -> None:
-    """Write replay.html for a scenario-runner folder."""
-    logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
-    parser = argparse.ArgumentParser(description="Write replay.html for a scenario-runner folder")
-    parser.add_argument("folder")
-    parser.add_argument("--out")
-    a = parser.parse_args()
-    log.info("wrote %s", write_replay(a.folder, a.out))
 
 
 _PAGE = r"""<!doctype html>
@@ -365,6 +353,3 @@ v.onpointerup=()=>drag=null;v.onwheel=e=>{e.preventDefault();dist=Math.max(2,Mat
 addEventListener("resize",render);matchMedia("(prefers-color-scheme: dark)").addEventListener("change",render);
 render();
 </script></body></html>"""
-
-if __name__ == "__main__":
-    main()

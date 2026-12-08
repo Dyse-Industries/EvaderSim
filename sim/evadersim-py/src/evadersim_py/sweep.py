@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
-"""Generate a seeded closed-path sim cohort; P1 per case, then one P2-P4 pass."""
+"""Run a grid of seeded closed-path track cases; analyze each, then ``evader score`` once."""
 
 from __future__ import annotations
 
 import argparse
 import logging
 import os
-import sys
 from itertools import product
 from pathlib import Path
 
-from evadersim_py.runtime import run_analysis_oneshot, run_test
+from evadersim_py.runtime import ANALYSIS_ROOT, run_evader, run_test
 
 log = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[4]
 SIM_DIR = ROOT / "sim"
-STATUS_PATH = SIM_DIR / "results" / "cohort.status"
+STATUS_PATH = SIM_DIR / "results" / "sweep.status"
 
 SHAPES = ("rectangle", "triangle", "asterisk")
 SIZES = {
@@ -46,10 +45,11 @@ def _append_status(line: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the closed-path cohort sweep; returns process status."""
+    """Run the closed-path sweep; returns process status."""
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(
-        description="Run closed-path cohort sweep (P1 per case, then P2-P4)."
+        prog="evadersim sweep",
+        description="Run the closed-path track grid; analyze each case, then evader score once.",
     )
     parser.add_argument("--shapes", nargs="+", default=list(SHAPES), choices=SHAPES)
     parser.add_argument("--sizes", nargs="+", default=list(SIZES), choices=list(SIZES))
@@ -64,33 +64,33 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--dry-run", action="store_true", help="Print commands without executing")
     parser.add_argument(
-        "--no-postrun",
+        "--no-score",
         action="store_true",
-        help="Skip the P2-P4 pass after the cases (P1 still runs per case)",
+        help="Skip evader score after the cases (each case is still analyzed)",
     )
     args = parser.parse_args(argv)
 
     cases = list(product(args.shapes, args.sizes, args.speeds, range(args.seeds)))
     n = len(cases)
     _reset_status(n, args.rover_model)
-    log.info("cohort: %d cases rover_model=%s (progress: %s)", n, args.rover_model, STATUS_PATH)
+    log.info("sweep: %d cases rover_model=%s (progress: %s)", n, args.rover_model, STATUS_PATH)
 
     failed: list[tuple[str, int]] = []
     for i, (shape, size, speed, seed) in enumerate(cases, start=1):
         rover_suffix = "" if args.rover_model == "evadersim_rover" else f"_{args.rover_model}"
-        case_name = f"cohort_{shape}_{size}_{speed}_s{seed}{rover_suffix}"
+        case_name = f"sweep_{shape}_{size}_{speed}_s{seed}{rover_suffix}"
         label = f"{shape}/{size}/{speed} s{seed} {args.rover_model}"
         left = n - i
-        # A fresh STAMP per case gives each case its own P1 folder (runs/<stamp>).
+        # A fresh STAMP per case gives each case its own analysis folder (runs/<stamp>).
         os.environ.pop("STAMP", None)
         os.environ.update(
             {
                 "TEST": "track",
                 "CASE": case_name,
-                "COHORT_SHAPE": shape,
-                "COHORT_SIZE_M": str(SIZES[size]),
-                "COHORT_SPEED_MPS": str(SPEEDS[speed]),
-                "COHORT_SEED": str(seed),
+                "SWEEP_SHAPE": shape,
+                "SWEEP_SIZE_M": str(SIZES[size]),
+                "SWEEP_SPEED_MPS": str(SPEEDS[speed]),
+                "SWEEP_SEED": str(seed),
                 "ROVER_MODEL": args.rover_model,
                 "PYTHONPATH": (
                     f"{SIM_DIR / 'evadersim-py' / 'src'}:"
@@ -100,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
             }
         )
         _append_status(f"{i}/{n} running {label} ({left} left)")
-        log.info("cohort [%d/%d] %s  (%d left)", i, n, label, left)
+        log.info("sweep [%d/%d] %s  (%d left)", i, n, label, left)
         if args.dry_run:
             _append_status(f"{i}/{n} dry-run {label}")
             continue
@@ -112,41 +112,31 @@ def main(argv: list[str] | None = None) -> int:
         else:
             _append_status(f"{i}/{n} ok {label}")
 
-    # Failed cases are results: they stay in the cohort and P2-P4 still runs.
+    # Failed cases are results: they stay in the analysis root and scoring still runs.
     case_status = 1 if failed else 0
     summary = f"{len(failed)} failed" if failed else "all passed"
     if failed:
-        log.error("cohort: %d/%d cases failed", len(failed), n)
+        log.error("sweep: %d/%d cases failed", len(failed), n)
         for name, code in failed:
             log.error("  %s -> %s", name, code)
 
     if args.dry_run:
         _append_status(f"{n}/{n} done")
-        log.info("cohort: dry-run complete (%d cases)", n)
+        log.info("sweep: dry-run complete (%d cases)", n)
         return 0
 
-    if args.no_postrun:
-        _append_status(f"{n}/{n} done ({summary}; p2-p4 skipped)")
+    if args.no_score:
+        _append_status(f"{n}/{n} done ({summary}; score skipped)")
         return case_status
 
-    _append_status(f"{n}/{n} running p2-p4 ({summary})")
-    log.info("cohort: %d/%d cases ran (%s); running P2-P4", n, n, summary)
-    analysis_root = SIM_DIR / "results" / "analysis"
-    try:
-        sys.path.insert(0, str(ROOT / "evader-py" / "src"))
-        from evader_py.host.postrun import run_postrun
-
-        run_postrun(analysis_root, stages="p2-p4")
-        _append_status(f"{n}/{n} done ({summary})")
-        return case_status
-    except Exception as exc:
-        log.warning("cohort: host postrun failed (%s); falling back to analysis image", exc)
-        status = run_analysis_oneshot(SIM_DIR, stages="p2-p4")
-        if status == 0:
-            _append_status(f"{n}/{n} done ({summary})")
-            return case_status
-        _append_status(f"{n}/{n} failed p2-p4 status_code={status}")
+    _append_status(f"{n}/{n} running evader score ({summary})")
+    log.info("sweep: %d/%d cases ran (%s); running evader score", n, n, summary)
+    status = run_evader(SIM_DIR, "score", "--root", ANALYSIS_ROOT)
+    if status != 0:
+        _append_status(f"{n}/{n} failed score status_code={status}")
         return status
+    _append_status(f"{n}/{n} done ({summary})")
+    return case_status
 
 
 if __name__ == "__main__":

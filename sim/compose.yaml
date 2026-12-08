@@ -4,6 +4,7 @@
 #                                    [--world FILE] [--rc FILE] [--battery-low-fraction F]
 #   evadersim attach                       shell in the running companion
 #   evadersim rqt                          rqt on the companion image (XQuartz)
+#   evadersim sweep                        closed-path track grid, then evader score
 #   evadersim stop
 # Profiles only select services. sim is the browser session. test is one procedure.
 # The companion starts in every run and auto-starts FollowCar (mission client).
@@ -33,11 +34,11 @@ x-env: &env
   # Companion mission client (follow_car | none). Smoke sets none; track sets duration.
   MISSION: ${MISSION:-follow_car}
   FOLLOW_DURATION_S: ${FOLLOW_DURATION_S:-3600.0}
-  # Closed-path cohort sweep (evadersim cohort). Empty = default single-leg track.
-  COHORT_SHAPE: ${COHORT_SHAPE:-}
-  COHORT_SIZE_M: ${COHORT_SIZE_M:-}
-  COHORT_SPEED_MPS: ${COHORT_SPEED_MPS:-}
-  COHORT_SEED: ${COHORT_SEED:-}
+  # Closed path for evadersim sweep. Empty = default single-leg track.
+  SWEEP_SHAPE: ${SWEEP_SHAPE:-}
+  SWEEP_SIZE_M: ${SWEEP_SIZE_M:-}
+  SWEEP_SPEED_MPS: ${SWEEP_SPEED_MPS:-}
+  SWEEP_SEED: ${SWEEP_SEED:-}
   # Default gz-transport partition is "<hostname>:<user>". The harness image inherits
   # companion ENV USER=<host user> even after USER root, so its partition diverges from
   # gz/truth (root) and `gz topic -l` stays empty. Pin one partition for the whole stack.
@@ -304,38 +305,15 @@ services:
       --rover-north $$ROVER_NORTH --rover-east $$ROVER_EAST --rover-heading $$ROVER_HEADING
       --rover-model $$ROVER_MODEL; } 2>&1 | tee $$RUN/rover-model-spawner.log"
 
-  # --- post-run analysis (not the companion; may join truth). Default P1 via analysis/run.sh. ---
+  # evader-py's `evader` command (analyze, score, prune) on sim/results. Not the companion;
+  # may join truth. evadersim passes the command: docker compose run --rm analysis <args>.
   analysis:
     image: evader:analysis
-    build: { context: docker, dockerfile: Dockerfile, target: analysis }
-    profiles: [summary]
-    volumes:
-      - ".:/sim"
-      - "../evader-py:/opt/evader-py"
-      - "../ros/src/evader_companion/config/sim.yaml:/opt/sim.yaml:ro"
-    environment:
-      <<: *env
-      STAMP: ${STAMP:-}
-      PYTHONPATH: /opt/evader-py/src
-      EVADER_SKIP_ANALYSIS: ${EVADER_SKIP_ANALYSIS:-0}
-    working_dir: /sim
-    init: true
-    command: ["/sim/analysis/run.sh"]
-
-  # Optional thin watcher. Not started by evadersim sim. evadersim stop tears it down via profile.
-  analysis-watch:
-    image: evader:analysis
-    build: { context: docker, dockerfile: Dockerfile, target: analysis }
+    build: { context: ../evader-py, dockerfile: docker/Dockerfile }
     profiles: [analysis]
     volumes:
       - ".:/sim"
       - "../evader-py:/opt/evader-py"
       - "../ros/src/evader_companion/config/sim.yaml:/opt/sim.yaml:ro"
-    environment:
-      <<: *env
-      PYTHONPATH: /opt/evader-py/src
-      EVADER_SKIP_ANALYSIS: ${EVADER_SKIP_ANALYSIS:-0}
-      ANALYSIS_POLL_S: ${ANALYSIS_POLL_S:-15}
     working_dir: /sim
     init: true
-    command: ["/sim/analysis/watch.sh"]

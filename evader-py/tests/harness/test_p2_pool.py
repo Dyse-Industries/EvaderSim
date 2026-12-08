@@ -1,4 +1,4 @@
-"""P2 pool distributions contract, per-cohort pooling, and planted degraded-run placement."""
+"""P2 pool distributions contract, per-group pooling, and planted degraded-run placement."""
 
 from __future__ import annotations
 
@@ -65,10 +65,10 @@ def assert_distributions_contract(distributions: dict) -> None:
 def test_p2_distributions_contract(
     harness_root: Path, require_path: Callable[[Path], Path]
 ) -> None:
-    """P2 distributions contract under cohorts/<cohort_id>/distributions.json."""
-    cohorts_dir = require_path(harness_root / "cohorts")
-    dist_paths = sorted(cohorts_dir.glob("*/distributions.json"))
-    assert dist_paths, f"no distributions.json under {cohorts_dir}"
+    """P2 distributions contract under groups/<group_id>/distributions.json."""
+    groups_dir = require_path(harness_root / "groups")
+    dist_paths = sorted(groups_dir.glob("*/distributions.json"))
+    assert dist_paths, f"no distributions.json under {groups_dir}"
     for path in dist_paths:
         assert_distributions_contract(json.loads(require_path(path).read_text()))
 
@@ -76,7 +76,7 @@ def test_p2_distributions_contract(
 @pytest.mark.p2
 def test_p2_planted_replay_meets_contract(tmp_path: Path) -> None:
     """Pooling the planted replay writes the three-block distributions."""
-    out = tmp_path / "cohorts"
+    out = tmp_path / "groups"
     pool_replays([Path(__file__).parent / "data" / "planted_replay"], out)
     paths = list(out.glob("*/distributions.json"))
     assert len(paths) == 1
@@ -84,13 +84,12 @@ def test_p2_planted_replay_meets_contract(tmp_path: Path) -> None:
 
 
 @pytest.mark.p2
-def test_p2_empty_cohort_exits_nonzero(tmp_path: Path) -> None:
-    """P2 empty cohort exits nonzero."""
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    out = tmp_path / "cohorts"
+def test_p2_empty_group_exits_nonzero(tmp_path: Path) -> None:
+    """P2 empty group exits nonzero."""
+    (tmp_path / "runs").mkdir()
+    out = tmp_path / "groups"
     result = subprocess.run(
-        [sys.executable, "-m", "evader_py.host.pool", str(empty), "--cohorts-out", str(out)],
+        [sys.executable, "-m", "evader_py", "pool", "--root", str(tmp_path)],
         check=False,
         capture_output=True,
         text=True,
@@ -162,7 +161,7 @@ def test_p2_planted_degraded_run_lands_at_tail_of_placement(tmp_path: Path) -> N
         "env": {"world_file": "air_ground.sdf"},
         "sw": {"git_commit": "abc123", "git_dirty": False},
     }
-    # Detector noise is identical across runs so they share one cohort_id; mission RMSE degrades.
+    # Detector noise is identical across runs so they share one group_id; mission RMSE degrades.
     nominal_runs = [
         _make_structured_run(
             tmp_path,
@@ -177,14 +176,14 @@ def test_p2_planted_degraded_run_lands_at_tail_of_placement(tmp_path: Path) -> N
         tmp_path, "run_degraded", env_sw=env_sw, centroid_std_px=0.5, position_rmse_m=2.50
     )
 
-    cohorts_out = tmp_path / "cohorts"
-    pool_replays([*nominal_runs, degraded], cohorts_out)
+    groups_out = tmp_path / "groups"
+    pool_replays([*nominal_runs, degraded], groups_out)
 
     index = json.loads((tmp_path / "index.json").read_text())
-    assert len(index["cohorts"]) == 1
-    cohort_dirs = [p for p in cohorts_out.iterdir() if p.is_dir()]
-    assert len(cohort_dirs) == 1
-    cdir = cohort_dirs[0]
+    assert len(index["groups"]) == 1
+    group_dirs = [p for p in groups_out.iterdir() if p.is_dir()]
+    assert len(group_dirs) == 1
+    cdir = group_dirs[0]
     assert (cdir / "models" / "detector.json").is_file()
     assert (cdir / "stats" / "models" / "detector.json").is_file()
     assert (cdir / "stats" / "mission.json").is_file()

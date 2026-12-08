@@ -1,4 +1,4 @@
-"""Model parameter fits: per-run values, high-variance warnings, and cohort pooling."""
+"""Model parameter fits: per-run values, high-variance warnings, and group pooling."""
 
 from __future__ import annotations
 

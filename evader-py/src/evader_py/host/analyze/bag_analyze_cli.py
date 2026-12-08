@@ -1,19 +1,15 @@
 #!/usr/bin/env python
 """Analyze one bag: the filter and the follow law, written to one folder.
 
-    python -m evader_py.host.analyze.bag_analyze_cli path/to/bag.mcap
-    python -m evader_py.host.analyze.bag_analyze_cli path/to/bag.mcap --params path/to/override.yaml
-    python -m evader_py.host.analyze.bag_analyze_cli path/to/bag.mcap --params path/to/override.yaml --truth path/to/truth.jsonl
-
-Parameters come from the bag. ``--params`` replaces only the keys in that file.
-``--truth`` is the only truth source when it is set. With no flag, truth comes
-from the bag, else from ``truth_<stamp>.jsonl`` beside that bag, else from
-``truth.jsonl`` beside that bag, else none. None still runs both replays.
+Run as ``evader analyze``. Parameters come from the bag; ``params_path`` replaces
+only the keys in that file. ``truth_path`` is the only truth source when it is
+set. Without it, truth comes from the bag, else from ``truth_<stamp>.jsonl``
+beside that bag, else from ``truth.jsonl`` beside that bag, else none. None
+still runs both replays.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import logging
 import math
@@ -182,12 +178,13 @@ def execute(
     bag: str | Path,
     params_path: str | Path | None = None,
     truth_path: str | Path | None = None,
-    out: str | Path | None = None,
+    *,
+    out: str | Path,
 ) -> int:
     """Run P1 replay on one bag. Returns 0 when the replay_folder was written, 1 on failure."""
     path = Path(bag)
     run_id = session_stamp(path.name)
-    dest = Path(out) if out is not None else analysis_root() / "runs" / run_id
+    dest = Path(out)
     overlay = Path(params_path) if params_path is not None else None
     truth_file = Path(truth_path) if truth_path is not None else None
 
@@ -345,30 +342,6 @@ def _apply_resolved_config(
     params.setdefault("led_positions_body_m", platform.led_layout_body.tolist())
     params.setdefault("beacon_height_m", platform.beacon_height_m)
     return ["legacy_rover_platform_from_env"]
-
-
-def analysis_root() -> Path:
-    """``sim/results/analysis`` when this tree has that layout, otherwise the working directory."""
-    starts = [Path.cwd(), Path(__file__).resolve()]
-    for start in starts:
-        for parent in (start, *start.parents):
-            if (parent / "evader-py" / "src" / "evader_py").is_dir() and (parent / "sim").is_dir():
-                return parent / "sim" / "results" / "analysis"
-    return Path.cwd()
-
-
-def main(argv: list[str] | None = None) -> int:
-    """The command line. ``--out`` replaces the default results folder."""
-    parser = argparse.ArgumentParser(
-        prog="python -m evader_py.host.analyze",
-        description="Replay a bag and write the analysis folder",
-    )
-    parser.add_argument("bag")
-    parser.add_argument("--params", help="yaml overlay; replaces only the keys it contains")
-    parser.add_argument("--truth", help="truth jsonl; the only truth source when set")
-    parser.add_argument("--out", help="output folder, replaced on each run")
-    args = parser.parse_args(argv)
-    return execute(args.bag, args.params, args.truth, args.out)
 
 
 _NODE_DEFAULTS = {
@@ -602,7 +575,3 @@ def _truth_row(row: dict) -> bool:
     except (KeyError, TypeError, ValueError):
         return False
     return True
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

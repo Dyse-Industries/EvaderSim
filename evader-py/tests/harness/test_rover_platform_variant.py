@@ -1,4 +1,4 @@
-"""Nominal vs heavy rover platform: URDF/descriptor diffs, cohort isolation, harness gate."""
+"""Nominal vs heavy rover platform: URDF/descriptor diffs, group isolation, harness gate."""
 
 from __future__ import annotations
 
@@ -198,24 +198,24 @@ def test_platform_descriptors_differ() -> None:
     }
     m_nom = build_run_manifest("nom", desc_nom)
     m_heavy = build_run_manifest("heavy", desc_heavy)
-    assert m_nom["cohort_id"] != m_heavy["cohort_id"]
+    assert m_nom["group_id"] != m_heavy["group_id"]
 
 
-def test_active_rover_model_splits_env_cohort_identity() -> None:
-    """Recording rover_model (+ active SDF hash when present) changes cohort_id."""
+def test_active_rover_model_splits_env_group_identity() -> None:
+    """Recording rover_model (+ active SDF hash when present) changes group_id."""
     env_nom = collect_env_sw(REPO_ROOT, rover_model=DEFAULT_ROVER_MODEL)
     env_heavy = collect_env_sw(REPO_ROOT, rover_model=HEAVY_ROVER_MODEL)
     assert env_nom["env"]["rover_model"] == DEFAULT_ROVER_MODEL
     assert env_heavy["env"]["rover_model"] == HEAVY_ROVER_MODEL
 
-    # Same descriptors + different env rover identity → different cohort_id
+    # Same descriptors + different env rover identity → different group_id
     # even when SDF files are absent (hashes null); rover_model alone enters the hash.
     shared = {
         "car": car_descriptor(example_parameters(), dt_s=0.05),
         "beacon": beacon_descriptor(0.13, SIM_LED_LAYOUT_BODY),
     }
-    cid_a = build_run_manifest("a", shared, env_sw=env_nom)["cohort_id"]
-    cid_b = build_run_manifest("b", shared, env_sw=env_heavy)["cohort_id"]
+    cid_a = build_run_manifest("a", shared, env_sw=env_nom)["group_id"]
+    cid_b = build_run_manifest("b", shared, env_sw=env_heavy)["group_id"]
     assert cid_a != cid_b
 
     # SDF hashes are only available in the monorepo (companion image has no sim/).
@@ -273,10 +273,10 @@ def _scenario_key(folder: Path) -> tuple[str, float, float] | None:
     mission = folder / "stats" / "mission.json"
     if not mission.is_file():
         return None
-    cohort = (json.loads(mission.read_text()).get("scenario") or {}).get("cohort") or {}
-    if not {"shape", "size_m", "speed_mps"} <= set(cohort):
+    path = (json.loads(mission.read_text()).get("scenario") or {}).get("path") or {}
+    if not {"shape", "size_m", "speed_mps"} <= set(path):
         return None
-    return str(cohort["shape"]), float(cohort["size_m"]), float(cohort["speed_mps"])
+    return str(path["shape"]), float(path["size_m"]), float(path["speed_mps"])
 
 
 def _rover_model(folder: Path) -> str | None:
@@ -308,7 +308,7 @@ def matched_pairs(runs_dir: Path) -> list[tuple[Path, Path, tuple[str, float, fl
 def test_harness_nominal_vs_heavy_platform(
     harness_root: Path, require_path: Callable[[Path], Path]
 ) -> None:
-    """Matched Gazebo replays: distinct cohorts, heavy descriptors, and a harder heavy rover.
+    """Matched Gazebo replays: distinct groups, heavy descriptors, and a harder heavy rover.
 
     Runs pair by (shape, size_m, speed_mps). The heavy rover must need more throttle at the
     commanded speed, or more time to reach it, by the placeholder ``HEAVY_MARGIN``. Mean
@@ -322,7 +322,7 @@ def test_harness_nominal_vs_heavy_platform(
     for nom, heavy, key in pairs:
         nom_man = json.loads((nom / "manifest.json").read_text())
         heavy_man = json.loads((heavy / "manifest.json").read_text())
-        assert nom_man["cohort_id"] != heavy_man["cohort_id"], key
+        assert nom_man["group_id"] != heavy_man["group_id"], key
 
         nom_beacon = json.loads((nom / "models" / "beacon.json").read_text())
         heavy_beacon = json.loads((heavy / "models" / "beacon.json").read_text())

@@ -20,8 +20,8 @@ The common interface is data, not a Python base class. Each component owns its e
 
 ## Shared utilities
 
-The shared weights-tag utility resolves a component’s tag name to its weights directory or the path of a named artifact within it (`weights_root/<component>/<tag>/`). It returns paths without loading weights; an unknown tag produces a lookup error rather than selecting another tag. This path convention is unrelated to post-run `cohort_id` grouping.
+The shared weights-tag utility resolves a component’s tag name to its weights directory or the path of a named artifact within it (`weights_root/<component>/<tag>/`). It returns paths without loading weights; an unknown tag produces a lookup error rather than selecting another tag. This path convention is unrelated to post-run `group_id` grouping.
 
 Tag lookup locates an artifact; manifest hashing verifies its contents. The manifest hashes parameter data using a consistent JSON encoding and hashes external artifacts from their bytes. Compare a computed weights digest with the declared digest: a mismatch is an integrity error, and an unavailable file leaves the digest unverified. Neither condition changes what the JSON reader returns.
 
-The [pipeline design](pipelines.md) owns orchestration, `cohort_id` derivation, and the `runs/` / `cohorts/` layout. Individual component designs own their stage inputs, outputs, conversions and metrics.
+The [pipeline design](pipelines.md) owns orchestration, `group_id` derivation, and the `runs/` / `groups/` layout. Individual component designs own their stage inputs, outputs, conversions and metrics.

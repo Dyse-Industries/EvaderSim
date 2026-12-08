@@ -15,8 +15,10 @@ Run commands from this `sim/` directory.
 | `EVADER_SKIP_BUILD=1` | Skip companion/harness image rebuild |
 | `EVADER_FORCE_BUILD=1` | Rebuild even when images already exist |
 | `evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
-| `evadersim stop` / `down` | Stop containers; one-shot post-run analysis |
-| `evadersim prune [--yes]` | List or delete companion bags that fail the analyze topic gate |
+| `evadersim sweep` | Closed-path track grid; `evader analyze` per case, then `evader score` once (`--overnight` adds the heavy rover) |
+| `evadersim stop` / `down` | Stop containers; then `evader analyze` on the last run |
+
+Analysis, scoring and pruning without the sim are evader-py's `evader` command ([`../evader-py/README.md`](../evader-py/README.md#the-evader-command)).
 
 ## Images
 
@@ -117,9 +119,8 @@ The companion container mounts `sim/results/<test>/<case>/companion/` as `/log`,
 | :--- | :--- |
 | `evadersim-py/` | Sim helpers package (`evadersim_py` import): smoke/track runner, Gazebo ready/spawn, truth, estimates, car driver, follow camera, gz_controls. See [`evadersim-py/README.md`](evadersim-py/README.md). |
 | `scripts/` | Host helpers (`run_set.sh` compatibility) and compose health/spawn stubs |
-| `analysis/` | Post-run launch (`run.sh`) + optional watcher; see [`analysis/README.md`](analysis/README.md) |
 | `assets/` | Static sim content: `params/`, `worlds/`, `models/`; see [`assets/README.md`](assets/README.md) |
-| `docker/` | `Dockerfile` for SITL, Gazebo, clock-bridge, harness, and analysis targets |
+| `docker/` | `Dockerfile` for SITL, Gazebo, clock-bridge and harness targets (the analysis image is `../evader-py/docker/Dockerfile`) |
 
 ## Service + scripts
 

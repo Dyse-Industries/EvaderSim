@@ -15,9 +15,9 @@ from evadersim_py.harness_jsonl import rtf_from_truth, write_json
 from evadersim_py.rover_driver import (
     Sticks,
     apply_drive,
-    cohort_waypoints,
     load_rc,
     path_length_m,
+    path_waypoints,
     rover_state,
 )
 from evadersim_py.sitl_flight_helpers import (
@@ -325,16 +325,16 @@ def main() -> int:
     if rc_path and name != "track":
         raise SystemExit("smoke does not drive; an RC file is only for track")
     rows = load_rc(Path(rc_path)) if rc_path else None
-    shape = os.environ.get("COHORT_SHAPE", "").strip()
+    shape = os.environ.get("SWEEP_SHAPE", "").strip()
     if shape:
         if name != "track":
-            raise SystemExit("COHORT_SHAPE is only valid for track")
+            raise SystemExit("SWEEP_SHAPE is only valid for track")
         if rc_path:
-            raise SystemExit("COHORT_SHAPE and RC_FILE cannot both be set")
-        size_m = float(os.environ["COHORT_SIZE_M"])
-        speed_mps = float(os.environ["COHORT_SPEED_MPS"])
-        seed = int(os.environ.get("COHORT_SEED", "0"))
-        waypoints = cohort_waypoints(shape, size_m, pose, seed)
+            raise SystemExit("SWEEP_SHAPE and RC_FILE cannot both be set")
+        size_m = float(os.environ["SWEEP_SIZE_M"])
+        speed_mps = float(os.environ["SWEEP_SPEED_MPS"])
+        seed = int(os.environ.get("SWEEP_SEED", "0"))
+        waypoints = path_waypoints(shape, size_m, pose, seed)
         drive_cfg = proc.setdefault("drive", {})
         drive_cfg["waypoints"] = waypoints
         drive_cfg["speed_mps"] = speed_mps
@@ -366,11 +366,11 @@ def main() -> int:
         tru = str(run_dir / "truth.jsonl")
         run: dict[str, Any] = {"step": "start", "spawn": pose}
         if shape:
-            run["cohort"] = {
+            run["path"] = {
                 "shape": shape,
-                "size_m": float(os.environ["COHORT_SIZE_M"]),
-                "speed_mps": float(os.environ["COHORT_SPEED_MPS"]),
-                "seed": int(os.environ.get("COHORT_SEED", "0")),
+                "size_m": float(os.environ["SWEEP_SIZE_M"]),
+                "speed_mps": float(os.environ["SWEEP_SPEED_MPS"]),
+                "seed": int(os.environ.get("SWEEP_SEED", "0")),
             }
         t_wall_start = time.monotonic()
         try:

@@ -53,7 +53,7 @@ def test_p1_replay_contract(harness_root: Path, require_path: Callable[[Path], P
 
         if (folder / "manifest.json").is_file():
             manifest = _load_json(folder / "manifest.json")
-            assert "cohort_id" in manifest and "model" in manifest
+            assert "group_id" in manifest and "model" in manifest
             for name in COMPONENT_NAMES:
                 mpath = folder / "models" / f"{name}.json"
                 spath = folder / "stats" / "models" / f"{name}.json"
@@ -76,7 +76,7 @@ def test_p1_bad_bag_exits_nonzero(tmp_path: Path) -> None:
     bag = DATA_DIR / "bad.mcap"
     out = tmp_path / "out"
     result = subprocess.run(
-        [sys.executable, "-m", "evader_py.host.analyze", str(bag), "--out", str(out)],
+        [sys.executable, "-m", "evader_py", "analyze", "--bag", str(bag), "--out", str(out)],
         check=False,
         capture_output=True,
         text=True,

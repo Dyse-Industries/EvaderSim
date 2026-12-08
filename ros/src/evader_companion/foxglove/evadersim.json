@@ -39,10 +39,10 @@
         "frame:base_link_frd": {
           "visible": false
         },
-        "frame:iris/borecam_rgb_link/borecam_rgb": {
+        "frame:quad/borecam_rgb_link/borecam_rgb": {
           "visible": false
         },
-        "frame:iris/downcam_link/downcam": {
+        "frame:quad/downcam_link/downcam": {
           "visible": false
         },
         "frame:base_link": {
@@ -206,10 +206,10 @@
         "frame:base_link_frd": {
           "visible": false
         },
-        "frame:iris/borecam_rgb_link/borecam_rgb": {
+        "frame:quad/borecam_rgb_link/borecam_rgb": {
           "visible": false
         },
-        "frame:iris/downcam_link/downcam": {
+        "frame:quad/downcam_link/downcam": {
           "visible": false
         },
         "frame:base_link": {
@@ -373,10 +373,10 @@
         "frame:base_link_frd": {
           "visible": false
         },
-        "frame:iris/borecam_rgb_link/borecam_rgb": {
+        "frame:quad/borecam_rgb_link/borecam_rgb": {
           "visible": false
         },
-        "frame:iris/downcam_link/downcam": {
+        "frame:quad/downcam_link/downcam": {
           "visible": false
         },
         "frame:base_link": {

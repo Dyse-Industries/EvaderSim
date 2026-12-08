@@ -22,7 +22,7 @@ from evader_py.geom.pinhole_frames import beacon_descriptor, camera_descriptor
 from evader_py.host.descriptors import write_descriptors_dir
 from evader_py.host.grade import grade_mc
 from evader_py.host.manifest import build_run_manifest
-from evader_py.host.simulate import run_simulate
+from evader_py.host.sample import run_sample
 
 CANDIDATE_CAM_SIGMA_PX: tuple[float, ...] = (0.1, 5.0, 100.0)
 FIXED_Q_XY = 0.05
@@ -151,9 +151,9 @@ def _build_replay_dir(spec: ScenarioSpec, replay_dir: Path) -> None:
     _write_jsonl(series / "truth.jsonl", truth)
 
 
-def _build_cohort_distributions(spec: ScenarioSpec, cohort_dir: Path) -> None:
-    """Write a P2 ``distributions.json`` under ``cohort_dir`` whose only search is cam_sigma."""
-    cohort_dir.mkdir(parents=True, exist_ok=True)
+def _build_group_distributions(spec: ScenarioSpec, group_dir: Path) -> None:
+    """Write a P2 ``distributions.json`` under ``group_dir`` whose only search is cam_sigma."""
+    group_dir.mkdir(parents=True, exist_ok=True)
     configured = {
         "process_dt_s": spec.dt_s,
         "beacon_height_m": BEACON_HEIGHT_M,
@@ -174,7 +174,7 @@ def _build_cohort_distributions(spec: ScenarioSpec, cohort_dir: Path) -> None:
         "configured": configured,
         "search": {"cam_sigma_px": [float(v) for v in spec.candidate_cam_sigma_px]},
     }
-    (cohort_dir / "distributions.json").write_text(
+    (group_dir / "distributions.json").write_text(
         json.dumps(distributions, indent=2) + "\n", encoding="utf-8"
     )
 
@@ -182,13 +182,13 @@ def _build_cohort_distributions(spec: ScenarioSpec, cohort_dir: Path) -> None:
 def run_scenario(spec: ScenarioSpec, root: Path) -> dict[str, Any]:
     """Run one offline P3->P4 parameter-learning scenario from ``spec`` and return the verdict."""
     replay_dir = root / "replay"
-    cohorts_dir = root / "cohorts"
+    groups_dir = root / "groups"
     _build_replay_dir(spec, replay_dir)
-    cohort_id = json.loads((replay_dir / "manifest.json").read_text(encoding="utf-8"))["cohort_id"]
-    _build_cohort_distributions(spec, cohorts_dir / cohort_id)
-    run_simulate([replay_dir], cohorts_dir, spec.draws, seed=spec.seed, jobs=1)
-    result = grade_mc([replay_dir], cohorts_dir)
-    return next(iter(result["cohorts"].values()))
+    group_id = json.loads((replay_dir / "manifest.json").read_text(encoding="utf-8"))["group_id"]
+    _build_group_distributions(spec, groups_dir / group_id)
+    run_sample([replay_dir], groups_dir, spec.draws, seed=spec.seed, jobs=1)
+    result = grade_mc([replay_dir], groups_dir)
+    return next(iter(result["groups"].values()))
 
 
 @pytest.fixture(scope="module")

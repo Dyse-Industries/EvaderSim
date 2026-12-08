@@ -9,6 +9,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+# The analysis root as the analysis container sees it (sim/ is mounted at /sim).
+ANALYSIS_ROOT = "/sim/results/analysis"
+
 
 def save_last_run(sim_dir: Path) -> None:
     """Write ``results/.last_run`` from ``TEST`` / ``CASE`` / ``STAMP``."""
@@ -142,19 +145,24 @@ def write_env_manifest(sim_dir: Path) -> None:
         sys.stderr.write(f"env_manifest: skipped ({exc})\n")
 
 
-def run_analysis_oneshot(sim_dir: Path, *, stages: str | None = None) -> int:
-    """One-shot analysis compose service. Default stages come from the environment."""
-    if os.environ.get("EVADER_SKIP_ANALYSIS", "0") in ("1", "true"):
-        sys.stdout.write("analysis: skipped (EVADER_SKIP_ANALYSIS)\n")
-        return 0
-    if not load_last_run(sim_dir):
-        sys.stderr.write("analysis: no results/.last_run; skip one-shot\n")
-        return 0
-    env = os.environ.copy()
-    if stages is not None:
-        env["EVADER_ANALYSIS_STAGES"] = stages
-    env.setdefault("EVADER_ANALYSIS_STAGES", "p1")
+_COMPOSE_RUN = (
+    "docker",
+    "compose",
+    "-p",
+    "sim",
+    "--profile",
+    "analysis",
+    "run",
+    "--rm",
+    "--no-deps",
+)
 
+
+def run_evader(sim_dir: Path, *args: str) -> int:
+    """Run evader-py's ``evader`` command in the analysis container; returns its exit code.
+
+    The container mounts ``sim/`` at ``/sim``, so paths under ``/sim/results`` reach it.
+    """
     if (
         subprocess.run(
             ["docker", "image", "inspect", "evader:analysis"],
@@ -165,42 +173,43 @@ def run_analysis_oneshot(sim_dir: Path, *, stages: str | None = None) -> int:
         != 0
     ):
         subprocess.run(
-            [
-                "docker",
-                "compose",
-                "-p",
-                "sim",
-                "--profile",
-                "summary",
-                "build",
-                "analysis",
-            ],
+            ["docker", "compose", "-p", "sim", "--profile", "analysis", "build", "analysis"],
             cwd=sim_dir,
             check=False,
             stdout=subprocess.DEVNULL,
         )
-
-    proc = subprocess.run(
-        [
-            "docker",
-            "compose",
-            "-p",
-            "sim",
-            "--profile",
-            "summary",
-            "run",
-            "--rm",
-            "--no-deps",
-            "analysis",
-        ],
+    return subprocess.run(
+        [*_COMPOSE_RUN, "analysis", *args],
         cwd=sim_dir,
-        env=env,
         check=False,
+    ).returncode
+
+
+def analyze_last_run(sim_dir: Path) -> int:
+    """``evader analyze`` on ``results/.last_run``; non-zero only with EVADER_ANALYSIS_STRICT=1."""
+    if os.environ.get("EVADER_SKIP_ANALYSIS", "0") in ("1", "true"):
+        sys.stdout.write("analysis: skipped (EVADER_SKIP_ANALYSIS)\n")
+        return 0
+    if not load_last_run(sim_dir):
+        sys.stderr.write("analysis: no results/.last_run; skipped\n")
+        return 0
+    run = f"/sim/results/{os.environ['TEST']}/{os.environ['CASE']}"
+    status = run_evader(
+        sim_dir,
+        "analyze",
+        "--root",
+        ANALYSIS_ROOT,
+        "--run",
+        run,
+        "--stamp",
+        os.environ["STAMP"],
+        "--params",
+        "/opt/sim.yaml",
     )
-    if proc.returncode != 0:
-        sys.stderr.write(f"analysis: one-shot exited {proc.returncode}\n")
+    if status != 0:
+        sys.stderr.write(f"analysis: evader analyze exited {status}\n")
         if os.environ.get("EVADER_ANALYSIS_STRICT", "0") == "1":
-            return proc.returncode
+            return status
     return 0
 
 
@@ -226,11 +235,11 @@ def procedure_status(sim_dir: Path, test: str | None = None, case: str | None = 
 
 
 def run_test(sim_dir: Path, procedure: str) -> int:
-    """Build (unless skipped), run one compose test procedure, tear down, then P1 analysis.
+    """Build (unless skipped), run one compose test procedure, tear down, then ``evader analyze``.
 
     The test container exits 0 so compose does not treat procedure warnings as a
     stack failure. Soft outcomes come from ``run.json`` ``status_code`` and are
-    printed here; that value is returned to the host CLI / cohort.
+    printed here; that value is returned to the host CLI / sweep.
     """
     env = prepare_test_case(sim_dir, procedure)
     write_env_manifest(sim_dir)
@@ -240,12 +249,12 @@ def run_test(sim_dir: Path, procedure: str) -> int:
         f"rover {env['ROVER_NORTH']} N {env['ROVER_EAST']} E heading {env['ROVER_HEADING']} "
         f"model {env['ROVER_MODEL']} ===\n"
     )
-    if os.environ.get("COHORT_SHAPE"):
+    if os.environ.get("SWEEP_SHAPE"):
         sys.stdout.write(
-            f"    cohort: shape={os.environ['COHORT_SHAPE']} "
-            f"size_m={os.environ.get('COHORT_SIZE_M')} "
-            f"speed_mps={os.environ.get('COHORT_SPEED_MPS')} "
-            f"seed={os.environ.get('COHORT_SEED', '0')} case={env['CASE']}\n"
+            f"    path: shape={os.environ['SWEEP_SHAPE']} "
+            f"size_m={os.environ.get('SWEEP_SIZE_M')} "
+            f"speed_mps={os.environ.get('SWEEP_SPEED_MPS')} "
+            f"seed={os.environ.get('SWEEP_SEED', '0')} case={env['CASE']}\n"
         )
     sys.stdout.write(f"    logs: sim/results/{env['TEST']}/{env['CASE']}/\n")
 
@@ -317,7 +326,5 @@ def run_test(sim_dir: Path, procedure: str) -> int:
             f"test: procedure warning status_code={status} "
             f"(see {run_path.relative_to(sim_dir) if run_path.is_file() else run_path})\n"
         )
-    analysis_status = run_analysis_oneshot(sim_dir, stages="p1")
-    if analysis_status != 0 and os.environ.get("EVADER_ANALYSIS_STRICT", "0") == "1":
-        return analysis_status
-    return status
+    analysis_status = analyze_last_run(sim_dir)
+    return analysis_status or status

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import filecmp
 import json
-import subprocess
-import sys
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -13,22 +11,18 @@ from pathlib import Path
 import pytest
 
 from evader_py.host.pool import pool_replays
-from evader_py.host.simulate import latin_hypercube, run_simulate
+from evader_py.host.sample import latin_hypercube, run_sample
 
 DATA_DIR = Path(__file__).parent / "data"
-PLANTED_COHORT = "planted_fixture"
-
-
-def _run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(cmd, check=False, capture_output=True, text=True)
+PLANTED_GROUP = "planted_fixture"
 
 
 @pytest.mark.p3
 def test_p3_mc_contract(harness_root: Path, require_path: Callable[[Path], Path]) -> None:
-    """P3 mc contract under cohorts/<cohort_id>/mc/."""
-    cohorts_dir = require_path(harness_root / "cohorts")
-    mc_dirs = sorted(p for p in cohorts_dir.glob("*/mc") if p.is_dir())
-    assert mc_dirs, f"no mc/ directories under {cohorts_dir}"
+    """P3 mc contract under groups/<group_id>/mc/."""
+    groups_dir = require_path(harness_root / "groups")
+    mc_dirs = sorted(p for p in groups_dir.glob("*/mc") if p.is_dir())
+    assert mc_dirs, f"no mc/ directories under {groups_dir}"
 
     for mdir in mc_dirs:
         require_path(mdir)
@@ -36,7 +30,7 @@ def test_p3_mc_contract(harness_root: Path, require_path: Callable[[Path], Path]
         summary = json.loads(require_path(mdir / "summary.json").read_text())
         n = int(run["draws"])
         assert summary["draws"] == n
-        assert "cohort_id" in run
+        assert "group_id" in run
         width = max(2, len(str(n - 1)))
         for i in range(n):
             draw = mdir / f"draw_{i:0{width}d}"
@@ -54,39 +48,20 @@ def test_p3_seed_determinism(tmp_path: Path) -> None:
     """
     replay = DATA_DIR / "planted_replay"
     stamp = json.loads((replay / "source.json").read_text())["stamp"]
-    cohorts = tmp_path / "cohorts"
-    r1 = _run(
-        [sys.executable, "-m", "evader_py.host.pool", str(replay), "--cohorts-out", str(cohorts)]
-    )
-    assert r1.returncode == 0, r1.stderr
+    groups = tmp_path / "groups"
+    pool_replays([replay], groups)
 
     draws = 2
     outs: list[Path] = []
-    for name, jobs in (("serial", "1"), ("parallel", "2"), ("parallel_again", "2")):
-        # Each pass reuses the same cohorts tree; copy distributions into a fresh tree first.
+    for name, jobs in (("serial", 1), ("parallel", 2), ("parallel_again", 2)):
+        # Each pass reuses the same groups tree; copy distributions into a fresh tree first.
         tree = tmp_path / name
-        src = cohorts / PLANTED_COHORT / "distributions.json"
-        dest = tree / PLANTED_COHORT
+        src = groups / PLANTED_GROUP / "distributions.json"
+        dest = tree / PLANTED_GROUP
         dest.mkdir(parents=True)
         (dest / "distributions.json").write_text(src.read_text())
-        result = _run(
-            [
-                sys.executable,
-                "-m",
-                "evader_py.host.simulate",
-                str(replay),
-                "--cohorts-out",
-                str(tree),
-                "--draws",
-                str(draws),
-                "--seed",
-                "7",
-                "--jobs",
-                jobs,
-            ]
-        )
-        assert result.returncode == 0, result.stderr
-        outs.append(tree / PLANTED_COHORT / "mc")
+        run_sample([replay], tree, draws, seed=7, jobs=jobs)
+        outs.append(tree / PLANTED_GROUP / "mc")
 
     baseline = outs[0]
     compared = 0
@@ -103,23 +78,23 @@ def test_p3_seed_determinism(tmp_path: Path) -> None:
 
 
 def _pooled_planted(tmp_path: Path) -> tuple[Path, Path, dict]:
-    """Pool the planted replay; return (replay, cohorts root, distributions)."""
+    """Pool the planted replay; return (replay, groups root, distributions)."""
     replay = DATA_DIR / "planted_replay"
-    cohorts = tmp_path / "cohorts"
-    pool_replays([replay], cohorts)
-    path = cohorts / PLANTED_COHORT / "distributions.json"
-    return replay, cohorts, json.loads(path.read_text())
+    groups = tmp_path / "groups"
+    pool_replays([replay], groups)
+    path = groups / PLANTED_GROUP / "distributions.json"
+    return replay, groups, json.loads(path.read_text())
 
 
 @pytest.mark.p3
 def test_p3_identical_settings_give_identical_estimates(tmp_path: Path) -> None:
     """Every draw sees the same noise: two draws with the same settings match exactly."""
-    replay, cohorts, dist = _pooled_planted(tmp_path)
+    replay, groups, dist = _pooled_planted(tmp_path)
     dist["search"] = {"cam_sigma_px": [dist["configured"]["cam_sigma_px"]]}
-    (cohorts / PLANTED_COHORT / "distributions.json").write_text(json.dumps(dist))
-    run_simulate([replay], cohorts, 2, seed=3, jobs=1)
+    (groups / PLANTED_GROUP / "distributions.json").write_text(json.dumps(dist))
+    run_sample([replay], groups, 2, seed=3, jobs=1)
     stamp = json.loads((replay / "source.json").read_text())["stamp"]
-    mc = cohorts / PLANTED_COHORT / "mc"
+    mc = groups / PLANTED_GROUP / "mc"
     a = mc / "draw_00" / stamp / "estimates.jsonl"
     b = mc / "draw_01" / stamp / "estimates.jsonl"
     assert a.read_text() == b.read_text()
@@ -139,9 +114,9 @@ def test_latin_hypercube_covers_every_candidate_evenly() -> None:
 @pytest.mark.p3
 def test_p3_realistic_world_records_its_assumptions(tmp_path: Path) -> None:
     """The realistic world runs and names what it could not measure."""
-    replay, cohorts, _ = _pooled_planted(tmp_path)
-    run_simulate([replay], cohorts, 2, seed=0, jobs=1, world="realistic")
-    run = json.loads((cohorts / PLANTED_COHORT / "mc" / "run.json").read_text())
+    replay, groups, _ = _pooled_planted(tmp_path)
+    run_sample([replay], groups, 2, seed=0, jobs=1, world="realistic")
+    run = json.loads((groups / PLANTED_GROUP / "mc" / "run.json").read_text())
     assert run["world"] == "realistic"
     assert run["sample"] == "latin_hypercube"
     (assumptions,) = run["legacy_assumptions"].values()

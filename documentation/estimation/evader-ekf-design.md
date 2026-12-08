@@ -56,7 +56,7 @@ on_beacon_observation(obs, stamp):
 
 ## Verification & Tests
 
-- **Ideal host (`python -m evader_py.host.scenario`, 20 seeds):** NEES and NIS per DOF inside 95% band on ≥90% of counted steps; 0/20 wrong-LED-pair seeds.
+- **Ideal host (`evader scenario`, 20 seeds):** NEES and NIS per DOF inside 95% band on ≥90% of counted steps; 0/20 wrong-LED-pair seeds.
 - **SITL & P1–P4 replay:** `ugv_estimator` runs under `companion.launch.py config:=sim`; offline bag replay and pooling follow [`../pipelines.md`](../pipelines.md).
 
 ## Open Risks

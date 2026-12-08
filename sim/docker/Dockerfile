@@ -4,7 +4,6 @@
 #   gazebo    sitl plus Gazebo Harmonic and the ardupilot_gazebo plugin.
 #   bridge    ROS 2 Jazzy ros_gz_bridge for /clock. This image has no Gazebo.
 #   harness   Test image: companion plus Gazebo client and pymavlink (runs evadersim_py).
-#   analysis  Host post-run tools (mcap reader). Not the companion; may see truth.
 
 FROM ubuntu:24.04 AS sitl
 
@@ -146,35 +145,3 @@ ENV USER=root \
     GZ_PARTITION=evader \
     GZ_SIM_RESOURCE_PATH=/sim/assets/models:/description/models:/sim/assets/worlds \
     FASTDDS_BUILTIN_TRANSPORTS=UDPv4
-
-
-# Post-run analysis. Mounts sim/results and evader-py at runtime. No Gazebo, no ROS DDS.
-# Pins match evader-py core + analyze extras used by host.analyze / pool / simulate / grade.
-FROM ubuntu:24.04 AS analysis
-
-ARG DEBIAN_FRONTEND=noninteractive
-
-RUN apt-get update \
- && apt-get install -y --no-install-recommends \
-        ca-certificates \
-        python3 \
-        python3-pip \
-        python3-venv \
- && rm -rf /var/lib/apt/lists/*
-
-# Keep in sync with evader-py core + [analyze] extras (pyproject.toml).
-RUN python3 -m venv /opt/venv \
- && /opt/venv/bin/pip install --no-cache-dir \
-        "numpy==2.5.5" \
-        "opencv-python-headless==5.1.0.95" \
-        "pyyaml==6.0.2" \
-        "mcap==1.7.0" \
-        "mcap-ros2-support==0.7.0"
-
-ENV VIRTUAL_ENV=/opt/venv \
-    PATH="/opt/venv/bin:${PATH}" \
-    PYTHONPATH=/opt/evader-py/src \
-    PYTHONUNBUFFERED=1
-
-WORKDIR /sim
-CMD ["/sim/analysis/run.sh"]

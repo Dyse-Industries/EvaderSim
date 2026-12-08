@@ -1,11 +1,10 @@
-"""P4 — Score MC draws against replay truth.
+"""Grade sampled draws against replay truth.
 
-python -m evader_py.host.grade REPLAY_DIR [REPLAY_DIR ...] --cohorts-out DIR
+Run as ``evader grade`` (or as the last step of ``evader score``).
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import math
 from pathlib import Path
@@ -14,7 +13,7 @@ from typing import Any
 import numpy as np
 
 from evader_py.host.analyze.replay_folder_writer import series_file
-from evader_py.host.replay_io import group_by_cohort, read_jsonl, replay_id
+from evader_py.host.replay_io import read_jsonl, replay_id, split_by_group
 from evader_py.host.stats import consistency
 
 NEES_NAMES = ("X", "Y", "phi")
@@ -24,7 +23,7 @@ NEES_TARGET_FRACTION = 0.95
 NEES_BAND = (0.85, 0.99)
 # Placeholder accuracy limits (Mr Scott, 2026-12-07): yours to set from the sizing work.
 LIVE_POSITION_RMSE_LIMIT_M = 0.5  # the node's own /ugv/odom against truth, per run
-SELECTED_DRAW_RMSE_LIMIT_M = 0.2  # the selected MC draw's mean position RMSE, per cohort
+SELECTED_DRAW_RMSE_LIMIT_M = 0.2  # the selected MC draw's mean position RMSE, per group
 
 
 def _nees_fraction_inside(
@@ -107,12 +106,12 @@ def rank_draws(scored_draws: list[dict[str, Any]]) -> str:
     return "in_band" if any(row["nees_in_band"] for row in scored_draws) else "none_in_band"
 
 
-def _grade_cohort(
+def _grade_group(
     replay_dirs: list[Path],
     mc_dir: Path,
     out_dir: Path,
     *,
-    cohort_id: str,
+    group_id: str,
 ) -> dict[str, Any]:
     replay_ids = [replay_id(rdir) for rdir in replay_dirs]
     truths: dict[str, list[dict[str, Any]]] = {}
@@ -152,7 +151,7 @@ def _grade_cohort(
     consistency_flag = rank_draws(scored_draws)
     lo, hi = NEES_BAND
     verdict = {
-        "cohort_id": cohort_id,
+        "group_id": group_id,
         "replays": replay_ids,
         "reference": "truth",
         "ranking": "position RMSE among draws with NEES fraction in band",
@@ -168,41 +167,19 @@ def _grade_cohort(
 
 def grade_mc(
     replay_dirs: list[Path],
-    cohorts_dir: Path,
+    groups_dir: Path,
 ) -> dict[str, Any]:
-    """Score every cohort's ``mc/draw_*`` into ``cohorts_dir/<cohort_id>/grade/verdict.json``."""
+    """Score every group's ``mc/draw_*`` into ``groups_dir/<group_id>/grade/verdict.json``."""
     valid_dirs = [rdir for rdir in replay_dirs if not (rdir / "quarantine.json").is_file()]
     if not valid_dirs:
         raise ValueError("no valid replay directories after quarantine filter")
 
-    grouped = group_by_cohort(valid_dirs)
+    grouped = split_by_group(valid_dirs)
     verdicts: dict[str, Any] = {}
     for cid, vdirs in grouped.items():
-        mc_dir = cohorts_dir / cid / "mc"
+        mc_dir = groups_dir / cid / "mc"
         if not mc_dir.is_dir():
-            raise ValueError(f"missing MC cohort for cohort_id {cid!r} at {mc_dir}")
-        grade_out = cohorts_dir / cid / "grade"
-        verdicts[cid] = _grade_cohort(vdirs, mc_dir, grade_out, cohort_id=cid)
-    return {"cohorts": verdicts}
-
-
-def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for P4 grade."""
-    parser = argparse.ArgumentParser(
-        prog="python -m evader_py.host.grade",
-        description="Score MC draws against replay truth across cohorts",
-    )
-    parser.add_argument("replay_dirs", nargs="+", type=Path, help="P1 replay_folder paths")
-    parser.add_argument(
-        "--cohorts-out",
-        required=True,
-        type=Path,
-        help="Cohorts root (reads <id>/mc/, writes <id>/grade/verdict.json)",
-    )
-    args = parser.parse_args(argv)
-    grade_mc(args.replay_dirs, args.cohorts_out)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+            raise ValueError(f"missing MC group for group_id {cid!r} at {mc_dir}")
+        grade_out = groups_dir / cid / "grade"
+        verdicts[cid] = _grade_group(vdirs, mc_dir, grade_out, group_id=cid)
+    return {"groups": verdicts}

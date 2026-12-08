@@ -1,4 +1,4 @@
-"""Tests for pre-run stage runners, post-run stage parsing, and design CLI."""
+"""Tests for pre-run stage runners, replay listing, and design automation."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import pytest
 
 from evader_py.estimation.car_dynamics import load_car
 from evader_py.estimation.defaults import bore_camera
@@ -18,18 +17,7 @@ from evader_py.estimation.rc_mapping import load_rc_mapping
 from evader_py.geom.pinhole_frames import load_beacon, load_camera, save_camera
 from evader_py.host.design import run_design
 from evader_py.host.pipeline import StageHooks, run_prerun
-from evader_py.host.postrun import parse_stages
 from evader_py.host.replay_io import is_valid_replay, list_valid_replays
-
-
-def test_parse_stages_aliases() -> None:
-    """Stage shorthands expand to ordered unique p1..p4 tokens."""
-    assert parse_stages("p1") == ("p1",)
-    assert parse_stages("p2-p4") == ("p2", "p3", "p4")
-    assert parse_stages("p1-p4") == ("p1", "p2", "p3", "p4")
-    assert parse_stages("p1,p3") == ("p1", "p3")
-    with pytest.raises(ValueError):
-        parse_stages("p5")
 
 
 def test_list_valid_replays_skips_quarantine(tmp_path: Path) -> None:

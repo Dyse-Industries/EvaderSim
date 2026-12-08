@@ -1,0 +1,6 @@
+# The analysis image needs only pyproject.toml and src/.
+*
+!pyproject.toml
+!src/
+**/__pycache__
+**/*.egg-info

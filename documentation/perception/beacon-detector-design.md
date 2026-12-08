@@ -66,7 +66,7 @@ on_ir_frame(img, K, dist):
 | :--- | :--- | :--- |
 | **Pre: Fit** | Bench / synthetic IR frames, recall/false-positive target, `models/{camera,beacon}.json` | `models/detector.json` (`threshold`, `min_area`, `max_area`, `match_gate_px`, `max_rms_px`, `min_matched`) |
 | **Post: P1 Analyze** | Recorded MCAP bag (`/uav/beacon/observation`), `truth.jsonl`, `models/detector.json` | `stats/models/detector.json` (`pose_pos_rmse_m`, `pose_rot_rmse_rad`, `valid_pose_recall`, `mean_matched_leds`, `rms_p50_px`, `rms_p95_px`, `wrong_pose_rate`) |
-| **Post: P2 Pool** | Cohort `stats/models/detector.json` | `cohorts/<id>/models/detector.json` (pooled `noise.centroid_std_px`, `noise.pose_std`, `dropout_rate`, `false_blob_rate`) |
+| **Post: P2 Pool** | Group `stats/models/detector.json` | `groups/<id>/models/detector.json` (pooled `noise.centroid_std_px`, `noise.pose_std`, `dropout_rate`, `false_blob_rate`) |
 | **Post: P4 Score** | P3 MC runs, `truth.jsonl` | `verdicts/detector.json` (ranked by `pose_pos_rmse_m`, `valid_pose_recall`, `wrong_pose_rate`) |
 
 ## Defaults & Verification

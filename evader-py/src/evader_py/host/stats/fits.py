@@ -1,11 +1,11 @@
-"""Model parameter fits for post-run analysis (P1) and cohort pooling (P2).
+"""Model parameter fits for post-run analysis (P1) and group pooling (P2).
 
 Each fit is a value with its standard error, the sample count and the method, so a
 reader can tell a measured parameter from a declared one by reading the result
 files. The fits here need no truth, so the same functions can run on a field bag.
 
 Warnings flag a parameter whose fit is too uncertain (one run) or that varies
-between runs much more than each run's own uncertainty (cohort). A warning is not
+between runs much more than each run's own uncertainty (group). A warning is not
 a verdict: the fit is still written and still pooled.
 """
 
@@ -20,7 +20,7 @@ import numpy as np
 # Deliberately loose starting values (person, 2026-12-07: "a generous threshold").
 # One run: warn when the standard error is more than this fraction of the value.
 RELATIVE_STD_WARN = 0.5
-# Cohort: warn when the between-run spread is more than this many times the
+# Group: warn when the between-run spread is more than this many times the
 # median within-run standard error.
 BETWEEN_RUN_SPREAD_WARN = 3.0
 # Contiguous batches for the batch-means standard error. Samples in a run are

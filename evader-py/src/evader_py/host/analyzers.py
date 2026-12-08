@@ -500,7 +500,7 @@ def analyze_mission(
     return {
         "run_id": run_id,
         "scenario": {
-            "cohort": meta.get("cohort"),
+            "path": meta.get("path"),
             "spawn": meta.get("spawn"),
             "completion_step": meta.get("step"),
         },

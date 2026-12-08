@@ -1,4 +1,4 @@
-"""Manifest hashing, weights-tag path resolution, and ``cohort_id`` derivation.
+"""Manifest hashing, weights-tag path resolution, and ``group_id`` derivation.
 
 Pure stdlib: does not import model implementations, NumPy, or learned-model loaders.
 """
@@ -14,8 +14,8 @@ from typing import Any
 # Rover descriptions (Gazebo spawns them; the companion publishes them on /ugv/robot_description).
 ROVER_DESCRIPTION_MODELS = "ros/src/evader_description/models"
 
-# Bump when the keys of the run manifest change; `evadersim prune --stale` reads it.
-MANIFEST_SCHEMA = 1
+# Bump when the keys of the run manifest change; `evader prune --stale` reads it.
+MANIFEST_SCHEMA = 2
 
 
 class WeightsVersionError(LookupError):
@@ -147,7 +147,7 @@ def collect_env_sw(
     """Collect environment (world, SDFs, ArduPilot parms, images) and software (git) identity.
 
     When ``rover_model`` is set, also records the active rover SDF path/hash so two
-    runs that spawn different vehicles get distinct ``cohort_id`` values even though
+    runs that spawn different vehicles get distinct ``group_id`` values even though
     every ``models/*/model.sdf`` is listed under ``model_sdfs``.
     """
     sim_assets = repo_root / "sim" / "assets"
@@ -229,11 +229,11 @@ def build_run_manifest(
     env_sw: dict[str, Any] | None = None,
     source: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build ``manifest.json`` for one run and derive ``cohort_id``.
+    """Build ``manifest.json`` for one run and derive ``group_id``.
 
-    ``cohort_id`` always hashes model descriptors. When both env and sw are present they
+    ``group_id`` always hashes model descriptors. When both env and sw are present they
     are folded into the same hash; otherwise they are recorded as null and runs still
-    cohort by model content.
+    group by model content.
     """
     model_hashes = {
         name: descriptor_hashes(desc, base_dir=base_dir)
@@ -249,12 +249,12 @@ def build_run_manifest(
         sw = None
         payload = {"model": model_hashes}
 
-    cohort_id = canonical_sha256(payload)[:16]
+    group_id = canonical_sha256(payload)[:16]
 
     manifest: dict[str, Any] = {
         "schema": MANIFEST_SCHEMA,
         "run_id": run_id,
-        "cohort_id": cohort_id,
+        "group_id": group_id,
         "model": model_hashes,
         "env": env,
         "sw": sw,

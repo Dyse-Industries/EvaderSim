@@ -73,7 +73,7 @@ def _replay_folders(root: Path) -> list[Path]:
         and not p.name.startswith("analysis_")
         and p.name
         not in {
-            "cohorts",
+            "groups",
             "planted_replay",
             "quarantine",
             "runs",

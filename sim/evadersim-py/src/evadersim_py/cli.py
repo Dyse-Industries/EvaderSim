@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from evadersim_py.runtime import (
-    run_analysis_oneshot,
+    analyze_last_run,
     run_test,
     save_last_run,
 )
@@ -23,8 +23,8 @@ USAGE = """\
 usage: evadersim <verb> [args]
 
   build [all | service...]
-      build compose images. No args or all builds every image (sim, test,
-      summary and analysis profiles); name services to build only those.
+      build compose images. No args or all builds every image (sim, test and
+      analysis profiles); name services to build only those.
   sim [start flags] [compose up args...]
       start the browser session in the background; open http://localhost:8090/
       The companion flies the quad. Take the sticks: the bridge moves Guided to Loiter
@@ -32,16 +32,16 @@ usage: evadersim <verb> [args]
   log [compose logs args...]
       follow compose logs for the running session (default: -f).
   test <smoke|track|all> [start flags]
-      run one procedure on a fresh stack; post-run analysis is P1 only
-  cohort [--shapes ...] [--sizes ...] [--speeds ...] [--seeds N]
-         [--rover-model NAME] [--no-postrun] [--dry-run]
-      run closed-path cohort sweep (rectangle, triangle, asterisk); P1 per case,
-      then one P2-P4 pass over the cohort. Progress log: tail -f sim/results/cohort.status.
+      run one procedure on a fresh stack, then evader analyze on its bag
+  sweep [--shapes ...] [--sizes ...] [--speeds ...] [--seeds N]
+        [--rover-model NAME] [--no-score] [--dry-run]
+      run the closed-path track grid (rectangle, triangle, asterisk); evader analyze
+      per case, then evader score once. Progress log: tail -f sim/results/sweep.status.
       --rover-model selects Gazebo model:// name (default evadersim_rover).
-  super-cohort [--seeds N] [--dry-run]
-      run the full overnight cohort: all shapes/sizes/speeds on evadersim_rover,
-      plus the matched medium/nominal rectangle case on evadersim_rover_heavy.
-      Failed cases are recorded and the run continues; P2-P4 runs once at the end.
+  sweep --overnight [--seeds N] [--dry-run]
+      the full grid on evadersim_rover, plus the matched medium/nominal rectangle
+      case on evadersim_rover_heavy. Failed cases are recorded and the run
+      continues; evader score runs once at the end.
       start flags (sim and test): --rover-north N --rover-east E --rover-heading DEG
       --world FILE --rc FILE [--battery-low-fraction F]
       FILE is under this directory. The world name is the file stem and must match
@@ -57,16 +57,12 @@ usage: evadersim <verb> [args]
       ros2 launch evader_companion rqt.launch.py). The sim must be running.
       write mounts the bringup perspective read-write so a Perspectives Export can replace it.
   stop|down [--no-analysis] [--strict]
-      stop the session and any test; then one-shot P1 analysis.
+      stop the session and any test; then evader analyze on the last run.
       --no-analysis (or EVADER_SKIP_ANALYSIS=1) skips analysis.
       --strict (or EVADER_ANALYSIS_STRICT=1) propagates analysis exit code.
-      EVADER_ANALYSIS_STAGES=p1-p4 requests full cohort scoring after stop.
-  prune [--yes] [--open] [--stale]
-      list (default) or delete companion bags that fail the analyze topic gate
-      (no MCAP, or missing CONSISTENCY_TOPICS). --open also removes bags with
-      no metadata.yaml. Matching truth_<stamp>.jsonl go too. Not run by stop|down.
-      --stale instead lists or deletes analysis/runs folders whose manifest was
-      written by older manifest code (schema mismatch); their bags are kept.
+
+Analysis, scoring and pruning without the sim are evader-py's evader command
+(evader --help); results are under sim/results/analysis.
 """
 
 _WORLD_NAME_RE = re.compile(r'<world name="([^"]*)"')
@@ -398,8 +394,6 @@ def _cmd_stop(sim_dir: Path, args: Sequence[str]) -> None:
             "--profile",
             "test",
             "--profile",
-            "summary",
-            "--profile",
             "analysis",
             "down",
             "--remove-orphans",
@@ -417,37 +411,29 @@ def _cmd_stop(sim_dir: Path, args: Sequence[str]) -> None:
         cwd=sim_dir,
         check=True,
     )
-    raise SystemExit(run_analysis_oneshot(sim_dir))
+    raise SystemExit(analyze_last_run(sim_dir))
 
 
 def _dispatch(sim_dir: Path, cmd: str, args: Sequence[str]) -> None:
-    if cmd == "prune":
-        prev = os.environ.get("PYTHONPATH", "")
-        evader_py = str(sim_dir.parent / "evader-py" / "src")
-        os.environ["PYTHONPATH"] = f"{evader_py}:{prev}" if prev else evader_py
-        _exec([sys.executable, str(sim_dir / "analysis" / "prune_bags.py"), *args])
-
     _require_docker(cmd)
 
-    if cmd == "cohort":
+    if cmd == "sweep":
         prev = os.environ.get("PYTHONPATH", "")
         sim_py = str(sim_dir / "evadersim-py")
         os.environ["PYTHONPATH"] = f"{sim_py}:{prev}" if prev else sim_py
-        _exec([sys.executable, "-m", "evadersim_py.cohort", *args])
-    if cmd == "super-cohort":
-        prev = os.environ.get("PYTHONPATH", "")
-        sim_py = str(sim_dir / "evadersim-py")
-        os.environ["PYTHONPATH"] = f"{sim_py}:{prev}" if prev else sim_py
-        # Failed nominal cases do not stop the heavy phase. P2-P4 runs once, after
-        # the heavy phase, over both rovers' P1 folders.
+        if "--overnight" not in args:
+            _exec([sys.executable, "-m", "evadersim_py.sweep", *args])
+        rest = [a for a in args if a != "--overnight"]
+        # Failed nominal cases do not stop the heavy phase. evader score runs once,
+        # after the heavy phase, over both rovers' analyzed runs.
         nominal = subprocess.run(
-            [sys.executable, "-m", "evadersim_py.cohort", "--no-postrun", *args]
+            [sys.executable, "-m", "evadersim_py.sweep", "--no-score", *rest]
         ).returncode
         heavy = subprocess.run(
             [
                 sys.executable,
                 "-m",
-                "evadersim_py.cohort",
+                "evadersim_py.sweep",
                 "--shapes",
                 "rectangle",
                 "--sizes",
@@ -456,7 +442,7 @@ def _dispatch(sim_dir: Path, cmd: str, args: Sequence[str]) -> None:
                 "nominal",
                 "--rover-model",
                 "evadersim_rover_heavy",
-                *args,
+                *rest,
             ]
         ).returncode
         raise SystemExit(nominal or heavy)
@@ -472,8 +458,6 @@ def _dispatch(sim_dir: Path, cmd: str, args: Sequence[str]) -> None:
                 "sim",
                 "--profile",
                 "test",
-                "--profile",
-                "summary",
                 "--profile",
                 "analysis",
                 "build",

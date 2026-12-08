@@ -28,25 +28,25 @@ def replay_id(replay_dir: Path) -> str:
     return replay_dir.name
 
 
-def cohort_id_of(replay_dir: Path) -> str:
-    """Return ``cohort_id`` from the run manifest.
+def group_id_of(replay_dir: Path) -> str:
+    """Return ``group_id`` from the run manifest.
 
-    Raises ``ValueError`` when the manifest is missing or has no ``cohort_id``.
+    Raises ``ValueError`` when the manifest is missing or has no ``group_id``.
     """
     manifest_path = replay_dir / "manifest.json"
     if not manifest_path.is_file():
         raise ValueError(f"missing manifest.json in {replay_dir}")
-    key = json.loads(manifest_path.read_text()).get("cohort_id")
+    key = json.loads(manifest_path.read_text()).get("group_id")
     if not key:
-        raise ValueError(f"manifest.json in {replay_dir} has no cohort_id")
+        raise ValueError(f"manifest.json in {replay_dir} has no group_id")
     return str(key)
 
 
-def group_by_cohort(replay_dirs: list[Path]) -> dict[str, list[Path]]:
-    """Group replay directories by ``cohort_id``, sorted by key."""
+def split_by_group(replay_dirs: list[Path]) -> dict[str, list[Path]]:
+    """Group replay directories by ``group_id``, sorted by key."""
     grouped: dict[str, list[Path]] = defaultdict(list)
     for rdir in replay_dirs:
-        grouped[cohort_id_of(rdir)].append(rdir)
+        grouped[group_id_of(rdir)].append(rdir)
     return dict(sorted(grouped.items()))
 
 

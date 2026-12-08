@@ -1,11 +1,10 @@
-"""P3 — Monte Carlo simulation from pooled parameter distributions.
+"""Latin hypercube draws from pooled parameter distributions, each replayed on the runs.
 
-python -m evader_py.host.simulate REPLAY_DIR [REPLAY_DIR ...] --cohorts-out DIR --draws N [--seed INT] [--jobs N]
+Run as ``evader sample`` (or as the second step of ``evader score``).
 """
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import os
@@ -29,7 +28,7 @@ from evader_py.host.pool import (
     POOL_PARAM_KEYS,
     PROCESS_NOISE_KEYS,
 )
-from evader_py.host.replay_io import group_by_cohort, read_jsonl, replay_id
+from evader_py.host.replay_io import read_jsonl, replay_id, split_by_group
 from evader_py.host.stats import consistency
 
 POSE_NAMES = ("X", "Y", "phi", "v")
@@ -81,7 +80,7 @@ def _draw_params(
         name: float(values[key])
         for key, name in zip(PROCESS_NOISE_KEYS, ("X", "Y", "phi", "v"), strict=True)
     }
-    # One centroid noise for every draw (the cohort's measured median), so the world is the
+    # One centroid noise for every draw (the group's measured median), so the world is the
     # same across draws and only the filter settings change.
     noise = {key: float(distributions["measured"][key]["p50"]) for key in POOL_NOISE_KEYS}
     noise["cam_sigma_px"] = float(params["cam_sigma_px"])
@@ -372,11 +371,11 @@ def _default_jobs(draws: int) -> int:
     return max(1, min(draws, os.cpu_count() or 1))
 
 
-def _run_cohort_simulate(  # noqa: PLR0913
+def _run_group_sample(  # noqa: PLR0913
     replay_dirs: list[Path],
     distributions: dict[str, Any],
     *,
-    cohort_id: str,
+    group_id: str,
     pool_source: str,
     draws: int,
     out_dir: Path,
@@ -400,7 +399,7 @@ def _run_cohort_simulate(  # noqa: PLR0913
     (out_dir / "run.json").write_text(
         json.dumps(
             {
-                "cohort_id": cohort_id,
+                "group_id": group_id,
                 "replay_dirs": replay_dir_strs,
                 "pool_dir": pool_source,
                 "draws": draws,
@@ -441,7 +440,7 @@ def _run_cohort_simulate(  # noqa: PLR0913
             list(executor.map(_execute_draw, draw_jobs))
 
     summary = {
-        "cohort_id": cohort_id,
+        "group_id": group_id,
         "draws": draws,
         "seed": seed,
         "jobs": workers,
@@ -454,15 +453,15 @@ def _run_cohort_simulate(  # noqa: PLR0913
     return summary
 
 
-def run_simulate(
+def run_sample(
     replay_dirs: list[Path],
-    cohorts_dir: Path,
+    groups_dir: Path,
     draws: int,
     seed: int = 0,
     jobs: int | None = None,
     world: str = "ideal",
 ) -> dict[str, Any]:
-    """Run ``draws`` MC samples into ``cohorts_dir/<cohort_id>/mc/`` for each cohort."""
+    """Run ``draws`` MC samples into ``groups_dir/<group_id>/mc/`` for each group."""
     if draws < 1:
         raise ValueError("draws must be >= 1")
     if world not in WORLDS:
@@ -476,18 +475,18 @@ def run_simulate(
     if not valid_dirs:
         raise ValueError("no valid replay directories after quarantine filter")
 
-    grouped = group_by_cohort(valid_dirs)
+    grouped = split_by_group(valid_dirs)
     summaries: dict[str, Any] = {}
     for cid, vdirs in grouped.items():
-        dist_path = cohorts_dir / cid / "distributions.json"
+        dist_path = groups_dir / cid / "distributions.json"
         if not dist_path.is_file():
-            raise ValueError(f"missing pooled distributions for cohort_id {cid!r} at {dist_path}")
+            raise ValueError(f"missing pooled distributions for group_id {cid!r} at {dist_path}")
         distributions = json.loads(dist_path.read_text())
-        mc_out = cohorts_dir / cid / "mc"
-        summaries[cid] = _run_cohort_simulate(
+        mc_out = groups_dir / cid / "mc"
+        summaries[cid] = _run_group_sample(
             vdirs,
             distributions,
-            cohort_id=cid,
+            group_id=cid,
             pool_source=os.path.relpath(dist_path.resolve(), mc_out.resolve()),
             draws=draws,
             out_dir=mc_out,
@@ -495,49 +494,4 @@ def run_simulate(
             workers=workers,
             world=world,
         )
-    return {"cohorts": summaries}
-
-
-def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for P3 simulate."""
-    parser = argparse.ArgumentParser(
-        prog="python -m evader_py.host.simulate",
-        description="Simulate MC draws from pooled distributions onto replay truth/inputs",
-    )
-    parser.add_argument("replay_dirs", nargs="+", type=Path, help="P1 replay_folder paths")
-    parser.add_argument(
-        "--cohorts-out",
-        required=True,
-        type=Path,
-        help="Cohorts root (reads <id>/distributions.json, writes <id>/mc/)",
-    )
-    parser.add_argument(
-        "--draws", required=True, type=int, help="Number of MC draws (Latin hypercube points)"
-    )
-    parser.add_argument(
-        "--world",
-        choices=WORLDS,
-        default="ideal",
-        help="ideal: truth restarts, recorded LED ids, exact camera pose; realistic: none of those",
-    )
-    parser.add_argument("--seed", type=int, default=0, help="Base RNG seed (default: 0)")
-    parser.add_argument(
-        "--jobs",
-        type=int,
-        default=None,
-        help="Parallel draw workers (default: min(draws, CPU count))",
-    )
-    args = parser.parse_args(argv)
-    run_simulate(
-        args.replay_dirs,
-        args.cohorts_out,
-        args.draws,
-        seed=args.seed,
-        jobs=args.jobs,
-        world=args.world,
-    )
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    return {"groups": summaries}

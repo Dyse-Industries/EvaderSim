@@ -1,11 +1,10 @@
-"""Pre-run config-driven design automation CLI (Declare -> Fit -> Synthesize).
+"""Pre-run config-driven design automation (Declare -> Fit -> Synthesize).
 
-python -m evader_py.host.design CONFIG.json --out DIR [--jobs N]
+Run as ``evader design CONFIG.json --out DIR [--jobs N]``.
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import math
 from collections.abc import Mapping
@@ -275,23 +274,3 @@ def run_design(
     )
     write_manifest(out_dir / "design_manifest.json", manifest)
     return resolved
-
-
-def main(argv: list[str] | None = None) -> int:
-    """CLI entry point for pre-run design automation."""
-    parser = argparse.ArgumentParser(
-        prog="python -m evader_py.host.design",
-        description="Run config-driven pre-run design automation (Declare -> Fit -> Synthesize)",
-    )
-    parser.add_argument("config", type=Path, help="Design configuration JSON file")
-    parser.add_argument(
-        "--out", required=True, type=Path, help="Output directory for models/ and manifest"
-    )
-    parser.add_argument("--jobs", type=int, default=None, help="Thread pool worker count")
-    args = parser.parse_args(argv)
-    run_design(args.config, args.out, jobs=args.jobs)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
