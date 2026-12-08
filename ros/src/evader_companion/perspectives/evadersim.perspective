@@ -29,7 +29,7 @@
     "pluginmanager": {
       "keys": {
         "running-plugins": {
-          "repr": "{'rqt_console/Console': [1], 'rqt_graph/RosGraph': [1], 'rqt_image_view/ImageView': [1, 2, 3, 4], 'rqt_plot/Plot': [1, 2], 'rqt_topic/TopicPlugin': [1]}",
+          "repr": "{'rqt_console/Console': [1], 'rqt_graph/RosGraph': [1], 'rqt_image_view/ImageView': [1, 2], 'rqt_plot/Plot': [1, 2], 'rqt_topic/TopicPlugin': [1]}",
           "type": "repr"
         }
       },
@@ -339,149 +339,7 @@
                   "type": "repr"
                 },
                 "topic": {
-                  "repr": "'/uav/bore_rgb/image_raw'",
-                  "type": "repr"
-                },
-                "zoom1": {
-                  "repr": "False",
-                  "type": "repr"
-                }
-              },
-              "groups": {}
-            }
-          }
-        },
-        "plugin__rqt_image_view__ImageView__3": {
-          "keys": {},
-          "groups": {
-            "dock_widget__ImageViewWidget": {
-              "keys": {
-                "dock_widget_title": {
-                  "repr": "'Image View (3)'",
-                  "type": "repr"
-                },
-                "dockable": {
-                  "repr": "True",
-                  "type": "repr"
-                },
-                "parent": {
-                  "repr": "None",
-                  "type": "repr"
-                }
-              },
-              "groups": {}
-            },
-            "plugin": {
-              "keys": {
-                "color_scheme": {
-                  "repr": "-1",
-                  "type": "repr"
-                },
-                "dynamic_range": {
-                  "repr": "False",
-                  "type": "repr"
-                },
-                "max_range": {
-                  "repr": "10.0",
-                  "type": "repr"
-                },
-                "mouse_pub_topic": {
-                  "repr": "''",
-                  "type": "repr"
-                },
-                "num_gridlines": {
-                  "repr": "0",
-                  "type": "repr"
-                },
-                "publish_click_location": {
-                  "repr": "False",
-                  "type": "repr"
-                },
-                "rotate": {
-                  "repr": "0",
-                  "type": "repr"
-                },
-                "smooth_image": {
-                  "repr": "False",
-                  "type": "repr"
-                },
-                "toolbar_hidden": {
-                  "repr": "False",
-                  "type": "repr"
-                },
-                "topic": {
-                  "repr": "'/uav/fwd_ir/image_raw'",
-                  "type": "repr"
-                },
-                "zoom1": {
-                  "repr": "False",
-                  "type": "repr"
-                }
-              },
-              "groups": {}
-            }
-          }
-        },
-        "plugin__rqt_image_view__ImageView__4": {
-          "keys": {},
-          "groups": {
-            "dock_widget__ImageViewWidget": {
-              "keys": {
-                "dock_widget_title": {
-                  "repr": "'Image View (4)'",
-                  "type": "repr"
-                },
-                "dockable": {
-                  "repr": "True",
-                  "type": "repr"
-                },
-                "parent": {
-                  "repr": "None",
-                  "type": "repr"
-                }
-              },
-              "groups": {}
-            },
-            "plugin": {
-              "keys": {
-                "color_scheme": {
-                  "repr": "-1",
-                  "type": "repr"
-                },
-                "dynamic_range": {
-                  "repr": "False",
-                  "type": "repr"
-                },
-                "max_range": {
-                  "repr": "10.0",
-                  "type": "repr"
-                },
-                "mouse_pub_topic": {
-                  "repr": "''",
-                  "type": "repr"
-                },
-                "num_gridlines": {
-                  "repr": "0",
-                  "type": "repr"
-                },
-                "publish_click_location": {
-                  "repr": "False",
-                  "type": "repr"
-                },
-                "rotate": {
-                  "repr": "0",
-                  "type": "repr"
-                },
-                "smooth_image": {
-                  "repr": "False",
-                  "type": "repr"
-                },
-                "toolbar_hidden": {
-                  "repr": "False",
-                  "type": "repr"
-                },
-                "topic": {
-                  "repr": "'/uav/fwd_rgb/image_raw'",
+                  "repr": "'/uav/fpv/mux_rgb'",
                   "type": "repr"
                 },
                 "zoom1": {
