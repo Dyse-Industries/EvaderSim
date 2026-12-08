@@ -22,8 +22,6 @@ from pathlib import Path
 
 import numpy as np
 
-from evader_py.host.truth_keys import is_truth_row, normalize_truth_row
-
 _HERE = Path(__file__).resolve().parent
 _ROOT = _HERE.parents[4]  # …/src/evader_py/host/stats → repo root
 _DEFAULT_INVENTORY = _HERE / "param_inventory.json"
@@ -367,7 +365,7 @@ def _read_truth(path: Path) -> list[dict]:
         if not line.strip():
             continue
         row = json.loads(line)
-        if isinstance(row, dict) and is_truth_row(normalize_truth_row(row)):
+        if isinstance(row, dict) and "sim_time" in row and "quad" in row and "rover" in row:
             row.pop("kind", None)
             rows.append(row)
     if not rows:

@@ -9,7 +9,7 @@ Static simulation content (not Python): Gazebo worlds, Gazebo models (`model://â
 | World | Use |
 | :--- | :--- |
 | `offroad_drive.sdf` | Sim default: flat grass texture, mud patches, trees for operator drive practice. World frame is ENU. |
-| `air_ground.sdf` | Test default: 1 ms physics step, RTF 1, 200 m dark flat grid ground (IR stand-in). Quad (`iris`) starts at the origin, nose north. |
+| `air_ground.sdf` | Test default: 1 ms physics step, RTF 1, 200 m dark flat grid ground (IR stand-in). Quad (`quad`) starts at the origin, nose north. |
 
 ## Models (`models/`)
 

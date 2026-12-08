@@ -17,8 +17,6 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from evader_py.host.truth_keys import is_truth_row, normalize_truth_row
-
 CONSISTENCY_TOPICS = (
     "/uav/bore_ir/camera_info",
     "/tf_static",
@@ -290,8 +288,8 @@ def _take_truth_msg(data: dict, msg: object) -> None:
     text = getattr(msg, "data", None)
     if not isinstance(text, str):
         return
-    row = normalize_truth_row(json.loads(text))
-    if is_truth_row(row):
+    row = json.loads(text)
+    if "sim_time" in row and "rover" in row and "quad" in row:
         data["truth"].append(row)
 
 

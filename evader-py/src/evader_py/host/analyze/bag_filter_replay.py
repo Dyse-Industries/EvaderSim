@@ -848,7 +848,7 @@ def _yaw(x: float, y: float, z: float, w: float) -> float:
 
 
 def body_at(truth: dict, t: float) -> tuple[list[float], list[list[float]], float]:
-    """Iris position, map-from-body rotation, and tilt at time ``t``. For the replay page."""
+    """Quad position, map-from-body rotation, and tilt at time ``t``. For the replay page."""
     roll, pitch, yaw = _at(truth, t, "roll"), _at(truth, t, "pitch"), _at(truth, t, "yaw_enu")
     rotation = body_rotation(roll, pitch, yaw)
     plant = [_at(truth, t, "quad_e"), _at(truth, t, "quad_n"), _at(truth, t, "quad_z")]

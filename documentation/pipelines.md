@@ -166,7 +166,7 @@ The page says `ideal model (example parameters)`. Coefficients are the example s
 
 ## Frames and time
 
-The Gazebo world frame is ENU. A truth file is NED: `sim_time`, and `rover` and `quad` each with (runs before 2026-12-08: `iris`; readers accept both) `n`, `e`, `d`, `yaw_ned`, `roll_enu`, `pitch_enu`. Speed is not in the file. The beacon frame shares the car model's horizontal position and sits 0.13 m above the model origin.
+The Gazebo world frame is ENU. A truth file is NED: `sim_time`, and `rover` and `quad` each with `n`, `e`, `d`, `yaw_ned`, `roll_enu`, `pitch_enu`. Speed is not in the file. The beacon frame shares the car model's horizontal position and sits 0.13 m above the model origin.
 
 `estimates.jsonl` is `/ugv/odom` in local NED, with the quad position at the fix stamp.
 
