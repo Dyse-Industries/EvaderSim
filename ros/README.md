@@ -1,10 +1,10 @@
 # Companion ROS 2 workspace
 
-ROS 2 Jazzy workspace for the UAV companion computer. One image, `evader-companion`, runs in the simulation and on the Raspberry Pi 5; the two differ only by the config file passed at launch (`config:=sim` or `config:=field`). Node by node: [`../documentation/companion.md`](../documentation/companion.md).
+ROS 2 Jazzy workspace for the UAV companion computer. One image, `evader-companion`, runs in the simulation and on the Raspberry Pi 5; the two differ only by the config file passed at launch (`config:=sim` or `config:=field`). Node by node: [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## Layout
 
-Each package under `src/` has its own short guide: [`src/README.md`](src/README.md). The image files are in [`docker/README.md`](docker/README.md).
+Each package under `src/` has its own short guide:
 
 | Path | Contents |
 | :--- | :--- |
@@ -41,4 +41,4 @@ docker compose run --rm dev bash    # sources /ws/install on top of the image
 
 ## Editor
 
-Autocomplete for `rclpy` and the message packages uses a dev container built on this image. It is not a compose service. [`../documentation/developers.md`](../documentation/developers.md).
+Autocomplete for `rclpy` and the message packages uses a dev container built on this image. It is not a compose service. [`../CONTRIBUTING.md`](../CONTRIBUTING.md).

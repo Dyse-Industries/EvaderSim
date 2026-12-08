@@ -1,6 +1,6 @@
 # evader_guidance
 
-The quad's MAVROS goal server, the setpoint controller it activates, and the mission client that starts FollowCar. See [`documentation/companion.md`](../../../documentation/companion.md).
+The quad's MAVROS goal server, the setpoint controller it activates, and the mission client that starts FollowCar. See [`ros/ARCHITECTURE.md`](../../ARCHITECTURE.md).
 
 | File | Does |
 | :--- | :--- |

@@ -5,8 +5,8 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from evader_py.estimation import beacon
-from evader_py.estimation.example_coefficients import (
+from evader_py.estimation import beacon_detector as beacon
+from evader_py.estimation.defaults import (
     SIM_LED_LAYOUT_BODY,
     SIM_LED_TRIANGLES,
     bore_camera,

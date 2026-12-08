@@ -17,4 +17,4 @@ ros2 launch evader_companion companion.launch.py config:=sim
 ros2 launch evader_companion rqt.launch.py
 ```
 
-Node behavior is [`documentation/companion.md`](../../../documentation/companion.md). Image build is [`../../README.md`](../../README.md).
+Node behavior is [`ros/ARCHITECTURE.md`](../../ARCHITECTURE.md). Image build is [`../../README.md`](../../README.md).

@@ -10,7 +10,7 @@
   "updateRemoteUserUID": true,
   "overrideCommand": true,
   "runArgs": ["--init"],
-  "postCreateCommand": "git config --global --add safe.directory /workspace",
+  "postCreateCommand": "git config --global --add safe.directory /workspace && /opt/.venv/bin/pip install --no-build-isolation --no-deps -e /workspace/sim/evadersim-py",
   "containerEnv": {
     "PYTHONPATH": "/workspace/evader-py:/workspace/sim/evadersim-py:/workspace/ros/src/evader_interfaces:/workspace/ros/src/evader_estimation:/workspace/ros/src/evader_perception:/workspace/ros/src/evader_guidance:/workspace/ros/src/evader_operator:/opt/evader/lib/python3.12/site-packages:/opt/ros/jazzy/lib/python3.12/site-packages:/opt/evader-py"
   },

@@ -17,18 +17,111 @@ import argparse
 import json
 import logging
 import math
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import yaml
 
-from evader_py.estimation.rover_manual_rc import RcChannel
-from evader_py.host.analyze.bag_filter_replay import build_p1_bundle
+from evader_py.estimation.beacon_detector import detector_descriptor
+from evader_py.estimation.car_dynamics import (
+    KINEMATIC,
+    RK2,
+    Model,
+    car_descriptor,
+    car_from_descriptor,
+)
+from evader_py.estimation.defaults import (
+    SIM_LED_LAYOUT_BODY,
+    bore_camera,
+    example_parameters,
+)
+from evader_py.estimation.ekf import (
+    _POSE_STD,
+    BRINGUP_SIGMA_C_PX,
+    PROCESS_NOISE_STD,
+    estimator_descriptor,
+)
+from evader_py.estimation.rc_mapping import RcChannel, rc_mapping_descriptor
+from evader_py.geom.pinhole_frames import CameraGeometry, beacon_descriptor, camera_descriptor
+from evader_py.guidance.viewing_follow import FollowGains, follow_descriptor
+from evader_py.host.analyze.bag_filter_replay import build_p1_bundle, join_tracking, replay_tracking
 from evader_py.host.analyze.companion_bag_reader import (
     CONSISTENCY_TOPICS,
     open_record,
     session_stamp,
 )
-from evader_py.host.analyze.replay_folder_writer import write_replay_folder
+from evader_py.host.analyze.replay_folder_writer import write_json, write_replay_folder
+from evader_py.host.analyzers import analyze_all
+from evader_py.host.manifest import build_run_manifest, find_env_sw_for_bag
+from evader_py.host.plant.quad import NavigationError, QuadParameters, quad_descriptor
+
+
+def build_descriptors_from_replay(
+    params: dict[str, Any],
+    *,
+    noise: dict[str, Any] | None = None,
+    camera: CameraGeometry | None = None,
+    follow_gains: FollowGains | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Build all 8 component descriptors for a P1 replay, explicitly resolving defaults."""
+    _ = noise
+    cam_geom = camera
+    if cam_geom is None and "camera_intrinsics" in params:
+        intr = params["camera_intrinsics"]
+        cam_geom = replace(
+            bore_camera(),
+            f_px=float(intr["fx"]),
+            cx=float(intr["cx"]),
+            cy=float(intr["cy"]),
+            dist=None,
+        )
+    if cam_geom is None:
+        cam_geom = bore_camera()
+    fg = (
+        FollowGains(
+            kp=0.5,
+            kff=1.0,
+            kz=0.5,
+            height_m=20.0,
+            v_max=5.0,
+            vz_max=2.0,
+            k_yaw=0.5,
+            yaw_rate_max=1.0,
+            trail=((0.0, 0.0),),
+        )
+        if follow_gains is None
+        else follow_gains
+    )
+    configured_centroid_std = float(params.get("cam_sigma_px", BRINGUP_SIGMA_C_PX))
+    led_layout = params.get("led_positions_body_m", SIM_LED_LAYOUT_BODY)
+    return {
+        "car": car_descriptor(example_parameters(), dt_s=float(params["process_dt_s"])),
+        "camera": camera_descriptor(cam_geom),
+        "beacon": beacon_descriptor(float(params["beacon_height_m"]), led_layout),
+        "detector": detector_descriptor(
+            min_matched=4, centroid_std_px=configured_centroid_std, pose_std=_POSE_STD
+        ),
+        "estimator": estimator_descriptor(
+            process_dt_s=float(params["process_dt_s"]),
+            cam_sigma_px=configured_centroid_std,
+            gate_px=float(params["gate_px"]),
+            lost_after_s=float(params["lost_after_s"]),
+            locked_hold_s=float(params.get("locked_hold_s", 1.5)),
+            initial_std=params["initial_std"],
+            process_noise_std=params.get("process_noise_std", PROCESS_NOISE_STD),
+        ),
+        "quad": quad_descriptor(QuadParameters(), NavigationError()),
+        "follow": follow_descriptor(fg),
+        "rc_mapping": rc_mapping_descriptor(
+            steer_channel=int(params["steer_channel"]),
+            throttle_channel=int(params["throttle_channel"]),
+            steer_rc=params["steer_rc"],
+            throttle_rc=params["throttle_rc"],
+            steering_reversed_when_reversing=bool(params["steering_reversed_when_reversing"]),
+        ),
+    }
+
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +151,23 @@ class Stop(Exception):
         self.detail = detail
 
 
+def _find_run_meta(bag_path: Path) -> dict | None:
+    """Locate ``run.json`` written by the sim test runner beside a companion bag."""
+    for candidate in (
+        bag_path.parent / "run.json",
+        bag_path.parent.parent / "run.json",
+        bag_path.parent.parent.parent / "run.json",
+    ):
+        if candidate.is_file():
+            try:
+                data = json.loads(candidate.read_text())
+                if isinstance(data, dict):
+                    return data
+            except (OSError, json.JSONDecodeError):
+                continue
+    return None
+
+
 def execute(
     bag: str | Path,
     params_path: str | Path | None = None,
@@ -66,7 +176,8 @@ def execute(
 ) -> int:
     """Run P1 replay on one bag. Returns 0 when the replay_folder was written, 1 on failure."""
     path = Path(bag)
-    dest = Path(out) if out is not None else analysis_root() / path.stem
+    run_id = session_stamp(path.name)
+    dest = Path(out) if out is not None else analysis_root() / "runs" / run_id
     overlay = Path(params_path) if params_path is not None else None
     truth_file = Path(truth_path) if truth_path is not None else None
 
@@ -83,13 +194,78 @@ def execute(
         bundle = build_p1_bundle(data, params, truth["rows"])
     except (Stop, Exception) as exc:
         log.error("analyze: FAIL (%s)", exc)
+        check = exc.check if isinstance(exc, Stop) else type(exc).__name__
+        write_json(
+            dest / "quarantine.json",
+            {"reason": str(exc), "check": check, "status": 1, "bag": str(path)},
+        )
         return 1
 
     source = {
         "path": str(path.resolve().parent),
         "name": path.name,
-        "stamp": session_stamp(path.stem),
+        "stamp": run_id,
     }
+    tracking_rows = None
+    tracking_stats = None
+    follow_gains = None
+    try:
+        if overlay is not None:
+            raw_overlay = _read_overlay(overlay)
+            merged_follow = dict(params)
+            merged_follow.update(raw_overlay)
+            if all(
+                k in merged_follow
+                for k in (
+                    "follow.kp",
+                    "follow.kff",
+                    "follow.kz",
+                    "follow.height_m",
+                    "follow.v_max",
+                    "follow.vz_max",
+                    "follow.k_yaw",
+                    "follow.yaw_rate_max",
+                    "follow.trail_m",
+                )
+            ):
+                tr_rec = replay_tracking(data, merged_follow)
+                follow_gains = tr_rec["gains"]
+                tracking_rows = tr_rec["rows"]
+                tracking_stats = join_tracking(tr_rec, truth["rows"]).get("stats")
+    except Exception:
+        pass
+
+    descriptors = build_descriptors_from_replay(
+        bundle["params"],
+        noise=bundle["noise"],
+        camera=bundle["geometry"],
+        follow_gains=follow_gains,
+    )
+    car_params, car_dt = car_from_descriptor(descriptors["car"])
+    car_model = Model(car_params, car_dt, KINEMATIC, RK2)
+    run_meta = _find_run_meta(path)
+    model_stats, mission_stats = analyze_all(
+        descriptors,
+        run_id=run_id,
+        inputs=bundle["inputs"],
+        observations=bundle["observations"],
+        estimates=bundle["estimates"],
+        truth_rows=bundle["truth"],
+        noise_summary=bundle["noise"],
+        metrics_summary=bundle["metrics"],
+        geometry=bundle["geometry"],
+        layout_m=bundle["layout"],
+        beacon_height_m=float(bundle["params"]["beacon_height_m"]),
+        car_model=car_model,
+        bag_data=data,
+        raw_truth_rows=truth["rows"],
+        tracking_rows=tracking_rows,
+        tracking_stats=tracking_stats,
+        run_meta=run_meta,
+    )
+    env_sw = find_env_sw_for_bag(path)
+    manifest = build_run_manifest(run_id, descriptors, env_sw=env_sw, source=source)
+
     write_replay_folder(
         dest,
         source=source,
@@ -102,6 +278,10 @@ def execute(
         },
         noise=bundle["noise"],
         metrics=bundle["metrics"],
+        manifest=manifest,
+        descriptors=descriptors,
+        model_stats=model_stats,
+        mission_stats=mission_stats,
     )
     return 0
 

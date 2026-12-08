@@ -44,6 +44,22 @@ TEST=${TEST}
 CASE=${CASE}
 STAMP=${STAMP}
 EOF
+# Record env/sw identity (git commit, world/SDF/parm hashes, image digests) for run manifests.
+python3 - "$PWD/.." "results/$TEST/$CASE/env_manifest.json" "${WORLD_FILE}" <<'PY' || true
+import json, subprocess, sys
+from pathlib import Path
+repo_root = Path(sys.argv[1]).resolve()
+out_path = Path(sys.argv[2])
+world_file = sys.argv[3]
+sys.path.insert(0, str(repo_root / "evader-py"))
+from evader_py.host.manifest import collect_env_sw
+digests = {}
+for img in ("evader:companion", "evader:test", "evader:analysis"):
+    r = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", img], check=False, capture_output=True, text=True)
+    if r.returncode == 0 and r.stdout.strip():
+        digests[img] = r.stdout.strip()
+out_path.write_text(json.dumps(collect_env_sw(repo_root, world_file=world_file, image_digests=digests), indent=2) + "\n")
+PY
 echo "=== $TEST  world $WORLD_NAME  car ${CAR_NORTH} N ${CAR_EAST} E heading ${CAR_HEADING} ==="
 if [ -n "${COHORT_SHAPE:-}" ]; then
   echo "    cohort: shape=${COHORT_SHAPE} size_m=${COHORT_SIZE_M} speed_mps=${COHORT_SPEED_MPS} seed=${COHORT_SEED:-0} case=${CASE}"

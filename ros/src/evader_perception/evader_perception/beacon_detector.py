@@ -13,8 +13,8 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
 
 from evader_msg_io import Ros2BeaconObservationPub
-from evader_py.estimation import beacon
-from evader_py.estimation.example_coefficients import SIM_LED_LAYOUT_BODY, SIM_LED_TRIANGLES
+from evader_py.estimation import beacon_detector as beacon
+from evader_py.estimation.defaults import SIM_LED_LAYOUT_BODY, SIM_LED_TRIANGLES
 
 
 class BeaconDetector(LifecycleNode):

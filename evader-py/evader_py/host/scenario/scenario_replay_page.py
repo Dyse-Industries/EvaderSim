@@ -23,7 +23,7 @@ import math
 import sys
 from pathlib import Path
 
-from evader_py.estimation.example_coefficients import bore_camera
+from evader_py.estimation.defaults import bore_camera
 
 log = logging.getLogger(__name__)
 

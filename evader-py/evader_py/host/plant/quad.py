@@ -15,8 +15,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from evader_py.estimation.example_coefficients import bore_camera
-from evader_py.estimation.measurement import camera_in_map
+from evader_py.estimation.defaults import bore_camera
+from evader_py.estimation.ekf_measurement import camera_in_map
 from evader_py.geom.pinhole_frames import rodrigues
 
 GRAVITY = 9.80665
@@ -131,3 +131,74 @@ def camera(pose: Pose) -> tuple[np.ndarray, np.ndarray]:
 def tilt_rad(pose: Pose) -> float:
     """Angle between body z and map up, in radians."""
     return math.acos(max(-1.0, min(1.0, float(pose.rotation[2, 2]))))
+
+
+QUAD_DEFAULT_BASE = "quad_first_order_v1"
+
+
+def quad_descriptor(
+    params: QuadParameters,
+    nav_error: NavigationError,
+    *,
+    base: str = QUAD_DEFAULT_BASE,
+) -> dict:
+    """Build the ``quad`` descriptor from ``QuadParameters`` and ``NavigationError``."""
+    return {
+        "name": "quad",
+        "base": base,
+        "params": {
+            "tau_s": float(params.tau_s),
+            "drag_per_m": float(params.drag_per_m),
+            "max_tilt_rad": float(params.max_tilt_rad),
+        },
+        "noise": {
+            "attitude_bias_std_rad": float(nav_error.attitude_bias_std_rad),
+            "attitude_noise_rad": float(nav_error.attitude_noise_rad),
+            "position_noise_m": float(nav_error.position_noise_m),
+        },
+    }
+
+
+def quad_from_descriptor(desc: dict) -> tuple[QuadParameters, NavigationError]:
+    """Validate and convert a ``quad`` descriptor to ``(QuadParameters, NavigationError)``."""
+    p = desc["params"]
+    n = desc["noise"]
+    qp = QuadParameters(
+        tau_s=float(p["tau_s"]),
+        drag_per_m=float(p["drag_per_m"]),
+        max_tilt_rad=float(p["max_tilt_rad"]),
+    )
+    ne = NavigationError(
+        attitude_bias_std_rad=float(n["attitude_bias_std_rad"]),
+        attitude_noise_rad=float(n["attitude_noise_rad"]),
+        position_noise_m=float(n["position_noise_m"]),
+    )
+    return qp, ne
+
+
+def save_quad(
+    params: QuadParameters,
+    nav_error: NavigationError,
+    path: object,
+    *,
+    base: str = QUAD_DEFAULT_BASE,
+) -> dict:
+    """Write ``models/quad.json`` to ``path``."""
+    from pathlib import Path
+
+    from evader_py.host.descriptors import write_descriptor
+
+    desc = quad_descriptor(params, nav_error, base=base)
+    write_descriptor(desc, Path(path))
+    return desc
+
+
+def load_quad(path: object) -> tuple[QuadParameters, NavigationError, dict]:
+    """Read and validate ``(QuadParameters, NavigationError, descriptor)`` from ``models/quad.json``."""
+    from pathlib import Path
+
+    from evader_py.host.descriptors import read_descriptor
+
+    desc = read_descriptor(Path(path))
+    qp, ne = quad_from_descriptor(desc)
+    return qp, ne, desc

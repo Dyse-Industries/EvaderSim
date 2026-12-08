@@ -1,23 +1,31 @@
 # Documentation
 
-Run a procedure first: [`start.md`](start.md). What the three pipelines compute, and which numbers are verdicts, is [`pipelines.md`](pipelines.md).
+Start the sim first: [`quickstart.md`](quickstart.md). What the three pipelines compute, and which numbers are verdicts, is [`pipelines.md`](pipelines.md).
 
-| Page | What you open it for |
+## Overview
+
+| Page | Covers |
 | :--- | :--- |
-| [`start.md`](start.md) | Docker, the three procedures, and the optional driving session |
+| [`quickstart.md`](quickstart.md) | Docker build, browser driving session, rqt, and smoke/track tests |
+| [`system.md`](system.md) | The stack that runs and component boundaries |
+| [`modelling-core-design.md`](modelling-core-design.md) | Model lifecycle, descriptor format, consumer responsibilities, and shared utilities |
 | [`pipelines.md`](pipelines.md) | Scored sim, bag replay, and the host runner |
-| [`system.md`](system.md) | The stack that runs |
-| [`sitl.md`](sitl.md) | Images, services, and ports |
-| [`analysis/`](analysis/README.md) | Bag and truth file formats |
-| [`companion.md`](companion.md) | The nodes, and the open items |
-| [`algorithms.md`](algorithms.md) | `evader-py` modules |
 
-| Folder | What you open it for |
+## Design & research
+
+| Folder | Covers |
 | :--- | :--- |
-| [`estimation/`](estimation/README.md) | Car model, filter, measurement |
-| [`perception/`](perception/README.md) | Beacon sizing and the LED layout study |
-| [`simulation/`](simulation/README.md) | Quad plant and the browser controller's requirements |
-| [`conops/`](conops/README.md) | Later field operations. Not the procedures in `start.md` |
-| [`datasets/`](datasets/README.md) | What a recorded run should contain. The manifest is not built |
+| [`sensors/`](sensors/README.md) | IR camera + LED beacon model, quad IMU/compass pose sensors, and camera attitude dynamics |
+| [`estimation/`](estimation/README.md) | Car model, filter, measurement, and model verification harness |
+| [`perception/`](perception/README.md) | Beacon detector, camera localization sizing, and LED layout study |
+| [`simulation/`](simulation/README.md) | Quad plant, operator RC, FPV, and Bevy + Rapier3D SITL proposal |
+| [`adr/`](adr/0001-bevy-rapier-sitl-simulator.md) | Architecture Decision Records |
+| [`conops/`](conops/README.md) | Field operational concepts |
 
-[`developers.md`](developers.md) is the editor container and the style check.
+## Code & operations
+
+- [`../sim/README.md`](../sim/README.md) — SITL images, services, ports, CLI, and test procedures
+- [`../ros/README.md`](../ros/README.md) & [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md) — Companion ROS 2 workspace, nodes, interfaces, and open items
+- [`../evader-py/README.md`](../evader-py/README.md) — Pure-Python algorithms, module map, and host verification CLI
+- [`../analysis/README.md`](../analysis/README.md) — Interactive GNC and algorithm notebooks
+- [`../CONTRIBUTING.md`](../CONTRIBUTING.md) — Editor devcontainer and style rules

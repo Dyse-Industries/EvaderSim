@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from evader_py.estimation.car_dynamics import Model, State
-from evader_py.estimation.measurement import (
+from evader_py.estimation.ekf_measurement import (
     NoMeasurement,
     PixelUpdate,
     associate,
@@ -27,7 +27,7 @@ from evader_py.estimation.measurement import (
     pixel_measurement,
     pose_jacobian,
 )
-from evader_py.estimation.measurement import (
+from evader_py.estimation.ekf_measurement import (
     _body_in_optical as beacon_rotation,
 )
 from evader_py.geom.param_provenance import Record
@@ -174,7 +174,7 @@ def predict(
 ) -> Estimate:
     """Time update. A raised ``Model.step`` leaves the estimate as it stands.
 
-    ``command`` is the car's manual command, ``evader_py.estimation.rover_manual_rc.manual_command``. The covariance
+    ``command`` is the car's manual command, ``evader_py.estimation.rc_mapping.manual_command``. The covariance
     is propagated with the Jacobian, then ``process_noise(...)`` is added. ``process_noise_std``
     defaults to ``PROCESS_NOISE_STD``; pass ``{}`` for none.
     """
@@ -463,141 +463,75 @@ def _sym(matrix: np.ndarray) -> np.ndarray:
     return 0.5 * (matrix + matrix.T)
 
 
-class Estimator:
-    """Versioned EKF model bound to a ``Seeds`` checkpoint."""
+ESTIMATOR_DEFAULT_BASE = "ekf_kinematic_v1"
 
-    def __init__(self, arch: str, seeds: object) -> None:
-        """Bind this estimator to an architecture name and seed checkpoint."""
-        self.arch = arch
-        self.validate(seeds)
-        self.seeds = seeds
 
-    def validate(self, seeds: object) -> None:
-        """Raise ValueError if ``seeds.arch`` does not match ``self.arch``."""
-        if getattr(seeds, "arch", None) != self.arch:
-            raise ValueError(
-                f"seeds arch {getattr(seeds, 'arch', None)!r} does not match model arch {self.arch!r}"
-            )
+def estimator_descriptor(  # noqa: PLR0913
+    *,
+    process_dt_s: float,
+    cam_sigma_px: float,
+    gate_px: float,
+    lost_after_s: float,
+    locked_hold_s: float,
+    initial_std: list[float] | tuple[float, ...],
+    process_noise_std: dict[str, float],
+    base: str = ESTIMATOR_DEFAULT_BASE,
+    weights: dict | None = None,
+) -> dict:
+    """Build the ``estimator`` descriptor (Q, R, init std, gate, track thresholds)."""
+    desc: dict = {
+        "name": "estimator",
+        "base": base,
+        "params": {
+            "process_dt_s": float(process_dt_s),
+            "process_noise_std": {
+                "X_m_per_sqrt_s": float(process_noise_std["X"]),
+                "Y_m_per_sqrt_s": float(process_noise_std["Y"]),
+                "phi_rad_per_sqrt_s": float(process_noise_std["phi"]),
+                "v_mps_per_sqrt_s": float(process_noise_std["v"]),
+            },
+            "measurement_noise": {
+                "cam_sigma_px": float(cam_sigma_px),
+            },
+            "initial_std": {
+                "X_m": float(initial_std[0]),
+                "Y_m": float(initial_std[1]),
+                "phi_rad": float(initial_std[2]),
+                "v_mps": float(initial_std[3]),
+            },
+            "association": {
+                "gate_px": float(gate_px),
+            },
+            "track": {
+                "lost_after_s": float(lost_after_s),
+                "locked_hold_s": float(locked_hold_s),
+            },
+        },
+    }
+    if weights is not None:
+        desc["weights"] = dict(weights)
+    return desc
 
-    def run(
-        self,
-        inputs: Sequence[dict],
-        observations: Sequence[dict],
-        seeds: object | None = None,
-        *,
-        truth_rows: Sequence[dict] | None = None,
-        rng: np.random.Generator | None = None,
-        stabilize: bool = False,
-    ) -> list[dict]:
-        """Run the filter over ``inputs`` and ``observations`` using ``seeds``.
 
-        When ``stabilize`` is true, centroids are derotated into a yaw-preserving
-        nadir frame and camera rotations are replaced to match (see
-        ``evader_py.estimation.stabilizer``). Pass the attitude that produced the
-        centroids in ``inputs``; lean is read before poses are rewritten.
-        """
-        active_seeds = self.seeds if seeds is None else seeds
-        self.validate(active_seeds)
+def save_estimator(path: object, **kwargs: object) -> dict:
+    """Write ``models/estimator.json`` to ``path``."""
+    from pathlib import Path
 
-        from evader_py.estimation.measurement import MeasurementModel
-        from evader_py.host.stats import consistency
+    from evader_py.host.descriptors import write_descriptor
 
-        if stabilize:
-            from evader_py.estimation.stabilizer import (
-                nadir_camera_inputs,
-                stabilize_observations,
-            )
+    desc = estimator_descriptor(**kwargs)  # type: ignore[arg-type]
+    write_descriptor(desc, Path(path))
+    return desc
 
-            observations = stabilize_observations(inputs, observations, active_seeds)
-            inputs = nadir_camera_inputs(inputs, active_seeds)
 
-        process = Model.from_seeds(active_seeds.process)
-        meas = MeasurementModel(active_seeds.measurement)
-        f_seeds = active_seeds.filter
-        pose_names = ("X", "Y", "phi", "v")
+def load_estimator(path: object) -> dict:
+    """Read and validate the ``estimator`` descriptor from ``models/estimator.json``."""
+    from pathlib import Path
 
-        truth_by_t = (
-            {round(float(r["t"]), 6): r["state"] for r in truth_rows}
-            if truth_rows is not None
-            else {}
-        )
+    from evader_py.host.descriptors import read_descriptor
 
-        estimate: Estimate | None = None
-        last_t: float | None = None
-        last_fix_t: float | None = None
-        out: list[dict] = []
-
-        for inp, obs in zip(inputs, observations, strict=True):
-            t = float(inp["t"])
-            command = (float(inp["command"][0]), float(inp["command"][1]))
-            cam_pos = np.asarray(inp["camera_position_m"], dtype=float)
-            cam_rot = np.asarray(inp["camera_rotation_3x3"], dtype=float).reshape(3, 3)
-
-            if (
-                estimate is not None
-                and last_fix_t is not None
-                and (t - last_fix_t) > float(f_seeds.lost_after_s)
-            ):
-                estimate = None
-
-            innov = None
-            if estimate is None:
-                t_state = truth_by_t.get(round(t, 6))
-                if t_state is None:
-                    continue
-                x0, y0, phi0 = float(t_state[0]), float(t_state[1]), float(t_state[2])
-                if rng is not None:
-                    x0 += float(rng.normal(0.0, f_seeds.initial_std[0]))
-                    y0 += float(rng.normal(0.0, f_seeds.initial_std[1]))
-                    phi0 += float(rng.normal(0.0, f_seeds.initial_std[2]))
-                state0 = process.initial(preload=command, X=x0, Y=y0, phi=phi0)
-                std_vec = np.zeros(process.n)
-                for name, scale in zip(pose_names, f_seeds.initial_std, strict=True):
-                    std_vec[process.names.index(name)] = scale
-                estimate = with_calibration(
-                    Estimate(state0.names, state0.values, np.diag(std_vec**2))
-                )
-                last_t = t
-                last_fix_t = t
-            else:
-                steps = max(0, round((t - last_t) / process.dt)) if last_t is not None else 0
-                for _ in range(steps):
-                    estimate = predict(
-                        estimate, command, process, process_noise_std=f_seeds.process_noise_std
-                    )
-                last_t = t
-
-                centroids = obs.get("centroids") or []
-                if centroids:
-                    draft = meas.pixel_measurement(
-                        State(estimate.names, estimate.mean), cam_pos, cam_rot
-                    )
-                    led_ids = obs.get("led_ids")
-                    innov = pixel_innovation(
-                        estimate,
-                        np.asarray(centroids, dtype=float),
-                        draft,
-                        meas.gate_px,
-                        led_ids=led_ids if led_ids else None,
-                    )
-                    if innov is not None:
-                        estimate = apply(estimate, innov)
-                        last_fix_t = t
-
-            idx = [estimate.index(name) for name in pose_names]
-            out.append(
-                {
-                    "t": t,
-                    "names": list(pose_names),
-                    "mean": estimate.mean[idx].tolist(),
-                    "covariance": estimate.covariance[np.ix_(idx, idx)].reshape(16).tolist(),
-                    "pairs": (
-                        []
-                        if innov is None
-                        else [[int(led), int(blob)] for led, blob in innov.pairs]
-                    ),
-                    "nis": None if innov is None else float(consistency.nis(innov)),
-                    "nis_dof": 0 if innov is None else int(innov.residual.size),
-                }
-            )
-        return out
+    desc = read_descriptor(Path(path))
+    p = desc["params"]
+    _ = float(p["process_dt_s"])
+    _ = float(p["association"]["gate_px"])
+    return desc

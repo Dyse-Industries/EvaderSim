@@ -317,6 +317,9 @@ def main() -> int:
             log.exception("follow failed")
         t_wall_end = time.monotonic()
         _attach_rtf(run, tru, t_wall_start, t_wall_end)
+        env_manifest_path = run_dir / "env_manifest.json"
+        if env_manifest_path.is_file():
+            run["env_manifest"] = env_manifest_path.name
         write_json(str(run_dir / "run.json"), run)
         log.info(json.dumps(run))
         if run.get("rtf_fail") or run.get("lock_fail"):

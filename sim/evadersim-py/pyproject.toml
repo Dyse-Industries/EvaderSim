@@ -12,6 +12,9 @@ requires-python = ">=3.11"
 [project.optional-dependencies]
 test = ["pytest==9.2.0"]
 
+[project.scripts]
+evadersim = "evadersim_py.cli:main"
+
 [tool.setuptools.packages.find]
 include = ["evadersim_py*"]
 

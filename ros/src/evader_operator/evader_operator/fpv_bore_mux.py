@@ -21,7 +21,7 @@ from typing import Any
 
 import numpy as np
 
-from evader_py.estimation.attitude_warp import (
+from evader_py.estimation.camera_attitude import (
     attitude_warp,
     correction_from_base,
     quat_to_R,

@@ -49,8 +49,13 @@ _KIND_TOPIC = {
 
 
 def session_stamp(stem: str) -> str:
-    """The session stamp in a bag name, with a trailing ``_0`` and ``_sim_session`` removed."""
-    name = stem[:-2] if stem.endswith("_0") else stem
+    """The session stamp in a bag name, with ``.zstd``, ``.mcap``, ``_0`` and ``_sim_session`` removed."""
+    name = stem
+    for ext in (".zstd", ".mcap"):
+        if name.endswith(ext):
+            name = name[: -len(ext)]
+    if name.endswith("_0"):
+        name = name[:-2]
     suffix = "_sim_session"
     if name.endswith(suffix):
         name = name[: -len(suffix)]
@@ -381,10 +386,12 @@ def _take_topic(data: dict, topic: str, msg: object) -> None:
             }
         )
     elif topic == RUN_STATS_TOPIC:
+        from evader_py.estimation.run_stats import LEGACY_ID_MAP
+
         data["run_stats"].append(
             {
                 "t_ns": _nsec(msg.header.stamp),
-                "name": [str(n) for n in msg.name],
+                "name": [LEGACY_ID_MAP.get(str(n), str(n)) for n in msg.name],
                 "value": [float(v) for v in msg.value],
                 "status": [str(s) for s in msg.status],
                 "source": [str(s) for s in msg.source],

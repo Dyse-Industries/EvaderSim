@@ -1,16 +1,78 @@
 # Pipelines
 
-Three programs produce a result. They share a replay page and they do not share a verdict.
+Four pipelines cover the full loop from hardware/design configs to scored runs. They share parameter formats and replay views, and they do not share a verdict.
 
-| Pipeline | Entry | What it runs | What a number is |
-| :--- | :--- | :--- | :--- |
-| Sim test | `./evadersim test`, from `sim/` | Gazebo, both autopilots, and the companion. `evadersim_py` drives the car on `track`. | `run.json` with `step: done` (exit 0) or a timeout (`stopped_at`, exit 3). No accuracy scoring in the runner. |
-| Bag replay | `python -m evader_py.host.analyze.bag_analyze_cli` | The recorded topics, on the host, after the stack is down. | `PASS` in `report.md` means the bag opened, the topics were present, and every parameter resolved. NEES, NIS, and tracking error are numbers. No cutoff is applied. |
-| Host runner | `python -m evader_py.host.scenario.filter_scenario_runner` | The car model and the quad plant, in process. No Gazebo and no ROS. | NEES and NIS against a chi-square band. The band is a statistic. A single seed is a demonstration. |
+| Pipeline | Stage | Entry | What it runs | What it produces |
+| :--- | :--- | :--- | :--- | :--- |
+| Design automation | Pre-run | `python -m evader_py.host.design` | **Declare** → **Fit** → **Synthesize** across registered models (thread-pooled per stage with stage barriers) | Validated `models/<name>.json` descriptors and `design_manifest.json` (consumed by companion and host) |
+| Sim test | Run | `./evadersim test`, from `sim/` | Gazebo, both autopilots, and the companion. `evadersim_py` drives the car on `track`. | `run.json` with `step: done` (exit 0) or a timeout (`stopped_at`, exit 3). No accuracy scoring in the runner. |
+| Bag replay (P1–P4) | Post-run | `python -m evader_py.host.analyze` | Generic P1–P4 plugin runner over recorded bags (thread-pooled per stage with stage barriers) | `runs/<run_id>/` (`manifest.json`, `models/`, `stats/`, `series/*.jsonl`) and pooled `versions/<version_key>/`. Exit 0 on valid bag + truth, exit 1 on failure. |
+| Host runner | Offline | `python -m evader_py.host.scenario.filter_scenario_runner` | The car model and the quad plant, in process. No Gazebo and no ROS. | NEES and NIS against a chi-square band. The band is a statistic. A single seed is a demonstration. |
 
-The hand steps, the result directory, and the mission fields are [start](start.md). File layouts and the bag's topics are [analysis](analysis/README.md).
+The hand steps, the result directory, and the mission fields are [`quickstart.md`](quickstart.md). Each model design owns its own `## Pipeline Contract` (parameters, stats, and runner hooks).
 
-"Scenario" is one of those three entries, or a [field operation](conops/README.md). The field pages describe later operations, in which the quad would command the car. In the sim the companion flies the quad and does not drive the car.
+"Scenario" is one of those runtime entries, or a [field operation](conops/README.md). The field pages describe later operations, in which the quad would command the car. In the sim the companion flies the quad and does not drive the car.
+
+## Pre-run: Design automation
+
+Before a sim or field run, a three-stage runner prepares model and mission parameters. Components participate only in the stages they need. [Field camera calibration](sensors/ir-camera-beacon-model.md) is external: camera geometry is a supplied input, not a Fit output. Each stage runs its registered hooks in a thread pool and joins before the next stage starts (notebooks stay for visual inspection and trade studies, not manual config editing):
+
+```mermaid
+flowchart LR
+  subgraph pre [Pre-run: Design automation]
+    SPEC["Hardware spec + URDF/SDF + .parm"] --> DEC[1. Declare]
+    CAL["Bench / sys-ID captures"] --> FIT[2. Fit]
+    DEC --> FIT
+    TGT["Design targets (FOV, chi2, trail)"] --> SYN[3. Synthesize]
+    FIT --> SYN
+    SYN --> CFG["Repo param & mount files"]
+  end
+  CFG --> COMP[Companion / SITL]
+  CFG --> HOST[Host replay & scenario runner]
+```
+
+```text
+# Generic pre-run runner (thread-pooled per stage; stage N+1 waits for all stage N)
+run_prerun(design_cfg, registry, pool):
+  specs = pool.map(lambda m: (m.name, m.declare(design_cfg.specs[m.name])), registry.models)
+  # barrier: all stage-1 declares complete
+  fitted = pool.map(lambda m: (m.name, m.fit(specs[m.name], design_cfg.captures[m.name], specs)), registry.models)
+  # barrier: all stage-2 fits complete
+  params = pool.map(lambda m: (m.name, m.synthesize(fitted[m.name], design_cfg.targets[m.name], fitted)), registry.models)
+  for m in registry.models:
+    write_repo_config(m.config_path, params[m.name])
+
+# Generic post-run runner (P1-P4, thread-pooled per stage with stage barriers)
+run_postrun(bags, registry, pool):
+  runs = pool.map(lambda bag: run_p1_models(bag, registry), bags)        # barrier: all P1 complete
+  for version_key, cohort in group_by_version(runs):
+    dists = pool.map(lambda m: m.pool(cohort), registry.stochastic)      # barrier: all P2 complete
+    mc = pool.map(lambda m: m.simulate(dists[m.name], cohort), registry.stochastic)  # barrier: all P3 complete
+    verdicts = pool.map(lambda m: m.score(mc[m.name], cohort.truth), registry.stochastic)
+    write_version_artifacts(version_key, dists, verdicts)
+```
+
+## Model Contract Template
+
+The [modelling core](modelling-core-design.md) defines the common model lifecycle and descriptor semantics. Each model design specifies the inputs and outputs of the stages it participates in:
+
+| Stage | Inputs (Files / Params) | Outputs (Files & Params) |
+| :--- | :--- | :--- |
+| **Pre: Declare** | Hardware specs, URDF/SDF, firmware `.parm` | `models/<name>.json` (declared physical/firmware params) |
+| **Pre: Fit** | Bench / pre-existing calibration captures (no live sim runs), declared specs | `models/<name>.json` (fitted params/noise), `config/...` |
+| **Pre: Synthesize** | Fitted upstream `models/*.json`, design targets | `models/<name>.json` or `config/<sim\|field>.yaml` (derived gains/gates/covariances) |
+| **Live** | `config/<sim\|field>.yaml`, `models/<name>.json` | Runtime ROS topics / TF |
+| **Post: P1 Analyze** | Recorded MCAP bag, `truth.jsonl`, `models/<name>.json` | `stats/models/<name>.json` (per-run metrics & residuals) |
+| **Post: P2 Pool** | Cohort `stats/models/<name>.json` | `versions/<key>/models/<name>.json` (pooled scalar distributions) |
+| **Post: P4 Score** | P3 MC runs, `truth.jsonl` | `verdicts/<name>.json` (ranked cohort score) |
+
+## Docker Compose integration
+
+`sim/compose.yaml` (`-p sim`) wires the runtime and post-run services around the generated configs:
+
+- **Pre-run** runs on the host and writes `config/` and `models/` before `compose up`.
+- **Run (`sim` / `test` profiles):** `gz`, `copter`, `rover`, `clock-bridge`, `companion` (mounts `config/sim.yaml` and `evader-py`, never `sim/`), `truth`, and `test` (`evadersim_py`).
+- **Post-run (`analysis` service):** `sim/analysis/run.sh` (or `watch.sh`) triggers P1–P4 (`analyze` → `pool` → `simulate` → `grade`) on closed bags after `./evadersim stop` or `./evadersim test`.
 
 ## Who sees truth
 
@@ -43,37 +105,54 @@ The test process and the estimate recorder mount `sim/`. They are not the compan
 
 ## Sim test
 
-Commands and flags are [`sim/README.md`](../sim/README.md). Reading `run.json` is [start](start.md).
+Commands, flags, and `run.json` fields are in [`sim/README.md`](../sim/README.md).
 
 A procedure that finishes exits 0 with `step: done` in `run.json`. Exit 3 means a step did not finish; `stopped_at` names the step. Offline accuracy scoring is not part of the runner.
 
-## Bag replay
+## Bag replay & P1–P4 pipeline
 
-One command reruns the car filter and the follow law on a recorded bag. It does not read the node's internal state. NIS comes from that replay. The node does not record innovations.
+Run from the repository root with the host `.venv` (`pip install -e "./evader-py[analyze]"`):
 
 ```bash
-cd evader-py
-python -m evader_py.host.analyze.bag_analyze_cli path/to/bag.mcap
+python -m evader_py.host.design CONFIG.json --out DIR [--jobs N]
+python -m evader_py.host.analyze path/to/bag.mcap [--truth PATH] [--params PATH] [--out DIR]
+python -m evader_py.host.pool REPLAY_DIR ... --out DIR
+python -m evader_py.host.simulate REPLAY_DIR ... --pool POOL_DIR --draws N [--seed INT] --out DIR
+python -m evader_py.host.grade REPLAY_DIR ... --mc MC_DIR --out DIR
 ```
 
-`--params` replaces only the keys that file names. `--truth` selects one truth file. The lookup order, the topic list, and the output files are [analysis](analysis/README.md).
+`analyze` reruns the car filter and follow law on a recorded bag (joining truth after the filter runs) and writes `sim/results/analysis/runs/<run_id>/` (or `--out DIR`). Parameters come from `/parameter_events` in the bag, with `--params` overriding named keys.
 
-Parameters come from the bag's `/parameter_events`. The yaml file is a second source for the keys it names. The process coefficients are `example_parameters()`. A required key that is missing stops the run.
+### Output layout (`sim/results/analysis/`)
 
-The command writes `sim/results/analysis/<bag-stem>/`.
+```text
+runs/<run_id>/
+  manifest.json                  # model/env/sw hashes + version_key
+  models/<name>.json             # base + params (+ optional noise / weights)
+  stats/models/<name>.json       # per-model runtime & residual stats
+  stats/mission.json             # run-level RMSE, lock fraction, RTF, completion
+  series/{inputs,observations,estimates,truth}.jsonl
 
-`replay.html` from a bag says `recorded bag, example_parameters`.
+versions/<version_key>/
+  manifest.json
+  models/<name>.json             # pooled distribution per scalar param/noise
+  stats/{models/<name>.json, mission.json}
+  run_placement.json             # descriptive per-run delta/percentile/z-score
+```
 
-Install the host package, including the MCAP reader: `pip install -e "./evader-py[analyze]"`. The companion image does not install that reader.
+- Producers write one ordinary JSON descriptor per component; consumers read only the fields they need. Typed conversion belongs to the consumer, not the file reader.
+- Optional `weights` references an external artifact, excluded from scalar pooling. The manifest distinguishes its declared digest from a verified digest as specified in the modelling core.
+- Legacy flat files (`source.json`, `params.json`, `noise.json`, `metrics.json`, `*.jsonl`) remain supported alongside the structured layout during migration.
+
+Interactive per-component notebooks live in [`../analysis/notebooks/`](../analysis/README.md#component-notebooks-notebooks).
 
 ## Host runner
 
-This path does not read a bag. It steps the car model and the quad plant, runs the filter on synthesized centroids, and joins truth afterwards. Output goes to `sim/results/analysis/analysis_<profile>_<stamp>/`.
+Steps the car model and quad plant in process (no Gazebo, no ROS), runs the filter on synthesized centroids, and joins truth afterwards. Output goes to `sim/results/analysis/analysis_<profile>_<stamp>/`.
 
 ```bash
-cd evader-py
 python -m evader_py.host.scenario.filter_scenario_runner --profile slalom --runs 20 --replay
-python -m evader_py.host.scenario.scenario_replay_page ../sim/results/analysis/<run folder>
+python -m evader_py.host.scenario.scenario_replay_page sim/results/analysis/<run folder>
 ```
 
 The page says `ideal model (example parameters)`. Coefficients are the example set. The same HTML shell draws this page and the bag page. The wording comes from `run.json`.

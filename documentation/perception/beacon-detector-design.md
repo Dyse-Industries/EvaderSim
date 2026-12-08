@@ -1,35 +1,10 @@
-# Beacon detector (beacon-detector)
+# Beacon Detector
 
-![Date Badge](https://img.shields.io/badge/Date-December_5,_2026-blue)
-![Author Badge](https://img.shields.io/badge/Author-@MitchellDScott-blueviolet)
-![AI Badge](https://img.shields.io/badge/AI-Generated-red)
-![Design Status Badge](https://img.shields.io/badge/Design%20Status-Draft-orange)
+Stateless per-frame IR blob detector and P3P pose solver for the 4-LED roof beacon.
 
-Related: [`../algorithms.md`](../algorithms.md), [`camera-localization-sizing.md`](camera-localization-sizing.md), [`../estimation/evader-ekf-design.md`](../estimation/evader-ekf-design.md).
-
----
-
-### 1. Introduction
-
-- One bore IR frame in, one `BeaconObservation` out. The observation is in the camera optical frame and stamped with the capture time.
-- Scope is blob detection and the P3P pose solve. Association gates and filter lock live in the estimator.
-- Nominal path: threshold the mono8 image, take intensity-weighted blob centroids, solve P3P on one LED triangle, project every LED and match it to a blob, keep the pose the most LEDs agree on.
-
----
-
-### 2. Requirements
-
-- This document assigns no requirement identifiers.
-- Behavior is in §4.
-
----
-
-### 3. Technical Overview
-
-- Algebra: `evader_py.estimation.beacon` (`detect_leds`, `solve_beacon`). No ROS imports.
-- Node: `beacon_detector` in `evader_perception`. Publishes while the goal server has activated it.
-- Layout and triangles: `SIM_LED_LAYOUT_BODY` and `SIM_LED_TRIANGLES` from `evader_py.estimation.example_coefficients` (4-LED shared-edge layout).
-- Stateless per frame. Does not read UAV pose, truth, or fault flags.
+- **Algebra:** `evader_py.estimation.beacon_detector` (`detect_leds`, `solve_beacon`). No ROS imports.
+- **Node:** `beacon_detector` (`ros/src/evader_perception/`), lifecycle-managed by `uav_goal_server`.
+- **Layout:** `SIM_LED_LAYOUT_BODY` and `SIM_LED_TRIANGLES` in `evader_py.estimation.defaults` (4-LED shared-edge dual triangle).
 
 ```mermaid
 flowchart LR
@@ -38,21 +13,12 @@ flowchart LR
   DET --> OBS["/uav/beacon/observation"]
 ```
 
----
-
-### 4. Architecture
-
-#### 4.1 Detect
+## Algorithm & API
 
 ```python
 def detect_leds(img: np.ndarray, threshold: float, min_area: int, max_area: int) -> np.ndarray: ...
-```
 
-- Binary threshold on mono8, connected components, intensity-weighted centroid per blob whose area is in `[min_area, max_area]`.
 
-#### 4.2 Solve
-
-```python
 @dataclass(frozen=True)
 class SolveLimits:
     gate_px: float
@@ -70,59 +36,41 @@ def solve_beacon(
 ) -> tuple[np.ndarray, np.ndarray, list[int], float] | None: ...
 ```
 
-- For each triangle and each ordered choice of three blobs, `cv2.solveP3P` yields up to four poses.
-- Drop a pose with the beacon behind the camera (`t_z ≤ 0`) or facing away (`R[2,2] ≥ 0`).
-- Project every LED; greedy nearest unused blob within `gate_px`.
-- A candidate needs at least `min_matched` matches and RMS ≤ `max_rms_px`.
-- Best candidate: most matches, then lowest RMS. Returns `(R, t, ids, rms_px)` or `None`.
+```text
+on_ir_frame(img, K, dist):
+  blobs = []
+  for comp in connected_components(img >= threshold):
+    if min_area <= comp.area <= max_area:
+      blobs.append(intensity_weighted_centroid(comp))
 
-#### 4.3 Node publish
+  best = None  # (matched_count, rms_px, R, t, led_ids)
+  for tri in triangles:
+    for triple in ordered_triples(blobs):
+      for (R, t) in solveP3P(layout[tri], triple, K, dist):
+        if t.z <= 0 or R[2, 2] >= 0:          # behind camera or facing away
+          continue
+        proj = project_points(layout, R, t, K, dist)
+        matches, rms = greedy_nearest_match(proj, blobs, gate_px)
+        if len(matches) >= min_matched and rms <= max_rms_px:
+          best = max_matches_then_min_rms(best, (len(matches), rms, R, t, matches.ids))
 
-- With a pose: centroids, `led_ids`, position, orientation, `reprojection_rms_px`. Pose covariance is unmeasured (`-1`).
-- Without a pose: centroids alone (estimator may still associate).
-- Bring-up defaults: `match_gate_px=3`, `max_rms_px=1`, `min_matched=4`. Not tuned on sim or field frames.
+  if best is not None:
+    publish BeaconObservation(centroids=blobs, pose=(best.R, best.t), led_ids=best.led_ids, rms=best.rms, cov=-1)
+  else:
+    publish BeaconObservation(centroids=blobs, pose=None)
+```
 
----
+## Pipeline Contract (`detector`)
 
-### 5. Alternatives
+| Stage | Inputs (Files / Params) | Outputs (Files & Params) |
+| :--- | :--- | :--- |
+| **Pre: Fit** | Bench / synthetic IR frames, recall/false-positive target, `models/{camera,beacon}.json` | `models/detector.json` (`threshold`, `min_area`, `max_area`, `match_gate_px`, `max_rms_px`, `min_matched`) |
+| **Post: P1 Analyze** | Recorded MCAP bag (`/uav/beacon/observation`), `truth.jsonl`, `models/detector.json` | `stats/models/detector.json` (`pose_pos_rmse_m`, `pose_rot_rmse_rad`, `valid_pose_recall`, `mean_matched_leds`, `rms_p50_px`, `rms_p95_px`, `wrong_pose_rate`) |
+| **Post: P2 Pool** | Cohort `stats/models/detector.json` | `versions/<key>/models/detector.json` (pooled `noise.centroid_std_px`, `noise.pose_std`, `dropout_rate`, `false_blob_rate`) |
+| **Post: P4 Score** | P3 MC runs, `truth.jsonl` | `verdicts/detector.json` (ranked by `pose_pos_rmse_m`, `valid_pose_recall`, `wrong_pose_rate`) |
 
-- None selected.
+## Defaults & Verification
 
----
-
-### 6. Verification
-
-- Unit: `evader-py/tests/test_beacon.py` (detect centroids, exact-pixel solve, render→detect→solve).
-- Harness: `tests/harness/test_detector_replay.py` — synthetic recover on P1 poses, bag centroid sanity, optional bag-image redetect.
-- No numeric field pass bound is set here.
-
----
-
-### 7. Performance
-
-- Work scales with blob count × triangle count × P3P hypotheses. Image size stays with the camera.
-
----
-
-### 8. Risks & Open Questions
-
-- Bring-up gates are untuned on sim and field frames.
-- No field wrong-pose corpus. The layout notebook is not this design.
-- Attitude stabilize of the IR image before detect is a separate component (`../estimation/stabilizer-design.md`); this detector stays on the optical frame it is given.
-
----
-
-### 9. Development Plan
-
-| Phase | Delivers | Status |
-|:------|:---------|:-------|
-| 1. Library solve | `evader_py.estimation.beacon` | Written |
-| 2. ROS node | `beacon_detector` lifecycle node | Written |
-
----
-
-### 10. Revision History
-
-| Revision | Date | Author | Description |
-|:---------|:-----|:-------|:------------|
-| 1.0 | December 5, 2026 | Claude | Lean detector design: P3P → project → match → most matches. |
+- **Bring-up defaults (untuned):** `match_gate_px = 3`, `max_rms_px = 1`, `min_matched = 4`.
+- **Tests:** `evader-py/tests/test_beacon.py` and `evader-py/tests/harness/test_detector_replay.py`.
+- **Open:** Gates are untuned on field frames; no field wrong-pose corpus yet.

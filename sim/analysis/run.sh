@@ -102,7 +102,8 @@ fi
 bag_stem="$(basename "$bag")"
 bag_stem="${bag_stem%.mcap.zstd}"
 bag_stem="${bag_stem%.mcap}"
-REPLAY_OUT="${ANALYSIS_ROOT}/${STAMP:-$bag_stem}"
+bag_stem="${bag_stem%_0}"
+REPLAY_OUT="${ANALYSIS_ROOT}/runs/${STAMP:-$bag_stem}"
 
 echo "analysis: P1 bag=$bag truth=$truth out=$REPLAY_OUT"
 p1=("$PYTHON" -m evader_py.host.analyze "$bag" --truth "$truth" --out "$REPLAY_OUT")
@@ -114,39 +115,32 @@ set +e
 p1_status=$?
 set -e
 if [ "$p1_status" -ne 0 ]; then
-  # Empty bags (no filter steps) are a track outcome, not a Compose failure.
-  # Quarantine the attempted out dir so P2-P4 skip it; keep exit 0 for the one-shot.
-  mkdir -p "$REPLAY_OUT"
-  printf '%s\n' "{\"reason\":\"p1_failed\",\"status\":${p1_status}}" >"$REPLAY_OUT/quarantine.json"
+  # bag_analyze_cli already writes quarantine.json with the failure reason.
   echo "analysis: P1 failed (exit $p1_status); quarantined $REPLAY_OUT (skipping P2-P4 refresh)" >&2
   exit 0
 fi
 
 REPLAY_DIRS=()
-for d in "$ANALYSIS_ROOT"/*; do
+for d in "$ANALYSIS_ROOT"/runs/*; do
   [ -d "$d" ] || continue
-  base="$(basename "$d")"
-  # Skip pipeline outputs and quarantined evidence (sim integrity rule 10).
-  case "$base" in
-    pool_latest|mc_latest|grade_latest|quarantine|param_stats) continue ;;
-  esac
   [ -f "$d/quarantine.json" ] && continue
-  if [ -f "$d/source.json" ] && [ -f "$d/noise.json" ] && [ -f "$d/estimates.jsonl" ] && [ -f "$d/truth.jsonl" ]; then
+  if [ -f "$d/manifest.json" ] && [ -f "$d/series/estimates.jsonl" ] && [ -f "$d/series/truth.jsonl" ]; then
     REPLAY_DIRS+=("$d")
   fi
 done
 
 if [ "${#REPLAY_DIRS[@]}" -eq 0 ]; then
-  echo "analysis: no valid replay folders under $ANALYSIS_ROOT" >&2
+  echo "analysis: no valid replay folders under $ANALYSIS_ROOT/runs" >&2
   exit 0
 fi
 
 POOL_OUT="${ANALYSIS_ROOT}/pool_latest"
+VERSIONS_OUT="${ANALYSIS_ROOT}/versions"
 MC_OUT="${ANALYSIS_ROOT}/mc_latest"
 GRADE_OUT="${ANALYSIS_ROOT}/grade_latest"
 
-echo "analysis: P2 pool (${#REPLAY_DIRS[@]} replays) -> $POOL_OUT"
-"$PYTHON" -m evader_py.host.pool "${REPLAY_DIRS[@]}" --out "$POOL_OUT"
+echo "analysis: P2 pool (${#REPLAY_DIRS[@]} replays) -> $POOL_OUT + $VERSIONS_OUT"
+"$PYTHON" -m evader_py.host.pool "${REPLAY_DIRS[@]}" --out "$POOL_OUT" --versions-out "$VERSIONS_OUT"
 
 echo "analysis: P3 simulate (draws=$MC_DRAWS seed=$MC_SEED jobs=${MC_JOBS:-auto}) -> $MC_OUT"
 p3=("$PYTHON" -m evader_py.host.simulate "${REPLAY_DIRS[@]}" --pool "$POOL_OUT" --draws "$MC_DRAWS" --seed "$MC_SEED" --out "$MC_OUT")

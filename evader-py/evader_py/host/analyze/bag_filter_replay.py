@@ -14,6 +14,11 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model, State
+from evader_py.estimation.defaults import (
+    SIM_LED_LAYOUT_BODY,
+    bore_camera,
+    example_parameters,
+)
 from evader_py.estimation.ekf import (
     BRINGUP_SIGMA_C_PX,
     PROCESS_NOISE_STD,
@@ -25,13 +30,8 @@ from evader_py.estimation.ekf import (
     predict,
     with_calibration,
 )
-from evader_py.estimation.example_coefficients import (
-    SIM_LED_LAYOUT_BODY,
-    bore_camera,
-    example_parameters,
-)
-from evader_py.estimation.measurement import NoMeasurement, camera_in_map, predict_pixels
-from evader_py.estimation.rover_manual_rc import RcChannel, manual_command
+from evader_py.estimation.ekf_measurement import NoMeasurement, camera_in_map, predict_pixels
+from evader_py.estimation.rc_mapping import RcChannel, manual_command
 from evader_py.geom.pinhole_frames import CameraGeometry, body_rotation, make_camera, optical_mount
 from evader_py.guidance import viewing_follow as follow
 from evader_py.guidance.fpv_zoom_center import ZoomCenter, image_rate_from_rel_enu
@@ -170,6 +170,8 @@ def build_p1_bundle(data: dict, params: dict, truth_rows: list[dict]) -> dict:
         "truth": truth_out,
         "noise": noise_out,
         "metrics": metrics_out,
+        "geometry": geometry,
+        "layout": layout,
     }
 
 

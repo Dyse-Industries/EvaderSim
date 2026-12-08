@@ -18,15 +18,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from evader_py.estimation import beacon
+from evader_py.estimation import beacon_detector as beacon
 from evader_py.estimation.car_dynamics import State
-from evader_py.estimation.example_coefficients import (
+from evader_py.estimation.defaults import (
     SIM_LED_LAYOUT_BODY,
     SIM_LED_TRIANGLES,
     bore_camera,
 )
-from evader_py.estimation.measurement import beacon_pose, predict_pixels
-from evader_py.geom.pinhole_frames import CameraGeometry
+from evader_py.estimation.ekf_measurement import beacon_pose, predict_pixels
+from evader_py.geom.pinhole_frames import CameraGeometry, load_beacon, load_camera
+from evader_py.host.analyze.replay_folder_writer import series_file
 
 # Bring-up detector defaults (beacon_detector node).
 THRESHOLD = 200
@@ -55,14 +56,19 @@ def _load_jsonl(path: Path) -> list[dict]:
 
 
 def _replay_folders(root: Path) -> list[Path]:
+    search = root / "runs" if (root / "runs").is_dir() else root
     return sorted(
         p
-        for p in root.iterdir()
+        for p in search.iterdir()
         if p.is_dir()
-        and (p / "inputs.jsonl").is_file()
-        and (p / "observations.jsonl").is_file()
-        and (p / "truth.jsonl").is_file()
-        and (p / "params.json").is_file()
+        and not (p / "quarantine.json").is_file()
+        and series_file(p, "inputs.jsonl").is_file()
+        and series_file(p, "observations.jsonl").is_file()
+        and series_file(p, "truth.jsonl").is_file()
+        and (
+            ((p / "models" / "camera.json").is_file() and (p / "models" / "beacon.json").is_file())
+            or (p / "params.json").is_file()
+        )
         and not p.name.startswith("analysis_")
         and p.name
         not in {
@@ -70,6 +76,9 @@ def _replay_folders(root: Path) -> list[Path]:
             "grade_latest",
             "pool_latest",
             "planted_replay",
+            "quarantine",
+            "runs",
+            "versions",
         }
     )
 
@@ -117,16 +126,25 @@ def _nearest_residual(truth_px: np.ndarray, measured: np.ndarray) -> float:
     return float(np.median(d.min(axis=1)))
 
 
-def _score_folder(folder: Path) -> dict[str, float]:
+def _load_geometry_and_height(folder: Path) -> tuple[CameraGeometry, float]:
+    cam_path = folder / "models" / "camera.json"
+    bcn_path = folder / "models" / "beacon.json"
+    if cam_path.is_file() and bcn_path.is_file():
+        geom, _ = load_camera(cam_path)
+        height_m, _, _ = load_beacon(bcn_path)
+        return geom, float(height_m)
     params = _load_json(folder / "params.json")
-    inputs = _load_jsonl(folder / "inputs.jsonl")
-    observations = _load_jsonl(folder / "observations.jsonl")
-    truth = _load_jsonl(folder / "truth.jsonl")
+    return _geometry(params), float(params["beacon_height_m"])
+
+
+def _score_folder(folder: Path) -> dict[str, float]:
+    geom, height_m = _load_geometry_and_height(folder)
+    inputs = _load_jsonl(series_file(folder, "inputs.jsonl"))
+    observations = _load_jsonl(series_file(folder, "observations.jsonl"))
+    truth = _load_jsonl(series_file(folder, "truth.jsonl"))
     truth_by_t = {round(float(row["t"]), 6): row for row in truth}
-    geom = _geometry(params)
     K = geom.matrix()
     dist = np.zeros(5)
-    height_m = float(params["beacon_height_m"])
 
     eligible = 0
     solved = 0

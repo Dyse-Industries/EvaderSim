@@ -7,6 +7,9 @@
 # Research notes. The sim and ROS packages do not read these.
 /documentation/**/research/
 
+# Local Bevy sim experiments (not part of the tracked tree).
+/research/
+
 # Generated runs and session scratch
 /sim/results/
 /target/

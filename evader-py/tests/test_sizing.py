@@ -9,8 +9,8 @@ import math
 
 import pytest
 
-from evader_py.estimation.example_coefficients import SIZING_NOTE_LAYOUT_BODY, bore_camera
-from evader_py.estimation.measurement import bearing_sigma, led_metrics, range_sigma
+from evader_py.estimation.defaults import SIZING_NOTE_LAYOUT_BODY, bore_camera
+from evader_py.estimation.ekf_measurement import bearing_sigma, led_metrics, range_sigma
 from evader_py.geom.pinhole_frames import focal_px
 
 BORE = bore_camera()

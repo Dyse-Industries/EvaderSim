@@ -1,65 +1,48 @@
-# Quad plant (quad-plant)
+# Quad Plant
 
-**Status:** Draft · **Date:** 2026-12-03 · Revised 2026-12-04 (SITL lean envelope) · Coefficients are `example` unless marked `measured`.
+Host-side quadcopter plant (`evader_py.host.plant.quad`) mapping ENU velocity + yaw-rate commands (`cmd_vel`) to true plant pose and noisy reported pose. All coefficients are `example` unless marked `measured`.
 
-Related: `../estimation/estimator-analysis-tools-proposal.md` (the runner that steps it), `../perception/camera-localization-sizing.md` §7 (the lean relation), `../datasets/run-datasets-design.md` §4.7 (the quad system-identification set that would fit it), `evader_py/follow.py` (a user of it).
+## Step Pseudocode
 
-## 1. Purpose
+```text
+step(state, (v_cmd_enu, yaw_rate_cmd), dt):
+  a = (v_cmd_enu - state.v) / tau
+  v = state.v + a * dt
+  p = state.p + v * dt
+  yaw_rate = state.yaw_rate + (yaw_rate_cmd - state.yaw_rate) / tau
+  yaw = state.yaw + yaw_rate * dt
 
-The quad from a command to a pose, for host checks. It replaces the analysis runner's camera path that chased the truth car. Nothing else in `documentation/` specifies this.
+  # Attitude from thrust vector: a + drag + g*z_hat, tilt capped at max_tilt (30 deg)
+  a_drag = c_d * norm(v_xy) * v_xy
+  z_body = clamp_tilt(normalize(a + a_drag + [0, 0, g]), max_tilt)
+  x_body = normalize(project_onto_plane([cos(yaw), sin(yaw), 0], z_body))
+  R_plant = [x_body, cross(z_body, x_body), z_body]
 
-## 2. Input
+  # Reported pose adds per-run attitude bias + per-frame white attitude/position noise (default 0)
+  p_rep, R_rep = add_nav_noise(p, R_plant)
+  return PlantState(p, v, yaw, R_plant), ReportedPose(p_rep, R_rep)
+```
 
-The command the companion already sends: `/uav/mavros/setpoint_velocity/cmd_vel` (`geometry_msgs/TwistStamped`), an ENU velocity and an ENU yaw rate. Today the `FollowCar` goal in `uav_goal_server` publishes it through `evader_py.guidance.viewing_follow.follow_command`. A yaw rate, not a yaw angle, because that is what the topic carries.
+- **Two poses:** The filter and guidance read only `ReportedPose`; `PlantState` is truth-only.
+- **Camera pose:** Bore camera mounts directly on `R_plant` / `R_rep` via `bore_camera()`.
+- **Omitted:** Wind, vibration, timestamp error, ground effect, takeoff.
 
-## 3. Step
+## Provisional SITL Lean Envelope
 
-Sample time `dt`, one time constant `tau` (status `example`):
+Measured on Gazebo / ArduCopter (`2026-12-04_19-27-34`, not field-validated):
 
-- Velocity: first-order tracking of the commanded ENU velocity, all three axes. `a = (v_cmd - v) / tau`, `v += a dt`.
-- Position: integrated from the achieved velocity.
-- Yaw: the yaw rate tracks the commanded rate with the same `tau`; yaw is its integral.
+- Tilt p50 / p95 / max: `0.7° / 8.5° / 17.3°` (`|roll|` p95 ≈ 4.7°, `|pitch|` p95 ≈ 7.0°).
+- At 18 m and \(f_x \approx 1109\), p95 tilt shifts the bore image by ≈ 173 px.
 
-ArduCopter's position, velocity and attitude loops appear only as this lag.
+## Pipeline Contract (`quad`, `follow`)
 
-## 4. Attitude and camera
+| Stage | Inputs (Files / Params) | Outputs (Files & Params) |
+| :--- | :--- | :--- |
+| **Pre: Fit (`quad`)** | Prior bench/field velocity-step logs (sim-run fits run in **Post**) | `models/quad.json` (`tau`, `c_d`, `max_tilt_rad`) |
+| **Pre: Synthesize (`follow`)** | `models/{quad,car}.json`, design targets (FOV, trail distance, height) | `models/follow.json` (`height_m`, `trail_m`, `kp`, `kff`, `stale_s`, `yaw_rate_gain`), `config/<sim\|field>.yaml` |
+| **Post: P1 Analyze** | Recorded MCAP bag (`/uav/mavros/setpoint_velocity/cmd_vel`, `/ugv/odom`), `truth.jsonl`, `models/{quad,follow}.json` | `stats/models/quad.json` (`pos_rmse_m`, `vel_rmse_mps`, `vel_lag_s`, `tilt_p50_deg`, `tilt_p95_deg`, `tilt_max_deg`), `stats/models/follow.json` (`view_err_rmse_m`, `sat_frac`, `stale_zero_frac`, `car_in_fov_frac`) |
+| **Post: P4 Score** | P3 MC runs, `truth.jsonl` | `verdicts/quad.json` (ranked by `pos_rmse_m`, `vel_rmse_mps`, tilt-envelope match) |
 
-- Thrust direction is `a + a_drag + g ẑ`, with `a` from the step and `a_drag = c_d |v_h| v_h` along the horizontal velocity, the sizing note's lean relation (§7) in vector form. `c_d` is `example`, default 0.
-- Tilt is capped at `max_tilt` (`example`, 30°). ArduCopter caps lean with `ANGLE_MAX`; the field value is not read here.
-- **Commanded lean** \(\theta \approx \arctan(|a|/g)\) (capped) is the dominant camera-pose disturbance for the car estimator. White navigation attitude noise on the wire is additive and is not a substitute for that lean.
-- Body z is the thrust direction; body x is the yaw heading projected onto the plane normal to it.
-- The bore camera is `bore_camera()`'s mount on that body pose (`camera_in_map`). No second attitude model.
+## Open
 
-## 5. Two poses
-
-- **Plant pose:** position, velocity, yaw, attitude. A label. Written to the harness file, never read by a user or the filter.
-- **Reported pose:** the plant pose plus navigation error applied on the wire: a constant attitude bias per run, white attitude noise and white position noise per frame. All three are `example`, default 0 until measured. The filter and the users read only this pose. Do not encode a fixed white attitude std (for example 0.7°) as “the” tilt model; lean comes from §4.
-- A reported pose can also be missing at a capture stamp. Not built in `evader_py.host.plant.quad`.
-- No pose covariance is published yet. Until one is, \(\sigma_{\mathrm{pose}}\) in `ekf-measurement-model-design.md` §4.2 still budgets image motion from the lean envelope below.
-
-### 5.1 Provisional SITL lean envelope
-
-Status: `measured` on this Gazebo / ArduCopter stack from session `2026-12-04_19-27-34`; not field-validated. Host scenarios that claim a noisy camera for estimator stress must drive plant lean into this band, or document a smaller design tilt \(\theta_d\).
-
-| Quantity | Value |
-| :--- | ---: |
-| Tilt from vertical p50 / p95 / max | ≈ 0.7° / 8.5° / 17.3° |
-| \|roll\| p95 | ≈ 4.7° |
-| \|pitch\| p95 | ≈ 7.0° |
-
-At about 18 m and \(f_x \approx 1109\), 5° of tilt is about 97 px of image shift; p95 tilt is about 173 px.
-
-## 6. Left out
-
-The follow law, the car and the estimator. Timestamp error, vibration, wind. Ground effect and takeoff.
-
-## 7. Verification
-
-- A fit to the quad rows of the system-identification dataset (`run-datasets-design.md` §4.7) would replace `tau` and `c_d`. Until then they stay `example`. The plant is exercised by `python -m evader_py.host.scenario`; that run is not a pass line.
-
-## 8. Open
-
-- `tau` and `c_d` for the sim quad and the field quad. Unmeasured.
-- The navigation error magnitudes. Unmeasured; defaults stay 0.
-- Whether the quad publishes a pose covariance the filter can use.
-- Field tilt envelope. The §5.1 numbers are SITL-only.
+- Measured `tau`, `c_d`, navigation noise magnitudes, and field tilt envelope.

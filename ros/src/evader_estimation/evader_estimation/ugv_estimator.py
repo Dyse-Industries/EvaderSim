@@ -10,8 +10,7 @@ For each paired frame, in stamp order:
    that start frame is not also pixel-updated (same centroids would double-count into P0).
 2. Otherwise predict with the held RC command up to the frame stamp, then a pixel update
    on the centroids (ekf.pixel_draft, ekf.pixel_innovation, ekf.apply) inside gate_px.
-   When stabilize is on, centroids are nadir-derotated and projection uses the matching
-   nadir camera attitude; the detector and FPV stay on raw images.
+   Quad tilt is handled directly through the full 3D camera pose from TF.
 3. Publish /ugv/odom with the filter's covariance, and the TF map -> car.
 
 Between frames a timer predicts on the same RC command at process_dt_s and publishes
@@ -26,7 +25,7 @@ fusion is deferred) and goes on /ugv/track_status only.
 The process command is the car's manual command: its steering and throttle RC
 channels as the car's flight controller reports them on /ugv/mavros/rc/in
 (RC_CHANNELS, which carries an active RC override too), converted as ArduRover's
-Manual mode converts them (evader_py.estimation.rover_manual_rc). The node asks the car for RC_CHANNELS
+Manual mode converts them (evader_py.estimation.rc_mapping). The node asks the car for RC_CHANNELS
 at rc_rate_hz. Until the first message the command is (0, 0).
 """
 
@@ -52,16 +51,14 @@ from tf2_ros import Buffer, TransformException, TransformListener
 from evader_interfaces.msg import BeaconObservation, TrackStatus
 from evader_msg_io import Ros2OdomPub, Ros2TrackStatusPub, YawOdom
 from evader_py.estimation import ekf
-from evader_py.estimation.beacon import quat_to_matrix
+from evader_py.estimation.beacon_detector import quat_to_matrix
 from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model
-from evader_py.estimation.example_coefficients import (
+from evader_py.estimation.defaults import (
     SIM_LED_LAYOUT_BODY,
     bore_camera,
     example_parameters,
 )
-from evader_py.estimation.rover_manual_rc import RcChannel, manual_command
-from evader_py.estimation.stabilizer import correction_optical_R, warp_centroids
-from evader_py.geom.pinhole_frames import optical_mount
+from evader_py.estimation.rc_mapping import RcChannel, manual_command
 
 POSE_NAMES = ("X", "Y", "phi", "v")
 
@@ -106,10 +103,6 @@ class UgvEstimator(Node):
         # Centroid measurement std (px) written into cam_sigma_px at start. Bring-up 0.3 is
         # detector-only; under follow lean that R is too tight and the update is too corrective.
         self.declare_parameter("cam_sigma_px", ekf.BRINGUP_SIGMA_C_PX)
-        # Observation-level nadir derotation before associate (FPV / detector stay raw).
-        self.declare_parameter("stabilize", True)
-        # Body-from-optical mount for stabilize. Default matches sim bore IR (pitch +90 deg).
-        self.declare_parameter("stabilize_mount_quat_xyzw", [0.70710678, -0.70710678, 0.0, 0.0])
         # Start std of X, Y (m), phi (rad), v (m/s). Guesses; the other states start exact.
         self.declare_parameter("initial_std", [0.05, 0.05, 0.02, 0.5])
         p = lambda n: self.get_parameter(n).value  # noqa: E731
@@ -127,11 +120,6 @@ class UgvEstimator(Node):
         self.cam_sigma_px = float(p("cam_sigma_px"))
         if not math.isfinite(self.cam_sigma_px) or self.cam_sigma_px <= 0.0:
             raise ValueError("cam_sigma_px must be a positive finite centroid std, in pixels")
-        self.stabilize = bool(p("stabilize"))
-        mq = [float(v) for v in p("stabilize_mount_quat_xyzw")]
-        self.mount_R = (
-            quat_to_matrix(*mq) if len(mq) == 4 else optical_mount(0.0, math.pi / 2.0, 0.0)
-        )
         self.initial_std = np.array(p("initial_std"), dtype=np.float64)
         self.process = Model(example_parameters(), p("process_dt_s"), KINEMATIC, RK2)
         self.dt_ns = round(self.process.dt * 1e9)
@@ -166,7 +154,7 @@ class UgvEstimator(Node):
             f"process_dt_s={p('process_dt_s')} lost_after_s={p('lost_after_s')} "
             f"locked_hold_s={p('locked_hold_s')} gate_px={p('gate_px')} "
             f"cam_sigma_px={self.cam_sigma_px:g} "
-            f"beacon_height_m={p('beacon_height_m')} stabilize={self.stabilize}"
+            f"beacon_height_m={p('beacon_height_m')}"
         )
 
     def request_rc(self) -> None:
@@ -310,23 +298,8 @@ class UgvEstimator(Node):
         if len(obs.centroids_px) and self.geometry is not None:
             centroids = np.array([[c.x, c.y] for c in obs.centroids_px], dtype=float)
             led_ids = [int(i) for i in obs.led_ids] if len(obs.led_ids) else None
-            R_meas = R_mc
-            if self.stabilize:
-                R_corr, R_ref = correction_optical_R(R_mc, self.mount_R)
-                centroids = np.asarray(
-                    warp_centroids(
-                        centroids,
-                        R_corr,
-                        self.geometry.f_px,
-                        self.geometry.f_px,
-                        self.geometry.cx,
-                        self.geometry.cy,
-                    ),
-                    dtype=float,
-                )
-                R_meas = R_ref
             draft = ekf.pixel_draft(
-                self.estimate, self.layout, t_mc, R_meas, self.geometry, self.beacon_height
+                self.estimate, self.layout, t_mc, R_mc, self.geometry, self.beacon_height
             )
             innov = ekf.pixel_innovation(
                 self.estimate, centroids, draft, self.gate_px, led_ids=led_ids

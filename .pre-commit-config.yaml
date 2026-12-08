@@ -13,3 +13,9 @@ repos:
         language: system
         types_or: [python, pyi]
         require_serial: true
+      - id: harness-gate
+        name: harness gate
+        entry: bash -c 'root=$(git rev-parse --show-toplevel); pytest="$root/.venv/bin/pytest"; "$pytest" --version >/dev/null 2>&1 || pytest=$(command -v pytest); exec "$pytest" "$root/evader-py/tests/harness" "$root/sim/evadersim-py/tests/test_container_env.py" -q --tb=short' --
+        language: system
+        pass_filenames: false
+        types_or: [python, pyi]

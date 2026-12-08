@@ -13,7 +13,7 @@ plane, and heading is measured from X toward Y. In the estimator's ENU map,
 X is east and Y is north.
 
 No parameter has a default value. ``example_parameters`` in
-``evader_py.estimation.example_coefficients`` is the one coefficient set: sim-model values replace
+``evader_py.estimation.defaults`` is the one coefficient set: sim-model values replace
 the round numbers wherever the sim model has them. On the kinematic chassis,
 an omitted longitudinal acceleration is the dynamic force law divided by mass.
 """
@@ -447,15 +447,6 @@ class Model:
     mass. A passed value overrides. Zero speed is a normal kinematic step.
     """
 
-    @classmethod
-    def from_seeds(cls, seeds: object, *, parameters: Parameters | None = None) -> Model:
-        """Construct a kinematic RK2 process model from ``ProcessSeeds``."""
-        if parameters is None:
-            from evader_py.estimation.example_coefficients import example_parameters
-
-            parameters = example_parameters()
-        return cls(parameters, float(seeds.dt_s), KINEMATIC, RK2)
-
     def __init__(self, parameters: Parameters, dt: float, chassis: str, method: str) -> None:
         """Store the chassis, the integrator, and the delay-line lengths."""
         if chassis not in (DYNAMIC, KINEMATIC):
@@ -675,3 +666,115 @@ def _map_throttle(command: float, parameters: Parameters) -> float:
     if abs(command) < parameters.throttle_deadzone:
         command = 0.0
     return parameters.throttle_gain * command + parameters.throttle_offset
+
+
+CAR_DEFAULT_BASE = "car_kinematic_rk2_v1"
+
+_CAR_PARAM_FIELDS: tuple[tuple[str, str], ...] = (
+    ("mass", "mass_kg"),
+    ("yaw_inertia", "yaw_inertia_kg_m2"),
+    ("lf", "lf_m"),
+    ("lr", "lr_m"),
+    ("cornering_front", "cornering_front_n_per_rad"),
+    ("cornering_rear", "cornering_rear_n_per_rad"),
+    ("motor_gain", "motor_gain_n"),
+    ("motor_speed_gain", "motor_speed_gain_n_s_per_m"),
+    ("rolling_resistance", "rolling_resistance_n"),
+    ("drag", "drag_n_s2_per_m2"),
+    ("steer_gain", "steer_gain_rad"),
+    ("steer_offset", "steer_offset_rad"),
+    ("steer_time_constant", "steer_time_constant_s"),
+    ("steer_delay", "steer_delay_s"),
+    ("throttle_gain", "throttle_gain"),
+    ("throttle_offset", "throttle_offset"),
+    ("throttle_deadzone", "throttle_deadzone"),
+    ("throttle_slew", "throttle_slew_per_s"),
+    ("throttle_time_constant", "throttle_time_constant_s"),
+    ("throttle_delay", "throttle_delay_s"),
+)
+
+
+def car_descriptor(
+    params: Parameters,
+    *,
+    dt_s: float = 0.0333333333,
+    base: str = CAR_DEFAULT_BASE,
+    noise: dict | None = None,
+    weights: dict | None = None,
+) -> dict:
+    """Build the ``car`` descriptor from ``Parameters`` (standard JSON, no silent fallback)."""
+    body: dict = {}
+    for attr, key in _CAR_PARAM_FIELDS:
+        val = float(getattr(params, attr))
+        if attr == "throttle_slew" and math.isinf(val):
+            body[key] = None
+        else:
+            body[key] = val
+    body["process_dt_s"] = float(dt_s)
+    body["tire"] = str(params.tire)
+    if params.pacejka_front is not None:
+        body["pacejka_front"] = [float(v) for v in params.pacejka_front]
+    if params.pacejka_rear is not None:
+        body["pacejka_rear"] = [float(v) for v in params.pacejka_rear]
+    body["status"] = str(params.status)
+    body["source"] = str(params.source)
+    desc: dict = {
+        "name": "car",
+        "base": base,
+        "params": body,
+    }
+    if noise:
+        desc["noise"] = dict(noise)
+    if weights is not None:
+        desc["weights"] = dict(weights)
+    return desc
+
+
+def car_from_descriptor(desc: dict) -> tuple[Parameters, float]:
+    """Validate and convert a ``car`` descriptor to ``(Parameters, dt_s)``."""
+    p = desc["params"]
+    kwargs: dict = {}
+    for attr, key in _CAR_PARAM_FIELDS:
+        raw = p[key]
+        if attr == "throttle_slew" and raw is None:
+            kwargs[attr] = math.inf
+        else:
+            kwargs[attr] = float(raw)
+    kwargs["tire"] = str(p["tire"])
+    if p.get("pacejka_front") is not None:
+        kwargs["pacejka_front"] = tuple(float(v) for v in p["pacejka_front"])
+    if p.get("pacejka_rear") is not None:
+        kwargs["pacejka_rear"] = tuple(float(v) for v in p["pacejka_rear"])
+    kwargs["status"] = str(p["status"])
+    kwargs["source"] = str(p["source"])
+    return Parameters(**kwargs), float(p["process_dt_s"])
+
+
+def save_car(
+    params: Parameters,
+    path: object,
+    *,
+    dt_s: float = 0.0333333333,
+    base: str = CAR_DEFAULT_BASE,
+    noise: dict | None = None,
+    weights: dict | None = None,
+) -> dict:
+    """Write ``models/car.json`` to ``path``."""
+    from pathlib import Path
+
+    from evader_py.host.descriptors import write_descriptor
+
+    desc = car_descriptor(params, dt_s=dt_s, base=base, noise=noise, weights=weights)
+    write_descriptor(desc, Path(path))
+    return desc
+
+
+def load_car(path: object) -> tuple[Parameters, float, dict]:
+    """Read and validate ``(Parameters, dt_s, descriptor)`` from ``models/car.json``."""
+    from pathlib import Path
+
+    from evader_py.host.descriptors import read_descriptor
+
+    desc = read_descriptor(Path(path))
+    params, dt_s = car_from_descriptor(desc)
+    return params, dt_s, desc

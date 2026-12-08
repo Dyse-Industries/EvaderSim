@@ -46,10 +46,6 @@
     # Age since last association still reported as LOCKED; then COASTING until lost_after_s.
     # Longer than the sparse beacon rate so ordinary gaps stay LOCKED, not LOCK/COAST flicker.
     locked_hold_s: 1.5
-    # Nadir-derotate centroids before associate. Detector and FPV stay on raw images.
-    stabilize: true
-    # Same mount as config/mounts/sim.yaml bore_ir (optical -> base_link).
-    stabilize_mount_quat_xyzw: [0.70710678, -0.70710678, 0.0, 0.0]
 
 # Goal server: climb height and feedback trail only. Command gains live on
 # /uav/setpoint_controller. battery_low_fraction is a bring-up placeholder (MAVROS 0..1).

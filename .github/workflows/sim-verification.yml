@@ -44,10 +44,12 @@ jobs:
       - name: Install host packages
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt -e "./evader-py[test]"
+          python -m pip install -r requirements.txt -e "./evader-py[test]" -e "./sim/evadersim-py[test]"
 
-      - name: Harness synthetics (< 5s target)
-        run: python -m pytest evader-py/tests/harness -q --tb=short
+      - name: Full artifact-free package suite
+        run: |
+          python -m pytest evader-py/tests -q --tb=short
+          python -m pytest sim/evadersim-py/tests/test_container_env.py -q --tb=short
 
   # ---------------------------------------------------------------------------
   # Decide whether a scheduled nightly should re-run Gazebo.
@@ -132,7 +134,7 @@ jobs:
       - name: Install host packages
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt -e "./evader-py[test]"
+          python -m pip install -r requirements.txt -e "./evader-py[test]" -e "./sim/evadersim-py"
 
       - name: Free disk space
         run: |
@@ -140,14 +142,12 @@ jobs:
           df -h
 
       - name: Build sim images
-        working-directory: sim
         run: |
-          ./evadersim build companion
-          docker compose -p sim --profile test --profile summary build test analysis
+          evadersim build companion test analysis
 
       - name: Cohort generation + P1–P4 analysis
         run: |
-          ./sim/evadersim cohort \
+          evadersim cohort \
             --shapes rectangle triangle asterisk \
             --sizes small medium \
             --speeds nominal fast \
@@ -173,42 +173,26 @@ jobs:
           echo "$code" > /tmp/estimator_gate.code
           exit "$code"
 
-      - name: Stabilizer gate
-        id: stabilizer
-        continue-on-error: true
-        run: |
-          set +e
-          python -m pytest \
-            evader-py/tests/harness/test_stabilizer_pursuit_tilt.py \
-            --harness-root="${ANALYSIS_ROOT}" \
-            --harness-require \
-            -q --tb=long
-          code=$?
-          echo "status=$([[ $code -eq 0 ]] && echo PASS || echo FAIL)" >> "$GITHUB_OUTPUT"
-          echo "$code" > /tmp/stabilizer_gate.code
-          exit "$code"
-
-      - name: Detector gate (artifact presence)
+      - name: Detector replay gate
         id: detector
         continue-on-error: true
         run: |
           set +e
-          pool="${ANALYSIS_ROOT}/pool_latest/distributions.json"
-          if [[ -f "$pool" ]] && python -c "import json,sys; d=json.load(open(sys.argv[1])); assert 'centroid_std_px' in d" "$pool"; then
-            echo "status=PASS" >> "$GITHUB_OUTPUT"
-            echo 0 > /tmp/detector_gate.code
-            exit 0
-          fi
-          echo "status=FAIL" >> "$GITHUB_OUTPUT"
-          echo 1 > /tmp/detector_gate.code
-          exit 1
+          python -m pytest \
+            evader-py/tests/harness/test_detector_replay.py \
+            --harness-root="${ANALYSIS_ROOT}" \
+            --harness-require \
+            -q --tb=short
+          code=$?
+          echo "status=$([[ $code -eq 0 ]] && echo PASS || echo FAIL)" >> "$GITHUB_OUTPUT"
+          echo "$code" > /tmp/detector_gate.code
+          exit "$code"
 
       - name: Write component step summary
         if: ${{ !cancelled() }}
         env:
           DETECTOR_STATUS: ${{ steps.detector.outputs.status }}
           ESTIMATOR_STATUS: ${{ steps.estimator.outputs.status }}
-          STABILIZER_STATUS: ${{ steps.stabilizer.outputs.status }}
         run: |
           python - <<'PY'
           import json
@@ -223,7 +207,7 @@ jobs:
               "| :--- | :---: | :--- |",
           ]
 
-          # Detector: P2 pool + P1 noise residual counts
+          # Detector: P2 pool + P1 residual counts
           det = os.environ.get("DETECTOR_STATUS", "SKIP")
           det_metrics = "_missing artifacts_"
           pool_path = root / "pool_latest" / "distributions.json"
@@ -231,11 +215,16 @@ jobs:
               dist = json.loads(pool_path.read_text())
               cs = dist.get("centroid_std_px", {})
               n_res = []
-              for folder in sorted(root.iterdir()):
+              runs_dir = root / "runs" if (root / "runs").is_dir() else root
+              for folder in sorted(runs_dir.iterdir()):
+                  det_stat = folder / "stats" / "models" / "detector.json"
                   noise = folder / "noise.json"
-                  if not noise.is_file():
-                      continue
-                  n_res.append(int(json.loads(noise.read_text()).get("n_residuals", 0)))
+                  if det_stat.is_file():
+                      n_res.append(
+                          int((json.loads(det_stat.read_text()).get("metrics") or {}).get("n_residuals", 0))
+                      )
+                  elif noise.is_file():
+                      n_res.append(int(json.loads(noise.read_text()).get("n_residuals", 0)))
               det_metrics = (
                   f"`centroid_std_px` mean={cs.get('mean')} p95={cs.get('p95')} "
                   f"max={cs.get('max')}; `n_residuals` sum={sum(n_res)} "
@@ -252,18 +241,10 @@ jobs:
               est_metrics = (
                   f"`mean_position_rmse_m`={top.get('mean_position_rmse_m')}; "
                   f"`mean_heading_rmse_rad`={top.get('mean_heading_rmse_rad')}; "
-                  f"`mean_nis_fraction_delta`={top.get('mean_nis_fraction_delta')}; "
-                  f"harness contract 9/9 → {est}"
+                  f"`mean_nees_fraction_delta`={top.get('mean_nees_fraction_delta')}; "
+                  f"harness contract → {est}"
               )
           lines.append(f"| **Estimator** | {est} | {est_metrics} |")
-
-          # Stabilizer: pytest owns before/after metrics (log); gate status here
-          stab = os.environ.get("STABILIZER_STATUS", "SKIP")
-          stab_metrics = (
-              "before/after `update_fraction`, `position_rmse_m`, "
-              "`nis_fraction_inside`, 1-frame lag (see Stabilizer gate log)"
-          )
-          lines.append(f"| **Stabilizer** | {stab} | {stab_metrics} |")
 
           lines.extend(["", f"Artifacts under `{root}/pool_latest` and `{root}/grade_latest`."])
           summary = "\n".join(lines) + "\n"
@@ -288,7 +269,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           fail=0
-          for f in /tmp/detector_gate.code /tmp/estimator_gate.code /tmp/stabilizer_gate.code; do
+          for f in /tmp/detector_gate.code /tmp/estimator_gate.code; do
             if [[ -f "$f" ]] && [[ "$(cat "$f")" != "0" ]]; then
               echo "gate failed: $f -> $(cat "$f")"
               fail=1

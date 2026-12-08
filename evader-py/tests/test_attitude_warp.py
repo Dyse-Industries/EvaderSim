@@ -7,13 +7,12 @@ import math
 import numpy as np
 import pytest
 
-from evader_py.estimation.attitude_warp import (
+from evader_py.estimation.camera_attitude import (
     attitude_warp,
     correction_from_base,
     rpy_to_R,
     stabilized_mount_R,
 )
-from evader_py.estimation.stabilizer import warp_centroids
 from evader_py.geom.pinhole_frames import optical_mount
 
 MOUNT = optical_mount(0.0, math.pi / 2.0, 0.0)
@@ -75,13 +74,3 @@ def test_unknown_ref_raises() -> None:
     """Unknown ref raises."""
     with pytest.raises(ValueError, match="unknown attitude ref"):
         correction_from_base(np.eye(3), MOUNT, ref="gimbal")
-
-
-def test_warp_centroids_accepts_ndarray() -> None:
-    """ugv_estimator passes an (N, 2) ndarray; empty check must not use truthiness."""
-    pts = np.array([[10.0, 20.0], [30.0, 40.0]], dtype=float)
-    assert warp_centroids(pts, np.eye(3), 100.0, 100.0, 50.0, 50.0) == [
-        [10.0, 20.0],
-        [30.0, 40.0],
-    ]
-    assert warp_centroids(np.zeros((0, 2)), np.eye(3), 100.0, 100.0, 50.0, 50.0) == []

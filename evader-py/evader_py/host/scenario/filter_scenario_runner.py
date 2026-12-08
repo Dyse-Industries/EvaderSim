@@ -36,6 +36,11 @@ from pathlib import Path
 import numpy as np
 
 from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model, State
+from evader_py.estimation.defaults import (
+    SIM_LED_LAYOUT_BODY,
+    bore_camera,
+    example_parameters,
+)
 from evader_py.estimation.ekf import (
     Estimate,
     apply,
@@ -44,12 +49,7 @@ from evader_py.estimation.ekf import (
     predict,
     with_calibration,
 )
-from evader_py.estimation.example_coefficients import (
-    SIM_LED_LAYOUT_BODY,
-    bore_camera,
-    example_parameters,
-)
-from evader_py.estimation.measurement import NoMeasurement, predict_pixels
+from evader_py.estimation.ekf_measurement import NoMeasurement, predict_pixels
 from evader_py.guidance import viewing_follow as follow
 from evader_py.host.plant import quad as quad_model
 from evader_py.host.stats import consistency

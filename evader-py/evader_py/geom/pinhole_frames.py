@@ -249,3 +249,178 @@ def _distort(xy: np.ndarray, dist: np.ndarray | None) -> np.ndarray:
 def _hat(turn: np.ndarray) -> np.ndarray:
     x, y, z = (float(v) for v in turn)
     return np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
+
+
+CAMERA_DEFAULT_BASE = "pinhole_camera_v1"
+BEACON_DEFAULT_BASE = "planar_led_beacon_v1"
+
+
+def camera_descriptor(
+    geometry: CameraGeometry,
+    *,
+    base: str = CAMERA_DEFAULT_BASE,
+    noise: dict | None = None,
+) -> dict:
+    """Build the ``camera`` descriptor from ``CameraGeometry``."""
+    dist_arr = (
+        np.zeros(5, dtype=float) if geometry.dist is None else np.asarray(geometry.dist, float)
+    )
+    desc: dict = {
+        "name": "camera",
+        "base": base,
+        "params": {
+            "camera_name": str(geometry.name),
+            "source": str(geometry.source),
+            "intrinsics": {
+                "fx_px": float(geometry.f_px),
+                "fy_px": float(geometry.f_px),
+                "cx_px": float(geometry.cx),
+                "cy_px": float(geometry.cy),
+                "width_px": int(geometry.width),
+                "height_px": int(geometry.height),
+                "theta_h_rad": float(geometry.theta_h_rad),
+            },
+            "distortion": {
+                "k1": float(dist_arr[0]) if dist_arr.size > 0 else 0.0,
+                "k2": float(dist_arr[1]) if dist_arr.size > 1 else 0.0,
+                "p1": float(dist_arr[2]) if dist_arr.size > 2 else 0.0,
+                "p2": float(dist_arr[3]) if dist_arr.size > 3 else 0.0,
+                "k3": float(dist_arr[4]) if dist_arr.size > 4 else 0.0,
+            },
+            "mount": {
+                "offset_body_m": {
+                    "x_m": float(geometry.position_body_m[0]),
+                    "y_m": float(geometry.position_body_m[1]),
+                    "z_m": float(geometry.position_body_m[2]),
+                },
+                "rotation_body_from_optical": np.asarray(
+                    geometry.rotation_body_from_optical, float
+                ).tolist(),
+            },
+        },
+    }
+    if noise:
+        desc["noise"] = dict(noise)
+    return desc
+
+
+def camera_from_descriptor(desc: dict) -> CameraGeometry:
+    """Validate and convert a ``camera`` descriptor to ``CameraGeometry``."""
+    p = desc["params"]
+    intr = p["intrinsics"]
+    dist = p["distortion"]
+    dist_vals = np.array(
+        [float(dist[k]) for k in ("k1", "k2", "p1", "p2", "k3")],
+        dtype=float,
+    )
+    mount = p["mount"]
+    off = mount["offset_body_m"]
+    rot = np.asarray(mount["rotation_body_from_optical"], dtype=float)
+    width = int(intr["width_px"])
+    f_px = float(intr["fx_px"])
+    theta_h = (
+        float(intr["theta_h_rad"])
+        if "theta_h_rad" in intr
+        else 2.0 * math.atan(width / (2.0 * f_px))
+    )
+    return CameraGeometry(
+        name=str(p.get("camera_name", desc.get("name", "camera"))),
+        width=width,
+        height=int(intr["height_px"]),
+        theta_h_rad=theta_h,
+        f_px=f_px,
+        cx=float(intr["cx_px"]),
+        cy=float(intr["cy_px"]),
+        position_body_m=np.array([float(off["x_m"]), float(off["y_m"]), float(off["z_m"])], float),
+        rotation_body_from_optical=rot,
+        source=str(p.get("source", "descriptor")),
+        dist=None if np.allclose(dist_vals, 0.0) else dist_vals,
+    )
+
+
+def save_camera(
+    geometry: CameraGeometry,
+    path: object,
+    *,
+    base: str = CAMERA_DEFAULT_BASE,
+    noise: dict | None = None,
+) -> dict:
+    """Write ``models/camera.json`` to ``path``."""
+    from pathlib import Path
+
+    from evader_py.host.descriptors import write_descriptor
+
+    desc = camera_descriptor(geometry, base=base, noise=noise)
+    write_descriptor(desc, Path(path))
+    return desc
+
+
+def load_camera(path: object) -> tuple[CameraGeometry, dict]:
+    """Read and validate ``(CameraGeometry, descriptor)`` from ``models/camera.json``."""
+    from pathlib import Path
+
+    from evader_py.host.descriptors import read_descriptor
+
+    desc = read_descriptor(Path(path))
+    return camera_from_descriptor(desc), desc
+
+
+def beacon_descriptor(
+    beacon_height_m: float,
+    led_positions_body_m: np.ndarray | list[list[float]],
+    *,
+    base: str = BEACON_DEFAULT_BASE,
+) -> dict:
+    """Build the ``beacon`` descriptor."""
+    layout = np.asarray(led_positions_body_m, dtype=float)
+    leds = {
+        f"led_{i}": {"x_m": float(pt[0]), "y_m": float(pt[1]), "z_m": float(pt[2])}
+        for i, pt in enumerate(layout)
+    }
+    return {
+        "name": "beacon",
+        "base": base,
+        "params": {
+            "beacon_height_m": float(beacon_height_m),
+            "led_positions_body_m": leds,
+        },
+    }
+
+
+def beacon_from_descriptor(desc: dict) -> tuple[float, np.ndarray]:
+    """Validate and convert a ``beacon`` descriptor to ``(beacon_height_m, led_layout_m)``."""
+    p = desc["params"]
+    leds = p["led_positions_body_m"]
+    ordered = [leds[k] for k in sorted(leds, key=lambda s: int(s.split("_")[-1]))]
+    layout = np.array(
+        [[float(pt["x_m"]), float(pt["y_m"]), float(pt["z_m"])] for pt in ordered], float
+    )
+    return float(p["beacon_height_m"]), layout
+
+
+def save_beacon(
+    path: object,
+    *,
+    beacon_height_m: float,
+    led_positions_body_m: np.ndarray | list[list[float]],
+    base: str = BEACON_DEFAULT_BASE,
+) -> dict:
+    """Write ``models/beacon.json`` to ``path``."""
+    from pathlib import Path
+
+    from evader_py.host.descriptors import write_descriptor
+
+    desc = beacon_descriptor(beacon_height_m, led_positions_body_m, base=base)
+    write_descriptor(desc, Path(path))
+    return desc
+
+
+def load_beacon(path: object) -> tuple[float, np.ndarray, dict]:
+    """Read and validate ``(beacon_height_m, led_layout_m, descriptor)`` from ``models/beacon.json``."""
+    from pathlib import Path
+
+    from evader_py.host.descriptors import read_descriptor
+
+    desc = read_descriptor(Path(path))
+    height, layout = beacon_from_descriptor(desc)
+    return height, layout, desc

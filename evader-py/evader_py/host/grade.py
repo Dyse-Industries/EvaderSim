@@ -8,11 +8,14 @@ from __future__ import annotations
 import argparse
 import json
 import math
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from evader_py.host.analyze.replay_folder_writer import series_file
+from evader_py.host.pool import _version_key_of
 from evader_py.host.simulate import _read_jsonl, _replay_id
 from evader_py.host.stats import consistency
 
@@ -87,16 +90,17 @@ def _score_against_truth(
     }
 
 
-def grade_mc(
+def _grade_cohort(
     replay_dirs: list[Path],
     mc_dir: Path,
     out_dir: Path,
+    *,
+    version_key: str,
 ) -> dict[str, Any]:
-    """Score every ``draw_*`` in ``mc_dir`` against each replay's ``truth.jsonl``."""
     replay_ids = [_replay_id(rdir) for rdir in replay_dirs]
     truths: dict[str, list[dict[str, Any]]] = {}
     for rdir, rid in zip(replay_dirs, replay_ids, strict=True):
-        truths[rid] = _read_jsonl(rdir / "truth.jsonl")
+        truths[rid] = _read_jsonl(series_file(rdir, "truth.jsonl"))
 
     draw_dirs = sorted(p for p in mc_dir.iterdir() if p.is_dir() and p.name.startswith("draw_"))
     if not draw_dirs:
@@ -130,6 +134,7 @@ def grade_mc(
 
     scored_draws.sort(key=lambda row: row["mean_position_rmse_m"])
     verdict = {
+        "version_key": version_key,
         "replays": replay_ids,
         "reference": "truth",
         "scored_draws": scored_draws,
@@ -137,6 +142,56 @@ def grade_mc(
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "verdict.json").write_text(json.dumps(verdict, indent=2) + "\n")
     return verdict
+
+
+def grade_mc(
+    replay_dirs: list[Path],
+    mc_dir: Path,
+    out_dir: Path,
+) -> dict[str, Any]:
+    """Score every ``draw_*`` in ``mc_dir`` grouped strictly by ``version_key``."""
+    valid_dirs = [rdir for rdir in replay_dirs if not (rdir / "quarantine.json").is_file()]
+    if not valid_dirs:
+        raise ValueError("no valid replay directories after quarantine filter")
+
+    grouped: dict[str, list[Path]] = defaultdict(list)
+    for rdir in valid_dirs:
+        grouped[_version_key_of(rdir)].append(rdir)
+
+    cohorts_file = mc_dir / "cohorts.json"
+    if cohorts_file.is_file():
+        mc_cohorts = json.loads(cohorts_file.read_text()).get("cohorts", {})
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "verdict.json").unlink(missing_ok=True)
+        verdicts: dict[str, Any] = {}
+        for vkey, vdirs in sorted(grouped.items()):
+            if vkey not in mc_cohorts:
+                raise ValueError(f"missing MC cohort for version_key {vkey!r}")
+            c_mc = Path(mc_cohorts[vkey]["mc_dir"])
+            verdicts[vkey] = _grade_cohort(vdirs, c_mc, out_dir / vkey, version_key=vkey)
+        cohorts_out = {
+            "cohorts": {
+                vkey: {
+                    "verdict_path": str((out_dir / vkey / "verdict.json").resolve()),
+                    "replays": v["replays"],
+                    "top_draw": v["scored_draws"][0]["draw"],
+                    "top_mean_position_rmse_m": v["scored_draws"][0]["mean_position_rmse_m"],
+                }
+                for vkey, v in verdicts.items()
+            }
+        }
+        (out_dir / "cohorts.json").write_text(json.dumps(cohorts_out, indent=2) + "\n")
+        return cohorts_out
+
+    if len(grouped) > 1:
+        raise ValueError(
+            "cannot grade multiple version_keys against a single flat mc_dir; "
+            "run simulate with version grouping first"
+        )
+
+    vkey, vdirs = next(iter(grouped.items()))
+    (out_dir / "cohorts.json").unlink(missing_ok=True)
+    return _grade_cohort(vdirs, mc_dir, out_dir, version_key=vkey)
 
 
 def main(argv: list[str] | None = None) -> int:
