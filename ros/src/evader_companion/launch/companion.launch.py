@@ -14,8 +14,27 @@ from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
+def description_path(model: str) -> Path | None:
+    """models/<model>/model.urdf in evader_description, or None when it is not there."""
+    if not model:
+        return None
+    try:
+        share = Path(get_package_share_directory("evader_description"))
+    except PackageNotFoundError:
+        return None
+    path = share / "models" / model / "model.urdf"
+    return path if path.is_file() else None
+
+
 def mounts(context: LaunchContext) -> list:
-    """Static camera mounts for this config. The field mounts are not measured yet."""
+    """Static camera mounts for this config, unless the quad's URDF carries them.
+
+    With a quad description, robot_state_publisher puts the camera frames on TF
+    (uav/bore_ir_optical and the others). The field mounts are not measured yet.
+    """
+    quad = context.launch_configurations["quad_model"]
+    if description_path(quad) is not None:
+        return [LogInfo(msg=[f"companion: camera mounts from the {quad} description"])]
     name = context.launch_configurations["config"]
     path = (
         Path(get_package_share_directory("evader_companion")) / "config" / "mounts" / f"{name}.yaml"
@@ -78,42 +97,53 @@ def rover_model(context: LaunchContext) -> str:
     return str((node.get("ros__parameters") or {}).get("rover_model") or "")
 
 
-def rover_description(context: LaunchContext) -> list:
-    """Publish the rover's URDF on /ugv/robot_description and its links on TF (ugv/*).
+def description_nodes(context: LaunchContext, model: str, namespace: str) -> list:
+    """robot_state_publisher on /<ns>/robot_description (TF frames <ns>/*) + joint states.
 
-    The URDF is the file Gazebo spawns (evader_description). Joint states are all zero
-    (wheels straight, not spinning): nothing measures them in the sim or the field. The
-    estimator's map -> ugv/base_link transform places the rover.
+    The URDF is the file Gazebo spawns (evader_description). Joint states are all zero:
+    nothing measures them in the sim or the field.
     """
-    model = rover_model(context)
     if not model:
-        return [LogInfo(msg=["companion: no rover_model, so no /ugv/robot_description"])]
-    try:
-        share = Path(get_package_share_directory("evader_description"))
-    except PackageNotFoundError:
-        return [LogInfo(msg=["companion: evader_description not installed (rebuild the image)"])]
-    path = share / "models" / model / "model.urdf"
-    if not path.is_file():
-        return [LogInfo(msg=[f"companion: no description for rover_model {model} ({path})"])]
+        return [
+            LogInfo(msg=[f"companion: no {namespace} model, so no /{namespace}/robot_description"])
+        ]
+    path = description_path(model)
+    if path is None:
+        return [
+            LogInfo(msg=[f"companion: no description for {model} in evader_description (rebuild?)"])
+        ]
     name = context.launch_configurations["config"]
     params = str(Path(get_package_share_directory("evader_companion")) / "config" / f"{name}.yaml")
     return [
-        LogInfo(msg=[f"companion: /ugv/robot_description from {path}"]),
+        LogInfo(msg=[f"companion: /{namespace}/robot_description from {path}"]),
         field_node(
             package="robot_state_publisher",
             executable="robot_state_publisher",
             name="robot_state_publisher",
-            namespace="ugv",
-            parameters=[params, {"robot_description": path.read_text(), "frame_prefix": "ugv/"}],
+            namespace=namespace,
+            parameters=[
+                params,
+                {"robot_description": path.read_text(), "frame_prefix": f"{namespace}/"},
+            ],
         ),
         field_node(
             package="joint_state_publisher",
             executable="joint_state_publisher",
             name="joint_state_publisher",
-            namespace="ugv",
+            namespace=namespace,
             parameters=[params],
         ),
     ]
+
+
+def rover_description(context: LaunchContext) -> list:
+    """The rover's URDF on /ugv/robot_description; the estimator's map -> ugv/base_link places it."""
+    return description_nodes(context, rover_model(context), "ugv")
+
+
+def quad_description(context: LaunchContext) -> list:
+    """The quad's URDF on /uav/robot_description; mavros' map -> uav/base_link places it."""
+    return description_nodes(context, context.launch_configurations["quad_model"], "uav")
 
 
 # RGB image streams omitted from bags (operator/FPV still use them live on ROS).
@@ -309,6 +339,15 @@ def generate_launch_description() -> LaunchDescription:
                 ),
             ),
             DeclareLaunchArgument(
+                "quad_model",
+                default_value="",
+                description=(
+                    "Quad description in evader_description (evadersim_quad): published on "
+                    "/uav/robot_description and the source of the camera mounts; empty uses "
+                    "config/mounts/<config>.yaml"
+                ),
+            ),
+            DeclareLaunchArgument(
                 "fpv_reliable",
                 default_value="false",
                 description="Reliable bore camera feed into the FPV node (operator sim session)",
@@ -338,6 +377,7 @@ def generate_launch_description() -> LaunchDescription:
             OpaqueFunction(function=operator_ui),
             OpaqueFunction(function=car_view_nodes),
             OpaqueFunction(function=rover_description),
+            OpaqueFunction(function=quad_description),
             OpaqueFunction(function=debug_view),
             field_node(
                 package="evader_estimation",

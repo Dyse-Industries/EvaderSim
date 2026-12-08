@@ -41,7 +41,7 @@ def rpy_to_quat(roll: float, pitch: float, yaw: float) -> tuple[float, float, fl
 
 
 def framing_pose(  # noqa: PLR0913
-    iris: Vec3 | None,
+    quad: Vec3 | None,
     car: Vec3 | None,
     *,
     min_span_m: float = 5.0,
@@ -54,10 +54,10 @@ def framing_pose(  # noqa: PLR0913
 ) -> tuple[float, float, float, float, float, float]:
     """Return simcam pose (x, y, z, roll, pitch, yaw) in ENU that frames the models.
 
-    The camera sits above and to the left of the quad (west of the iris→car line when
+    The camera sits above and to the left of the quad (west of the quad→car line when
     both are present), looking down at their midpoint. Gazebo cameras look along +X.
     """
-    pts = [p for p in (iris, car) if p is not None]
+    pts = [p for p in (quad, car) if p is not None]
     if not pts:
         # Above and west of the origin, pitched down toward the pad.
         # Gazebo RPY: positive pitch aims +X toward -Z (down); see iris_downcam.
@@ -68,9 +68,9 @@ def framing_pose(  # noqa: PLR0913
     span = math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]) if len(pts) == 2 else 0.0
     span = max(span, min_span_m)
     # Anchor on the quad when present so the view stays above it as it climbs.
-    ax, ay, _az = iris if iris is not None else pts[0]
-    if iris is not None and car is not None:
-        fx, fy = car[0] - iris[0], car[1] - iris[1]
+    ax, ay, _az = quad if quad is not None else pts[0]
+    if quad is not None and car is not None:
+        fx, fy = car[0] - quad[0], car[1] - quad[1]
     else:
         fx, fy = 0.0, 1.0
     flen = math.hypot(fx, fy)
@@ -136,12 +136,12 @@ def _drain(inbox: queue.SimpleQueue) -> list[Any]:
 
 
 def main() -> None:
-    """Follow iris and rover poses and keep simcam framed on them."""
+    """Follow quad and rover poses and keep simcam framed on them."""
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--world", default="air_ground")
     ap.add_argument("--model", default="simcam")
-    ap.add_argument("--quad", default="iris")
+    ap.add_argument("--quad", default="quad")
     ap.add_argument("--rover", default="rover")
     ap.add_argument("--period", type=float, default=0.2, help="min seconds between pose updates")
     args = ap.parse_args()
@@ -181,10 +181,10 @@ def main() -> None:
             if now - last_send < args.period:
                 continue
             last_send = now
-            iris, car = latest[args.quad], latest[args.rover]
-            if iris is None and car is None:
+            quad, car = latest[args.quad], latest[args.rover]
+            if quad is None and car is None:
                 continue
-            if set_model_pose(node, args.world, args.model, framing_pose(iris, car)):
+            if set_model_pose(node, args.world, args.model, framing_pose(quad, car)):
                 failures = 0
                 continue
             failures += 1

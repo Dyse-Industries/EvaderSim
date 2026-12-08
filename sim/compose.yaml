@@ -27,6 +27,7 @@ x-env: &env
   ROVER_EAST: ${ROVER_EAST:-0}
   ROVER_HEADING: ${ROVER_HEADING:-0}
   ROVER_MODEL: ${ROVER_MODEL:-evadersim_rover}
+  QUAD_MODEL: ${QUAD_MODEL:-evadersim_quad}
   RC_FILE: ${RC_FILE:-}
   BATTERY_LOW_FRACTION: ${BATTERY_LOW_FRACTION:-1.0}
   # Companion mission client (follow_car | none). Smoke sets none; track sets duration.
@@ -74,13 +75,23 @@ services:
     ports: ["127.0.0.1:8090:8090", "127.0.0.1:8765:8765"]
     command: >
       bash -o pipefail -c "mkdir -p $$RUN && { gz sim -s -r -v1 --headless-rendering $$WORLD_FILE; } 2>&1 | tee $$RUN/gz.log"
-    # Pose topic + iris JSON port 9002. Rover port 9012 waits for rover-spawn.
+    # World pose topic. Quad port 9002 waits for quad-spawn, rover port 9012 for rover-spawn.
     healthcheck:
       test: ["CMD", "bash", "/sim/scripts/gz_ready.sh"]
       interval: 1s
       timeout: 5s
       retries: 90
       start_period: 5s
+  # Spawn the quad as soon as Gazebo is healthy so 9002 binds before copter SITL needs JSON.
+  # Nose north at the world origin, standing on its legs (QUAD_* override).
+  quad-spawn:
+    <<: *gazebo
+    depends_on:
+      gz:
+        condition: service_healthy
+    working_dir: /sim
+    command: >
+      bash -o pipefail -c "mkdir -p $$RUN && { /sim/scripts/quad_spawn.sh; } 2>&1 | tee $$RUN/quad-spawn.log"
   # Spawn the rover as soon as Gazebo is healthy so 9012 binds before rover SITL needs JSON.
   rover-spawn:
     <<: *gazebo
@@ -95,7 +106,9 @@ services:
     depends_on:
       gz:
         condition: service_healthy
-    # gz is already healthy; start SITL immediately. Health = MAVLink TCP 5760 listening.
+      quad-spawn:
+        condition: service_completed_successfully
+    # quad-spawn already waited for UDP 9002. Health = MAVLink TCP 5760 listening.
     healthcheck:
       test: ["CMD", "bash", "/sim/scripts/tcp_ready.sh", "5760"]
       interval: 1s
@@ -169,6 +182,8 @@ services:
       - "../ros/src/evader_companion/config/sim.yaml:/opt/evader/share/evader_companion/config/sim.yaml:ro"
       # Host launch (respawn + health) without an image rebuild.
       - "../ros/src/evader_companion/launch:/opt/evader/share/evader_companion/launch:ro"
+      # Host rover and quad descriptions (robot_description, camera mounts) without a rebuild.
+      - "../ros/src/evader_description/models:/opt/evader/share/evader_description/models:ro"
       # Host mavros allowlists (no param plugin) without an image rebuild.
       - "../ros/src/evader_companion/config/mavros/uav.yaml:/opt/evader/share/evader_companion/config/mavros/uav.yaml:ro"
       - "../ros/src/evader_companion/config/mavros/ugv.yaml:/opt/evader/share/evader_companion/config/mavros/ugv.yaml:ro"
@@ -201,7 +216,7 @@ services:
       bash -c "s=${STAMP:-}; s=$${s:-$$(date +%Y-%m-%d_%H-%M-%S)};
       exec ros2 launch evader_companion companion.launch.py config:=sim
       mission:=$${MISSION:-follow_car} follow_duration_s:=$${FOLLOW_DURATION_S:-3600.0}
-      record:=$${RECORD:-true} rover_model:=${ROVER_MODEL:-evadersim_rover}
+      record:=$${RECORD:-true} rover_model:=${ROVER_MODEL:-evadersim_rover} quad_model:=${QUAD_MODEL:-evadersim_quad}
       fpv_reliable:=$$([ '${TEST:-sim}' = sim ] && echo true || echo false)
       bag_stamp:=$$s bag_label:=${TEST:-sim}_${CASE:-session} > >(tee /log/companion.log) 2>&1"
 

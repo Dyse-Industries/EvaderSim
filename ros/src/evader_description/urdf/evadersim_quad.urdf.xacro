@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<!-- Simulation quad (Iris-derived frame) with the bore IR, bore RGB and two forward cameras (was
+     sim/assets/models/iris_downcam). Camera choices are in the comments below. -->
+<robot name="evadersim_quad" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:include filename="quad.urdf.xacro"/>
+  <xacro:quad_frame fdm_port_in="9002"/>
+
+  <!-- Bore IR (tracking) camera: OV9281, 1280x800 mono, 60 deg HFOV, the declared camera
+       for verdicts (choice of 2026-11-30). 30 Hz for software rendering. Pitched +90 deg so
+       the optical axis points down (body -z). -->
+  <xacro:camera name="downcam" optical="bore_ir" xyz="0 0 -0.05" rpy="0 ${pi / 2} 0"
+                topic="downcam/image" width="1280" height="800" format="L8" hfov="1.0471976"
+                always_on="1" rate="30" noise_std="0.007"/>
+
+  <!-- Bore RGB (viewing): beside and parallel to the bore IR camera. 16:9, size reduced for
+       software rendering. HFOV equal to the bore IR lens (no RGB lens chosen yet). -->
+  <xacro:camera name="borecam_rgb" optical="bore_rgb" xyz="0 0.03 -0.05" rpy="0 ${pi / 2} 0"
+                topic="borecam_rgb/image" width="640" height="360" format="R8G8B8"
+                hfov="1.0471976" always_on="1" rate="30"/>
+
+  <!-- Forward RGB and IR (viewing): optical axis along body +x. Off (always_on 0) until the
+       estimator is working. -->
+  <xacro:camera name="fwdcam_rgb" optical="fwd_rgb" xyz="0.12 0.03 0" rpy="0 0 0"
+                topic="fwdcam_rgb/image" width="640" height="360" format="R8G8B8"
+                hfov="1.0471976" always_on="0" rate="30"/>
+  <xacro:camera name="fwdcam_ir" optical="fwd_ir" xyz="0.12 -0.03 0" rpy="0 0 0"
+                topic="fwdcam_ir/image" width="640" height="400" format="L8"
+                hfov="1.0471976" always_on="0" rate="30"/>
+</robot>

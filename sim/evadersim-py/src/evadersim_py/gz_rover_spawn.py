@@ -1,4 +1,4 @@
-"""Gazebo world helpers: wait on a condition and spawn the rover."""
+"""Gazebo world helpers: wait on a condition and spawn the rover and the quad."""
 
 from __future__ import annotations
 
@@ -13,6 +13,9 @@ from pathlib import Path
 # evader_description/models, mounted into the Gazebo containers (sim/compose.yaml).
 DESCRIPTION_MODELS = Path(os.environ.get("ROVER_DESCRIPTION_MODELS", "/description/models"))
 SPAWN_CLEARANCE_M = 0.02  # drop onto the ground from this high
+# The quad stands on its legs: leg bottoms are 0.195 m below base_link (quad.urdf.xacro).
+QUAD_SPAWN_Z_M = 0.195
+QUAD_NAME = "quad"  # Gazebo model name, as truth and the follow camera see it
 
 
 def rover_urdf(model: str) -> Path:
@@ -42,6 +45,16 @@ def spawn_request(model: str, east: float, north: float, yaw_deg: float) -> str:
     )
 
 
+def quad_spawn_request(model: str, east: float, north: float, yaw_deg: float) -> str:
+    """EntityFactory text for the quad named "quad" standing at that east, north and heading."""
+    yaw_enu = math.pi / 2 - math.radians(yaw_deg)
+    return (
+        f'sdf_filename: "{rover_urdf(model)}", name: "{QUAD_NAME}", pose: {{position: '
+        f"{{x: {east}, y: {north}, z: {QUAD_SPAWN_Z_M}}}, orientation: "
+        f"{{z: {math.sin(yaw_enu / 2)}, w: {math.cos(yaw_enu / 2)}}}}}"
+    )
+
+
 def wait_for(pred: Callable[[], bool], timeout: float) -> bool:
     """Poll pred once a second and return whether it became true before timeout."""
     end = time.time() + timeout
@@ -61,6 +74,22 @@ def spawn_rover(
     """Spawn the rover in the named world and return the Gazebo service reply."""
     model_name = str(model or "evadersim_rover")
     req = spawn_request(model_name, float(p["e"]), float(p["n"]), float(p["yaw_deg"]))
+    return create(world, req)
+
+
+def spawn_quad(
+    p: dict[str, float | int | str],
+    world: str = "air_ground",
+    *,
+    model: str = "evadersim_quad",
+) -> str:
+    """Spawn the quad in the named world and return the Gazebo service reply."""
+    req = quad_spawn_request(str(model), float(p["e"]), float(p["n"]), float(p["yaw_deg"]))
+    return create(world, req)
+
+
+def create(world: str, req: str) -> str:
+    """Call the world's EntityFactory create service and return its reply."""
     return subprocess.run(
         [
             "gz",

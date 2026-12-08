@@ -25,3 +25,15 @@ The rover dynamics coefficients are not in URDF. They stay in the rover registry
 Not yet checked in Gazebo (converted from the SDF models on 2026-12-07, never spawned): that the LEDs stay emissive and cast no shadow through the `<gazebo reference="led_<i>">` blocks, that the IMU lands on `base_link` as `imu_sensor`, and that driving matches the SDF models. The old SDF files are in `sim/results/rover-description/replaced/`.
 
 The field rover has no description yet. Its file has to be measured before the companion can run against it.
+
+## Quad
+
+`urdf/quad.urdf.xacro` (the Iris macro and a camera macro) and `urdf/evadersim_quad.urdf.xacro` (the simulation quad's cameras) generate `models/evadersim_quad/model.urdf`:
+
+    xacro urdf/evadersim_quad.urdf.xacro > models/evadersim_quad/model.urdf
+
+The frame, rotors, lift-drag, IMU and ArduPilot plugin are ported from ardupilot_gazebo's `iris_with_standoffs` plus our `sim/assets/models/iris_with_ardupilot` overlay, with flat names (`rotor_0_joint`, `imu_link::imu_sensor`). Each camera is a link `<name>_link` (Gazebo camera convention) with an `<optical>_optical` child frame (`bore_ir_optical`, `bore_rgb_optical`, `fwd_rgb_optical`, `fwd_ir_optical`).
+
+The companion publishes it on `/uav/robot_description` (frame prefix `uav/`) with `quad_model:=evadersim_quad`, and then takes the camera mounts from it instead of `config/mounts/sim.yaml`. `evader-py/tests/test_quad_description.py` checks the xacro output, the plugin names, the bore IR mount against `config/mounts/sim.yaml`, and every camera against `sim/assets/models/iris_downcam/model.sdf`.
+
+Gazebo spawns it like the rover: the `quad-spawn` compose service (`sim/scripts/quad_spawn.sh`, `evadersim_py.gz_rover_spawn.spawn_quad`) creates model `iris` from `/description/models/$QUAD_MODEL/model.urdf` at the world origin, nose north, legs on the ground, and waits for UDP 9002; copter SITL starts after it. The worlds no longer include a quad. Switched 2026-12-08 before it had flown (person's choice). The old SDF (`sim/assets/models/iris_downcam`, `iris_with_ardupilot`) stays as the reference the camera test compares against until the URDF quad has flown. Visuals are simple shapes (hub box, arm rods, rotor discs) so RViz and Foxglove can draw them; only the base collision keeps the Iris mesh (Gazebo only).

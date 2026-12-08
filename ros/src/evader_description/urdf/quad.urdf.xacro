@@ -1,0 +1,253 @@
+<?xml version="1.0"?>
+<!-- Simulation quad with cameras (frame, rotors and flight model from ArduPilot's Iris), for
+     Gazebo (through libsdformat's URDF conversion), robot_state_publisher, RViz and Foxglove.
+
+     The frame, rotors and flight plugins are a port of ardupilot_gazebo's iris_with_standoffs
+     and our sim/assets/models/iris_with_ardupilot overlay (lock_step 0) at the pinned
+     ARDUPILOT_GAZEBO_REF. Same masses, inertias, rotor poses, lift-drag and plugin values.
+     Changes from the SDF: names are flat (rotor_0_joint, not iris_with_standoffs::rotor_0_joint),
+     the leg collisions/visuals sit on base_link as before, and the PBR metal finish is gone
+     (URDF has colors only). The visuals are simple shapes (hub box, arm rods, rotor discs)
+     in place of the Iris meshes, so RViz and Foxglove can draw them: those viewers cannot load
+     model:// meshes. The base collision keeps the Iris collision mesh (Gazebo only).
+
+     Frames. base_link is the body frame, x forward, y left, z up (FLU), the frame mavros
+     publishes as uav/base_link. Each camera is a link <name>_link in Gazebo's camera
+     convention (x along the view) and a child <optical>_optical frame in the ROS optical
+     convention (x image right, y image down, z along the view).
+
+     Edit this macro or a quad's .urdf.xacro, then regenerate that quad's model.urdf:
+       xacro urdf/<quad>.urdf.xacro > models/<quad>/model.urdf
+     A test fails while a model.urdf differs from its xacro output. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:property name="iris_meshes" value="model://iris_with_standoffs/meshes"/>
+
+  <xacro:macro name="quad_inertial" params="mass ixx iyy izz">
+    <inertial>
+      <mass value="${mass}"/>
+      <inertia ixx="${ixx}" ixy="0" ixz="0" iyy="${iyy}" iyz="0" izz="${izz}"/>
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="quad_leg" params="x y">
+    <collision>
+      <origin xyz="${x} ${y} -0.11" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.005" length="0.17"/></geometry>
+    </collision>
+    <visual>
+      <origin xyz="${x} ${y} -0.11" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.005" length="0.17"/></geometry>
+      <material name="quad_body"><color rgba="0.05 0.05 0.05 1"/></material>
+    </visual>
+  </xacro:macro>
+
+  <!-- Arm rod from the hub centre to a rotor at (x, y): a cylinder laid along the arm. -->
+  <xacro:macro name="quad_arm" params="x y">
+    <visual>
+      <origin xyz="${x / 2} ${y / 2} 0" rpy="0 ${pi / 2} ${atan2(y, x)}"/>
+      <geometry><cylinder radius="0.008" length="${sqrt(x * x + y * y)}"/></geometry>
+      <material name="quad_body"><color rgba="0.05 0.05 0.05 1"/></material>
+    </visual>
+  </xacro:macro>
+
+  <xacro:macro name="quad_rotor" params="index x y rgba">
+    <link name="rotor_${index}">
+      <xacro:quad_inertial mass="0.025" ixx="9.75e-06" iyy="0.000166704" izz="0.000167604"/>
+      <collision>
+        <geometry><cylinder radius="0.1" length="0.005"/></geometry>
+      </collision>
+      <visual>
+        <geometry><cylinder radius="0.1" length="0.005"/></geometry>
+        <material name="rotor_${index}"><color rgba="${rgba}"/></material>
+      </visual>
+    </link>
+    <!-- SDF: revolute with limits +-1e16 (what libsdformat writes for continuous). -->
+    <joint name="rotor_${index}_joint" type="continuous">
+      <parent link="base_link"/>
+      <child link="rotor_${index}"/>
+      <origin xyz="${x} ${y} 0.023" rpy="0 0 0"/>
+      <axis xyz="0 0 1"/>
+      <dynamics damping="0.004"/>
+    </joint>
+  </xacro:macro>
+
+  <!-- Two lift-drag systems per rotor, one per blade (cp +-0.084 m along rotor x). -->
+  <xacro:macro name="lift_drag" params="index cp_x forward_y">
+    <plugin filename="gz-sim-lift-drag-system" name="gz::sim::systems::LiftDrag">
+      <a0>0.3</a0>
+      <alpha_stall>1.4</alpha_stall>
+      <cla>4.2500</cla>
+      <cda>0.10</cda>
+      <cma>0.0</cma>
+      <cla_stall>-0.025</cla_stall>
+      <cda_stall>0.0</cda_stall>
+      <cma_stall>0.0</cma_stall>
+      <area>0.002</area>
+      <air_density>1.2041</air_density>
+      <cp>${cp_x} 0 0</cp>
+      <forward>0 ${forward_y} 0</forward>
+      <upward>0 0 1</upward>
+      <link_name>rotor_${index}</link_name>
+    </plugin>
+  </xacro:macro>
+
+  <xacro:macro name="motor" params="channel index multiplier">
+    <control channel="${channel}">
+      <jointName>rotor_${index}_joint</jointName>
+      <useForce>1</useForce>
+      <multiplier>${multiplier}</multiplier>
+      <offset>0</offset>
+      <servo_min>1100</servo_min>
+      <servo_max>1900</servo_max>
+      <type>VELOCITY</type>
+      <p_gain>0.20</p_gain>
+      <i_gain>0</i_gain>
+      <d_gain>0</d_gain>
+      <i_max>0</i_max>
+      <i_min>0</i_min>
+      <cmd_max>2.5</cmd_max>
+      <cmd_min>-2.5</cmd_min>
+      <controlVelocitySlowdownSim>1</controlVelocitySlowdownSim>
+    </control>
+  </xacro:macro>
+
+  <!-- A camera: link <name>_link at xyz/rpy on base_link (Gazebo camera convention, x along
+       the view) carrying the Gazebo sensor, and frame <optical>_optical (ROS optical). -->
+  <xacro:macro name="camera" params="name optical xyz rpy topic width height format hfov
+                                     always_on rate noise_std:=0">
+    <link name="${name}_link">
+      <xacro:quad_inertial mass="0.01" ixx="1e-6" iyy="1e-6" izz="1e-6"/>
+    </link>
+    <joint name="${name}_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="${name}_link"/>
+      <origin xyz="${xyz}" rpy="${rpy}"/>
+    </joint>
+    <!-- Its own Gazebo link, as in the SDF, so the sensor is not lumped into base_link. -->
+    <gazebo reference="${name}_joint">
+      <preserveFixedJoint>true</preserveFixedJoint>
+    </gazebo>
+    <gazebo reference="${name}_link">
+      <sensor name="${name}" type="camera">
+        <always_on>${always_on}</always_on>
+        <update_rate>${rate}</update_rate>
+        <topic>${topic}</topic>
+        <camera>
+          <horizontal_fov>${hfov}</horizontal_fov>
+          <image>
+            <width>${width}</width>
+            <height>${height}</height>
+            <format>${format}</format>
+          </image>
+          <clip><near>0.1</near><far>200</far></clip>
+          <xacro:if value="${noise_std > 0}">
+            <noise>
+              <type>gaussian</type>
+              <mean>0.0</mean>
+              <stddev>${noise_std}</stddev>
+            </noise>
+          </xacro:if>
+        </camera>
+      </sensor>
+    </gazebo>
+    <link name="${optical}_optical"/>
+    <joint name="${optical}_optical_joint" type="fixed">
+      <parent link="${name}_link"/>
+      <child link="${optical}_optical"/>
+      <origin xyz="0 0 0" rpy="${-pi / 2} 0 ${-pi / 2}"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="quad_frame" params="fdm_port_in">
+    <link name="base_link">
+      <xacro:quad_inertial mass="1.5" ixx="0.008" iyy="0.015" izz="0.017"/>
+      <collision>
+        <geometry><mesh filename="${iris_meshes}/iris_collision.stl"/></geometry>
+      </collision>
+      <visual>
+        <geometry><box size="0.18 0.12 0.06"/></geometry>
+        <material name="quad_body"><color rgba="0.05 0.05 0.05 1"/></material>
+      </visual>
+      <xacro:quad_arm x="0.13" y="-0.22"/>
+      <xacro:quad_arm x="-0.13" y="0.2"/>
+      <xacro:quad_arm x="0.13" y="0.22"/>
+      <xacro:quad_arm x="-0.13" y="-0.2"/>
+      <xacro:quad_leg x="0.123" y="0.22"/>
+      <xacro:quad_leg x="0.123" y="-0.22"/>
+      <xacro:quad_leg x="-0.140" y="0.21"/>
+      <xacro:quad_leg x="-0.140" y="-0.21"/>
+    </link>
+    <!-- Contact values of every base_link collision in iris_with_standoffs. -->
+    <gazebo reference="base_link">
+      <mu1>100000.0</mu1>
+      <mu2>100000.0</mu2>
+      <maxVel>100.0</maxVel>
+      <minDepth>0.001</minDepth>
+    </gazebo>
+
+    <link name="imu_link">
+      <xacro:quad_inertial mass="0.15" ixx="0.00001" iyy="0.00002" izz="0.00002"/>
+    </link>
+    <!-- Locked revolute, as in iris_with_standoffs. -->
+    <joint name="imu_joint" type="revolute">
+      <parent link="base_link"/>
+      <child link="imu_link"/>
+      <axis xyz="0 0 1"/>
+      <limit lower="0" upper="0" effort="0" velocity="0"/>
+      <dynamics damping="1.0"/>
+    </joint>
+    <gazebo reference="imu_link">
+      <sensor name="imu_sensor" type="imu">
+        <gz_frame_id>imu_link</gz_frame_id>
+        <pose degrees="true">0 0 0 180 0 0</pose>
+        <always_on>1</always_on>
+        <update_rate>1000.0</update_rate>
+      </sensor>
+    </gazebo>
+
+    <xacro:quad_rotor index="0" x="0.13" y="-0.22" rgba="0 0 1 1"/>
+    <xacro:quad_rotor index="1" x="-0.13" y="0.2" rgba="0 0 1 1"/>
+    <xacro:quad_rotor index="2" x="0.13" y="0.22" rgba="0 1 0 1"/>
+    <xacro:quad_rotor index="3" x="-0.13" y="-0.2" rgba="0 1 0 1"/>
+
+    <gazebo>
+      <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher"/>
+      <xacro:lift_drag index="0" cp_x="0.084" forward_y="1"/>
+      <xacro:lift_drag index="0" cp_x="-0.084" forward_y="-1"/>
+      <xacro:lift_drag index="1" cp_x="0.084" forward_y="1"/>
+      <xacro:lift_drag index="1" cp_x="-0.084" forward_y="-1"/>
+      <xacro:lift_drag index="2" cp_x="0.084" forward_y="-1"/>
+      <xacro:lift_drag index="2" cp_x="-0.084" forward_y="1"/>
+      <xacro:lift_drag index="3" cp_x="0.084" forward_y="-1"/>
+      <xacro:lift_drag index="3" cp_x="-0.084" forward_y="1"/>
+      <plugin filename="gz-sim-apply-joint-force-system" name="gz::sim::systems::ApplyJointForce">
+        <joint_name>rotor_0_joint</joint_name>
+      </plugin>
+      <plugin filename="gz-sim-apply-joint-force-system" name="gz::sim::systems::ApplyJointForce">
+        <joint_name>rotor_1_joint</joint_name>
+      </plugin>
+      <plugin filename="gz-sim-apply-joint-force-system" name="gz::sim::systems::ApplyJointForce">
+        <joint_name>rotor_2_joint</joint_name>
+      </plugin>
+      <plugin filename="gz-sim-apply-joint-force-system" name="gz::sim::systems::ApplyJointForce">
+        <joint_name>rotor_3_joint</joint_name>
+      </plugin>
+      <plugin name="ArduPilotPlugin" filename="ArduPilotPlugin">
+        <fdm_addr>127.0.0.1</fdm_addr>
+        <fdm_port_in>${fdm_port_in}</fdm_port_in>
+        <connectionTimeoutMaxCount>5</connectionTimeoutMaxCount>
+        <lock_step>0</lock_step>
+        <no_time_sync>1</no_time_sync>
+        <have_32_channels>0</have_32_channels>
+        <modelXYZToAirplaneXForwardZDown degrees="true">0 0 0 180 0 0</modelXYZToAirplaneXForwardZDown>
+        <gazeboXYZToNED degrees="true">0 0 0 180 0 90</gazeboXYZToNED>
+        <imuName>imu_link::imu_sensor</imuName>
+        <xacro:motor channel="0" index="0" multiplier="838"/>
+        <xacro:motor channel="1" index="1" multiplier="838"/>
+        <xacro:motor channel="2" index="2" multiplier="-838"/>
+        <xacro:motor channel="3" index="3" multiplier="-838"/>
+      </plugin>
+    </gazebo>
+  </xacro:macro>
+</robot>

@@ -137,12 +137,6 @@
       </link>
     </model>
 
-    <!-- Quad at the world origin, nose north (world frame is ENU: x east, y north). -->
-    <include>
-      <uri>model://iris_downcam</uri>
-      <name>iris</name>
-      <pose degrees="true">0 0 0.195 0 0 90</pose>
-    </include>
-    <!-- The car is spawned per test case. -->
+    <!-- The quad (quad-spawn) and the rover (rover-spawn) are spawned from their URDFs. -->
   </world>
 </sdf>
