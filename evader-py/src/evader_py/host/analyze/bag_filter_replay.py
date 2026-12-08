@@ -392,7 +392,7 @@ def _truth_led_com(
     beacon_height_m: float,
 ) -> tuple[float, float] | None:
     plant = np.array(
-        [truth["iris_e"][index], truth["iris_n"][index], truth["quad_z"][index]], float
+        [truth["quad_e"][index], truth["quad_n"][index], truth["quad_z"][index]], float
     )
     rotation = body_rotation(
         float(truth["roll"][index]),
@@ -423,8 +423,8 @@ def _truth_image_rate(truth: dict, index: int, fx: float, fy: float) -> tuple[fl
         return 0.0, 0.0
     v_car_e = float(truth["X"][index] - truth["X"][index - 1]) / dt
     v_car_n = float(truth["Y"][index] - truth["Y"][index - 1]) / dt
-    v_quad_e = float(truth["iris_e"][index] - truth["iris_e"][index - 1]) / dt
-    v_quad_n = float(truth["iris_n"][index] - truth["iris_n"][index - 1]) / dt
+    v_quad_e = float(truth["quad_e"][index] - truth["quad_e"][index - 1]) / dt
+    v_quad_n = float(truth["quad_n"][index] - truth["quad_n"][index - 1]) / dt
     height = float(truth["quad_z"][index])
     yaw = float(truth["yaw_enu"][index])
     return image_rate_from_rel_enu(v_car_e - v_quad_e, v_car_n - v_quad_n, yaw, height, fx, fy)
@@ -623,12 +623,12 @@ def _tracking_row(row: dict, truth: dict | None, gains: follow.FollowGains) -> d
             float(_at(truth, row["t"], "phi")),
         )
         aim = follow.viewing_setpoint(car, gains)
-        iris = [
-            float(_at(truth, row["t"], "iris_e")),
-            float(_at(truth, row["t"], "iris_n")),
+        quad = [
+            float(_at(truth, row["t"], "quad_e")),
+            float(_at(truth, row["t"], "quad_n")),
             float(_at(truth, row["t"], "quad_z")),
         ]
-        plant = [aim[0] - iris[0], aim[1] - iris[1], gains.height_m - iris[2]]
+        plant = [aim[0] - quad[0], aim[1] - quad[1], gains.height_m - quad[2]]
     return {
         "plant_error": plant,
         "toward_horizontal": tracking.toward(command[:2], seen[:2]),
@@ -676,12 +676,12 @@ def _truth_table(rows: list[dict]) -> dict:
         "X": np.array([row["rover"]["e"] for row in ordered], float),
         "Y": np.array([row["rover"]["n"] for row in ordered], float),
         "phi": np.unwrap([math.pi / 2.0 - row["rover"]["yaw_ned"] for row in ordered]),
-        "quad_z": np.array([-row["iris"]["d"] for row in ordered], float),
-        "iris_e": np.array([row["iris"]["e"] for row in ordered], float),
-        "iris_n": np.array([row["iris"]["n"] for row in ordered], float),
-        "roll": np.unwrap([row["iris"]["roll_enu"] for row in ordered]),
-        "pitch": np.unwrap([row["iris"]["pitch_enu"] for row in ordered]),
-        "yaw_enu": np.unwrap([math.pi / 2.0 - row["iris"]["yaw_ned"] for row in ordered]),
+        "quad_z": np.array([-row["quad"]["d"] for row in ordered], float),
+        "quad_e": np.array([row["quad"]["e"] for row in ordered], float),
+        "quad_n": np.array([row["quad"]["n"] for row in ordered], float),
+        "roll": np.unwrap([row["quad"]["roll_enu"] for row in ordered]),
+        "pitch": np.unwrap([row["quad"]["pitch_enu"] for row in ordered]),
+        "yaw_enu": np.unwrap([math.pi / 2.0 - row["quad"]["yaw_ned"] for row in ordered]),
     }
 
 
@@ -851,6 +851,6 @@ def body_at(truth: dict, t: float) -> tuple[list[float], list[list[float]], floa
     """Iris position, map-from-body rotation, and tilt at time ``t``. For the replay page."""
     roll, pitch, yaw = _at(truth, t, "roll"), _at(truth, t, "pitch"), _at(truth, t, "yaw_enu")
     rotation = body_rotation(roll, pitch, yaw)
-    plant = [_at(truth, t, "iris_e"), _at(truth, t, "iris_n"), _at(truth, t, "quad_z")]
+    plant = [_at(truth, t, "quad_e"), _at(truth, t, "quad_n"), _at(truth, t, "quad_z")]
     tilt = math.acos(max(-1.0, min(1.0, float(rotation[2, 2]))))
     return plant, rotation.tolist(), tilt

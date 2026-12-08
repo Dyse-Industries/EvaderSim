@@ -58,7 +58,7 @@
       "status": "SITL measured",
       "unit": "deg (p95)",
       "design_ref": "quad-plant §5.1",
-      "streams": "truth iris attitude or /tf",
+      "streams": "truth quad attitude or /tf",
       "group": "C",
       "enabled": true
     },
@@ -69,7 +69,7 @@
       "status": "SITL measured",
       "unit": "deg",
       "design_ref": "quad-plant §5.1",
-      "streams": "truth iris attitude or /tf",
+      "streams": "truth quad attitude or /tf",
       "group": "C",
       "enabled": true
     },
@@ -86,12 +86,12 @@
     },
     {
       "id": "C8",
-      "symbol": "iris height above map",
+      "symbol": "quad height above map",
       "tree_value": "follow 20 m",
       "status": "config vs flown",
       "unit": "m (mean)",
       "design_ref": "quad-plant / follow",
-      "streams": "truth iris d or /tf z",
+      "streams": "truth quad d or /tf z",
       "group": "C",
       "enabled": true
     }

@@ -56,6 +56,7 @@ from evader_py.host.analyze.replay_folder_writer import write_json, write_replay
 from evader_py.host.analyzers import analyze_all
 from evader_py.host.manifest import build_run_manifest, find_env_sw_for_bag
 from evader_py.host.plant.quad import NavigationError, QuadParameters, quad_descriptor
+from evader_py.host.truth_keys import normalize_truth_row
 
 
 def build_descriptors_from_replay(
@@ -550,7 +551,7 @@ def _resolve_truth(bag: Path, data: dict, truth_file: Path | None) -> dict:
         return {"rows": rows, "origin": "file", "path": str(truth_file)}
     bag_rows = data.get("truth") or []
     if bag_rows:
-        kept = [row for row in bag_rows if _truth_row(row)]
+        kept = [row for row in bag_rows if _truth_row(normalize_truth_row(row))]
         if not kept:
             raise Stop("truth file", "truth in the bag does not read")
         return {"rows": kept, "origin": "bag", "path": None}
@@ -588,7 +589,7 @@ def _truth_line(line: str) -> dict | None:
     if not isinstance(row, dict):
         raise ValueError("truth row is not an object")
     row.pop("kind", None)
-    if not _truth_row(row):
+    if not _truth_row(normalize_truth_row(row)):
         return None
     return row
 
@@ -596,7 +597,7 @@ def _truth_line(line: str) -> dict | None:
 def _truth_row(row: dict) -> bool:
     try:
         float(row["sim_time"])
-        for body in (row["rover"], row["iris"]):
+        for body in (row["rover"], row["quad"]):
             for key in ("n", "e", "d", "yaw_ned", "roll_enu", "pitch_enu"):
                 float(body[key])
     except (KeyError, TypeError, ValueError):

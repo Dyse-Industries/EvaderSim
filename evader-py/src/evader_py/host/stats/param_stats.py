@@ -22,6 +22,8 @@ from pathlib import Path
 
 import numpy as np
 
+from evader_py.host.truth_keys import is_truth_row, normalize_truth_row
+
 _HERE = Path(__file__).resolve().parent
 _ROOT = _HERE.parents[4]  # …/src/evader_py/host/stats → repo root
 _DEFAULT_INVENTORY = _HERE / "param_inventory.json"
@@ -185,10 +187,10 @@ def _from_raw(
         acc.on_track_status(int(row["state"]))
     if truth_rows:
         for row in truth_rows:
-            iris = row["iris"]
-            yaw = math.pi / 2.0 - float(iris["yaw_ned"])
-            acc.on_attitude(float(iris["roll_enu"]), float(iris["pitch_enu"]), yaw)
-            acc.on_height_m(-float(iris["d"]))
+            quad = row["quad"]
+            yaw = math.pi / 2.0 - float(quad["yaw_ned"])
+            acc.on_attitude(float(quad["roll_enu"]), float(quad["pitch_enu"]), yaw)
+            acc.on_height_m(-float(quad["d"]))
     else:
         for row in data.get("tf") or []:
             qx, qy, qz, qw = row["quat"]
@@ -365,7 +367,7 @@ def _read_truth(path: Path) -> list[dict]:
         if not line.strip():
             continue
         row = json.loads(line)
-        if isinstance(row, dict) and "sim_time" in row and "iris" in row and "rover" in row:
+        if isinstance(row, dict) and is_truth_row(normalize_truth_row(row)):
             row.pop("kind", None)
             rows.append(row)
     if not rows:

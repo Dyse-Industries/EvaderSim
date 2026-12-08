@@ -22,8 +22,9 @@ from evadersim_py.runtime import (
 USAGE = """\
 usage: evadersim <verb> [args]
 
-  build [service...]
-      build compose images (default: companion).
+  build [all | service...]
+      build compose images. No args or all builds every image (sim, test,
+      summary and analysis profiles); name services to build only those.
   sim [start flags] [compose up args...]
       start the browser session in the background; open http://localhost:8090/
       The companion flies the quad. Take the sticks: the bridge moves Guided to Loiter
@@ -264,7 +265,7 @@ def _cmd_rqt(sim_dir: Path, args: Sequence[str]) -> None:
         ).returncode
         != 0
     ):
-        _err("image evader-companion:dev is missing. Build it with: evadersim build")
+        _err("image evader-companion:dev is missing. Build it with: evadersim build companion")
         raise SystemExit(1)
     if shutil.which("xhost") is None:
         _err("xhost is not on PATH. Open XQuartz, then run this again.")
@@ -430,8 +431,7 @@ def _dispatch(sim_dir: Path, cmd: str, args: Sequence[str]) -> None:
         os.environ["PYTHONPATH"] = f"{sim_py}:{prev}" if prev else sim_py
         _exec([sys.executable, "-m", "evadersim_py.cohort", *args])
     if cmd == "build":
-        if not args:
-            _exec(["docker", "compose", "-p", "sim", "--profile", "sim", "build", "companion"])
+        services = [] if list(args) == ["all"] else list(args)
         _exec(
             [
                 "docker",
@@ -447,7 +447,7 @@ def _dispatch(sim_dir: Path, cmd: str, args: Sequence[str]) -> None:
                 "--profile",
                 "analysis",
                 "build",
-                *args,
+                *services,
             ]
         )
     if cmd == "sim":

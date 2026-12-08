@@ -83,10 +83,10 @@ def _compute_run_stats_from_bag(
         acc.on_track_status(int(row["state"]))
     if raw_truth_rows:
         for row in raw_truth_rows:
-            iris = row["iris"]
-            yaw = math.pi / 2.0 - float(iris["yaw_ned"])
-            acc.on_attitude(float(iris["roll_enu"]), float(iris["pitch_enu"]), yaw)
-            acc.on_height_m(-float(iris["d"]))
+            quad = row["quad"]
+            yaw = math.pi / 2.0 - float(quad["yaw_ned"])
+            acc.on_attitude(float(quad["roll_enu"]), float(quad["pitch_enu"]), yaw)
+            acc.on_height_m(-float(quad["d"]))
     else:
         for row in data.get("tf") or []:
             qx, qy, qz, qw = row["quat"]
@@ -396,14 +396,14 @@ def analyze_quad(
         pitches = []
         heights = []
         for row in raw_truth_rows:
-            iris = row["iris"]
-            r = float(iris["roll_enu"])
-            p = float(iris["pitch_enu"])
-            y = math.pi / 2.0 - float(iris["yaw_ned"])
+            quad = row["quad"]
+            r = float(quad["roll_enu"])
+            p = float(quad["pitch_enu"])
+            y = math.pi / 2.0 - float(quad["yaw_ned"])
             rot = body_rotation(r, p, y)
             tilts.append(math.degrees(math.acos(max(-1.0, min(1.0, float(rot[2, 2]))))))
             pitches.append(abs(math.degrees(p)))
-            heights.append(-float(iris["d"]))
+            heights.append(-float(quad["d"]))
         if tilts:
             tilt_p95 = float(np.percentile(tilts, 95))
             pitch_p95 = float(np.percentile(pitches, 95))

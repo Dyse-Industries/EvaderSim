@@ -9,12 +9,12 @@ cd sim
 ## 1. Build the containers
 
 ```bash
-evadersim build gz clock-bridge companion
+evadersim build
 ```
 
-That builds Gazebo with ArduPilot SITL, the ROS clock and camera bridge, and the companion (the same image that runs on the drone's Raspberry Pi, including rqt). The first build takes a while because it compiles ArduPilot.
+That builds every image: Gazebo with ArduPilot SITL, the ROS clock and camera bridge, the companion (the same image that runs on the drone's Raspberry Pi, including rqt), and the test and analysis images. `evadersim build all` does the same. The first build takes a while because it compiles ArduPilot.
 
-After you edit the companion code, `evadersim build` on its own rebuilds just the companion.
+After you edit the companion code, `evadersim build companion` rebuilds just the companion.
 
 ## 2. Start the containers
 
