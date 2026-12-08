@@ -20,12 +20,12 @@ from evadersim_py.runtime import (
 )
 
 USAGE = """\
-usage: evadersim <verb> [args] [<verb> [args]...]
+usage: evadersim <verb> [args] [, <verb> [args]...]
 
-  Verbs run in order; each word that is a verb name starts the next one.
+  Verbs are separated by commas (`,`) and run in order.
   The chain stops at the first verb that fails and exits with its code.
   log, rqt and attach do not return, so they can only be the last verb.
-  Example: evadersim build sim rqt
+  Example: evadersim build, sim --world assets/worlds/offroad_drive.sdf, rqt
 
   build [all | service...]
       build compose images. No args or all builds every image (sim, test and
@@ -72,7 +72,6 @@ Analysis, scoring and pruning without the sim are evader-py's evader command
 
 _WORLD_NAME_RE = re.compile(r'<world name="([^"]*)"')
 _ROS_SOURCE = "source /opt/ros/jazzy/setup.bash && source /opt/evader/setup.bash"
-_VERBS = frozenset(("build", "sim", "log", "validate", "sweep", "attach", "rqt", "stop", "down"))
 # These never return on their own, so nothing can run after them.
 _FINAL_VERBS = frozenset(("log", "rqt", "attach"))
 # False while a chain has verbs left to run: _exec then waits instead of replacing the process.
@@ -500,22 +499,23 @@ def _dispatch(sim_dir: Path, cmd: str, args: Sequence[str]) -> None:
 
 
 def _split_chain(args: Sequence[str]) -> list[tuple[str, list[str]]]:
-    """Split ``build sim --world W rqt`` into ``[(build, []), (sim, [--world, W]), (rqt, [])]``."""
-    if args[0] not in _VERBS:
-        _err(f"unknown command {args[0]}")
-        _err(USAGE)
-        raise SystemExit(2)
-    chain: list[tuple[str, list[str]]] = []
+    """Split ``build, sim --world W, rqt`` into ``[(build, []), (sim, [--world, W]), (rqt, [])]``."""
+    segments: list[list[str]] = [[]]
     for arg in args:
-        if arg in _VERBS:
-            chain.append((arg, []))
+        if arg == "," or arg.endswith(","):
+            if arg != ",":
+                segments[-1].append(arg[:-1])
+            segments.append([])
         else:
-            chain[-1][1].append(arg)
-    for verb, _ in chain[:-1]:
-        if verb in _FINAL_VERBS:
-            _err(f"{verb} does not return, so it must be the last verb")
+            segments[-1].append(arg)
+    if any(not seg for seg in segments):
+        _err("evadersim: empty verb segment around ','")
+        raise SystemExit(2)
+    for seg in segments[:-1]:
+        if seg[0] in _FINAL_VERBS:
+            _err(f"{seg[0]} does not return, so it must be the last verb")
             raise SystemExit(2)
-    return chain
+    return [(seg[0], seg[1:]) for seg in segments]
 
 
 def _exit_code(exc: SystemExit) -> int:

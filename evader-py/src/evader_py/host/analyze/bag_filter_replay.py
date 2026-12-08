@@ -86,6 +86,13 @@ def _cam_sigma(params: dict) -> float:
     return cam_sigma
 
 
+def _camera_pose_sigma(params: dict) -> tuple[tuple[float, float], tuple[float, float]]:
+    """The node's camera-pose R term, ``(base, per_rad)`` px; zero when the run had none."""
+    base = params.get("cam_pose_sigma_px") or (0.0, 0.0)
+    per_rad = params.get("cam_pose_sigma_per_rad_px") or (0.0, 0.0)
+    return (float(base[0]), float(base[1])), (float(per_rad[0]), float(per_rad[1]))
+
+
 def build_p1_bundle(data: dict, params: dict, truth_rows: list[dict]) -> dict:
     """Run P1 filter replay and build all replay_folder payloads."""
     record = replay_consistency(data, params)
@@ -456,7 +463,13 @@ def _filter_rows(
         if run.estimate is None:
             continue
         draft = pixel_draft(
-            run.estimate, layout, translation, rotation, geometry, float(params["beacon_height_m"])
+            run.estimate,
+            layout,
+            translation,
+            rotation,
+            geometry,
+            float(params["beacon_height_m"]),
+            *_camera_pose_sigma(params),
         )
         innov = _update(run.estimate, obs, draft, float(params["gate_px"]), started)
         if innov is not None:

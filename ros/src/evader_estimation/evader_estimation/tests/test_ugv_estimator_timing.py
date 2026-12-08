@@ -66,6 +66,7 @@ def _make_estimator(start_ns: int = 1_000_000_000) -> tuple[UgvEstimator, _FakeC
     node.layout = object()
     node.beacon_height = 0.2
     node.gate_px = 50.0
+    node.cam_pose_sigma = ((0.0, 0.0), (0.0, 0.0))
     node.height = 3.0
     node.estimate = _FakeEstimate(
         mean=np.array([1.0, 2.0, 0.0, 0.5, 2.0]),

@@ -11,6 +11,7 @@ The ROS node lives in ``evader_estimation``. This module does not import it.
 
 from __future__ import annotations
 
+import math
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -24,6 +25,7 @@ from evader_py.estimation.ekf_measurement import (
     associate,
     associate_by_ids,
     beacon_pose,
+    camera_pose_sigma,
     pixel_measurement,
     pose_jacobian,
 )
@@ -53,6 +55,7 @@ _PRIOR_STD = {
     "dist_p2": 1e-5,
     "dist_k3": 1e-5,
     "cam_sigma_px": 0.01,
+    "speed_disturbance": 0.25,  # = SPEED_DISTURBANCE_STD, its stationary std
     "gyro_bias_x": 1e-4,
     "gyro_bias_y": 1e-4,
     "gyro_bias_z": 1e-4,
@@ -75,6 +78,21 @@ PROCESS_NOISE_STD = {
     "v": 0.2,  # (m/s)/√s
 }
 
+# Camera-pose term of the pixel R, (u, v) px: base + per-radian of quad tilt. Fitted on the
+# 11:37, 13:10 and 13:19 sim bags of 2026-12-08 (u 5.5-6.7 + 20-31 tilt, v 3.4-4.8 + 7-15 tilt):
+# the quad's reported attitude is ~1 degree off and worse under lean, which shifts every LED
+# alike. With the true quad pose the shift is gone (3.4 / 0.2 px). Sim values, not the field's.
+CAMERA_POSE_SIGMA_PX = (6.0, 4.0)
+CAMERA_POSE_SIGMA_PER_RAD_PX = (25.0, 11.0)
+
+# Speed disturbance: a first-order Gauss-Markov speed along the heading that the car model
+# does not know about (creep at zero throttle, slope, trim). Filter only; the plant never has it.
+# It moves X, Y and decays with SPEED_DISTURBANCE_TIME_S, so on a long coast the position std
+# grows roughly linearly instead of being held near zero by the braking model's stiff damping.
+# Guesses from the 11:37 sim bag (0.25 m/s creep at zero throttle), not a measurement.
+SPEED_DISTURBANCE_STD = 0.25  # m/s, stationary
+SPEED_DISTURBANCE_TIME_S = 10.0
+
 # Detector pose, translation then Rodrigues, metres and radians.
 _POSE_STD = np.array([0.05, 0.05, 0.05, 0.02, 0.02, 0.02])
 
@@ -86,6 +104,7 @@ CALIBRATION = (
     ("dist_p2", 0.0, "1", "OpenCV p2"),
     ("dist_k3", 0.0, "1", "OpenCV k3"),
     ("cam_sigma_px", BRINGUP_SIGMA_C_PX, "px", "centroid std"),
+    ("speed_disturbance", 0.0, "m/s", "unmodelled speed along the heading (filter only)"),
     ("gyro_bias_x", 0.0, "rad/s", "gyro bias"),
     ("gyro_bias_y", 0.0, "rad/s", "gyro bias"),
     ("gyro_bias_z", 0.0, "rad/s", "gyro bias"),
@@ -195,9 +214,30 @@ def predict(
     transition[:motion_n, :motion_n] = jacobian
     mean = estimate.mean.copy()
     mean[:motion_n] = stepped.values
-    covariance = transition @ estimate.covariance @ transition.T
-    covariance += process_noise(estimate.names, process.dt, process_noise_std)
+    noise = process_noise(estimate.names, process.dt, process_noise_std)
+    if "speed_disturbance" in estimate.names:
+        _speed_disturbance(estimate, mean, transition, noise, process.dt)
+    covariance = transition @ estimate.covariance @ transition.T + noise
     return Estimate(estimate.names, mean, covariance)
+
+
+def _speed_disturbance(
+    estimate: Estimate, mean: np.ndarray, transition: np.ndarray, noise: np.ndarray, dt: float
+) -> None:
+    """Add the speed disturbance's step to ``mean``, ``transition`` and ``noise`` in place."""
+    i, x, y, h = (estimate.index(n) for n in ("speed_disturbance", "X", "Y", "phi"))
+    speed, heading = estimate.mean[i], estimate.mean[h]
+    cos, sin = math.cos(heading), math.sin(heading)
+    mean[x] += speed * cos * dt
+    mean[y] += speed * sin * dt
+    transition[x, i] += cos * dt
+    transition[y, i] += sin * dt
+    transition[x, h] -= speed * sin * dt
+    transition[y, h] += speed * cos * dt
+    decay = math.exp(-dt / SPEED_DISTURBANCE_TIME_S)
+    mean[i] = speed * decay
+    transition[i, i] = decay
+    noise[i, i] += SPEED_DISTURBANCE_STD**2 * (1.0 - decay**2)
 
 
 def process_noise(names: Sequence[str], dt: float, std: dict | None = None) -> np.ndarray:
@@ -255,7 +295,9 @@ def apply(estimate: Estimate, innov: Innovation) -> Estimate:
     """Measurement update from an innovation formed on this estimate."""
     gain = np.linalg.solve(innov.covariance, innov.jacobian @ estimate.covariance).T
     corrected = estimate.mean + gain @ innov.residual
-    posterior = (np.eye(estimate.mean.size) - gain @ innov.jacobian) @ estimate.covariance
+    # Joseph form: stays symmetric and positive semi-definite when R is badly conditioned.
+    keep = np.eye(estimate.mean.size) - gain @ innov.jacobian
+    posterior = _sym(keep @ estimate.covariance @ keep.T + gain @ innov.noise @ gain.T)
     return Estimate(estimate.names, corrected, posterior)
 
 
@@ -280,8 +322,19 @@ def pixel_draft(
     rotation_map_from_optical: np.ndarray | None,
     geometry: CameraGeometry,
     cg_height_m: float,
+    camera_pose_sigma_px: tuple[float, float] = (0.0, 0.0),
+    camera_pose_sigma_per_rad_px: tuple[float, float] = (0.0, 0.0),
 ) -> PixelUpdate | NoMeasurement:
-    """One frame from the measurement module, using the retained calibration."""
+    """One frame from the measurement module, using the retained calibration.
+
+    ``camera_pose_sigma_px`` and ``camera_pose_sigma_per_rad_px`` add the shared
+    camera-pose term to R (``ekf_measurement.camera_pose_sigma``); zero leaves R diagonal.
+    """
+    shared = (0.0, 0.0)
+    if rotation_map_from_optical is not None:
+        shared = camera_pose_sigma(
+            rotation_map_from_optical, camera_pose_sigma_px, camera_pose_sigma_per_rad_px
+        )
     return pixel_measurement(
         State(estimate.names, estimate.mean),
         points_body,
@@ -290,6 +343,7 @@ def pixel_draft(
         geometry_for(estimate, geometry),
         cg_height_m,
         sigma_for(estimate),
+        shared,
     )
 
 

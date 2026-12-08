@@ -17,7 +17,7 @@ Run commands from this `sim/` directory.
 | `evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
 | `evadersim sweep` | Closed-path track grid; `evader analyze` per case, then `evader score` once (`--overnight` adds the heavy rover) |
 | `evadersim stop` / `down` | Stop containers; then `evader analyze` on the last run |
-| `evadersim build sim rqt` | Verbs run in order; the chain stops at the first failure. `log`, `rqt` and `attach` must come last |
+| `evadersim build, sim, rqt` | Comma-separated verbs run in order; the chain stops at the first failure. `log`, `rqt` and `attach` must come last |
 
 Analysis, scoring and pruning without the sim are evader-py's `evader` command ([`../evader-py/README.md`](../evader-py/README.md#the-evader-command)).
 

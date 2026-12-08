@@ -60,11 +60,14 @@
     rover_model: evadersim_rover
     # Nearest-centroid association gate (bring-up 10–15 px). Raised with cam_sigma_px.
     gate_px: 15.0
-    # Centroid measurement std written into filter R. Tuned 2026-12-08 on the 11:37 session bag
-    # (analysis/notebooks/estimator.ipynb section 6): the residual is a ~7 px whole-frame shift
-    # (camera pose error) that a per-LED diagonal R cannot model; 8 px is the interim value.
-    # Was 4.1 (group residual std on ea2b92459a12e04c rectangle follow bags).
-    cam_sigma_px: 8.0
+    # Filter R = cam_sigma_px per LED + a shared whole-frame shift (u, v) px of
+    # cam_pose_sigma_px + cam_pose_sigma_per_rad_px * quad tilt. The shift is the quad's
+    # reported attitude error (~1 degree, worse in a lean); fitted 2026-12-08 on the 11:37,
+    # 13:10 and 13:19 session bags. 4 px per LED with the shared term matched 8 px alone on
+    # error and halved NEES. Was 8.0 alone (11:37 bag), before that 4.1.
+    cam_sigma_px: 4.0
+    cam_pose_sigma_px: [6.0, 4.0]
+    cam_pose_sigma_per_rad_px: [25.0, 11.0]
     # Keep predicting on RC through brief association gaps. 0.5 s cleared the filter during
     # ordinary flicker and zeroed the follow command while the car drove out of the FOV.
     # 5 s ran out during a hover before Follow could use the coast (2026-12-08 bag); 30 s.

@@ -78,6 +78,16 @@ def optional_parameter(node: Node, name: str) -> object | None:
         return None
 
 
+def _pair(value: object | None, name: str) -> tuple[float, float]:
+    """A (u, v) pixel std pair from a parameter; (0, 0) when unset."""
+    if value is None:
+        return (0.0, 0.0)
+    pair = [float(v) for v in value]
+    if len(pair) != 2 or not all(math.isfinite(v) and v >= 0.0 for v in pair):
+        raise ValueError(f"{name} must be two finite non-negative pixel stds (u, v)")
+    return (pair[0], pair[1])
+
+
 def installed_description(model: str | None) -> str | None:
     """The rover's URDF from the evader_description share; None when not installed."""
     if not model:
@@ -133,6 +143,11 @@ class UgvEstimator(Node):
         # Centroid measurement std (px) written into cam_sigma_px at start. Default tracks
         # ekf.BRINGUP_SIGMA_C_PX (group residual ~4.1 px under follow lean).
         self.declare_parameter("cam_sigma_px", ekf.BRINGUP_SIGMA_C_PX)
+        # Shared camera-pose term of R, (u, v) px: base + per radian of quad tilt
+        # (ekf_measurement.camera_pose_sigma). No default: a property of the quad's attitude
+        # estimate. Unset leaves R diagonal (cam_sigma_px alone).
+        self.declare_parameter("cam_pose_sigma_px", Parameter.Type.DOUBLE_ARRAY)
+        self.declare_parameter("cam_pose_sigma_per_rad_px", Parameter.Type.DOUBLE_ARRAY)
         # Start std of X, Y (m), phi (rad), v (m/s). Guesses; the other states start exact.
         self.declare_parameter("initial_std", [0.05, 0.05, 0.02, 0.5])
         p = lambda n: self.get_parameter(n).value  # noqa: E731
@@ -155,6 +170,12 @@ class UgvEstimator(Node):
         self.cam_sigma_px = float(p("cam_sigma_px"))
         if not math.isfinite(self.cam_sigma_px) or self.cam_sigma_px <= 0.0:
             raise ValueError("cam_sigma_px must be a positive finite centroid std, in pixels")
+        self.cam_pose_sigma = (
+            _pair(optional_parameter(self, "cam_pose_sigma_px"), "cam_pose_sigma_px"),
+            _pair(
+                optional_parameter(self, "cam_pose_sigma_per_rad_px"), "cam_pose_sigma_per_rad_px"
+            ),
+        )
         self.initial_std = np.array(p("initial_std"), dtype=np.float64)
         self.process = Model(rover.parameters, p("process_dt_s"), KINEMATIC, RK2)
         # Latched once, so every bag records the car, layout and beacon height this filter ran.
@@ -197,7 +218,8 @@ class UgvEstimator(Node):
         self.get_logger().info(
             f"process_dt_s={p('process_dt_s')} lost_after_s={p('lost_after_s')} "
             f"locked_hold_s={p('locked_hold_s')} gate_px={p('gate_px')} "
-            f"cam_sigma_px={self.cam_sigma_px:g} "
+            f"cam_sigma_px={self.cam_sigma_px:g} cam_pose_sigma_px={self.cam_pose_sigma[0]} "
+            f"+ {self.cam_pose_sigma[1]}/rad tilt "
             f"rover_model={rover.model} beacon_height_m={self.beacon_height} "
             f"(from {rover.beacon_height_source}) led_layout_m from {rover.layout_source}"
         )
@@ -324,7 +346,13 @@ class UgvEstimator(Node):
             self.publish(obs.header.stamp)
             return
         draft = ekf.pixel_draft(
-            self.estimate, self.layout, t_mc, R_mc, self.geometry, self.beacon_height
+            self.estimate,
+            self.layout,
+            t_mc,
+            R_mc,
+            self.geometry,
+            self.beacon_height,
+            *self.cam_pose_sigma,
         )
         innov = None
         if len(obs.centroids_px):

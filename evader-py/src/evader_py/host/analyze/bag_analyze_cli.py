@@ -145,7 +145,9 @@ CONSISTENCY_KEYS = (
 # resolved-config record (or the rover registry for older bags) fills them after this check.
 _FILLED_LATER = ("beacon_height_m",)
 _PREFERRED = ("ugv_estimator",)
-_KEYS = CONSISTENCY_KEYS
+# Filter R: kept when the bag or the yaml has them; the replay's defaults apply otherwise.
+_OPTIONAL_KEYS = ("cam_sigma_px", "cam_pose_sigma_px", "cam_pose_sigma_per_rad_px")
+_KEYS = CONSISTENCY_KEYS + _OPTIONAL_KEYS
 
 
 class Stop(Exception):
@@ -421,7 +423,11 @@ def _flatten(document: dict, prefix: str = "") -> dict:
 
 
 def _coerce(values: dict) -> tuple[dict, str]:
-    missing = [key for key in _KEYS if key not in values and key not in _FILLED_LATER]
+    missing = [
+        key
+        for key in _KEYS
+        if key not in values and key not in _FILLED_LATER and key not in _OPTIONAL_KEYS
+    ]
     bad: list[str] = []
     coerced: dict = {}
     for key in _KEYS:
@@ -449,6 +455,8 @@ def _usable(key: str, value: object) -> object:
         return _rc(value)
     if key == "initial_std":
         return _numbers(value, 4, lower=0.0)
+    if key in ("cam_pose_sigma_px", "cam_pose_sigma_per_rad_px"):
+        return _numbers(value, 2, lower=0.0)
     if key == "follow.trail_m":
         return _trail(value)
     if key == "steering_reversed_when_reversing":
@@ -460,7 +468,7 @@ def _scalar(key: str, value: object) -> float | None:
     number = _finite(value)
     if number is None:
         return None
-    if key in ("process_dt_s", "gate_px") and number <= 0.0:
+    if key in ("process_dt_s", "gate_px", "cam_sigma_px") and number <= 0.0:
         return None
     if key == "lost_after_s" and number < 0.0:
         return None

@@ -156,10 +156,13 @@ def pixel_measurement(
     geometry: CameraGeometry,
     cg_height_m: float,
     sigma_c_px: float,
+    shared_sigma_px: tuple[float, float] = (0.0, 0.0),
 ) -> PixelUpdate | NoMeasurement:
     """LEDs inside the image, their Jacobian, and the centroid variance.
 
-    The covariance is ``sigma_c_px²`` on each image coordinate, independent.
+    The covariance is ``sigma_c_px²`` on each image coordinate, independent, plus
+    ``shared_sigma_px`` (u, v): one whole-frame shift common to every LED (camera-pose
+    error, see ``camera_pose_sigma``).
     A LED the detector did not report is not removed here. ``correct_pixels``
     drops every predicted LED that does not associate with a centroid.
     """
@@ -178,12 +181,34 @@ def pixel_measurement(
     )
     rows = full[index].reshape(-1, full.shape[-1])
     covariance = (float(sigma_c_px) ** 2) * np.eye(2 * int(index.size))
+    shared_u, shared_v = (float(s) for s in shared_sigma_px)
+    if shared_u or shared_v:
+        ones = np.ones((int(index.size), int(index.size)))
+        covariance = covariance + np.kron(ones, np.diag([shared_u**2, shared_v**2]))
     return PixelUpdate(
         led_index=index.astype(int),
         predicted_px=prediction.pixels[index],
         jacobian=rows,
         covariance=covariance,
         names=state.names,
+    )
+
+
+def camera_pose_sigma(
+    rotation_map_from_optical: np.ndarray,
+    base_px: tuple[float, float],
+    per_rad_px: tuple[float, float],
+) -> tuple[float, float]:
+    """Std (u, v), pixels, of the whole-frame shift that camera-pose error puts on every LED.
+
+    ``base_px + per_rad_px * tilt``, with tilt the optical axis's angle from straight down:
+    the quad's tilt for the bore camera. The reported attitude error grows with tilt.
+    """
+    down = float(np.asarray(rotation_map_from_optical, dtype=float)[2, 2])
+    tilt = math.acos(max(-1.0, min(1.0, -down)))
+    return (
+        float(base_px[0]) + float(per_rad_px[0]) * tilt,
+        float(base_px[1]) + float(per_rad_px[1]) * tilt,
     )
 
 

@@ -347,16 +347,23 @@ def delay_steps(delay_s: float, dt: float) -> tuple[int, float]:
     return steps, steps * dt - delay_s
 
 
+# Speed (m/s) over which rolling resistance and drag reach their full value. Below it they
+# fade to zero through tanh, so a car at rest is not pushed backwards.
+RESISTANCE_SPEED_SCALE = 0.2
+
+
 def longitudinal_force(vx: float, duty: float, parameters: Parameters) -> float:
     """Rear longitudinal force from the motor command.
 
-    The quadratic drag term is the published forward-speed expression. It
-    does not change sign when ``vx`` changes sign.
+    Sign-safe in both directions: the motor's speed term always opposes the speed
+    (``|duty|``), and rolling resistance plus drag always oppose the motion
+    (``tanh(vx / RESISTANCE_SPEED_SCALE)``), at negative speed and at rest too.
     """
     return (
-        (parameters.motor_gain - parameters.motor_speed_gain * vx) * duty
-        - parameters.rolling_resistance
-        - parameters.drag * vx * vx
+        parameters.motor_gain * duty
+        - parameters.motor_speed_gain * vx * abs(duty)
+        - math.tanh(vx / RESISTANCE_SPEED_SCALE)
+        * (parameters.rolling_resistance + parameters.drag * vx * vx)
     )
 
 

@@ -10,7 +10,8 @@ Depends on the physical sensor models:
 
 Using the sensor observation equation \(y = h(x, e, f) + v\) from `ir-camera-beacon-model.md` and camera pose \(T_{\mathrm{cam}}^{\mathrm{world}}\) from `quad-pose-sensors.md`:
 
-- **Pixel \(R\):** Diagonal \(\sigma_c^2 I_{2m}\) over the \(m\) associated LEDs (`assumed` \(\sigma_c = 0.3\text{ px}\)). Unmatched predicted LEDs are omitted.
+- **Pixel \(R\):** Diagonal \(\sigma_c^2 I_{2m}\) over the \(m\) associated LEDs, with \(\sigma_c\) = `cam_sigma_px` (8 px in sim.yaml: it also absorbs the quad camera-pose error, see `analysis/notebooks/estimator.ipynb` section 6). Unmatched predicted LEDs are omitted.
+- **Update:** Joseph form, \(P^+ = (I-KH)P(I-KH)^\top + KRK^\top\).
 - **Pose \(R_{\mathrm{pose}}\):** 6×6 diagonal AWGN on translation and Rodrigues vector (unused as recurring update).
 
 ## Step Pseudocode
@@ -24,7 +25,7 @@ pixel_measurement(car_pose, centroids_px, led_ids, camera_pose, sensor_model, ga
   predicted = sensor_model.project_leds(car_pose, camera_pose)
 
   if led_ids provided:
-    pairs = [(predicted[id], c) for (id, c) in zip(led_ids, centroids_px) if dist(predicted[id], c) <= gate_px]
+    pairs = [(predicted[id], c) for (id, c) in zip(led_ids, centroids_px)]   # no gate on labeled pairs
   else:
     pairs = greedy_nearest_within_gate(predicted, centroids_px, gate_px)
 
