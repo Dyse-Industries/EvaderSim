@@ -29,6 +29,7 @@ from foxglove.layouts import (
     PlotSeries,
     SplitContainer,
     SplitItem,
+    ThreeDeeCameraState,
     ThreeDeeConfig,
     ThreeDeePanel,
 )
@@ -39,7 +40,12 @@ def three_d() -> ThreeDeePanel:
     return ThreeDeePanel(
         title="Map",
         config=ThreeDeeConfig(
-            follow_tf="map",
+            # Ride with the rover, heading-aligned, from just above and behind where the quad
+            # should be (20 m overhead per sim.yaml goal_server.follow), so the quad is in view.
+            fixed_frame="map",
+            follow_tf="ugv/base_link",
+            follow_mode="follow-heading",
+            camera_state=ThreeDeeCameraState(perspective=True, distance=22.0, phi=6.0),
             layers={
                 "grid": BaseRendererGridLayerSettings(
                     layer_id="foxglove.Grid", label="Grid", frame_id="map", size=60, divisions=60
