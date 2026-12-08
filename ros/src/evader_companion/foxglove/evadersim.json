@@ -1,1 +1,516 @@
-{"version":1,"content":{"type":"split","direction":"column","items":[{"proportion":0.65,"content":{"type":"split","direction":"row","items":[{"proportion":0.5,"content":{"type":"panel","panelType":"ThreeDee","config":{"layers":{"grid":{"layerId":"foxglove.Grid","label":"Grid","frameId":"map","size":60,"divisions":60},"rover":{"layerId":"foxglove.Urdf","label":"Rover","sourceType":"topic","topic":"/ugv/robot_description","framePrefix":"ugv/"}},"topics":{"/ugv/odom":{"visible":true,"type":"arrow","color":"#ff8000","showCovariance":true},"/uav/mavros/local_position/pose":{"visible":true,"type":"axis"},"/uav/mavros/setpoint_position/local":{"visible":true,"type":"arrow","color":"#00c8ff"}},"cameraState":{"distance":22.0,"perspective":true,"phi":6.0},"followTf":"ugv/base_link","fixedFrame":"map","followMode":"follow-heading"},"title":"Map","version":1}},{"proportion":0.5,"content":{"type":"panel","panelType":"Image","config":{"imageMode":{"imageTopic":"/uav/bore_ir/debug_image"}},"title":"Bore debug image","version":1}}]}},{"proportion":0.35,"content":{"type":"split","direction":"row","items":[{"proportion":0.35,"content":{"type":"panel","panelType":"Plot","config":{"paths":[{"enabled":true,"label":"estimator update","value":"/ugv/ugv_estimator/reprojection.rms_residual_px","timestampMethod":"receiveTime"},{"enabled":true,"label":"detector PnP","value":"/uav/beacon/observation.reprojection_rms_px","timestampMethod":"receiveTime"}],"showLegend":true},"title":"Reprojection residual (px)","version":1}},{"proportion":0.35,"content":{"type":"panel","panelType":"Plot","config":{"paths":[{"enabled":true,"label":"rover x","value":"/ugv/odom.pose.pose.position.x","timestampMethod":"receiveTime"},{"enabled":true,"label":"rover y","value":"/ugv/odom.pose.pose.position.y","timestampMethod":"receiveTime"},{"enabled":true,"label":"quad x","value":"/uav/mavros/local_position/pose.pose.position.x","timestampMethod":"receiveTime"},{"enabled":true,"label":"quad y","value":"/uav/mavros/local_position/pose.pose.position.y","timestampMethod":"receiveTime"}],"showLegend":true},"title":"Position (m)","version":1}},{"proportion":0.3,"content":{"type":"panel","panelType":"Log","config":{},"version":1}}]}}]}}
+{
+  "configById": {
+    "Image!34h3f4q": {
+      "imageMode": {
+        "imageTopic": "/sim/overview/image_raw"
+      },
+      "cameraState": {
+        "distance": 20,
+        "perspective": true,
+        "phi": 60,
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "thetaOffset": 60,
+        "fovy": 45,
+        "near": 0.5,
+        "far": 5000
+      },
+      "followMode": "follow-pose",
+      "scene": {},
+      "transforms": {},
+      "topics": {},
+      "layers": {},
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      },
+      "synchronize": false
+    },
+    "Image!4esimc4": {
+      "imageMode": {
+        "imageTopic": "/uav/bore_ir/debug_image"
+      },
+      "cameraState": {
+        "distance": 20,
+        "perspective": true,
+        "phi": 60,
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "thetaOffset": 60,
+        "fovy": 45,
+        "near": 0.5,
+        "far": 5000
+      },
+      "followMode": "follow-pose",
+      "scene": {},
+      "transforms": {},
+      "topics": {},
+      "layers": {},
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      },
+      "synchronize": false
+    },
+    "Image!25j71in": {
+      "imageMode": {
+        "imageTopic": "/uav/bore_ir/image_raw"
+      },
+      "cameraState": {
+        "distance": 20,
+        "perspective": true,
+        "phi": 60,
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "thetaOffset": 60,
+        "fovy": 45,
+        "near": 0.5,
+        "far": 5000
+      },
+      "followMode": "follow-pose",
+      "scene": {},
+      "transforms": {},
+      "topics": {},
+      "layers": {},
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      },
+      "synchronize": false
+    },
+    "Image!2oi5eh8": {
+      "imageMode": {
+        "imageTopic": "/uav/bore_rgb/image_raw"
+      },
+      "cameraState": {
+        "distance": 20,
+        "perspective": true,
+        "phi": 60,
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "thetaOffset": 60,
+        "fovy": 45,
+        "near": 0.5,
+        "far": 5000
+      },
+      "followMode": "follow-pose",
+      "scene": {},
+      "transforms": {},
+      "topics": {},
+      "layers": {},
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      },
+      "synchronize": false
+    },
+    "Image!ajk98d": {
+      "imageMode": {
+        "imageTopic": "/uav/fpv/bore_rgb"
+      },
+      "cameraState": {
+        "distance": 20,
+        "perspective": true,
+        "phi": 60,
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "thetaOffset": 60,
+        "fovy": 45,
+        "near": 0.5,
+        "far": 5000
+      },
+      "followMode": "follow-pose",
+      "scene": {},
+      "transforms": {},
+      "topics": {},
+      "layers": {},
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      },
+      "synchronize": false
+    },
+    "Tab!3d3lob7": {
+      "activeTabIdx": 0,
+      "tabs": [
+        {
+          "title": "Scene",
+          "layout": "3D!rlo84o"
+        },
+        {
+          "title": "Transforms",
+          "layout": "TransformTree!sy8yqc"
+        }
+      ]
+    },
+    "Plot!fnvlcs": {
+      "paths": [
+        {
+          "value": "/uav/mavros/imu/data.angular_velocity.x",
+          "enabled": true,
+          "color": "#4e98e2",
+          "id": "c1b48f61-f2fb-4453-aa20-037561d02142"
+        },
+        {
+          "value": "/uav/mavros/imu/data.angular_velocity.y",
+          "enabled": true,
+          "color": "#f5774d",
+          "id": "2a4a8de8-79a6-49a7-9c32-20cb734cab51"
+        },
+        {
+          "value": "/uav/mavros/imu/data.angular_velocity.z",
+          "enabled": true,
+          "color": "#f7df71",
+          "id": "855b9a66-435c-43fb-8e52-2918472608e2"
+        }
+      ],
+      "showLegend": false,
+      "foxglovePanelTitle": "/uav/mavros/imu/data"
+    },
+    "Plot!1cgtl3t": {
+      "paths": [
+        {
+          "value": "/uav/mavros/imu/data.linear_acceleration.x",
+          "enabled": true,
+          "color": "#5cd6a9",
+          "id": "f9341306-08a9-46ed-95b0-5f70afb5488b"
+        },
+        {
+          "value": "/uav/mavros/imu/data.linear_acceleration.y",
+          "enabled": true,
+          "color": "#61cbff",
+          "id": "35b48f10-0d29-4c7c-ae7e-06cd5eeada66"
+        },
+        {
+          "value": "/uav/mavros/imu/data.linear_acceleration.z",
+          "enabled": true,
+          "color": "#a395e2",
+          "id": "0cf76154-6e26-4505-88f8-a62806f14ef6"
+        }
+      ],
+      "showLegend": false,
+      "foxglovePanelTitle": "/uav/mavros/imu/data"
+    },
+    "Plot!24k3ciz": {
+      "paths": [
+        {
+          "value": "/uav/mavros/imu/data_raw.angular_velocity.x",
+          "enabled": true,
+          "color": "#cad660",
+          "id": "c83dd633-e1f4-4ff0-821b-f898d9b4d4a3"
+        },
+        {
+          "value": "/uav/mavros/imu/data_raw.angular_velocity.y",
+          "enabled": true,
+          "color": "#4e98e2",
+          "id": "469bcad1-0568-408c-90f8-df6baf69ba40"
+        },
+        {
+          "value": "/uav/mavros/imu/data_raw.angular_velocity.z",
+          "enabled": true,
+          "color": "#f5774d",
+          "id": "a10e168d-6144-45c7-aedb-1c97616a404b"
+        }
+      ],
+      "showLegend": false,
+      "foxglovePanelTitle": "/uav/mavros/imu/data_raw"
+    },
+    "Plot!1onh31v": {
+      "paths": [
+        {
+          "value": "/uav/mavros/imu/data_raw.linear_acceleration.x",
+          "enabled": true,
+          "color": "#f7df71",
+          "id": "71f0bc1a-eeb0-47da-80af-f0745fe00bd6"
+        },
+        {
+          "value": "/uav/mavros/imu/data_raw.linear_acceleration.y",
+          "enabled": true,
+          "color": "#5cd6a9",
+          "id": "33e9dd35-b266-4fa4-9714-aa7856e39dbf"
+        },
+        {
+          "value": "/uav/mavros/imu/data_raw.linear_acceleration.z",
+          "enabled": true,
+          "color": "#61cbff",
+          "id": "45b338e2-36b2-4a2c-9b49-4922bfebd2a8"
+        }
+      ],
+      "showLegend": false,
+      "foxglovePanelTitle": "/uav/mavros/imu/data_raw"
+    },
+    "map!2fjpe4a": {
+      "topic": "/uav/mavros/global_position/global",
+      "zoomLevel": 15
+    },
+    "DiagnosticSummary!4fr8v3y": {
+      "topicToRender": "/diagnostics",
+      "minLevel": 0,
+      "pinnedIds": [],
+      "hardwareIdFilter": "",
+      "sortByLevel": true,
+      "secondsUntilStale": 5
+    },
+    "RawMessages!85xsxp": {
+      "topicPath": "/uav/mavros/battery"
+    },
+    "3D!rlo84o": {
+      "topics": {
+        "/uav/mavros/local_position/pose": {
+          "visible": true
+        },
+        "/uav/mavros/local_position/pose_cov": {
+          "visible": true
+        },
+        "/uav/mavros/setpoint_position/local": {
+          "visible": true
+        },
+        "/uav/bore_ir/camera_info": {
+          "visible": true
+        }
+      },
+      "layers": {
+        "cb46c5e6-5f32-4a11-80b3-021e965b4739": {
+          "layerId": "foxglove.Grid",
+          "instanceId": "cb46c5e6-5f32-4a11-80b3-021e965b4739",
+          "frameId": "map",
+          "divisions": 10,
+          "size": 50
+        },
+        "bed45d75-d51b-4a9d-9047-77dc99ef879f": {
+          "controlMode": "transforms",
+          "jointStatesTopic": "",
+          "displayMode": "auto",
+          "fallbackColor": "#ffffff",
+          "showAxis": false,
+          "axisScale": 1,
+          "showOutlines": true,
+          "opacity": 1,
+          "visible": true,
+          "instanceId": "bed45d75-d51b-4a9d-9047-77dc99ef879f",
+          "layerId": "foxglove.Urdf",
+          "label": "URDF",
+          "sourceType": "topic",
+          "url": "",
+          "filePath": "",
+          "parameter": "",
+          "topic": "/ugv/robot_description",
+          "framePrefix": "ugv/",
+          "order": 1
+        }
+      },
+      "cameraState": {
+        "distance": 28.63945562101294,
+        "perspective": true,
+        "phi": 31.68898860239828,
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOffset": [
+          -0.2297647456832524,
+          2.6337515584667153,
+          -4.222491724519021e-17
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "thetaOffset": 49.8073711949318,
+        "fovy": 45,
+        "near": 0.5,
+        "far": 5000
+      },
+      "followMode": "follow-heading",
+      "scene": {},
+      "transforms": {},
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      },
+      "synchronize": false,
+      "imageMode": {},
+      "followTf": "map",
+      "fixedFrame": "ugv/base_link"
+    },
+    "TransformTree!sy8yqc": {},
+    "Tab!2kfcjif": {
+      "activeTabIdx": 0,
+      "tabs": [
+        {
+          "title": "Overview",
+          "layout": {
+            "direction": "column",
+            "first": {
+              "direction": "row",
+              "first": "Image!34h3f4q",
+              "second": {
+                "direction": "row",
+                "first": "Image!4esimc4",
+                "second": {
+                  "direction": "row",
+                  "first": "Image!25j71in",
+                  "second": {
+                    "direction": "row",
+                    "first": "Image!2oi5eh8",
+                    "second": "Image!ajk98d",
+                    "splitPercentage": 50
+                  },
+                  "splitPercentage": 33.333333333333336
+                },
+                "splitPercentage": 25
+              },
+              "splitPercentage": 20
+            },
+            "second": {
+              "direction": "column",
+              "first": {
+                "direction": "row",
+                "first": "Tab!3d3lob7",
+                "second": {
+                  "direction": "column",
+                  "first": "Plot!fnvlcs",
+                  "second": {
+                    "direction": "column",
+                    "first": "Plot!1cgtl3t",
+                    "second": {
+                      "direction": "column",
+                      "first": "Plot!24k3ciz",
+                      "second": "Plot!1onh31v",
+                      "splitPercentage": 50
+                    },
+                    "splitPercentage": 33.333333333333336
+                  },
+                  "splitPercentage": 25
+                },
+                "splitPercentage": 60
+              },
+              "second": {
+                "direction": "row",
+                "first": "map!2fjpe4a",
+                "second": {
+                  "direction": "row",
+                  "first": "DiagnosticSummary!4fr8v3y",
+                  "second": "RawMessages!85xsxp",
+                  "splitPercentage": 50
+                },
+                "splitPercentage": 33.333333333333336
+              },
+              "splitPercentage": 57.14285714285714
+            },
+            "splitPercentage": 28.57142857142857
+          }
+        }
+      ]
+    }
+  },
+  "layout": "Tab!2kfcjif",
+  "globalVariables": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "userNodes": {}
+}

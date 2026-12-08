@@ -13,7 +13,7 @@ import pytest
 from evader_py.host.analyze.bag_analyze_cli import build_descriptors_from_replay
 from evader_py.host.descriptors import write_descriptors_dir
 from evader_py.host.manifest import build_run_manifest
-from evader_py.host.pool import pool_replays
+from evader_py.host.pool import PROCESS_NOISE_SEARCH_SCALES, pool_replays
 
 INITIAL_STD_KEYS = (
     "initial_std_X",
@@ -39,6 +39,28 @@ HARDWARE_GEOMETRY_KEYS = (
 ENTRY_KEYS = ("n", "mean", "std", "p50", "p95", "max", "samples")
 
 
+def assert_distributions_contract(distributions: dict) -> None:
+    """Three blocks: measured samples, one configured value per setting, search candidates."""
+    assert set(distributions) == {"measured", "configured", "search"}
+    measured = distributions["measured"]
+    assert set(measured) == {"centroid_std_px"}
+    for field in ENTRY_KEYS:
+        assert field in measured["centroid_std_px"], f"centroid_std_px: missing {field}"
+    configured = distributions["configured"]
+    for key in (*INITIAL_STD_KEYS, *PROCESS_NOISE_KEYS, "cam_sigma_px", "gate_px"):
+        assert isinstance(configured[key], float), key
+    search = distributions["search"]
+    assert set(search) == {*PROCESS_NOISE_KEYS, "cam_sigma_px"}
+    for key in PROCESS_NOISE_KEYS:
+        assert len(search[key]) == len(PROCESS_NOISE_SEARCH_SCALES)
+        assert configured[key] in search[key]
+    # The configured filter R is a candidate; the measured value never mixes into its samples.
+    assert configured["cam_sigma_px"] in search["cam_sigma_px"]
+    for block in distributions.values():
+        for key in HARDWARE_GEOMETRY_KEYS:
+            assert key not in block
+
+
 @pytest.mark.p2
 def test_p2_distributions_contract(
     harness_root: Path, require_path: Callable[[Path], Path]
@@ -48,19 +70,17 @@ def test_p2_distributions_contract(
     dist_paths = sorted(cohorts_dir.glob("*/distributions.json"))
     assert dist_paths, f"no distributions.json under {cohorts_dir}"
     for path in dist_paths:
-        require_path(path)
-        distributions = json.loads(path.read_text())
-        for key in INITIAL_STD_KEYS:
-            assert key in distributions
-        for key in PROCESS_NOISE_KEYS:
-            assert key in distributions
-        assert "cam_sigma_px" in distributions
-        assert "centroid_std_px" in distributions
-        for key in HARDWARE_GEOMETRY_KEYS:
-            assert key not in distributions
-        for name, entry in distributions.items():
-            for field in ENTRY_KEYS:
-                assert field in entry, f"{name}: missing {field}"
+        assert_distributions_contract(json.loads(require_path(path).read_text()))
+
+
+@pytest.mark.p2
+def test_p2_planted_replay_meets_contract(tmp_path: Path) -> None:
+    """Pooling the planted replay writes the three-block distributions."""
+    out = tmp_path / "cohorts"
+    pool_replays([Path(__file__).parent / "data" / "planted_replay"], out)
+    paths = list(out.glob("*/distributions.json"))
+    assert len(paths) == 1
+    assert_distributions_contract(json.loads(paths[0].read_text()))
 
 
 @pytest.mark.p2

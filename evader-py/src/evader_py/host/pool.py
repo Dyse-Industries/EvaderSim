@@ -40,7 +40,7 @@ PROCESS_NOISE_KEYS = (
 )
 POOL_NOISE_KEYS = ("centroid_std_px",)
 
-# Search prior for process-noise scales around the bring-up / bag value.
+# Search candidates for process noise: these multiples of the cohort's configured value.
 PROCESS_NOISE_SEARCH_SCALES = (0.25, 0.5, 1.0, 2.0, 4.0)
 CAM_SIGMA_FROM_CENTROID = True
 
@@ -188,54 +188,79 @@ def _extract_mc_params_and_noise(rdir: Path) -> tuple[dict[str, Any], dict[str, 
     return params, noise
 
 
+def _summary(vals: list[float]) -> dict[str, Any]:
+    arr = np.asarray(vals, dtype=float)
+    return {
+        "n": int(arr.size),
+        "mean": float(np.mean(arr)),
+        "std": float(np.std(arr)),
+        "p50": float(np.percentile(arr, 50)),
+        "p95": float(np.percentile(arr, 95)),
+        "max": float(np.max(arr)),
+        "samples": [float(v) for v in vals],
+    }
+
+
+def _one_value(key: str, vals: list[float], rdirs: list[Path]) -> float:
+    """The cohort's configured value; runs in one cohort must agree on it."""
+    first = vals[0]
+    for v, rdir in zip(vals, rdirs, strict=True):
+        if not math.isclose(v, first, rel_tol=1e-9, abs_tol=1e-12):
+            raise ValueError(f"configured {key} differs inside the cohort: {first} vs {v} ({rdir})")
+    return float(first)
+
+
 def _compute_mc_distributions(rdirs: list[Path]) -> dict[str, Any]:
-    """Compute MC scalar parameter/noise distributions for one cohort."""
-    samples: dict[str, list[float]] = {
-        key: []
-        for key in (*POOL_NOISE_KEYS, *POOL_PARAM_KEYS, *INITIAL_STD_KEYS, *PROCESS_NOISE_KEYS)
+    """Split one cohort's inputs to the MC step into measured, configured and search blocks.
+
+    - ``measured``: values the runs measured, one sample per run (``centroid_std_px``).
+    - ``configured``: the cohort's constant filter settings, one value each.
+    - ``search``: candidate values the MC step searches over: process noise at
+      ``PROCESS_NOISE_SEARCH_SCALES`` times the configured value, and ``cam_sigma_px`` at the
+      configured value and the measured median.
+    """
+    measured: dict[str, list[float]] = {key: [] for key in POOL_NOISE_KEYS}
+    configured_runs: dict[str, list[float]] = {
+        key: [] for key in (*POOL_PARAM_KEYS, *INITIAL_STD_KEYS, *PROCESS_NOISE_KEYS)
     }
 
     for rdir in rdirs:
         params, noise = _extract_mc_params_and_noise(rdir)
         for key in POOL_NOISE_KEYS:
-            samples[key].append(float(noise[key]))
+            measured[key].append(float(noise[key]))
         for key in POOL_PARAM_KEYS:
-            if key == "cam_sigma_px":
-                samples[key].append(float(params.get(key, BRINGUP_SIGMA_C_PX)))
-            else:
-                samples[key].append(float(params[key]))
+            default = BRINGUP_SIGMA_C_PX if key == "cam_sigma_px" else None
+            value = params.get(key, default)
+            if value is None:
+                raise ValueError(f"{rdir}: missing configured {key}")
+            configured_runs[key].append(float(value))
         init_std = params["initial_std"]
         if len(init_std) != 4:
             raise ValueError(f"{rdir}: initial_std must have 4 elements")
         for key, val in zip(INITIAL_STD_KEYS, init_std, strict=True):
-            samples[key].append(float(val))
-
+            configured_runs[key].append(float(val))
         q = params.get("process_noise_std") or {}
         for key, name in zip(PROCESS_NOISE_KEYS, ("X", "Y", "phi", "v"), strict=True):
-            base = float(q[name]) if name in q else float(PROCESS_NOISE_STD[name])
-            for scale in PROCESS_NOISE_SEARCH_SCALES:
-                samples[key].append(base * float(scale))
+            configured_runs[key].append(
+                float(q[name]) if name in q else float(PROCESS_NOISE_STD[name])
+            )
 
-        if CAM_SIGMA_FROM_CENTROID:
-            samples["cam_sigma_px"].append(float(noise["centroid_std_px"]))
+    if not rdirs:
+        raise ValueError("no runs after quarantine filter")
 
-    for key, vals in samples.items():
-        if not vals:
-            raise ValueError(f"no samples for {key} after quarantine filter")
+    configured = {key: _one_value(key, vals, rdirs) for key, vals in configured_runs.items()}
+    measured_out = {key: _summary(vals) for key, vals in measured.items()}
 
-    distributions: dict[str, Any] = {}
-    for key, vals in samples.items():
-        arr = np.asarray(vals, dtype=float)
-        distributions[key] = {
-            "n": int(arr.size),
-            "mean": float(np.mean(arr)),
-            "std": float(np.std(arr)),
-            "p50": float(np.percentile(arr, 50)),
-            "p95": float(np.percentile(arr, 95)),
-            "max": float(np.max(arr)),
-            "samples": [float(v) for v in vals],
-        }
-    return distributions
+    search: dict[str, list[float]] = {
+        key: [configured[key] * float(scale) for scale in PROCESS_NOISE_SEARCH_SCALES]
+        for key in PROCESS_NOISE_KEYS
+    }
+    cam_candidates = {configured["cam_sigma_px"]}
+    if CAM_SIGMA_FROM_CENTROID:
+        cam_candidates.add(measured_out["centroid_std_px"]["p50"])
+    search["cam_sigma_px"] = sorted(cam_candidates)
+
+    return {"measured": measured_out, "configured": configured, "search": search}
 
 
 def pool_cohorts(replay_dirs: list[Path], cohorts_dir: Path) -> dict[str, dict[str, Any]]:

@@ -287,6 +287,7 @@ def execute(
             "observations": bundle["observations"],
             "estimates": bundle["estimates"],
             "truth": bundle["truth"],
+            "live_estimates": live_estimate_rows(data),
         },
         noise=bundle["noise"],
         metrics=bundle["metrics"],
@@ -296,6 +297,18 @@ def execute(
         mission_stats=mission_stats,
     )
     return 0
+
+
+def live_estimate_rows(data: dict) -> list[dict[str, Any]]:
+    """The estimate the node published on ``/ugv/odom`` (x, y, yaw), one row per message."""
+    return [
+        {
+            "t": row["t_ns"] * 1e-9,
+            "names": ["X", "Y", "phi"],
+            "mean": [float(row["xyz"][0]), float(row["xyz"][1]), float(row["yaw"])],
+        }
+        for row in data.get("odom") or []
+    ]
 
 
 def _apply_resolved_config(

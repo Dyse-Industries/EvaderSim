@@ -2,7 +2,7 @@
 # Post-run analysis launch. The analysis Compose service starts this file.
 # Resolves the closed bag + truth when P1 is requested, then runs evader_py.host.postrun.
 # Default stages: P1 only. Set EVADER_ANALYSIS_STAGES=p1-p4 (or p2-p4) for cohort scoring.
-# Env: TEST, CASE, STAMP, RUN. Optional: EVADER_SKIP_ANALYSIS=1, PARAMS, MC_DRAWS, MC_SEED,
+# Env: TEST, CASE, STAMP, RUN. Optional: EVADER_SKIP_ANALYSIS=1, PARAMS, MC_DRAWS, MC_SEED, MC_WORLD,
 #      EVADER_ANALYSIS_STAGES.
 set -euo pipefail
 
@@ -34,6 +34,7 @@ CASE="${CASE:-session}"
 STAMP="${STAMP:-}"
 MC_DRAWS="${MC_DRAWS:-20}"
 MC_SEED="${MC_SEED:-0}"
+MC_WORLD="${MC_WORLD:-ideal}"
 MC_JOBS="${MC_JOBS:-}"
 STAGES="${EVADER_ANALYSIS_STAGES:-p1}"
 PYTHON="${PYTHON:-/opt/venv/bin/python}"
@@ -52,6 +53,7 @@ postrun=(
   --stages "$STAGES"
   --draws "$MC_DRAWS"
   --seed "$MC_SEED"
+  --world "$MC_WORLD"
 )
 
 if [ "$need_p1" -eq 1 ]; then

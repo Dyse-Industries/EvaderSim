@@ -48,8 +48,9 @@ jobs:
 
       - name: Full artifact-free package suite
         run: |
-          python -m pytest evader-py/tests -q --tb=short
-          python -m pytest sim/evadersim-py/tests/test_container_env.py -q --tb=short
+          PYTHONPATH="ros/src/evader_operator" python -m pytest \
+            evader-py/tests evader-py/tests/harness sim/evadersim-py/tests \
+            --harness-root=sim/results/no-runs-in-ci-unit -q --tb=short
           PYTHONPATH="evader-py/src:ros/src/evader_operator:ros/src/evader_guidance:ros/src/evader_estimation" \
             python -m pytest \
               ros/src/evader_operator/evader_operator/tests \
@@ -172,7 +173,7 @@ jobs:
         env:
           EVADER_ANALYSIS_STRICT: "1"
 
-      - name: Estimator gate (P1–P4 harness contract, 9 checks)
+      - name: Estimator contract and accuracy
         id: estimator
         continue-on-error: true
         run: |
@@ -182,6 +183,7 @@ jobs:
             evader-py/tests/harness/test_p2_pool.py \
             evader-py/tests/harness/test_p3_simulate.py \
             evader-py/tests/harness/test_p4_grade.py \
+            evader-py/tests/harness/test_accuracy.py \
             --harness-root="${ANALYSIS_ROOT}" \
             --harness-require \
             -q --tb=short
@@ -247,7 +249,7 @@ jobs:
           pool_path = next(iter(sorted(cohorts_dir.glob("*/distributions.json"))), None)
           if pool_path is not None and pool_path.is_file():
               dist = json.loads(pool_path.read_text())
-              cs = dist.get("centroid_std_px", {})
+              cs = (dist.get("measured") or {}).get("centroid_std_px", {})
               n_res = []
               runs_dir = root / "runs" if (root / "runs").is_dir() else root
               for folder in sorted(runs_dir.iterdir()):
@@ -271,12 +273,18 @@ jobs:
           est_metrics = "_missing verdict_"
           verdict_path = next(iter(sorted(cohorts_dir.glob("*/grade/verdict.json"))), None)
           if verdict_path is not None and verdict_path.is_file():
-              top = json.loads(verdict_path.read_text())["scored_draws"][0]
+              from evader_py.host.grade import NEES_BAND, SELECTED_DRAW_RMSE_LIMIT_M
+
+              verdict = json.loads(verdict_path.read_text())
+              top = verdict["scored_draws"][0]
               est_metrics = (
-                  f"`mean_position_rmse_m`={top.get('mean_position_rmse_m')}; "
+                  f"selected draw {verdict.get('selected_draw')} ({verdict.get('ranking')}): "
+                  f"`mean_position_rmse_m`={top.get('mean_position_rmse_m')} "
+                  f"(placeholder limit {SELECTED_DRAW_RMSE_LIMIT_M}); "
                   f"`mean_heading_rmse_rad`={top.get('mean_heading_rmse_rad')}; "
-                  f"`mean_nees_fraction_delta`={top.get('mean_nees_fraction_delta')}; "
-                  f"harness contract → {est}"
+                  f"`mean_nees_fraction_inside`={top.get('mean_nees_fraction_inside')} "
+                  f"(placeholder band {NEES_BAND[0]}-{NEES_BAND[1]}); "
+                  f"contract and accuracy → {est}"
               )
           lines.append(f"| **Estimator** | {est} | {est_metrics} |")
 

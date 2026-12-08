@@ -97,6 +97,84 @@ def _compute_run_stats_from_bag(
     return {k: float(v) for k, v in estimands.items() if math.isfinite(float(v))}
 
 
+CAR_HORIZON_S = 0.5  # prediction horizon for the car residual, measured on truth time
+ACTUATOR_STATES = ("delta", "duty")
+SETTLE_STEPS = 120  # model steps to settle the actuator lags on a held command
+
+
+def _forward_speed(prev: dict[str, Any], cur: dict[str, Any]) -> float | None:
+    """Signed speed along the truth heading between two truth rows, or None across a gap."""
+    dt = float(cur["t"]) - float(prev["t"])
+    if dt <= 1e-4 or dt > 1.0:
+        return None
+    dx = float(cur["state"][0]) - float(prev["state"][0])
+    dy = float(cur["state"][1]) - float(prev["state"][1])
+    phi = float(prev["state"][2])
+    return (dx * math.cos(phi) + dy * math.sin(phi)) / dt
+
+
+def _car_horizon_residuals(
+    inputs: list[dict[str, Any]],
+    truth_rows: list[dict[str, Any]],
+    car_model: Model,
+    horizon_s: float,
+) -> tuple[list[float], int]:
+    """Position error after ``horizon_s`` of prediction from truth, and how many were possible.
+
+    Each prediction starts at a truth row with the truth speed (finite difference to the next
+    row) and the actuator lags settled on the command held at the start, runs the RC commands
+    in model steps, and ends at the first truth row at least ``horizon_s`` later. A start is available when such an end row exists within 1.5 horizons.
+    """
+    t_truth = np.asarray([float(r["t"]) for r in truth_rows], float)
+    t_in = np.asarray([float(r["t"]) for r in inputs], float)
+    settled: dict[tuple[float, float], dict[str, float]] = {}
+
+    def settled_actuators(cmd: tuple[float, float]) -> dict[str, float]:
+        """Steer and duty lag states after holding ``cmd``; truth has no actuator states."""
+        if cmd not in settled:
+            warm = car_model.initial(preload=cmd)
+            for _ in range(SETTLE_STEPS):
+                warm = car_model.step(warm, cmd)
+            settled[cmd] = {
+                name: float(warm.values[car_model.base_index[name]])
+                for name in ACTUATOR_STATES
+                if name in car_model.base_index
+            }
+        return settled[cmd]
+
+    residuals: list[float] = []
+    available = 0
+    for i in range(len(truth_rows) - 1):
+        j = int(np.searchsorted(t_truth, t_truth[i] + horizon_s - 1e-9))
+        if j >= len(truth_rows) or t_truth[j] - t_truth[i] > 1.5 * horizon_s:
+            continue
+        available += 1
+        v0 = _forward_speed(truth_rows[i], truth_rows[i + 1])
+        k0 = int(np.searchsorted(t_in, t_truth[i], side="right")) - 1
+        if v0 is None or k0 < 0:
+            continue
+        s0, s1 = truth_rows[i]["state"], truth_rows[j]["state"]
+        steps = max(1, round((t_truth[j] - t_truth[i]) / car_model.dt))
+        cmd0 = (float(inputs[k0]["command"][0]), float(inputs[k0]["command"][1]))
+        st = car_model.initial(
+            preload=cmd0,
+            X=float(s0[0]),
+            Y=float(s0[1]),
+            phi=float(s0[2]),
+            v=v0,
+            **settled_actuators(cmd0),
+        )
+        for n in range(steps):
+            k = int(np.searchsorted(t_in, t_truth[i] + n * car_model.dt, side="right")) - 1
+            st = car_model.step(
+                st, (float(inputs[k]["command"][0]), float(inputs[k]["command"][1]))
+            )
+        residuals.append(
+            math.hypot(float(st.values[0]) - float(s1[0]), float(st.values[1]) - float(s1[1]))
+        )
+    return residuals, available
+
+
 def analyze_car(
     desc: dict[str, Any],
     inputs: list[dict[str, Any]],
@@ -104,13 +182,14 @@ def analyze_car(
     truth_rows: list[dict[str, Any]],
     *,
     car_model: Model | None = None,
+    horizon_s: float = CAR_HORIZON_S,
 ) -> dict[str, Any]:
-    """Compute car operating envelope and 1-step kinematic prediction residual."""
+    """Compute car operating envelope and the prediction residual over a fixed horizon."""
     speeds: list[float] = []
     turn_rates: list[float] = []
     step_res_m: list[float] = []
+    available = 0
 
-    truth_by_t = {round(float(r["t"]), 6): r["state"] for r in truth_rows}
     if len(truth_rows) >= 2:
         for prev, cur in itertools.pairwise(truth_rows):
             dt = float(cur["t"]) - float(prev["t"])
@@ -124,25 +203,8 @@ def analyze_car(
     elif estimates:
         speeds = [abs(float(r["mean"][3])) for r in estimates if len(r.get("mean", [])) >= 4]
 
-    if car_model is not None and len(inputs) >= 2 and truth_by_t:
-        for prev_i, cur_i in itertools.pairwise(inputs):
-            t0 = round(float(prev_i["t"]), 6)
-            t1 = round(float(cur_i["t"]), 6)
-            s0 = truth_by_t.get(t0)
-            s1 = truth_by_t.get(t1)
-            if s0 is None or s1 is None:
-                continue
-            dt = float(cur_i["t"]) - float(prev_i["t"])
-            steps = round(dt / car_model.dt)
-            if steps < 1 or steps > 5:
-                continue
-            cmd = (float(prev_i["command"][0]), float(prev_i["command"][1]))
-            st = car_model.initial(preload=cmd, X=float(s0[0]), Y=float(s0[1]), phi=float(s0[2]))
-            for _ in range(steps):
-                st = car_model.step(st, cmd)
-            step_res_m.append(
-                math.hypot(float(st.values[0]) - float(s1[0]), float(st.values[1]) - float(s1[1]))
-            )
+    if car_model is not None and inputs and len(truth_rows) >= 2:
+        step_res_m, available = _car_horizon_residuals(inputs, truth_rows, car_model, horizon_s)
 
     metrics: dict[str, Any] = {
         "speed_mean_mps": _finite(float(np.mean(speeds))) if speeds else None,
@@ -157,7 +219,9 @@ def analyze_car(
         "kinematic_step_residual_p95_m": (
             _finite(float(np.percentile(step_res_m, 95))) if step_res_m else None
         ),
+        "kinematic_horizon_s": horizon_s,
         "n_step_residuals": len(step_res_m),
+        "n_step_available": available,
     }
     return _base_stat(desc, metrics)
 

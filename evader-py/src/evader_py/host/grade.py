@@ -19,6 +19,12 @@ from evader_py.host.stats import consistency
 
 NEES_NAMES = ("X", "Y", "phi")
 NEES_TARGET_FRACTION = 0.95
+# Placeholder band (not derived yet): a draw is consistent when its mean NEES fraction inside
+# the chi-square interval falls in this band around the 0.95 target.
+NEES_BAND = (0.85, 0.99)
+# Placeholder accuracy limits (Mr Scott, 2026-12-07): yours to set from the sizing work.
+LIVE_POSITION_RMSE_LIMIT_M = 0.5  # the node's own /ugv/odom against truth, per run
+SELECTED_DRAW_RMSE_LIMIT_M = 0.2  # the selected MC draw's mean position RMSE, per cohort
 
 
 def _nees_fraction_inside(
@@ -88,6 +94,19 @@ def _score_against_truth(
     }
 
 
+def rank_draws(scored_draws: list[dict[str, Any]]) -> str:
+    """Sort draws in place: NEES-consistent draws by position RMSE, then the rest by RMSE.
+
+    Returns ``"in_band"`` when at least one draw's NEES fraction is inside ``NEES_BAND``,
+    else ``"none_in_band"`` (the order is then plain RMSE).
+    """
+    lo, hi = NEES_BAND
+    for row in scored_draws:
+        row["nees_in_band"] = lo <= row["mean_nees_fraction_inside"] <= hi
+    scored_draws.sort(key=lambda row: (not row["nees_in_band"], row["mean_position_rmse_m"]))
+    return "in_band" if any(row["nees_in_band"] for row in scored_draws) else "none_in_band"
+
+
 def _grade_cohort(
     replay_dirs: list[Path],
     mc_dir: Path,
@@ -130,11 +149,16 @@ def _grade_cohort(
             }
         )
 
-    scored_draws.sort(key=lambda row: row["mean_position_rmse_m"])
+    consistency_flag = rank_draws(scored_draws)
+    lo, hi = NEES_BAND
     verdict = {
         "cohort_id": cohort_id,
         "replays": replay_ids,
         "reference": "truth",
+        "ranking": "position RMSE among draws with NEES fraction in band",
+        "nees_band": {"low": lo, "high": hi, "target": NEES_TARGET_FRACTION, "placeholder": True},
+        "consistency": consistency_flag,
+        "selected_draw": scored_draws[0]["draw"],
         "scored_draws": scored_draws,
     }
     out_dir.mkdir(parents=True, exist_ok=True)

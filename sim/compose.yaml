@@ -146,8 +146,9 @@ services:
       gz:
         condition: service_healthy
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { ros2 run ros_gz_bridge parameter_bridge
-      --ros-args -p config_file:=/sim/assets/bridge.yaml; } 2>&1 | tee $$RUN/clock.log"
+      bash -o pipefail -c "mkdir -p $$RUN && cfg=bridge.yaml && { [ '${TEST:-sim}' != sim ] || cfg=bridge_operator.yaml; }
+      && { ros2 run ros_gz_bridge parameter_bridge
+      --ros-args -p config_file:=/sim/assets/$$cfg; } 2>&1 | tee $$RUN/clock.log"
   # The system under test mounts its log folder and the evader-py tree. It does not mount sim/.
   companion:
     <<: *ros
@@ -201,6 +202,7 @@ services:
       exec ros2 launch evader_companion companion.launch.py config:=sim
       mission:=$${MISSION:-follow_car} follow_duration_s:=$${FOLLOW_DURATION_S:-3600.0}
       record:=$${RECORD:-true} rover_model:=${ROVER_MODEL:-evadersim_rover}
+      fpv_reliable:=$$([ '${TEST:-sim}' = sim ] && echo true || echo false)
       bag_stamp:=$$s bag_label:=${TEST:-sim}_${CASE:-session} > >(tee /log/companion.log) 2>&1"
 
   # --- truth and estimate records ----------------------------------------------------------

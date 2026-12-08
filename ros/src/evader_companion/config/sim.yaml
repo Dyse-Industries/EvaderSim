@@ -26,14 +26,16 @@
     track_status_max_age_s: 1.0
     log_throttle_s: 5.0
 
-# The car estimator's RC input: the sim car's channel map (evader_operator maps/car.toml) and
-# ArduRover's default RCn_MIN, RCn_TRIM, RCn_MAX, RCn_DZ, which ugv.parm does not change.
+# The rover estimator's RC input: the sim rover's channel map (evader_operator maps/car.toml,
+# PWM 1000-2000) and the RCn_MIN/TRIM/MAX/DZ that SITL loads from ArduPilot's autotest
+# default_params/rover.parm (1000/1500/2000; ugv.parm does not change them). The firmware's
+# own defaults (1100/1900) do not apply in SITL.
 /ugv/ugv_estimator:
   ros__parameters:
     steer_channel: 1
     throttle_channel: 3
-    steer_rc: [1100, 1500, 1900, 30]
-    throttle_rc: [1100, 1500, 1900, 30]
+    steer_rc: [1000, 1500, 2000, 30]
+    throttle_rc: [1000, 1500, 2000, 30]
     # Car filter. Process step = the bore IR camera's frame period (iris_downcam/model.sdf
     # update_rate 30), so each frame is about one predict step. A timer predicts at this
     # rate between beacon frames so RC coasts the estimate when detections are sparse.

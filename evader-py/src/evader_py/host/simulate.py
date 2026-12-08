@@ -11,7 +11,7 @@ import json
 import os
 import shutil
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +21,7 @@ from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model, Parameters,
 from evader_py.estimation.defaults import bore_camera, example_parameters
 from evader_py.estimation.ekf import Estimate, apply, pixel_innovation, predict, with_calibration
 from evader_py.estimation.ekf_measurement import pixel_measurement, predict_pixels
-from evader_py.geom.pinhole_frames import CameraGeometry, load_beacon, load_camera
+from evader_py.geom.pinhole_frames import CameraGeometry, load_beacon, load_camera, rodrigues
 from evader_py.host.analyze.replay_folder_writer import series_file
 from evader_py.host.pool import (
     INITIAL_STD_KEYS,
@@ -34,6 +34,7 @@ from evader_py.host.stats import consistency
 
 POSE_NAMES = ("X", "Y", "phi", "v")
 TRUTH_NAMES = ("X", "Y", "phi")
+WORLDS = ("ideal", "realistic")
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -46,36 +47,85 @@ def _replay_id(replay_dir: Path) -> str:
     return replay_id(replay_dir)
 
 
-def _replay_seed(draw_seed: int, replay_id_value: str) -> int:
-    digest = hashlib.sha256(f"{draw_seed}:{replay_id_value}".encode()).digest()
+def _replay_seed(base_seed: int, replay_id_value: str) -> int:
+    """Noise seed for one replay: the same for every draw, so draws differ only in parameters."""
+    digest = hashlib.sha256(f"{base_seed}:{replay_id_value}".encode()).digest()
     return int.from_bytes(digest[:8], "little")
 
 
-def _pick(distributions: dict[str, Any], key: str, rng: np.random.Generator) -> float:
-    vals = distributions[key]["samples"]
-    return float(vals[int(rng.integers(0, len(vals)))])
+def latin_hypercube(search: dict[str, list[float]], n: int, seed: int) -> list[dict[str, float]]:
+    """``n`` points over the search candidates, one stratum per draw in every dimension.
+
+    Each dimension's unit interval is cut into ``n`` strata; a random permutation assigns one
+    stratum to each draw, and the point inside it picks a candidate by position.
+    """
+    rng = np.random.default_rng(seed)
+    points: list[dict[str, float]] = [{} for _ in range(n)]
+    for key in sorted(search):
+        candidates = [float(v) for v in search[key]]
+        strata = rng.permutation(n)
+        u = (strata + rng.random(n)) / n
+        for i in range(n):
+            points[i][key] = candidates[min(int(u[i] * len(candidates)), len(candidates) - 1)]
+    return points
 
 
-def _sample_draw(
-    distributions: dict[str, Any], draw_seed: int
+def _draw_params(
+    distributions: dict[str, Any], point: dict[str, float]
 ) -> tuple[dict[str, Any], dict[str, float]]:
-    rng = np.random.default_rng(draw_seed)
-    params: dict[str, Any] = {}
-    for key in POOL_PARAM_KEYS:
-        params[key] = _pick(distributions, key, rng)
-    init_std = [_pick(distributions, key, rng) for key in INITIAL_STD_KEYS]
-    params["initial_std"] = init_std
+    """Filter settings for one draw: configured values, then this draw's search point."""
+    values = {**distributions["configured"], **point}
+    params: dict[str, Any] = {key: float(values[key]) for key in POOL_PARAM_KEYS}
+    params["initial_std"] = [float(values[key]) for key in INITIAL_STD_KEYS]
     params["process_noise_std"] = {
-        name: _pick(distributions, key, rng)
+        name: float(values[key])
         for key, name in zip(PROCESS_NOISE_KEYS, ("X", "Y", "phi", "v"), strict=True)
     }
-
-    noise: dict[str, float] = {}
-    for key in POOL_NOISE_KEYS:
-        noise[key] = _pick(distributions, key, rng)
-    # Filter R is a searched parameter (cam_sigma_px); keep it in noise for draw.json.
+    # One centroid noise for every draw (the cohort's measured median), so the world is the
+    # same across draws and only the filter settings change.
+    noise = {key: float(distributions["measured"][key]["p50"]) for key in POOL_NOISE_KEYS}
     noise["cam_sigma_px"] = float(params["cam_sigma_px"])
     return params, noise
+
+
+@dataclass(frozen=True)
+class WorldNoise:
+    """What the realistic world adds; all zero in the ideal world."""
+
+    restart_std: tuple[float, float, float]  # X m, Y m, phi rad of a simulated pose fix
+    attitude_bias_std_rad: float
+    attitude_noise_rad: float
+    position_noise_m: float
+    use_led_ids: bool
+
+
+def _world_noise(
+    replay_dir: Path, world: str, init_std: list[float]
+) -> tuple[WorldNoise, list[str]]:
+    """The noise one replay's world adds, and the assumptions behind it."""
+    if world == "ideal":
+        return WorldNoise((init_std[0], init_std[1], init_std[2]), 0.0, 0.0, 0.0, True), []
+    assumptions: list[str] = []
+    det = _read_json_if(replay_dir / "stats" / "models" / "detector.json") or {}
+    metrics = det.get("metrics") or {}
+    if metrics.get("pose_error_std_m") is not None and metrics.get("pose_heading_std_rad"):
+        pos = float(metrics["pose_error_std_m"])
+        restart = (pos, pos, float(metrics["pose_heading_std_rad"]))
+    else:
+        restart = (init_std[0], init_std[1], init_std[2])
+        assumptions.append("restart_noise_from_initial_std_detector_pose_error_unmeasured")
+    quad = _read_json_if(replay_dir / "models" / "quad.json") or {}
+    qn = quad.get("noise") or {}
+    bias = float(qn.get("attitude_bias_std_rad", 0.0))
+    att = float(qn.get("attitude_noise_rad", 0.0))
+    pos_n = float(qn.get("position_noise_m", 0.0))
+    if bias == att == pos_n == 0.0:
+        assumptions.append("camera_pose_noise_zero_unmeasured")
+    return WorldNoise(restart, bias, att, pos_n, use_led_ids=False), assumptions
+
+
+def _read_json_if(path: Path) -> dict[str, Any] | None:
+    return json.loads(path.read_text()) if path.is_file() else None
 
 
 def _load_replay_models(
@@ -122,11 +172,30 @@ def _load_replay_models(
     return geometry, layout_m, car_params, assumptions
 
 
+def _filter_camera(
+    world: WorldNoise, rng: np.random.Generator, n_frames: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per-run attitude bias plus per-frame attitude and position noise on the camera pose."""
+    bias = rng.normal(0.0, world.attitude_bias_std_rad, 3) if world.attitude_bias_std_rad else 0.0
+    att = (
+        rng.normal(0.0, world.attitude_noise_rad, (n_frames, 3))
+        if world.attitude_noise_rad
+        else np.zeros((n_frames, 3))
+    )
+    pos = (
+        rng.normal(0.0, world.position_noise_m, (n_frames, 3))
+        if world.position_noise_m
+        else np.zeros((n_frames, 3))
+    )
+    return np.asarray(bias, float) * np.ones(3), att, pos
+
+
 def _simulate_replay(  # noqa: PLR0915
     replay_dir: Path,
     sampled_params: dict[str, Any],
     centroid_std_px: float,
     replay_seed: int,
+    world: WorldNoise | None = None,
 ) -> list[dict[str, Any]]:
     geometry, layout_m, car_params, _ = _load_replay_models(replay_dir)
     inputs = _read_jsonl(series_file(replay_dir, "inputs.jsonl"))
@@ -145,6 +214,8 @@ def _simulate_replay(  # noqa: PLR0915
 
     truth_by_t = {round(float(r["t"]), 6): r["state"] for r in truth_rows}
     rng = np.random.default_rng(replay_seed)
+    if world is None:
+        world = WorldNoise((init_std[0], init_std[1], init_std[2]), 0.0, 0.0, 0.0, True)
 
     synth_obs: list[dict[str, Any]] = []
     for inp, obs in zip(inputs, observations, strict=True):
@@ -171,23 +242,27 @@ def _simulate_replay(  # noqa: PLR0915
 
     start_poses = {
         t_key: (
-            float(st[0]) + float(rng.normal(0.0, init_std[0])),
-            float(st[1]) + float(rng.normal(0.0, init_std[1])),
-            float(st[2]) + float(rng.normal(0.0, init_std[2])),
+            float(st[0]) + float(rng.normal(0.0, world.restart_std[0])),
+            float(st[1]) + float(rng.normal(0.0, world.restart_std[1])),
+            float(st[2]) + float(rng.normal(0.0, world.restart_std[2])),
         )
         for t_key, st in truth_by_t.items()
     }
+    cam_bias, cam_att, cam_pos_noise = _filter_camera(world, rng, len(inputs))
 
     estimate: Estimate | None = None
     last_t: float | None = None
     last_fix_t: float | None = None
     out: list[dict[str, Any]] = []
 
-    for inp, obs in zip(inputs, synth_obs, strict=True):
+    for frame, (inp, obs) in enumerate(zip(inputs, synth_obs, strict=True)):
         t = float(inp["t"])
         command = (float(inp["command"][0]), float(inp["command"][1]))
-        cam_pos = np.asarray(inp["camera_position_m"], dtype=float)
-        cam_rot = np.asarray(inp["camera_rotation_3x3"], dtype=float).reshape(3, 3)
+        # The filter sees the camera pose the quad reports; pixels came from the true pose.
+        cam_pos = np.asarray(inp["camera_position_m"], dtype=float) + cam_pos_noise[frame]
+        cam_rot = rodrigues(cam_bias + cam_att[frame]) @ np.asarray(
+            inp["camera_rotation_3x3"], dtype=float
+        ).reshape(3, 3)
 
         if estimate is not None and last_fix_t is not None and (t - last_fix_t) > lost_after_s:
             estimate = None
@@ -222,7 +297,7 @@ def _simulate_replay(  # noqa: PLR0915
                     beacon_height_m,
                     sigma_c_px,
                 )
-                led_ids = obs.get("led_ids")
+                led_ids = obs.get("led_ids") if world.use_led_ids else None
                 innov = pixel_innovation(
                     estimate,
                     np.asarray(centroids_list, dtype=float),
@@ -254,30 +329,38 @@ def _simulate_replay(  # noqa: PLR0915
 def _execute_draw(job: dict[str, Any]) -> None:
     """Run one MC draw and write ``draw_XX/`` under ``out_dir`` (process-pool worker)."""
     draw_index = int(job["draw_index"])
-    draw_seed = int(job["draw_seed"])
+    base_seed = int(job["base_seed"])
     width = int(job["width"])
     out_dir = Path(job["out_dir"])
     replay_dirs = [Path(p) for p in job["replay_dirs"]]
     replay_ids: list[str] = list(job["replay_ids"])
     distributions: dict[str, Any] = job["distributions"]
+    world = str(job["world"])
 
-    sampled_params, sampled_noise = _sample_draw(distributions, draw_seed)
+    sampled_params, sampled_noise = _draw_params(distributions, job["point"])
     draw_dir = out_dir / f"draw_{draw_index:0{width}d}"
     draw_dir.mkdir(parents=True, exist_ok=True)
     (draw_dir / "draw.json").write_text(
         json.dumps(
             {
-                "seed": draw_seed,
+                "point": job["point"],
                 "params": sampled_params,
                 "noise": sampled_noise,
+                "world": world,
             },
             indent=2,
         )
         + "\n"
     )
     for rdir, rid in zip(replay_dirs, replay_ids, strict=True):
-        r_seed = _replay_seed(draw_seed, rid)
-        rows = _simulate_replay(rdir, sampled_params, sampled_noise["centroid_std_px"], r_seed)
+        world_noise, _ = _world_noise(rdir, world, sampled_params["initial_std"])
+        rows = _simulate_replay(
+            rdir,
+            sampled_params,
+            sampled_noise["centroid_std_px"],
+            _replay_seed(base_seed, rid),
+            world_noise,
+        )
         r_out = draw_dir / rid
         r_out.mkdir(parents=True, exist_ok=True)
         with (r_out / "estimates.jsonl").open("w") as handle:
@@ -289,7 +372,7 @@ def _default_jobs(draws: int) -> int:
     return max(1, min(draws, os.cpu_count() or 1))
 
 
-def _run_cohort_simulate(
+def _run_cohort_simulate(  # noqa: PLR0913
     replay_dirs: list[Path],
     distributions: dict[str, Any],
     *,
@@ -299,6 +382,7 @@ def _run_cohort_simulate(
     out_dir: Path,
     seed: int,
     workers: int,
+    world: str,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     for stale in out_dir.glob("draw_*"):
@@ -306,9 +390,12 @@ def _run_cohort_simulate(
             shutil.rmtree(stale)
     replay_ids = [_replay_id(rdir) for rdir in replay_dirs]
     replay_dir_strs = [str(r) for r in replay_dirs]
-    legacy_assumptions = {
-        rid: _load_replay_models(rdir)[3] for rdir, rid in zip(replay_dirs, replay_ids, strict=True)
+    init_std = [float(distributions["configured"][key]) for key in INITIAL_STD_KEYS]
+    assumptions = {
+        rid: _load_replay_models(rdir)[3] + _world_noise(rdir, world, init_std)[1]
+        for rdir, rid in zip(replay_dirs, replay_ids, strict=True)
     }
+    points = latin_hypercube(distributions["search"], draws, seed)
 
     (out_dir / "run.json").write_text(
         json.dumps(
@@ -319,8 +406,11 @@ def _run_cohort_simulate(
                 "draws": draws,
                 "seed": seed,
                 "jobs": workers,
-                "sample": "independent_from_distributions",
-                "legacy_assumptions": legacy_assumptions,
+                "world": world,
+                "sample": "latin_hypercube",
+                "noise_seed": "per replay, shared by every draw",
+                "points": points,
+                "legacy_assumptions": assumptions,
             },
             indent=2,
         )
@@ -331,7 +421,9 @@ def _run_cohort_simulate(
     draw_jobs = [
         {
             "draw_index": d,
-            "draw_seed": seed + d,
+            "base_seed": seed,
+            "point": points[d],
+            "world": world,
             "width": width,
             "out_dir": str(out_dir),
             "replay_dirs": replay_dir_strs,
@@ -353,9 +445,10 @@ def _run_cohort_simulate(
         "draws": draws,
         "seed": seed,
         "jobs": workers,
+        "world": world,
         "replays": replay_ids,
         "pool_dir": pool_source,
-        "legacy_assumptions": legacy_assumptions,
+        "legacy_assumptions": assumptions,
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     return summary
@@ -367,10 +460,13 @@ def run_simulate(
     draws: int,
     seed: int = 0,
     jobs: int | None = None,
+    world: str = "ideal",
 ) -> dict[str, Any]:
     """Run ``draws`` MC samples into ``cohorts_dir/<cohort_id>/mc/`` for each cohort."""
     if draws < 1:
         raise ValueError("draws must be >= 1")
+    if world not in WORLDS:
+        raise ValueError(f"world must be one of {WORLDS}")
     workers = _default_jobs(draws) if jobs is None else int(jobs)
     if workers < 1:
         raise ValueError("jobs must be >= 1")
@@ -397,6 +493,7 @@ def run_simulate(
             out_dir=mc_out,
             seed=seed,
             workers=workers,
+            world=world,
         )
     return {"cohorts": summaries}
 
@@ -414,7 +511,15 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="Cohorts root (reads <id>/distributions.json, writes <id>/mc/)",
     )
-    parser.add_argument("--draws", required=True, type=int, help="Number of MC draws")
+    parser.add_argument(
+        "--draws", required=True, type=int, help="Number of MC draws (Latin hypercube points)"
+    )
+    parser.add_argument(
+        "--world",
+        choices=WORLDS,
+        default="ideal",
+        help="ideal: truth restarts, recorded LED ids, exact camera pose; realistic: none of those",
+    )
     parser.add_argument("--seed", type=int, default=0, help="Base RNG seed (default: 0)")
     parser.add_argument(
         "--jobs",
@@ -429,6 +534,7 @@ def main(argv: list[str] | None = None) -> int:
         args.draws,
         seed=args.seed,
         jobs=args.jobs,
+        world=args.world,
     )
     return 0
 

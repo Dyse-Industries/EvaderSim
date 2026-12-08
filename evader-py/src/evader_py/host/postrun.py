@@ -5,7 +5,7 @@ Default stages are P1 only. Cohort scoring (pool → simulate → grade) runs wh
 
     python -m evader_py.host.postrun --analysis-root DIR [--bag PATH --truth PATH]
         [--params PATH] [--replay-out DIR] [--stages p1|p2-p4|p1-p4]
-        [--draws N] [--seed INT] [--jobs N]
+        [--draws N] [--seed INT] [--jobs N] [--world ideal|realistic]
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from evader_py.host.analyze.bag_analyze_cli import execute as analyze_bag
 from evader_py.host.grade import grade_mc
 from evader_py.host.pool import pool_replays
 from evader_py.host.replay_io import list_valid_replays
-from evader_py.host.simulate import run_simulate
+from evader_py.host.simulate import WORLDS, run_simulate
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +67,7 @@ def run_postrun(  # noqa: PLR0913
     mc_draws: int = 20,
     mc_seed: int = 0,
     mc_jobs: int | None = None,
+    mc_world: str = "ideal",
 ) -> dict[str, Any]:
     """Run requested post-run stages under ``analysis_root``.
 
@@ -135,8 +136,14 @@ def run_postrun(  # noqa: PLR0913
             mc_draws,
             seed=mc_seed,
             jobs=mc_jobs,
+            world=mc_world,
         )
-        result["p3"] = {"out": str(cohorts_dir), "draws": mc_draws, "seed": mc_seed}
+        result["p3"] = {
+            "out": str(cohorts_dir),
+            "draws": mc_draws,
+            "seed": mc_seed,
+            "world": mc_world,
+        }
 
     if "p4" in wanted:
         if "p3" not in wanted and not any(cohorts_dir.glob("*/mc/draw_*")):
@@ -178,6 +185,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--draws", type=int, default=20, help="MC draws for P3 (default: 20)")
     parser.add_argument("--seed", type=int, default=0, help="MC seed for P3 (default: 0)")
     parser.add_argument("--jobs", type=int, default=None, help="P3 worker count")
+    parser.add_argument(
+        "--world",
+        choices=WORLDS,
+        default="ideal",
+        help="P3 replay world: ideal (truth restart, known LED ids) or realistic",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -198,6 +211,7 @@ def main(argv: list[str] | None = None) -> int:
         mc_draws=args.draws,
         mc_seed=args.seed,
         mc_jobs=args.jobs,
+        mc_world=args.world,
     )
     return 0
 

@@ -171,7 +171,7 @@ def main(argv: list[str] | None = None) -> None:
     import rclpy
     from nav_msgs.msg import Odometry
     from rclpy.node import Node
-    from rclpy.qos import qos_profile_sensor_data
+    from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
     from sensor_msgs.msg import Image
 
     class FpvNode(Node):
@@ -203,6 +203,10 @@ def main(argv: list[str] | None = None) -> None:
             self.declare_parameter("attitude_ref", "nadir")
             self.declare_parameter("attitude_alpha", 0.15)
             self.declare_parameter("down_mount_quat_xyzw", list(_DEFAULT_MOUNT_QUAT_XYZW))
+            # Reliable bore camera subscription, for when an operator flies from this feed and
+            # the publisher is reliable too (sim operator session). Best-effort loses whole
+            # frames when any UDP fragment drops.
+            self.declare_parameter("down_reliable", False)
 
             g = self.get_parameter
             self.crop_frac = float(g("crop_frac").value)
@@ -235,9 +239,14 @@ def main(argv: list[str] | None = None) -> None:
 
             # Cameras and MAVROS odom are best-effort; default reliable rejects them (bag log).
             sensor_qos = qos_profile_sensor_data
+            down_qos = (
+                QoSProfile(depth=5, reliability=ReliabilityPolicy.RELIABLE)
+                if bool(g("down_reliable").value)
+                else sensor_qos
+            )
             self.pub_bore = self.create_publisher(Image, str(g("out_bore_topic").value), 10)
             self.pub_mux = self.create_publisher(Image, str(g("out_mux_topic").value), 10)
-            self.create_subscription(Image, str(g("down_topic").value), self._on_down, sensor_qos)
+            self.create_subscription(Image, str(g("down_topic").value), self._on_down, down_qos)
             self.create_subscription(Image, str(g("forward_topic").value), self._on_fwd, sensor_qos)
             self.create_subscription(
                 Odometry,

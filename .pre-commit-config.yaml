@@ -13,9 +13,12 @@ repos:
         language: system
         types_or: [python, pyi]
         require_serial: true
-      - id: harness-gate
-        name: harness gate
-        entry: bash -c 'root=$(git rev-parse --show-toplevel); pytest="$root/.venv/bin/pytest"; "$pytest" --version >/dev/null 2>&1 || pytest=$(command -v pytest); exec "$pytest" "$root/evader-py/tests/harness" "$root/sim/evadersim-py/tests/test_container_env.py" -q --tb=short' --
+      # Unit tests of both host packages (harness/ is named so its --harness-root option loads).
+      # The harness root points at a folder that does not
+      # exist, so gates that read real run folders skip here; they run in CI on fresh runs.
+      - id: package-tests
+        name: evader-py + evadersim-py tests
+        entry: bash -c 'root=$(git rev-parse --show-toplevel); pytest="$root/.venv/bin/pytest"; "$pytest" --version >/dev/null 2>&1 || pytest=$(command -v pytest); cd "$root" && PYTHONPATH="$root/ros/src/evader_operator${PYTHONPATH:+:$PYTHONPATH}" exec "$pytest" evader-py/tests evader-py/tests/harness sim/evadersim-py/tests --harness-root="$root/sim/results/no-runs-in-pre-commit" -q --tb=short -p no:cacheprovider' --
         language: system
         pass_filenames: false
         types_or: [python, pyi]

@@ -63,6 +63,9 @@ def write_replay_folder(  # noqa: PLR0913
     write_jsonl(series_dir / "observations.jsonl", series["observations"])
     write_jsonl(series_dir / "estimates.jsonl", series["estimates"])
     write_jsonl(series_dir / "truth.jsonl", series["truth"])
+    if "live_estimates" in series:
+        # What the node published (/ugv/odom), next to the replay's estimates.jsonl.
+        write_jsonl(series_dir / "live_estimates.jsonl", series["live_estimates"])
 
     # params/noise/metrics live under models/ and stats/; keep args for call-site stability.
     _ = (params, noise, metrics)

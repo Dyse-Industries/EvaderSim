@@ -218,7 +218,10 @@ def generate_launch_description() -> LaunchDescription:
                 package="evader_operator",
                 executable="fpv",
                 name="fpv",
-                parameters=[params],
+                parameters=[
+                    params,
+                    {"down_reliable": context.launch_configurations["fpv_reliable"] == "true"},
+                ],
             ),
         ]
 
@@ -304,6 +307,11 @@ def generate_launch_description() -> LaunchDescription:
                     "Rover registry name for the detector and estimator "
                     "(evadersim_rover, evadersim_rover_heavy); empty keeps the config's"
                 ),
+            ),
+            DeclareLaunchArgument(
+                "fpv_reliable",
+                default_value="false",
+                description="Reliable bore camera feed into the FPV node (operator sim session)",
             ),
             DeclareLaunchArgument(
                 "foxglove",

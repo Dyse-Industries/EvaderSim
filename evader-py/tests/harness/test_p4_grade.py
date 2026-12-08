@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from evader_py.host.grade import rank_draws
+
 DATA_DIR = Path(__file__).parent / "data"
 PLANTED_COHORT = "planted_fixture"
 
@@ -157,3 +159,23 @@ def test_p4_absurd_noise_worse_than_planted(tmp_path: Path) -> None:
         "scored_draws"
     ][0]["mean_position_rmse_m"]
     assert absurd_rmse > planted_rmse
+
+
+def test_rank_prefers_consistent_draws_over_lower_rmse() -> None:
+    """A draw outside the NEES band never outranks one inside it, whatever its RMSE."""
+    draws = [
+        {"draw": "tight", "mean_position_rmse_m": 0.05, "mean_nees_fraction_inside": 0.40},
+        {"draw": "honest", "mean_position_rmse_m": 0.08, "mean_nees_fraction_inside": 0.93},
+    ]
+    assert rank_draws(draws) == "in_band"
+    assert [d["draw"] for d in draws] == ["honest", "tight"]
+
+
+def test_rank_flags_when_no_draw_is_consistent() -> None:
+    """No draw in band: rank by RMSE and say so."""
+    draws = [
+        {"draw": "b", "mean_position_rmse_m": 0.2, "mean_nees_fraction_inside": 0.1},
+        {"draw": "a", "mean_position_rmse_m": 0.1, "mean_nees_fraction_inside": 0.5},
+    ]
+    assert rank_draws(draws) == "none_in_band"
+    assert [d["draw"] for d in draws] == ["a", "b"]
