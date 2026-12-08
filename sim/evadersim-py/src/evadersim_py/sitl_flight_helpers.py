@@ -265,6 +265,7 @@ class Flight:
     def __init__(self, node: Any) -> None:
         """Subscribe to both vehicles and /uav/mission/state."""
         from mavros_msgs.msg import State
+        from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
         from std_msgs.msg import String
         from std_srvs.srv import Trigger
 
@@ -273,13 +274,24 @@ class Flight:
         self.ugv = None
         self.accepted = None
         self.done = False
+        self.goal_phase = ""
         self.message = ""
         self._saw_active = False
         self._start_cli = node.create_client(Trigger, "/uav/mission/start_follow_car")
         self._cancel_cli = node.create_client(Trigger, "/uav/mission/cancel_and_land")
+        latch = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
         node.create_subscription(State, "/uav/mavros/state", self._uav, 10)
         node.create_subscription(State, "/ugv/mavros/state", self._ugv, 10)
-        node.create_subscription(String, "/uav/mission/state", self._mission, 10)
+        node.create_subscription(String, "/uav/mission/state", self._mission, latch)
+        node.create_subscription(String, "/uav/mission/goal_phase", self._on_goal_phase, latch)
+
+    def _on_goal_phase(self, msg: Any) -> None:
+        self.goal_phase = str(msg.data or "")
 
     def _uav(self, msg: Any) -> None:
         self.uav = msg

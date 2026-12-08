@@ -19,7 +19,7 @@ on_bore_rgb(img):
   publish /uav/fpv/mux_rgb = annotate_hud(mux, latest_status)
 ```
 
-- **HUD (`fpv_hud.py`, `fpv_overlay.py`):** Polls `status_url` (`http://127.0.0.1:8090/status.json`) for UTC stamp, pause flag, and quad/car arm, mode, voltage, and battery bars.
+- **HUD (`fpv_hud.py`, `fpv_overlay.py`):** Polls `status_url` (`http://127.0.0.1:8090/status.json`) and draws the active track word only.
 - **Console binding:** `mjpeg_camera_feeds.py` serves `fpv_bore` and `fpv_mux` as MJPEG.
 
 ## Key Parameters

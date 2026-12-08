@@ -66,10 +66,12 @@ _PRIOR_STD = {
 # Process noise: white noise std per square-root second on these motion names, added on
 # every predict as std² · dt. Small on purpose (Mr Scott, 2026-12-04: "only a little"), so the
 # covariance does not collapse to a millimetre. Guesses, not a measurement of this car.
+# phi raised 0.02 -> 0.1 on 2026-12-08 (estimator.ipynb section 6, 11:37 sim bag): fewer coast
+# errors and jumps in replay; more v or X/Y noise made coasts worse.
 PROCESS_NOISE_STD = {
     "X": 0.02,  # m/√s
     "Y": 0.02,  # m/√s
-    "phi": 0.02,  # rad/√s
+    "phi": 0.1,  # rad/√s
     "v": 0.2,  # (m/s)/√s
 }
 

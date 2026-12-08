@@ -17,6 +17,7 @@ Start the sim first: [`quickstart.md`](quickstart.md). What the three pipelines 
 | :--- | :--- |
 | [`sensors/`](sensors/README.md) | IR camera + LED beacon model, quad IMU/compass pose sensors, and camera attitude dynamics |
 | [`estimation/`](estimation/README.md) | Car model, filter, measurement, and model verification harness |
+| [`guidance/`](guidance/README.md) | Quad goal-server state machine, guaranteed-land shutdown, and off-board control proposals |
 | [`perception/`](perception/README.md) | Beacon detector, camera localization sizing, and LED layout study |
 | [`simulation/`](simulation/README.md) | Quad plant, operator RC, FPV, and Bevy + Rapier3D SITL proposal |
 | [`adr/`](adr/0001-bevy-rapier-sitl-simulator.md) | Architecture Decision Records |

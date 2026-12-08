@@ -12,7 +12,15 @@ from dataclasses import dataclass
 import numpy as np
 from builtin_interfaces.msg import Duration, Time
 from builtin_interfaces.msg import Time as TimeMsg
-from geometry_msgs.msg import Point, Pose, PoseStamped, Quaternion, TransformStamped, TwistStamped
+from geometry_msgs.msg import (
+    Point,
+    Pose,
+    PoseStamped,
+    Quaternion,
+    TransformStamped,
+    Twist,
+    TwistStamped,
+)
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
@@ -246,12 +254,22 @@ class Ros2FlightPhasePub:
         """Create the flight-phase publisher (transient-local by default)."""
         self._pub = node.create_publisher(FlightPhase, topic, PHASE if qos is None else qos)
 
-    def publish(self, phase: str, target: PoseStamped | None = None) -> None:
-        """Publish the current phase and optional goto/hold target."""
+    def publish(
+        self,
+        mode: str,
+        target: PoseStamped | None = None,
+        *,
+        phase: str = "",
+        velocity: Twist | None = None,
+    ) -> None:
+        """Publish the setpoint mode, custom goal phase, and optional target/velocity."""
         msg = FlightPhase()
-        msg.phase = phase
+        msg.mode = mode
+        msg.phase = phase or mode
         if target is not None:
             msg.target = target
+        if velocity is not None:
+            msg.velocity = velocity
         self._pub.publish(msg)
 
 

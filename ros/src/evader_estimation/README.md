@@ -11,3 +11,5 @@ The filter is `evader_py.estimation.ekf`. This package does not copy it. What th
 `run_stats` accumulates within-run estimands and publishes `/companion/run_stats` for host cross-run pooling ([`pipelines.md`](../../../documentation/pipelines.md)).
 
 `companion_health` watches required field nodes and the `/ugv/track_status` heartbeat, publishes latched JSON on `/companion/health`, and logs ERROR when the estimator or other field nodes are missing or silent.
+
+`foxglove_debug` is a developer view and only subscribes. It publishes trails, the detector pose in the map and a drawable copy of `/ugv/odom` on hidden `/_debug/` topics, which bags skip ([Foxglove layout](../evader_companion/foxglove/README.md)). Its trail and covariance helpers are `evader_py.estimation.debug_views`.

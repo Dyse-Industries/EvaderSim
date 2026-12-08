@@ -13,7 +13,7 @@ This document specifies the initial design for replacing Gazebo Harmonic (`gz`, 
 Primary usage scenarios:
 
 - **Interactive SITL session (`evadersim sim`)**: Operator flies/drives the quad and rover via the companion UI with live bore IR/RGB feeds, overview camera (or embedded Bevy WASM view), and pause/play/step controls. Failure is broken MAVLink/FDM lock, missing camera feeds, or unplayable RTF.
-- **Automated smoke and track tests (`evadersim test smoke|track`)**: Fresh headless stack runs `evadersim_py.smoke_track_runner`, records `truth_<STAMP>.jsonl` and companion bags, and enforces `MIN_EXPECTED_RTF`. Failure is timeout, missing truth/clock/image topics, or RTF below floor.
+- **Automated smoke and track tests (`evadersim validate smoke|track`)**: Fresh headless stack runs `evadersim_py.smoke_track_runner`, records `truth_<STAMP>.jsonl` and companion bags, and enforces `MIN_EXPECTED_RTF`. Failure is timeout, missing truth/clock/image topics, or RTF below floor.
 - **URDF visual and physical fidelity**: Dyse Robotics rover and quad URDFs load with full PBR textures, meshes, colliders, inertials, and joints, while the 4-LED IR beacon remains detectable by `beacon_detector`.
 
 ---
@@ -140,8 +140,8 @@ Serves: [FR-5, FR-6, C-1, C-2]
 
 | Condition | Requirement | Method | Target | Criterion |
 |:----------|:------------|:-------|:-------|:----------|
-| VC-1.1 | FR-1, FR-6 | test | `evadersim test smoke` | Both SITLs connect on `9002`/`9012`, enter `GUIDED`, arm, and disarm cleanly. |
-| VC-2.1 | FR-2, FR-4, FR-5, NFR-1 | test | `evadersim test track` | `FollowCar` locks onto the 4-LED beacon, tracks the driven rover, writes `truth.jsonl`, and meets `MIN_EXPECTED_RTF=0.8`. |
+| VC-1.1 | FR-1, FR-6 | test | `evadersim validate smoke` | Both SITLs connect on `9002`/`9012`, enter `GUIDED`, arm, and disarm cleanly. |
+| VC-2.1 | FR-2, FR-4, FR-5, NFR-1 | test | `evadersim validate track` | `FollowCar` locks onto the 4-LED beacon, tracks the driven rover, writes `truth.jsonl`, and meets `MIN_EXPECTED_RTF=0.8`. |
 | VC-3.1 | FR-3 | inspection | `urdf` loader tests | Dyse Robotics rover and quad URDFs load with textures, meshes, colliders, and joints without error. |
 | VC-4.1 | C-1, C-2 | review | `sim/compose.yaml` | Companion container mounts and topics are unchanged; no ground truth is exposed to the companion. |
 

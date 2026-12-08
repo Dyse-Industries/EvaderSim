@@ -18,11 +18,11 @@
                 topic="borecam_rgb/image" width="640" height="360" format="R8G8B8"
                 hfov="1.0471976" always_on="1" rate="30"/>
 
-  <!-- Forward RGB and IR (viewing): optical axis along body +x. Off (always_on 0) until the
-       estimator is working. -->
+  <!-- Forward RGB and IR (viewing): optical axis along body +x. Forward RGB is on for the FPV
+       mux. Forward IR stays off (always_on 0) until detection/tracking uses both cameras. -->
   <xacro:camera name="fwdcam_rgb" optical="fwd_rgb" xyz="0.12 0.03 0" rpy="0 0 0"
                 topic="fwdcam_rgb/image" width="640" height="360" format="R8G8B8"
-                hfov="1.0471976" always_on="0" rate="30"/>
+                hfov="1.0471976" always_on="1" rate="30"/>
   <xacro:camera name="fwdcam_ir" optical="fwd_ir" xyz="0.12 -0.03 0" rpy="0 0 0"
                 topic="fwdcam_ir/image" width="640" height="400" format="L8"
                 hfov="1.0471976" always_on="0" rate="30"/>

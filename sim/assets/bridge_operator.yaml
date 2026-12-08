@@ -39,6 +39,16 @@
   publisher_queue: 5
   subscriber_queue: 2
 
+- ros_topic_name: /uav/fwd_rgb/image_raw
+  gz_topic_name: /fwdcam_rgb/image
+  ros_type_name: sensor_msgs/msg/Image
+  gz_type_name: gz.msgs.Image
+  direction: GZ_TO_ROS
+  lazy: true
+  qos_profile: SENSOR_DATA
+  publisher_queue: 2
+  subscriber_queue: 2
+
 - ros_topic_name: /sim/overview/image_raw
   gz_topic_name: /simcam/image
   ros_type_name: sensor_msgs/msg/Image
@@ -49,7 +59,7 @@
   publisher_queue: 2
   subscriber_queue: 2
 
-# Model poses the truth logger republishes. The path node turns them into trails.
+# Model poses the truth logger republishes. The companion's foxglove_debug node turns them into trails.
 # Pose_V from /world/*/pose/info drops the model name, so these are one pose each.
 - ros_topic_name: /sim/ugv/pose
   gz_topic_name: /evader/ugv/pose

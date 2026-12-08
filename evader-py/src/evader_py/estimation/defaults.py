@@ -147,7 +147,7 @@ def example_parameters() -> Parameters:
             motor_speed_gain=0.0,
             rolling_resistance=0.0,
             drag=0.0,
-            steer_gain=1.0,
+            steer_gain=0.195,  # path curvature on the 2026-12-08 11:37 sim bag (estimator.ipynb section 6)
             steer_offset=0.0,
             steer_time_constant=0.2,
             steer_delay=0.1,

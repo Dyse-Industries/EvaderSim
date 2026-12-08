@@ -146,14 +146,13 @@ def quad_description(context: LaunchContext) -> list:
     return description_nodes(context, context.launch_configurations["quad_model"], "uav")
 
 
-# RGB streams stay live for the operator. The vehicle trails and the sim poses they
-# are built from are Foxglove-only: a path republishes its whole history. Generated
-# views (the IR reproduction, the semantic image, the detector-pose markers) are left
-# out too: replay draws them again from the recorded inputs.
+# RGB streams stay live for the operator. The sim model poses are Foxglove-only. The
+# generated IR views (reproduction, semantic image) are left out too: replay draws them
+# again from the recorded inputs. The foxglove_debug views need no entry here: their
+# /_debug/ topics are hidden, and ros2 bag record skips hidden topics.
 _BAG_EXCLUDE = (
     "/uav/bore_ir/reproduction",
     "/uav/bore_ir/semantic_image",
-    "/uav/beacon/pose_reprojection",
     "/uav/bore_rgb/image_raw",
     "/uav/fwd_rgb/image_raw",
     "/uav/fpv/bore_rgb",
@@ -161,13 +160,11 @@ _BAG_EXCLUDE = (
     "/sim/overview/image_raw",
     "/sim/ugv/pose",
     "/sim/uav/pose",
-    "/ugv/path_actual",
-    "/uav/path_actual",
 )
 
 
 def recorder(context: LaunchContext) -> list:
-    """MCAP+zstd bag of all topics except RGB streams, Foxglove trails and generated views.
+    """MCAP+zstd bag of all topics except RGB streams, sim model poses and generated views.
 
     Bore IR stays full rate for detector replay. Same in sim and field.
     """
@@ -294,7 +291,7 @@ def generate_launch_description() -> LaunchDescription:
         ]
 
     def debug_view(context: LaunchContext) -> list:
-        """Developer views: the IR reproduction and semantic image, detector-pose markers, Foxglove."""
+        """Developer views: the IR reproduction and semantic image, the /_debug views, Foxglove."""
         rover = context.launch_configurations["rover_model"]
         node_params: list = [params]
         if rover:
@@ -308,10 +305,10 @@ def generate_launch_description() -> LaunchDescription:
                 parameters=node_params,
             ),
             field_node(
-                package="evader_perception",
-                executable="pose_reprojection",
-                name="pose_reprojection",
-                namespace="uav",
+                package="evader_estimation",
+                executable="foxglove_debug",
+                name="foxglove_debug",
+                namespace="companion",
                 parameters=node_params,
             ),
         ]
@@ -321,7 +318,8 @@ def generate_launch_description() -> LaunchDescription:
                     package="foxglove_bridge",
                     executable="foxglove_bridge",
                     name="foxglove_bridge",
-                    parameters=[params, {"port": 8765}],
+                    # include_hidden: the foxglove_debug views are on hidden /_debug/ topics.
+                    parameters=[params, {"port": 8765, "include_hidden": True}],
                 )
             )
         return out
@@ -390,7 +388,9 @@ def generate_launch_description() -> LaunchDescription:
                 description="FollowCar duration_s when mission is follow_car",
             ),
             LogInfo(msg=["companion: config ", config, " params ", params]),
-            ExecuteProcess(cmd=["mavlink-routerd", "-c", router], output="screen"),
+            ExecuteProcess(
+                cmd=["mavlink-routerd", "-c", router], output="screen", sigterm_timeout="10"
+            ),
             mavros("uav"),
             mavros("ugv"),
             OpaqueFunction(function=mounts),

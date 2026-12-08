@@ -1,7 +1,0 @@
-#!/usr/bin/env python3
-"""Entry point for pose_reprojection (bind-mountable without an image rebuild)."""
-
-from evader_perception.pose_reprojection import main
-
-if __name__ == "__main__":
-    main()

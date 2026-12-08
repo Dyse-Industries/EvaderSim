@@ -19,6 +19,7 @@ class MissionLink:
         self.goal_phase = ""
         self._node = node
         self._start = node.create_client(Trigger, "/uav/mission/start_follow_car")
+        self._hover = node.create_client(Trigger, "/uav/mission/hover")
         self._cancel = node.create_client(Trigger, "/uav/mission/cancel_and_land")
         latch = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
@@ -36,11 +37,16 @@ class MissionLink:
         self.goal_phase = str(msg.data or "")
 
     async def call(self, action: str) -> tuple[bool, str]:
-        """Call start_follow_car or cancel_and_land. Returns (ok, message)."""
+        """Call start_follow_car, hover, or cancel_and_land. Returns (ok, message)."""
         from std_srvs.srv import Trigger
 
-        cli = self._start if action == "start_follow_car" else self._cancel
-        if action not in {"start_follow_car", "cancel_and_land"}:
+        clients = {
+            "start_follow_car": self._start,
+            "hover": self._hover,
+            "cancel_and_land": self._cancel,
+        }
+        cli = clients.get(action)
+        if cli is None:
             return False, f"unknown mission action {action!r}"
         if not cli.service_is_ready():
             ready = await asyncio.get_running_loop().run_in_executor(

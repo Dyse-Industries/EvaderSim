@@ -1,6 +1,6 @@
 # One stack, project name sim. Run from sim/. evadersim is the short form.
 #   evadersim sim                          browser session at http://localhost:8090/
-#   evadersim test <smoke|track|all> [--rover-north N] [--rover-east E] [--rover-heading H]
+#   evadersim validate <smoke|track|all> [--rover-north N] [--rover-east E] [--rover-heading H]
 #                                    [--world FILE] [--rc FILE] [--battery-low-fraction F]
 #   evadersim attach                       shell in the running companion
 #   evadersim rqt                          rqt on the companion image (XQuartz)
@@ -158,15 +158,16 @@ services:
       FASTDDS_BUILTIN_TRANSPORTS: UDPv4
       # Paces the bore image writer (see the file). BRIDGE_DDS_PROFILE= (empty) turns it off.
       FASTRTPS_DEFAULT_PROFILES_FILE: ${BRIDGE_DDS_PROFILE-/sim/assets/fastdds_bridge_images.xml}
+      # rmw_fastrtps forces SYNCHRONOUS writers unless told otherwise, and Fast DDS refuses a
+      # flow controller on a synchronous writer.
+      RMW_FASTRTPS_PUBLICATION_MODE: ASYNCHRONOUS
     depends_on:
       gz:
         condition: service_healthy
-    # path_actual turns the bridged model poses into /uav/path_actual and /ugv/path_actual.
     command: >
       bash -o pipefail -c "mkdir -p $$RUN && cfg=bridge.yaml && { [ '${TEST:-sim}' != sim ] || cfg=bridge_operator.yaml; }
-      && { python3 -m evadersim_py.path_actual > $$RUN/path_actual.log 2>&1 &
-      ros2 run ros_gz_bridge parameter_bridge
-      --ros-args -p config_file:=/sim/assets/$$cfg; } 2>&1 | tee $$RUN/clock.log"
+      && ros2 run ros_gz_bridge parameter_bridge
+      --ros-args -p config_file:=/sim/assets/$$cfg 2>&1 | tee $$RUN/clock.log"
   # The system under test mounts its log folder and the evader-py tree. It does not mount sim/.
   companion:
     <<: *ros
@@ -196,8 +197,8 @@ services:
       - "../ros/src/evader_operator/evader_operator:/opt/evader/lib/python3.12/site-packages/evader_operator:ro"
       - "../ros/src/evader_estimation/evader_estimation:/opt/evader/lib/python3.12/site-packages/evader_estimation:ro"
       - "../ros/src/evader_estimation/scripts/companion_health:/opt/evader/lib/evader_estimation/companion_health:ro"
+      - "../ros/src/evader_estimation/scripts/foxglove_debug:/opt/evader/lib/evader_estimation/foxglove_debug:ro"
       - "../ros/src/evader_perception/evader_perception:/opt/evader/lib/python3.12/site-packages/evader_perception:ro"
-      - "../ros/src/evader_perception/scripts/pose_reprojection:/opt/evader/lib/evader_perception/pose_reprojection:ro"
       - "../ros/src/evader_guidance/evader_guidance:/opt/evader/lib/python3.12/site-packages/evader_guidance:ro"
     environment:
       ROS_DOMAIN_ID: "11"

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Compatibility wrapper: prefer `evadersim test <smoke|track>`.
+# Compatibility wrapper: prefer `evadersim validate <smoke|track>`.
 # One procedure, one fresh stack. Pose/world/RC come from the environment (ROVER_*).
 cd "$(dirname "$0")/.."
 export USERNAME="${USERNAME:-$(id -un)}"

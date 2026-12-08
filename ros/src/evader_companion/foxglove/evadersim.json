@@ -92,24 +92,36 @@
         }
       },
       "topics": {
-        "/ugv/path_actual": {
+        "/_debug/ugv/path_actual": {
           "visible": true,
           "type": "line",
           "lineWidth": 2,
           "gradient": ["#ff8000", "#ff8000"]
         },
-        "/uav/path_actual": {
+        "/_debug/ugv/path_estimate": {
+          "visible": true,
+          "type": "line",
+          "lineWidth": 2,
+          "gradient": ["#40e040", "#40e040"]
+        },
+        "/_debug/uav/path": {
           "visible": true,
           "type": "line",
           "lineWidth": 2,
           "gradient": ["#00c8ff", "#00c8ff"]
         },
-        "/uav/beacon/pose_reprojection": {
+        "/_debug/beacon/pose": {
           "visible": true,
           "namespaces": {
             "leds": {"visible": true},
             "pose": {"visible": true}
           }
+        },
+        "/_debug/ugv/odom": {
+          "visible": true
+        },
+        "/_debug/beacon/odom": {
+          "visible": true
         }
       },
       "layers": {
@@ -259,24 +271,36 @@
         }
       },
       "topics": {
-        "/ugv/path_actual": {
+        "/_debug/ugv/path_actual": {
           "visible": true,
           "type": "line",
           "lineWidth": 2,
           "gradient": ["#ff8000", "#ff8000"]
         },
-        "/uav/path_actual": {
+        "/_debug/ugv/path_estimate": {
+          "visible": true,
+          "type": "line",
+          "lineWidth": 2,
+          "gradient": ["#40e040", "#40e040"]
+        },
+        "/_debug/uav/path": {
           "visible": true,
           "type": "line",
           "lineWidth": 2,
           "gradient": ["#00c8ff", "#00c8ff"]
         },
-        "/uav/beacon/pose_reprojection": {
+        "/_debug/beacon/pose": {
           "visible": true,
           "namespaces": {
             "leds": {"visible": true},
             "pose": {"visible": true}
           }
+        },
+        "/_debug/ugv/odom": {
+          "visible": true
+        },
+        "/_debug/beacon/odom": {
+          "visible": true
         }
       },
       "layers": {
@@ -426,24 +450,36 @@
         }
       },
       "topics": {
-        "/ugv/path_actual": {
+        "/_debug/ugv/path_actual": {
           "visible": true,
           "type": "line",
           "lineWidth": 2,
           "gradient": ["#ff8000", "#ff8000"]
         },
-        "/uav/path_actual": {
+        "/_debug/ugv/path_estimate": {
+          "visible": true,
+          "type": "line",
+          "lineWidth": 2,
+          "gradient": ["#40e040", "#40e040"]
+        },
+        "/_debug/uav/path": {
           "visible": true,
           "type": "line",
           "lineWidth": 2,
           "gradient": ["#00c8ff", "#00c8ff"]
         },
-        "/uav/beacon/pose_reprojection": {
+        "/_debug/beacon/pose": {
           "visible": true,
           "namespaces": {
             "leds": {"visible": true},
             "pose": {"visible": true}
           }
+        },
+        "/_debug/ugv/odom": {
+          "visible": true
+        },
+        "/_debug/beacon/odom": {
+          "visible": true
         }
       },
       "layers": {

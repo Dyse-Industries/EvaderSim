@@ -28,6 +28,7 @@ from evadersim_py.sitl_flight_helpers import (
     arm_start,
     battery_param,
     close_node,
+    ensure_ugv_armed,
     link,
     wait_disarm,
     wait_flag,
@@ -206,9 +207,12 @@ def follow(  # noqa: PLR0915
         run["goal_accepted"] = bool(flight.accepted)
         run["goal_message"] = flight.message
         sticks = Sticks()
-        log.info("waiting for rover ARM before drive (%.0fs)", ROVER_ARM_BEFORE_DRIVE_S)
-        run["rover_arm_before_drive"] = wait_flag(
-            lambda: rover_arm["command"] == _ROVER_ARM, ROVER_ARM_BEFORE_DRIVE_S
+        log.info("waiting for FOLLOW + LOCKED before drive (%.0fs)", ROVER_ARM_BEFORE_DRIVE_S)
+        ready_to_arm = wait_flag(
+            lambda: flight.goal_phase == "FOLLOW" and lock.acquired, ROVER_ARM_BEFORE_DRIVE_S
+        )
+        run["rover_arm_before_drive"] = ready_to_arm and ensure_ugv_armed(
+            node, flight, run, armed_key="ugv_armed", sent_key="ugv_arm_sent"
         )
         if not run["rover_arm_before_drive"]:
             run["no_progress"] = {
@@ -216,7 +220,7 @@ def follow(  # noqa: PLR0915
                 "wait_s": ROVER_ARM_BEFORE_DRIVE_S,
                 "rover_arm_command": rover_arm["command"],
             }
-            log.error("no RoverArmCommand ARM before drive")
+            log.error("FOLLOW+LOCKED or UGV arm failed before drive")
             sticks.stop()
         else:
             drive(
@@ -228,7 +232,7 @@ def follow(  # noqa: PLR0915
                 rows,
                 rc_path,
                 sticks=sticks,
-                allow=lambda: rover_arm["command"] == _ROVER_ARM,
+                allow=lambda: True,
             )
             sticks.stop()
         aborted = bool(run.get("no_progress") or run.get("sim_stalled") or run.get("left_area"))
@@ -248,12 +252,15 @@ def follow(  # noqa: PLR0915
             return
         run["step"] = "wait done"
         run["goal_done"] = wait_flag(
-            lambda: flight.done, float(proc["duration_s"]) + LAND_LIMIT_S + 30
+            lambda: flight.done or flight.goal_phase == "HOVER",
+            float(proc["duration_s"]) + LAND_LIMIT_S + 30,
         )
         run["goal_message"] = flight.message
-        # Mission idle / LAND: stop scoring lock and end once the quad is on the ground.
+        # FollowCar completes into HOVER; freeze lock scoring and command LAND explicitly.
         lock.freeze()
         run["step"] = "land"
+        if not flight.done:
+            flight.cancel("track_done")
         run["disarmed"] = wait_disarm(flight, LAND_LIMIT_S)
         if run.get("goal_done") and run["disarmed"]:
             run["step"] = "done"

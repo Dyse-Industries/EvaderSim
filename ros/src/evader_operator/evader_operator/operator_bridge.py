@@ -20,6 +20,7 @@ import logging
 import mimetypes
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,9 @@ from .rover_arm_authority import RoverArmAuthority
 
 SEND_PERIOD = 0.02
 STATUS_PERIOD = 0.1
+TRACK_NAMES = {0: "ACQUIRING", 1: "LOCKED", 2: "COASTING", 3: "LOST"}
+LOG_LIMIT = 400
+_LOG_LEVELS = {10: "DEBUG", 20: "INFO", 30: "WARN", 40: "ERROR", 50: "FATAL"}
 CAMERA_MAX_FPS = 20
 PAGE_DIR = Path(__file__).parent / "page"
 
@@ -88,6 +92,8 @@ class Bridge:
         self.mission = mission
         self.health: dict[str, Any] = {"level": "ok", "checks": []}
         self.track: str | None = None
+        self._logs: deque[dict[str, str]] = deque(maxlen=LOG_LIMIT)
+        self._log_lock = threading.Lock()
         self.phase: str | None = None
         self.rover_arm = RoverArmAuthority()
         if car_radio is not None and "car" in self.vehicles:
@@ -107,15 +113,33 @@ class Bridge:
 
     def set_track(self, state: int | str | None) -> None:
         """Latch ``/ugv/track_status`` as an ACQUIRING/LOCKED/COASTING/LOST label."""
-        names = {0: "ACQUIRING", 1: "LOCKED", 2: "COASTING", 3: "LOST"}
         if state is None:
             return
         if isinstance(state, str):
             label = state.strip().upper()
-            if label in names.values():
+            if label in TRACK_NAMES.values():
                 self.track = label
             return
-        self.track = names.get(int(state))
+        self.track = TRACK_NAMES.get(int(state))
+
+    def add_ros_log(self, sec: int, nanosec: int, level: int, name: str, msg: str) -> None:
+        """Keep one ``/rosout`` line. The page reads the buffer only while the console is open."""
+        node = name.rsplit("/", 1)[-1] if name else name
+        tenth = nanosec // 100_000_000
+        clock = f"{sec // 3600 % 24:02d}:{sec % 3600 // 60:02d}:{sec % 60:02d}.{tenth}"
+        line = {
+            "t": clock,
+            "level": _LOG_LEVELS.get(int(level), str(level)),
+            "name": node,
+            "msg": msg,
+        }
+        with self._log_lock:
+            self._logs.append(line)
+
+    def ros_logs(self) -> list[dict[str, str]]:
+        """Copy of the retained log lines, oldest first."""
+        with self._log_lock:
+            return list(self._logs)
 
     def set_phase(self, phase: str | None) -> None:
         """Latch ``/uav/flight_phase`` from the goal server."""
@@ -245,7 +269,7 @@ class Bridge:
             ok = await self.world.step()
             if not ok:
                 reason = "gz step unavailable"
-        elif action in {"start_follow_car", "cancel_and_land"}:
+        elif action in {"start_follow_car", "hover", "cancel_and_land"}:
             if self.mission is None:
                 reason = "mission client unavailable"
             else:
@@ -412,6 +436,10 @@ class Bridge:
             self.send_body(writer, "200 OK", "application/json", json.dumps(self.config()).encode())
         elif route == "/status.json":
             self.send_body(writer, "200 OK", "application/json", json.dumps(self.status()).encode())
+        elif route == "/logs.json":
+            self.send_body(
+                writer, "200 OK", "application/json", json.dumps(self.ros_logs()).encode()
+            )
         elif route == "/mission" and method == "POST":
             await self.serve_mission(reader, request, writer)
         else:
@@ -420,7 +448,7 @@ class Bridge:
     async def serve_mission(
         self, reader: asyncio.StreamReader, request: bytes, writer: asyncio.StreamWriter
     ) -> None:
-        """POST JSON {action: start_follow_car|cancel_and_land}; no vehicle takeover needed."""
+        """POST JSON {action: start_follow_car|hover|cancel_and_land}; no vehicle takeover needed."""
         headers = {
             k.strip().lower(): val.strip()
             for k, _, val in (
@@ -533,6 +561,32 @@ class Bridge:
         writer.close()
 
 
+def _subscribe_rosout(node: Any, bridge: Bridge) -> None:
+    """Copy ``/rosout`` into the bridge. QoS matches the rcl rosout publisher."""
+    from rcl_interfaces.msg import Log
+    from rclpy.duration import Duration
+    from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
+
+    qos = QoSProfile(
+        history=HistoryPolicy.KEEP_LAST,
+        depth=1000,
+        reliability=ReliabilityPolicy.RELIABLE,
+        durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        lifespan=Duration(seconds=10),
+    )
+
+    def _on_log(msg: Log) -> None:
+        bridge.add_ros_log(
+            int(msg.stamp.sec),
+            int(msg.stamp.nanosec),
+            int(msg.level),
+            msg.name,
+            msg.msg,
+        )
+
+    node.create_subscription(Log, "/rosout", _on_log, qos)
+
+
 async def run_bridge(
     bridge: Bridge,
     host: str,
@@ -631,6 +685,7 @@ def main(argv: list[str] | None = None) -> None:  # noqa: PLR0915
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
         node.create_subscription(String, "/companion/health", _on_health, latch)
+        _subscribe_rosout(node, bridge)
 
         try:
             from evader_interfaces.msg import FlightPhase, RoverArmCommand, TrackStatus

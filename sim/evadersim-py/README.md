@@ -12,7 +12,7 @@ Or via the service helper:
 
 ```bash
 # Prefer on the host:
-evadersim test smoke|track
+evadersim validate smoke|track
 # Inside the harness container the compose test service runs:
 python3 -m evadersim_py.smoke_track_runner
 ```

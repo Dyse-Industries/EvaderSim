@@ -186,7 +186,8 @@ def test_platform_descriptors_differ() -> None:
     assert p_heavy.mass > p_nom.mass
     assert p_heavy.lf > p_nom.lf
     assert p_heavy.motor_gain < p_nom.motor_gain
-    assert p_heavy.steer_gain < p_nom.steer_gain
+    # Nominal steer_gain was refit from a sim bag (0.195); heavy keeps its own value, so only require a difference.
+    assert p_heavy.steer_gain != pytest.approx(p_nom.steer_gain)
 
     desc_nom = {
         "car": car_descriptor(p_nom, dt_s=0.05),

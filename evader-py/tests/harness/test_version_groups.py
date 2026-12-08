@@ -138,7 +138,7 @@ def test_two_group_isolation_and_car_param_sensitivity(tmp_path: Path) -> None:
     series = _make_synthetic_series()
     car_a = example_parameters()
     # Dramatically altered steer_gain & motor_gain so any code ignoring models/car.json fails.
-    car_b = replace(car_a, motor_gain=car_a.motor_gain * 4.0, steer_gain=car_a.steer_gain * 3.0)
+    car_b = replace(car_a, motor_gain=car_a.motor_gain * 4.0, steer_gain=car_a.steer_gain * 10.0)
 
     run_a = _write_structured_replay(tmp_path / "runs" / "run_a", "run_a", series, car_params=car_a)
     run_b = _write_structured_replay(tmp_path / "runs" / "run_b", "run_b", series, car_params=car_b)

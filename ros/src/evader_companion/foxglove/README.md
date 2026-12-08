@@ -11,16 +11,26 @@ Edit it in the app and export again over this file; it is not meant to be edited
 The rover URDF layer reads `/ugv/robot_description` with frame prefix `ugv/`, matching the
 companion's robot_state_publisher.
 
-The 3D panels also draw:
+The 3D panels also draw the `foxglove_debug` node's views. That node only subscribes; the
+estimator, the detector and the sim truth logger do not publish for it. Its topics start with
+`/_debug/`, which ROS treats as hidden: `ros2 bag record` skips them, and foxglove_bridge
+shows them because the companion launch sets its `include_hidden` parameter.
 
 | Topic | What it is |
 | :--- | :--- |
-| `/ugv/path_actual` | Where the rover model has been (Gazebo pose, map frame, orange) |
-| `/uav/path_actual` | Where the quad model has been (Gazebo pose, map frame, cyan) |
-| `/uav/beacon/pose_reprojection` | Detector pose in the map: a magenta arrow on the beacon, and a sphere on each LED |
+| `/_debug/ugv/path_estimate` | Where the filter has put the rover (`/ugv/odom`, green) |
+| `/_debug/ugv/path_actual` | Where the rover model has been (Gazebo pose, sim only, orange) |
+| `/_debug/uav/path` | Where the quad has been (mavros `local_position/odom`, cyan; `uav_path_source: sim` uses the Gazebo pose) |
+| `/_debug/beacon/pose` | Detector pose in the map: a magenta arrow on the beacon, and a sphere on each LED |
+| `/_debug/beacon/odom` | The same detector pose as odometry. Its covariance is unmeasured, so it has no ellipse |
+| `/_debug/ugv/odom` | `/ugv/odom` with the unmeasured axes (`-1`) set to 0, so the panel can draw the x, y, yaw ellipse |
 
-The trails are the sim vehicles. The markers are that pose put through the camera pose, so a
-solve that matches the camera model sits on the rover trail. The beacon origin is above the
-rover model origin by the beacon height (0.13 m in sim), so the markers sit that far above
-the trail. The trails exist in the sim only; the markers publish whenever the detector has a
-pose and the camera TF is up.
+The trails keep a point after 5 cm of motion, at most 4000 points, and republish every 0.2 s.
+The markers are the detector pose put through the camera pose at the frame stamp, so a solve
+that matches the camera model sits on the rover trail. The beacon origin is above the rover
+model origin by the beacon height (0.13 m in sim), so the markers sit that far above the
+truth trail. The pixel reprojection stays on `/ugv/ugv_estimator/reprojection`, for the IR
+reproduction and semantic images.
+
+The covariance ellipse on the two odometry topics is a topic setting in the 3D panel; turn it
+on there and export the layout again.

@@ -1,42 +1,28 @@
-"""Unit tests for FollowCar rover arm command policy."""
+"""Unit tests for rover arm command policy (always RELEASE to operator)."""
 
 from __future__ import annotations
 
 import unittest
 
 from evader_guidance.rover_arm_policy import (
-    ARM,
-    DISARM,
     RELEASE,
-    ROVER_ARM_COMMAND,
     TRACK_ACQUIRING,
     TRACK_COASTING,
     TRACK_LOCKED,
     TRACK_LOST,
+    rover_arm_command,
 )
 
 
 class RoverArmPolicy(unittest.TestCase):
-    """(following, idle, track) → RoverArmCommand."""
+    """Rover remains RELEASEd to the operator across all quad states."""
 
-    def test_idle_releases(self) -> None:
-        """Idle server releases arm authority."""
-        self.assertEqual(ROVER_ARM_COMMAND[(False, True, TRACK_LOCKED)], RELEASE)
-
-    def test_pre_follow_disarms(self) -> None:
-        """Connect/arm/takeoff/land force DISARM."""
-        self.assertEqual(ROVER_ARM_COMMAND[(False, False, TRACK_LOCKED)], DISARM)
-
-    def test_follow_locked_or_coasting_arms(self) -> None:
-        """FOLLOW + LOCKED/COASTING force ARM."""
-        self.assertEqual(ROVER_ARM_COMMAND[(True, False, TRACK_LOCKED)], ARM)
-        self.assertEqual(ROVER_ARM_COMMAND[(True, False, TRACK_COASTING)], ARM)
-
-    def test_follow_lost_or_acquiring_disarms(self) -> None:
-        """FOLLOW without a held track forces DISARM."""
-        self.assertEqual(ROVER_ARM_COMMAND[(True, False, TRACK_LOST)], DISARM)
-        self.assertEqual(ROVER_ARM_COMMAND[(True, False, TRACK_ACQUIRING)], DISARM)
-        self.assertEqual(ROVER_ARM_COMMAND[(True, False, None)], DISARM)
+    def test_all_states_release_to_operator(self) -> None:
+        """Every (following, idle, track) combination emits RELEASE."""
+        for following in (False, True):
+            for idle in (False, True):
+                for track in (None, TRACK_ACQUIRING, TRACK_LOCKED, TRACK_COASTING, TRACK_LOST):
+                    self.assertEqual(rover_arm_command(following, idle, track), RELEASE)
 
 
 if __name__ == "__main__":

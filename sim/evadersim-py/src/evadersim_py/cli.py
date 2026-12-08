@@ -20,7 +20,12 @@ from evadersim_py.runtime import (
 )
 
 USAGE = """\
-usage: evadersim <verb> [args]
+usage: evadersim <verb> [args] [<verb> [args]...]
+
+  Verbs run in order; each word that is a verb name starts the next one.
+  The chain stops at the first verb that fails and exits with its code.
+  log, rqt and attach do not return, so they can only be the last verb.
+  Example: evadersim build sim rqt
 
   build [all | service...]
       build compose images. No args or all builds every image (sim, test and
@@ -31,7 +36,7 @@ usage: evadersim <verb> [args]
       and the goal server stops sending. Use evadersim log to follow container output.
   log [compose logs args...]
       follow compose logs for the running session (default: -f).
-  test <smoke|track|all> [start flags]
+  validate <smoke|track|all> [start flags]
       run one procedure on a fresh stack, then evader analyze on its bag
   sweep [--shapes ...] [--sizes ...] [--speeds ...] [--seeds N]
         [--rover-model NAME] [--no-score] [--dry-run]
@@ -42,22 +47,22 @@ usage: evadersim <verb> [args]
       the full grid on evadersim_rover, plus the matched medium/nominal rectangle
       case on evadersim_rover_heavy. Failed cases are recorded and the run
       continues; evader score runs once at the end.
-      start flags (sim and test): --rover-north N --rover-east E --rover-heading DEG
+      start flags (sim and validate): --rover-north N --rover-east E --rover-heading DEG
       --world FILE --rc FILE [--battery-low-fraction F]
       FILE is under this directory. The world name is the file stem and must match
       the sdf world name. Default pose is 3 m north, heading 0. Default world is
       assets/worlds/air_ground.sdf (use --world for offroad_drive.sdf).
-      --rc is a stick trace for track. battery-low-fraction defaults to 1.0 for tests.
+      --rc is a stick trace for track. battery-low-fraction defaults to 1.0 for validate.
       Armed is not a flag.
   attach [name] [command...]
       shell in the running companion (ROS 2 sourced). A command runs there instead.
       name selects among companions when more than one is up.
-  rqt [write]
+  rqt
       open the rqt viewer on the Mac through XQuartz (companion image,
       ros2 launch evader_companion rqt.launch.py). The sim must be running.
-      write mounts the bringup perspective read-write so a Perspectives Export can replace it.
+      The perspective is mounted read-write: Perspectives, Export saves over the repo file.
   stop|down [--no-analysis] [--strict]
-      stop the session and any test; then evader analyze on the last run.
+      stop the session and any validate run; then evader analyze on the last run.
       --no-analysis (or EVADER_SKIP_ANALYSIS=1) skips analysis.
       --strict (or EVADER_ANALYSIS_STRICT=1) propagates analysis exit code.
 
@@ -67,6 +72,11 @@ Analysis, scoring and pruning without the sim are evader-py's evader command
 
 _WORLD_NAME_RE = re.compile(r'<world name="([^"]*)"')
 _ROS_SOURCE = "source /opt/ros/jazzy/setup.bash && source /opt/evader/setup.bash"
+_VERBS = frozenset(("build", "sim", "log", "validate", "sweep", "attach", "rqt", "stop", "down"))
+# These never return on their own, so nothing can run after them.
+_FINAL_VERBS = frozenset(("log", "rqt", "attach"))
+# False while a chain has verbs left to run: _exec then waits instead of replacing the process.
+_replace_process = True
 
 
 @dataclass
@@ -134,7 +144,9 @@ def _require_docker(cmd: str) -> None:
 
 
 def _exec(argv: Sequence[str]) -> None:
-    os.execvp(argv[0], list(argv))
+    if _replace_process:
+        os.execvp(argv[0], list(argv))
+    raise SystemExit(subprocess.run(list(argv), check=False).returncode)
 
 
 def _resolve_sim_relpath(sim_dir: Path, raw: str, label: str) -> tuple[str, Path]:
@@ -234,13 +246,8 @@ def _docker_name(cid: str) -> str:
 
 
 def _cmd_rqt(sim_dir: Path, args: Sequence[str]) -> None:
-    writable = False
-    rest = list(args)
-    if rest and rest[0] == "write":
-        writable = True
-        rest.pop(0)
-    if rest:
-        _err(f"unknown argument: {rest[0]}")
+    if args:
+        _err(f"unknown argument: {args[0]}")
         _err(USAGE)
         raise SystemExit(2)
 
@@ -285,8 +292,10 @@ def _cmd_rqt(sim_dir: Path, args: Sequence[str]) -> None:
         / "perspectives"
         / "evadersim.perspective"
     )
-    mode = "rw" if writable else "ro"
-    mount = f"{perspective}:/opt/evader/share/evader_companion/perspectives/evadersim.perspective:{mode}"
+    # Read-write so Perspectives, Export saves the layout back to the repo file.
+    mount = (
+        f"{perspective}:/opt/evader/share/evader_companion/perspectives/evadersim.perspective:rw"
+    )
     _exec(
         [
             "docker",
@@ -327,7 +336,7 @@ def _cmd_attach(args: Sequence[str]) -> None:
             rest.pop(0)
     if not entries:
         _err("no companion is running. Start one with: evadersim sim")
-        _err("a test (evadersim test track) has one until the case exits.")
+        _err("a validate run (evadersim validate track) has one until the case exits.")
         raise SystemExit(1)
     if len(entries) > 1:
         _err("more than one companion is running:")
@@ -349,7 +358,7 @@ def _cmd_attach(args: Sequence[str]) -> None:
     )
 
 
-def _cmd_test(sim_dir: Path, args: Sequence[str]) -> None:
+def _cmd_validate(sim_dir: Path, args: Sequence[str]) -> None:
     if not args:
         _err("missing procedure")
         _err(USAGE)
@@ -476,8 +485,8 @@ def _dispatch(sim_dir: Path, cmd: str, args: Sequence[str]) -> None:
         _exec(["docker", "compose", "-p", "sim", "--profile", "sim", "up", "-d", *cfg.positional])
     if cmd == "log":
         _exec(["docker", "compose", "-p", "sim", "logs", *(args or ["-f"])])
-    if cmd == "test":
-        _cmd_test(sim_dir, args)
+    if cmd == "validate":
+        _cmd_validate(sim_dir, args)
     if cmd == "attach":
         _cmd_attach(args)
     if cmd == "rqt":
@@ -490,21 +499,63 @@ def _dispatch(sim_dir: Path, cmd: str, args: Sequence[str]) -> None:
     raise SystemExit(2)
 
 
+def _split_chain(args: Sequence[str]) -> list[tuple[str, list[str]]]:
+    """Split ``build sim --world W rqt`` into ``[(build, []), (sim, [--world, W]), (rqt, [])]``."""
+    if args[0] not in _VERBS:
+        _err(f"unknown command {args[0]}")
+        _err(USAGE)
+        raise SystemExit(2)
+    chain: list[tuple[str, list[str]]] = []
+    for arg in args:
+        if arg in _VERBS:
+            chain.append((arg, []))
+        else:
+            chain[-1][1].append(arg)
+    for verb, _ in chain[:-1]:
+        if verb in _FINAL_VERBS:
+            _err(f"{verb} does not return, so it must be the last verb")
+            raise SystemExit(2)
+    return chain
+
+
+def _exit_code(exc: SystemExit) -> int:
+    if exc.code is None:
+        return 0
+    return exc.code if isinstance(exc.code, int) else 1
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     """Run the ``evadersim`` CLI."""
+    global _replace_process
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
         _err(USAGE)
         raise SystemExit(2)
-    cmd, *rest = args
-    if cmd in ("-h", "--help", "help"):
+    if args[0] in ("-h", "--help", "help"):
         sys.stdout.write(USAGE)
         raise SystemExit(0)
+    chain = _split_chain(args)
 
     sim_dir = _resolve_sim_dir()
     os.chdir(sim_dir)
+    stamp_given = "STAMP" in os.environ
     _init_env()
-    _dispatch(sim_dir, cmd, rest)
+    base_env = dict(os.environ)
+    for idx, (verb, verb_args) in enumerate(chain):
+        # Each verb sees the environment it would get run on its own, with its own STAMP.
+        os.environ.clear()
+        os.environ.update(base_env)
+        if not stamp_given:
+            os.environ["STAMP"] = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        _replace_process = idx == len(chain) - 1
+        if len(chain) > 1:
+            _out(f"evadersim: {verb} {' '.join(verb_args)}".rstrip())
+        try:
+            _dispatch(sim_dir, verb, verb_args)
+        except SystemExit as exc:
+            code = _exit_code(exc)
+            if code != 0 or _replace_process:
+                raise SystemExit(code) from None
 
 
 if __name__ == "__main__":

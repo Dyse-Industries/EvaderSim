@@ -289,9 +289,11 @@ class UgvEstimator(Node):
         now = self.get_clock().now()
         if self._lose_if_stale(now.nanoseconds):
             return
-        if self._advance_to(now.nanoseconds) < 0:
+        predicted = self._predict_to(now.nanoseconds)
+        if predicted is None:
             return
-        self.publish(now.to_msg())
+        est, _ = predicted
+        self.publish(now.to_msg(), est)
 
     def on_frame(
         self, obs: BeaconObservation, stamp: Time, cam: TransformStamped, uav: TransformStamped
@@ -376,15 +378,26 @@ class UgvEstimator(Node):
         )
         return True
 
+    def _predict_to(self, t_ns: int) -> tuple[ekf.Estimate, int] | None:
+        """Predict on the held RC command up to ``t_ns`` without mutating filter state."""
+        if self.estimate is None:
+            return None
+        steps = round((t_ns - self.t_ns) / self.dt_ns)
+        if steps < 0:
+            return None
+        est = self.estimate
+        for _ in range(steps):
+            est = ekf.predict(est, self.command, self.process)
+        return est, steps
+
     def _advance_to(self, t_ns: int) -> int:
         """Predict on the held RC command up to ``t_ns``. Returns steps, or -1 if stale."""
         if self.estimate is None:
             return 0
-        steps = round((t_ns - self.t_ns) / self.dt_ns)
-        if steps < 0:
+        predicted = self._predict_to(t_ns)
+        if predicted is None:
             return -1
-        for _ in range(steps):
-            self.estimate = ekf.predict(self.estimate, self.command, self.process)
+        self.estimate, steps = predicted
         self.t_ns = t_ns
         return steps
 
@@ -412,9 +425,9 @@ class UgvEstimator(Node):
         self.estimate = ekf.Estimate(estimate.names, mean, estimate.covariance)
         self.t_ns = t_ns
 
-    def publish(self, stamp: TimeMsg) -> None:
+    def publish(self, stamp: TimeMsg, estimate: ekf.Estimate | None = None) -> None:
         """Publish the car odometry and the map-to-car transform."""
-        e = self.estimate
+        e = self.estimate if estimate is None else estimate
         i = [e.index(n) for n in POSE_NAMES]
         X, Y, phi, v = (float(a) for a in e.mean[i])
         P = e.covariance[np.ix_(i, i)]

@@ -102,7 +102,7 @@ The saved layout, `ros/src/evader_companion/perspectives/evadersim.perspective`,
 
 Bore IR/RGB, forward IR/RGB, and the sim overview camera are bridged into ROS for the companion operator console.
 
-To change the saved layout, run `evadersim rqt write`, rearrange the views, then use **Perspectives**, then **Export**, and save over `/opt/evader/share/evader_companion/perspectives/evadersim.perspective`.
+To change the saved layout, rearrange the views, then use **Perspectives**, then **Export**, and save over `/opt/evader/share/evader_companion/perspectives/evadersim.perspective`.
 
 ## Stop
 
@@ -114,4 +114,4 @@ Logs from the session stay in `sim/results/sim/session/`. The companion also wri
 
 ## Automated tests
 
-`evadersim test smoke` and `evadersim test track` each start a fresh stack, run one procedure, and tear it down. `evadersim test all` runs both in order. See [`../sim/README.md`](../sim/README.md) for flags and runner details.
+`evadersim validate smoke` and `evadersim validate track` each start a fresh stack, run one procedure, and tear it down. `evadersim validate all` runs both in order. See [`../sim/README.md`](../sim/README.md) for flags and runner details.

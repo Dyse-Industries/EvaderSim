@@ -22,12 +22,15 @@ FOLLOW ends the goal without landing.
 All autopilot traffic goes through mavros under the `mavros` namespace prefix.
 """
 
+import atexit
 import math
+import os
+import signal
 import threading
 from collections.abc import Callable
 
 import rclpy
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseStamped, Twist
 from lifecycle_msgs.msg import State as LifeState
 from lifecycle_msgs.msg import Transition
 from lifecycle_msgs.srv import ChangeState, GetState
@@ -44,8 +47,17 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import BatteryState
+from std_srvs.srv import Trigger
 
-from evader_guidance.rover_arm_policy import DISARM, ROVER_ARM_COMMAND
+from evader_guidance.emergency_shutdown import send_raw_land_burst
+from evader_guidance.goal_programs import (
+    FollowCarProgram,
+    GoalContext,
+    GoalProgram,
+    HoverAtProgram,
+    SetpointMode,
+)
+from evader_guidance.rover_arm_policy import rover_arm_command
 from evader_interfaces.action import FollowCar, HoverAt
 from evader_interfaces.msg import FlightPhase, RoverArmCommand, TrackStatus
 from evader_msg_io import Ros2FlightPhasePub, car_estimate_from_odom
@@ -61,8 +73,12 @@ class Aborted(Exception):
     """Raised to abort the active goal."""
 
 
+class Preempted(Exception):
+    """Raised when a new goal preempts the active goal in mid-air."""
+
+
 class Released(Exception):
-    """The quad left GUIDED or disarmed during FOLLOW: the pilot or a failsafe has it."""
+    """The quad left GUIDED or disarmed during flight: pilot or failsafe has it."""
 
 
 class BatteryLow(Exception):
@@ -158,7 +174,15 @@ class UavGoalServer(Node):
             MessageInterval, f"{ns}/set_message_interval", callback_group=cb
         )
         self.busy = False
+        self._exec_lock = threading.Lock()
+        self._goal_gen = 0
+        self._active_gen = 0
+        self._active_goal: ServerGoalHandle | None = None
+        self._land_requested = False
+        self._shutdown_done = False
+        self._arm_commanded = False
         self._mavros_connected: bool | None = None
+        self.create_service(Trigger, "~/land", self._on_land_srv, callback_group=cb)
         ActionServer(
             self,
             HoverAt,
@@ -237,7 +261,7 @@ class UavGoalServer(Node):
                 idle = not self.busy
             if track_state is None:
                 track_state = int(self.track.state) if self.track is not None else None
-        self._publish_rover_arm(ROVER_ARM_COMMAND.get((following, idle, track_state), DISARM))
+        self._publish_rover_arm(rover_arm_command(following, idle, track_state))
 
     def _on_battery(self, vehicle: str, msg: BatteryState) -> None:
         """Remember a low battery. A missing or negative percentage is unknown, not low."""
@@ -266,10 +290,12 @@ class UavGoalServer(Node):
         with self.lock:
             return self.state, self.pose
 
+    def _is_preempted(self) -> bool:
+        with self.lock:
+            return self._goal_gen != self._active_gen
+
     def _ready(self, name: str) -> GoalResponse:
-        """Reject a goal while one is running, or while the battery fraction is unset."""
-        if self.busy:
-            return GoalResponse.REJECT
+        """Accept a goal (preempting any active goal), unless battery_low_fraction is unset."""
         try:
             self._battery_limit()
             if name == "follow_car":
@@ -277,6 +303,8 @@ class UavGoalServer(Node):
         except (ValueError, TypeError, ParameterUninitializedException) as exc:
             self.get_logger().error(f"{name}: rejected, {exc}")
             return GoalResponse.REJECT
+        if self.busy:
+            self.get_logger().info(f"{name}: accepted, preempting active goal")
         return GoalResponse.ACCEPT
 
     def _on_goal(self, _: HoverAt.Goal) -> GoalResponse:
@@ -327,7 +355,9 @@ class UavGoalServer(Node):
         self._log_phase(phase)
         t_end = self._now_s() + timeout_s
         while rclpy.ok():
-            if goal.is_cancel_requested:
+            if self._is_preempted():
+                raise Preempted(f"{phase}: preempted")
+            if goal.is_cancel_requested or self._land_requested:
                 raise Aborted(f"{phase}: canceled")
             self._raise_if_battery()
             if tick:
@@ -406,6 +436,7 @@ class UavGoalServer(Node):
             if st.mode != "GUIDED":
                 self._call(self.cli_mode, SetMode.Request(custom_mode="GUIDED"))
             elif not st.armed:
+                self._arm_commanded = True
                 self._call(self.cli_arm, CommandBool.Request(value=True))
                 self._sleep(2.0)  # arming waits for the EKF; do not flood the autopilot
 
@@ -426,10 +457,19 @@ class UavGoalServer(Node):
         fb_type: type[HoverAt.Feedback] | type[FollowCar.Feedback],
         fb_dist: Callable[[], float] | None = None,
     ) -> None:
+        radius = self.get_parameter("arrive_radius_m").value
+        st, pose = self._snapshot()
+        if (
+            st is not None
+            and st.armed
+            and st.mode == "GUIDED"
+            and pose is not None
+            and pose.pose.position.z > radius
+        ):
+            return
         r = self._call(self.cli_takeoff, CommandTOL.Request(altitude=float(height_m)))
         if not (r and r.success):
             raise Aborted("TAKEOFF: rejected")
-        radius = self.get_parameter("arrive_radius_m").value
 
         def height_reached() -> bool:
             _, pose = self._snapshot()
@@ -487,8 +527,17 @@ class UavGoalServer(Node):
             trail=tuple(zip(trail[0::2], trail[1::2], strict=False)),
         )
 
-    def _set_phase(self, phase: str, target: PoseStamped | None = None) -> None:
-        self.phase_pub.publish(phase, target)
+    def _set_phase(
+        self,
+        mode: str,
+        target: PoseStamped | None = None,
+        *,
+        phase: str = "",
+        velocity: Twist | None = None,
+    ) -> None:
+        self.phase_pub.publish(
+            str(getattr(mode, "value", mode)), target, phase=phase, velocity=velocity
+        )
 
     def _transition(self, node: str, transition: int) -> bool:
         """Move one managed node. A node already in the destination state is left there."""
@@ -549,78 +598,56 @@ class UavGoalServer(Node):
             result.message += "; landed" if landed else "; land timeout"
         goal.abort()
 
-    # --- hover goal -----------------------------------------------------------------
-    def _execute(self, goal: ServerGoalHandle) -> HoverAt.Result:
+    def _hover_in_place(self) -> None:
+        """Hold stationary at the quad's current pose when a goal finishes."""
+        _, pose = self._snapshot()
+        if pose is not None:
+            self._set_phase(SetpointMode.POSE, pose, phase="HOVER")
+
+    def _run_program(
+        self,
+        goal: ServerGoalHandle,
+        program: GoalProgram,
+        result: HoverAt.Result | FollowCar.Result,
+        fb_type: type[HoverAt.Feedback] | type[FollowCar.Feedback],
+    ) -> HoverAt.Result | FollowCar.Result:
+        """Claim a generation slot so any active goal preempts, then serialize execution."""
+        with self.lock:
+            self._goal_gen += 1
+            my_gen = self._goal_gen
+        with self._exec_lock:
+            return self._run_program_locked(goal, program, result, fb_type, my_gen)
+
+    def _run_program_locked(  # noqa: C901, PLR0912, PLR0915
+        self,
+        goal: ServerGoalHandle,
+        program: GoalProgram,
+        result: HoverAt.Result | FollowCar.Result,
+        fb_type: type[HoverAt.Feedback] | type[FollowCar.Feedback],
+        my_gen: int,
+    ) -> HoverAt.Result | FollowCar.Result:
+        """Execute one GoalProgram exclusively under _exec_lock."""
+        with self.lock:
+            self._active_gen = my_gen
+            if self._goal_gen != my_gen:
+                result.success, result.message = False, f"{program.initial_phase}: preempted"
+                # An executing goal can only succeed or abort unless a cancel was requested.
+                goal.abort()
+                return result
         self.busy = True
+        self._active_goal = goal
+        self._land_requested = False
         self.landing = False
-        self.last_phase = None
-        target = goal.request.target
-        hold_s = goal.request.hold_s
-        radius = self.get_parameter("arrive_radius_m").value
-        t_phase = self.get_parameter("phase_timeout_s").value
-        result = HoverAt.Result()
-        flying = False
-        fb = HoverAt.Feedback
-
-        def dist() -> float:
-            _, pose = self._snapshot()
-            if pose is None:
-                return float("inf")
-            a, b = pose.pose.position, target.pose.position
-            return math.dist((a.x, a.y, a.z), (b.x, b.y, b.z))
-
-        try:
-            self._raise_if_battery()
-            self._connect(goal, t_phase, fb)
-            self._bring_up()
-            q = target.pose.orientation
-            if q.x == q.y == q.z == q.w == 0.0:  # no orientation given: hold the launch yaw
-                target.pose.orientation = self._snapshot()[1].pose.orientation
-            self._arm(goal, fb)
-            flying = True
-            self._takeoff(goal, target.pose.position.z, t_phase, fb, fb_dist=dist)
-            self._set_phase(FlightPhase.GOTO, target)
-            self._wait(goal, "GOTO", lambda: dist() < radius, t_phase, fb_dist=dist, fb_type=fb)
-            t_hold = self._now_s() + hold_s
-            self._set_phase(FlightPhase.HOLD, target)
-            self._wait(
-                goal,
-                "HOLD",
-                lambda: self._now_s() >= t_hold,
-                hold_s + t_phase,
-                fb_dist=dist,
-                fb_type=fb,
-            )
-            landed = self._land(goal, fb)
-            result.success, result.message = landed, "LAND: disarmed" if landed else "LAND: timeout"
-            goal.succeed() if landed else goal.abort()
-        except BatteryLow as exc:
-            self._finish_battery(goal, result, exc, flying, fb)
-        except Aborted as exc:
-            result.success, result.message = False, str(exc)
-            if flying:
-                landed = self._land(goal, fb)
-                result.message += "; landed" if landed else "; land timeout"
-            goal.canceled() if goal.is_cancel_requested else goal.abort()
-        finally:
-            self._bring_down()
-            self.busy = False
-        self.get_logger().info(result.message)
-        return result
-
-    # --- follow goal ----------------------------------------------------------------
-    def _execute_follow(self, goal: ServerGoalHandle) -> FollowCar.Result:
-        self.busy = True
-        self.landing = False
-        self.following = False
+        self.following = program.name == "follow_car"
         self.last_phase = None
         self._sync_rover_arm()
-        t_phase = self.get_parameter("phase_timeout_s").value
-        result = FollowCar.Result()
-        fb = FollowCar.Feedback
+        t_phase = float(self.get_parameter("phase_timeout_s").value)
+        radius = float(self.get_parameter("arrive_radius_m").value)
         flying = False
+        preempted = False
+        hovering_after_done = False
 
-        def dist() -> float:
+        def follow_dist() -> float:
             with self.lock:
                 pose, car, gains = self.pose, self.car, self.distance_gains
             if pose is None or car is None or gains is None:
@@ -630,68 +657,189 @@ class UavGoalServer(Node):
 
         try:
             self._raise_if_battery()
-            self.distance_gains = self._distance_gains()
-            self._connect(goal, t_phase, fb)
+            if self.following:
+                self.distance_gains = self._distance_gains()
+            self._connect(goal, t_phase, fb_type)
             self._bring_up()
-            self._arm(goal, fb)
+            self._arm(goal, fb_type)
             flying = True
-            self._takeoff(goal, self.distance_gains.height_m, t_phase, fb)
+            self._takeoff(goal, program.climb_height_m, t_phase, fb_type)
 
-            def tick() -> None:
+            phase = program.initial_phase
+            phase_start_s = self._now_s()
+            last_directive = None
+            rate_hz = float(self.get_parameter("setpoint_rate_hz").value)
+
+            while rclpy.ok():
+                if self._is_preempted():
+                    preempted = True
+                    raise Preempted(f"{phase}: preempted")
+                if goal.is_cancel_requested or self._land_requested:
+                    raise Aborted(f"{phase}: canceled")
+                self._raise_if_battery()
                 if self._released():
-                    raise Released("FOLLOW: quad left GUIDED or disarmed; left to the pilot")
+                    raise Released(f"{phase}: quad left GUIDED or disarmed")
                 self._sync_rover_arm()
 
-            self.following = True
-            self._sync_rover_arm()
-            self._set_phase(FlightPhase.FOLLOW)
-            t_end = self._now_s() + goal.request.duration_s
-            self._wait(
-                goal,
-                "FOLLOW",
-                lambda: self._now_s() >= t_end,
-                goal.request.duration_s + t_phase,
-                fb_dist=dist,
-                tick=tick,
-                fb_type=fb,
-            )
-            self.following = False
-            self._sync_rover_arm()
-            landed = self._land(goal, fb)
-            result.success, result.message = landed, "LAND: disarmed" if landed else "LAND: timeout"
-            goal.succeed() if landed else goal.abort()
+                now_s = self._now_s()
+                ctx = GoalContext(
+                    now_s=now_s,
+                    phase_elapsed_s=now_s - phase_start_s,
+                    pose=self._snapshot()[1],
+                    arrive_radius_m=radius,
+                    follow_distance_m=follow_dist,
+                )
+                outcome = program.tick(phase, ctx)
+                if outcome.phase != phase:
+                    phase = outcome.phase
+                    phase_start_s = now_s
+                    self._log_phase(phase)
+                else:
+                    self._log_phase(phase)
+
+                if outcome.setpoint != last_directive:
+                    last_directive = outcome.setpoint
+                    self._set_phase(
+                        outcome.setpoint.mode.value,
+                        outcome.setpoint.target,
+                        phase=phase,
+                        velocity=outcome.setpoint.velocity,
+                    )
+
+                if outcome.done:
+                    hovering_after_done = True
+                    self._hover_in_place()
+                    result.success = True
+                    result.message = f"{phase}: complete (hovering)"
+                    goal.succeed()
+                    return result
+
+                if outcome.timeout_s is not None and (now_s - phase_start_s) > outcome.timeout_s:
+                    raise Aborted(f"{phase}: timeout after {outcome.timeout_s:.0f} s")
+
+                fb = fb_type(phase=phase, distance_m=outcome.distance_m)
+                self._fill_feedback(fb)
+                goal.publish_feedback(fb)
+                self._sleep(1.0 / rate_hz)
+
+            raise Aborted(f"{phase}: shutdown")
+        except Preempted as exc:
+            preempted = True
+            result.success, result.message = False, str(exc)
+            goal.abort()  # EXECUTING -> CANCELED is not a legal rcl_action transition
         except Released as exc:
             result.success, result.message = False, str(exc)
             goal.abort()
         except BatteryLow as exc:
-            self._finish_battery(goal, result, exc, flying, fb)
+            self._finish_battery(goal, result, exc, flying, fb_type)
         except (Aborted, ValueError) as exc:
             result.success, result.message = False, str(exc)
             if flying:
-                landed = self._land(goal, fb)
+                landed = self._land(goal, fb_type)
                 result.message += "; landed" if landed else "; land timeout"
             goal.canceled() if goal.is_cancel_requested else goal.abort()
         finally:
             self.following = False
             self.distance_gains = None
-            self._bring_down()
-            self.busy = False
+            if not preempted and not hovering_after_done:
+                self._bring_down()
+            if self._active_goal is goal:
+                self._active_goal = None
+                self.busy = False
             self._sync_rover_arm()
         self.get_logger().info(result.message)
         return result
+
+    def _on_land_srv(self, _req: Trigger.Request, res: Trigger.Response) -> Trigger.Response:
+        """Command LAND from post-goal HOVER or interrupt an active goal; no-op on ground."""
+        if self.busy:
+            self._land_requested = True
+            res.success, res.message = True, "land requested"
+            return res
+        st, _ = self._snapshot()
+        if st is None or not st.armed:
+            res.success, res.message = True, "already on ground"
+            return res
+        self._log_phase("LAND")
+        self.landing = True
+        self._set_phase(FlightPhase.IDLE)
+        self._call(self.cli_mode, SetMode.Request(custom_mode="LAND"))
+        t_end = self._now_s() + float(self.get_parameter("phase_timeout_s").value)
+        landed = False
+        while rclpy.ok() and self._now_s() < t_end:
+            cur_st, _ = self._snapshot()
+            if cur_st and not cur_st.armed:
+                landed = True
+                break
+            self._sleep(0.5)
+        self.landing = False
+        self._bring_down()
+        res.success = landed
+        res.message = "LAND: disarmed" if landed else "LAND: timeout"
+        return res
+
+    def emergency_shutdown(self) -> None:
+        """Idempotent best-effort LAND burst when tearing down while armed."""
+        if self._shutdown_done:
+            return
+        self._shutdown_done = True
+        st, _ = self._snapshot()
+        if st is not None and not st.armed and not self._arm_commanded:
+            return
+        try:
+            if rclpy.ok():
+                self._set_phase(FlightPhase.IDLE)
+                self._publish_rover_arm(RoverArmCommand.RELEASE)
+                self.cli_mode.call_async(SetMode.Request(custom_mode="LAND"))
+        except Exception:
+            pass
+        send_raw_land_burst()
+
+    # --- hover goal -----------------------------------------------------------------
+    def _execute(self, goal: ServerGoalHandle) -> HoverAt.Result:
+        target = goal.request.target
+        if (
+            target.pose.orientation.x
+            == target.pose.orientation.y
+            == target.pose.orientation.z
+            == target.pose.orientation.w
+            == 0.0
+        ):
+            _, pose = self._snapshot()
+            if pose is not None:
+                target.pose.orientation = pose.pose.orientation
+        t_phase = float(self.get_parameter("phase_timeout_s").value)
+        prog = HoverAtProgram(target, goal.request.hold_s, phase_timeout_s=t_phase)
+        return self._run_program(goal, prog, HoverAt.Result(), HoverAt.Feedback)
+
+    # --- follow goal ----------------------------------------------------------------
+    def _execute_follow(self, goal: ServerGoalHandle) -> FollowCar.Result:
+        t_phase = float(self.get_parameter("phase_timeout_s").value)
+        height_m = float(self._distance_gains().height_m)
+        prog = FollowCarProgram(goal.request.duration_s, height_m, phase_timeout_s=t_phase)
+        return self._run_program(goal, prog, FollowCar.Result(), FollowCar.Feedback)
 
 
 def main() -> None:
     """Run the goal server on a multithreaded executor."""
     rclpy.init()
     node = UavGoalServer()
-    ex = MultiThreadedExecutor()
+    atexit.register(node.emergency_shutdown)
+
+    def _on_signal(_signum: int, _frame: object) -> None:
+        node.emergency_shutdown()
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGINT, _on_signal)
+    signal.signal(signal.SIGTERM, _on_signal)
+    ex = MultiThreadedExecutor(num_threads=max(4, os.cpu_count() or 4))
     ex.add_node(node)
     try:
         ex.spin()
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        node.emergency_shutdown()
         ex.shutdown()
         node.destroy_node()
         if rclpy.ok():

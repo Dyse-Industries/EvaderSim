@@ -243,6 +243,25 @@ class BridgeFlow(unittest.IsolatedAsyncioTestCase):
         self.bridge.set_health({"level": "warn", "checks": []})
         snap = self.bridge.status()
         self.assertEqual(snap["track"], "LOCKED")
+        self.bridge.add_ros_log(3661, 200_000_000, 30, "/ugv/ugv_estimator", "track COASTING")
+        self.assertEqual(
+            self.bridge.ros_logs(),
+            [
+                {
+                    "t": "01:01:01.2",
+                    "level": "WARN",
+                    "name": "ugv_estimator",
+                    "msg": "track COASTING",
+                }
+            ],
+        )
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+        writer.write(b"GET /logs.json HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        await writer.drain()
+        raw = await reader.read()
+        writer.close()
+        body = raw.split(b"\r\n\r\n", 1)[1]
+        self.assertEqual(json.loads(body), self.bridge.ros_logs())
         self.assertEqual(snap["phase"], "follow")
         self.assertEqual(snap["health"]["level"], "warn")
         cfg = self.bridge.config()
@@ -369,6 +388,31 @@ class SeatChange(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pwm[4], 1685)
         self.assertEqual(pwm[2], 1500)
         writer.close()
+
+
+class MissionActions(unittest.IsolatedAsyncioTestCase):
+    """Operator mission controls dispatch start_follow_car, hover, and cancel_and_land."""
+
+    async def test_hover_and_follow_and_cancel_dispatch_to_mission_link(self) -> None:
+        """Hover, follow, and cancel each call the matching mission link method."""
+        calls: list[str] = []
+
+        class FakeMission:
+            state = "active"
+            goal_phase = "FOLLOW"
+
+            async def call(self, action: str) -> tuple[bool, str]:
+                calls.append(action)
+                return True, "ok"
+
+        car = ChannelMap.load(MAPS / "car.toml")
+        car.sitl_rc_port = 9
+        bridge = Bridge([car], FakeWorld(), timeout=0.2, mission=FakeMission())
+        for act in ("start_follow_car", "hover", "cancel_and_land"):
+            ok, reason = await bridge.run_control(act)
+            self.assertTrue(ok)
+            self.assertEqual(reason, "")
+        self.assertEqual(calls, ["start_follow_car", "hover", "cancel_and_land"])
 
 
 if __name__ == "__main__":

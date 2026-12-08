@@ -78,6 +78,14 @@ def _process_noise(params: dict) -> dict[str, float]:
     return process_noise
 
 
+def _cam_sigma(params: dict) -> float:
+    """Filter centroid std: ``params['cam_sigma_px']`` when finite and positive, else the bring-up value."""
+    cam_sigma = float(params.get("cam_sigma_px", BRINGUP_SIGMA_C_PX))
+    if not math.isfinite(cam_sigma) or cam_sigma <= 0.0:
+        return float(BRINGUP_SIGMA_C_PX)
+    return cam_sigma
+
+
 def build_p1_bundle(data: dict, params: dict, truth_rows: list[dict]) -> dict:
     """Run P1 filter replay and build all replay_folder payloads."""
     record = replay_consistency(data, params)
@@ -93,9 +101,7 @@ def build_p1_bundle(data: dict, params: dict, truth_rows: list[dict]) -> dict:
     layout = np.asarray(params.get("led_positions_body_m", platform.led_layout_body), float)
     beacon_height_m = float(params.get("beacon_height_m", platform.beacon_height_m))
 
-    cam_sigma = float(params.get("cam_sigma_px", BRINGUP_SIGMA_C_PX))
-    if not math.isfinite(cam_sigma) or cam_sigma <= 0.0:
-        cam_sigma = float(BRINGUP_SIGMA_C_PX)
+    cam_sigma = _cam_sigma(params)
     process_noise = _process_noise(params)
 
     params_out = {
@@ -498,8 +504,9 @@ def _advance(
     if steps < 0:
         run.estimate = None
         return False
+    process_noise = _process_noise(params)
     for _ in range(steps):
-        run.estimate = predict(run.estimate, command, process)
+        run.estimate = predict(run.estimate, command, process, process_noise_std=process_noise)
     run.t_ns = obs["t_ns"]
     return False
 
@@ -523,7 +530,10 @@ def _start(
     std = np.zeros(process.n)
     for name, scale in zip(POSE_NAMES, params["initial_std"], strict=True):
         std[process.names.index(name)] = scale
-    run.estimate = with_calibration(Estimate(state.names, state.values, np.diag(std**2)))
+    estimate = with_calibration(Estimate(state.names, state.values, np.diag(std**2)))
+    mean = estimate.mean.copy()
+    mean[estimate.index("cam_sigma_px")] = _cam_sigma(params)  # the node's start() does the same
+    run.estimate = Estimate(estimate.names, mean, estimate.covariance)
     run.t_ns = obs["t_ns"]
     run.last_fix = obs["t_ns"]
     return True

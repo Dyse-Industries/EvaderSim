@@ -8,6 +8,7 @@ The future projects below are ordered by priority and dependency.
 
 ```mermaid
 flowchart LR
+    S0["Priority: Goal-Server State Machine, Guaranteed Land & Hover"]
     S1["Early Slice: Thin Training Console"]
     S2["Early Slice: Driven & Guided Rover Goals"]
     P1["1. ConOps Scenario Gymnasium"]
@@ -16,6 +17,8 @@ flowchart LR
     P4["4. Off-board Evasion & Traversal Autonomy"]
     P5["5. Next-Gen Sim & ML Backends (On Hold)"]
 
+    S0 --> S1
+    S0 --> S2
     S1 --> P2
     S2 --> P3
     S2 --> P4
@@ -30,6 +33,7 @@ flowchart LR
 
 ## Early Slices
 
+- **Priority — Goal-server state machine, guaranteed-`LAND` shutdown & operator `Hover` ([`uav-goal-server-proposal.md`](guidance/uav-goal-server-proposal.md)):** Formalize mid-air goal preemption (`FollowCar` ↔ `HoverAt` for an operator **Hover** button without landing), guarantee an unconditional shutdown `LAND` burst (bypassing ROS/`mavros` via raw MAVLink if containers are tearing down, backed by FCU heartbeat failsafe), and keep the rover `RELEASE`d for operator takeover at all times across all quad flight states.
 - **Thin operator training slice:** Let `evader_operator` launch, pause (reusing existing `gz_client` / `gz-controls` support), and reset the existing tracking scenarios immediately rather than waiting on the full ConOps scenario gymnasium.
 - **Scratch off-board rover goals (`Driven` + `Guided` modes):** Provide repeatable rover motion for sweeps and system-ID fits without external driver scripts, and establish the two command modes that later anchor tactical autonomy (Project 4):
   - **Driven mode (direct stick stream, ArduRover `MANUAL`):** The companion sends steering and throttle commands over the same quad-hosted RC radio path (`CarRcRadio`) as the human operator, closed-loop on `/ugv/odom`. Works immediately with `GPS_TYPE 0` / `EK3_SRC1_POSXY 0` in `ugv.parm`, and seeds low-level reactive maneuvers (breakaways, tight corner escapes).

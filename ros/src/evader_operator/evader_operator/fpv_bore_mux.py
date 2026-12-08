@@ -29,11 +29,7 @@ from evader_py.estimation.camera_attitude import (
 from evader_py.geom.pinhole_frames import optical_mount
 
 # Re-export for tests and callers that imported HUD helpers from this module.
-from .fpv_hud import (
-    fetch_status,
-    hud_from_status,
-    hud_stamp,  # noqa: F401
-)
+from .fpv_hud import fetch_status, hud_from_status
 from .fpv_led_zoom import (
     ZoomCenter,
     center_crop,
@@ -232,7 +228,7 @@ def main(argv: list[str] | None = None) -> None:
             )
             self.rates = OdomRates()
             self._fwd: Image | None = None
-            self._lines, self._health = hud_from_status(None)
+            self._track = ""
             self._last_status = 0.0
             self._frames = 0
             self._status_fail_logged = False
@@ -282,7 +278,7 @@ def main(argv: list[str] | None = None) -> None:
                     self._status_fail_logged = True
                 elif status is not None:
                     self._status_fail_logged = False
-                self._lines, self._health = hud_from_status(status)
+                    self._track = hud_from_status(status)
                 self._last_status = now
             try:
                 self._publish(msg)
@@ -321,9 +317,7 @@ def main(argv: list[str] | None = None) -> None:
                 mark = [(0.5 * (cropped.shape[1] - 1), 0.5 * (cropped.shape[0] - 1))]
             bore = annotate(
                 smooth(cropped, self.sigma),
-                label="fpv bore",
-                lines=self._lines,
-                health=self._health,
+                label=self._track or None,
                 points=mark,
             )
             self.pub_bore.publish(to_image_msg(down, bore))
@@ -334,9 +328,7 @@ def main(argv: list[str] | None = None) -> None:
                 mux, seam_y = cropped, None
             mux = annotate(
                 smooth(mux, self.sigma),
-                label="fpv mux",
-                lines=self._lines,
-                health=self._health,
+                label=self._track or None,
                 seam_y=seam_y,
             )
             self.pub_mux.publish(to_image_msg(down, mux))

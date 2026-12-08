@@ -40,8 +40,13 @@
   dl.modes dd.dead { font-style: italic; }
   .btns { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
   .btns button { padding:6px 10px; }
-  #optional { margin:0 16px 16px; background:var(--panel); border-radius:8px; padding:12px; }
-  #optional h2 { margin:0 0 10px; }
+  #optional, #console { margin:0 16px 16px; background:var(--panel); border-radius:8px; padding:12px; }
+  #optional h2, #console h2 { margin:0 0 10px; }
+  #console h2 { margin-bottom:0; }
+  #console label { cursor:pointer; text-transform:none; letter-spacing:0; color:var(--text); font-size:14px; }
+  #console_body { margin-top:10px; max-height:240px; overflow:auto; background:#0c0f13; border-radius:6px; padding:8px; font:12px/1.45 ui-monospace, monospace; }
+  #console_body div { white-space:pre-wrap; word-break:break-word; }
+  #console_body .warn { color:#e6b35a; }
   .cams { display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:10px; }
   .cam { border:1px solid #39424e; border-radius:8px; overflow:hidden; background:#151a20; }
   .camhead { display:flex; align-items:center; gap:8px; padding:8px 10px; color:var(--muted); }
@@ -70,7 +75,8 @@
     <div class="btns">
       <button id="arm_toggle_btn">Arm</button>
       <button id="pause_toggle_btn">Pause Gazebo</button>
-      <button id="follow_btn">Follow car</button>
+      <button id="follow_btn">Follow rover</button>
+      <button id="hover_btn">Hover</button>
       <button id="cancel_land_btn">Cancel and land</button>
     </div>
     <h2>Mode switch</h2>
@@ -84,6 +90,10 @@
 <section id="optional">
   <h2>Raw camera feeds</h2>
   <div class="cams" id="camgrid"></div>
+</section>
+<section id="console">
+  <h2><label><input type="checkbox" id="console_on"> Console</label></h2>
+  <div id="console_body" hidden></div>
 </section>
 <script>
 "use strict";
@@ -178,10 +188,10 @@ function healthLabel(health) {
 
 const ACTIVITY = {
   CONNECT: "Connecting", ARM: "Arming", TAKEOFF: "Taking off",
-  FOLLOW: "Following", HOLD: "Holding", LAND: "Landing",
+  GOTO: "Moving", FOLLOW: "Following", HOLD: "Hovering", HOVER: "Hovering", LAND: "Landing",
 };
 // Flight-phase law as a mark (not the same word as Status).
-const PHASE_MARK = { idle: "○", goto: "→", hold: "■", follow: "◎" };
+const PHASE_MARK = { idle: "○", goto: "→", velocity: "→", pose: "■", hold: "■", follow: "◎" };
 
 function activityLabel(msg) {
   const goal = String((msg && msg.goal) || "").trim().toUpperCase();
@@ -305,20 +315,26 @@ function updateActionButtons() {
   const armBtn = $("arm_toggle_btn");
   const pauseBtn = $("pause_toggle_btn");
   const followBtn = $("follow_btn");
+  const hoverBtn = $("hover_btn");
   const cancelBtn = $("cancel_land_btn");
   const ready = controlReady();
   const mission = lastStatus && lastStatus.mission;
+  const goal = String((lastStatus && lastStatus.goal) || "").trim().toUpperCase();
   const active = mission === "active";
+  const following = active && goal === "FOLLOW";
+  const hovering = active && (goal === "HOLD" || goal === "HOVER");
   armBtn.textContent = v && v.armed ? "Disarm" : "Arm";
   pauseBtn.textContent = lastStatus && lastStatus.paused ? "Resume Gazebo" : "Pause Gazebo";
   armBtn.disabled = !ready;
   pauseBtn.disabled = !ready;
   armBtn.title = ready ? "" : "Take control first";
   pauseBtn.title = ready ? "" : "Take control first";
-  followBtn.disabled = mission == null || active;
+  followBtn.disabled = mission == null || following;
+  hoverBtn.disabled = mission == null || hovering;
   cancelBtn.disabled = mission == null || !active;
-  followBtn.title = mission == null ? "Mission link unavailable" : (active ? "Follow already active" : "");
-  cancelBtn.title = mission == null ? "Mission link unavailable" : (active ? "" : "No active follow goal");
+  followBtn.title = mission == null ? "Mission link unavailable" : (following ? "Follow already active" : "");
+  hoverBtn.title = mission == null ? "Mission link unavailable" : (hovering ? "Already hovering" : "");
+  cancelBtn.title = mission == null ? "Mission link unavailable" : (active ? "" : "No active mission");
 }
 
 async function sendMission(action) {
@@ -334,7 +350,12 @@ async function sendMission(action) {
       setState(`Action failed: ${msg.reason || msg.action}`, false);
       return;
     }
-    setState(action === "cancel_and_land" ? "Cancel and land requested" : "Follow car started", true);
+    const labels = {
+      cancel_and_land: "Cancel and land requested",
+      hover: "Hover requested",
+      start_follow_car: "Follow rover started",
+    };
+    setState(labels[action] || "Mission requested", true);
   } catch (e) {
     setState("Mission request failed", false);
   }
@@ -440,6 +461,39 @@ async function poll() {
   } catch (e) { /* bridge not up yet */ }
 }
 
+function renderLogs(rows) {
+  const box = $("console_body");
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+  box.replaceChildren();
+  if (!rows.length) {
+    const empty = document.createElement("div");
+    empty.className = "sub";
+    empty.textContent = "No messages.";
+    box.appendChild(empty);
+  }
+  for (const row of rows) {
+    const line = document.createElement("div");
+    const level = String(row.level || "");
+    if (level === "WARN") line.className = "warn";
+    else if (level === "ERROR" || level === "FATAL") line.className = "bad";
+    line.textContent = `${row.t}  ${level.padEnd(5)}  ${row.name}: ${row.msg}`;
+    box.appendChild(line);
+  }
+  if (nearBottom) box.scrollTop = box.scrollHeight;
+}
+
+function setConsole(on) {
+  $("console_body").hidden = !on;
+  if (on) pollLogs();
+}
+
+async function pollLogs() {
+  if (!$("console_on").checked) return;
+  try {
+    renderLogs(await (await fetch("/logs.json")).json());
+  } catch (e) { /* bridge not up yet */ }
+}
+
 window.addEventListener("keydown", (e) => { if (!e.repeat) keys.add(e.key.toLowerCase()); });
 window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
 window.addEventListener("blur", () => keys.clear());
@@ -453,10 +507,13 @@ $("pause_toggle_btn").onclick = () => {
   sendControl(lastStatus && lastStatus.paused ? "resume" : "pause");
 };
 $("follow_btn").onclick = () => sendMission("start_follow_car");
+$("hover_btn").onclick = () => sendMission("hover");
 $("cancel_land_btn").onclick = () => sendMission("cancel_and_land");
+$("console_on").onchange = () => setConsole($("console_on").checked);
 updateActionButtons();
 setDriverView();
 setInterval(poll, 500);
+setInterval(pollLogs, 500);
 poll();
 </script>
 </body>

@@ -1,20 +1,22 @@
-"""Decimated pose trail for a Foxglove path.
+"""Pure helpers for the companion's Foxglove debug node.
 
-A new sample is kept when it has moved at least ``min_step_m`` from the previous
-one. The trail drops the oldest samples past ``max_points``.
+:class:`Trail` is a pose history decimated by distance and capped in length, drawn as a
+``nav_msgs/Path``. :func:`drawable_covariance` turns a ROS 6x6 covariance, where ``-1``
+on the diagonal marks an unmeasured axis, into one a viewer can draw an ellipse from.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+import numpy as np
+
 
 @dataclass(frozen=True)
 class Sample:
     """One pose on a trail, in the path frame."""
 
-    sec: int
-    nsec: int
+    stamp_ns: int
     x: float
     y: float
     z: float
@@ -47,3 +49,17 @@ class Trail:
         if extra > 0:
             del self.points[:extra]
         return True
+
+
+def drawable_covariance(covariance: object) -> list[float]:
+    """A row-major 6x6 covariance with every unmeasured axis set to 0.
+
+    An axis is unmeasured when its diagonal entry is negative (the ``-1`` convention).
+    Its row and column become 0, so a viewer draws a flat ellipse along it instead of
+    taking the root of a negative variance. Measured axes keep their values.
+    """
+    c = np.array(covariance, dtype=float).reshape(6, 6)
+    unmeasured = np.diag(c) < 0.0
+    c[unmeasured, :] = 0.0
+    c[:, unmeasured] = 0.0
+    return c.reshape(-1).tolist()

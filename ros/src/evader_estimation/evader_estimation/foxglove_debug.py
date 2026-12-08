@@ -1,0 +1,331 @@
+#!/usr/bin/env python
+"""Foxglove debug views: trails, detector-pose markers and drawable poses on hidden topics.
+
+This node only subscribes to what the system already publishes. The estimator, the
+detector and the sim truth logger do not import it and do not publish for it. Every topic
+it publishes starts with ``/_debug/``, which ROS treats as hidden, so ``ros2 bag record``
+leaves them out unless ``--include-hidden-topics`` is set. foxglove_bridge shows them only
+with its ``include_hidden`` parameter on (the companion launch sets it).
+
+Trails (``nav_msgs/Path`` in the map, decimated by distance, republished on a timer):
+
+- ``/_debug/ugv/path_estimate`` from ``/ugv/odom``
+- ``/_debug/ugv/path_actual`` from ``/sim/ugv/pose`` (sim only; nothing arrives in the field)
+- ``/_debug/uav/path`` from ``/uav/mavros/local_position/odom``, or from ``/sim/uav/pose``
+  with ``uav_path_source: sim``
+
+Detector pose: each beacon observation with a pose is placed in the map with the camera
+TF at its frame stamp, and published as ``/_debug/beacon/pose`` (an arrow on the beacon
+origin and a sphere per LED) and ``/_debug/beacon/odom``. The observation's pose covariance
+is unmeasured, so that odometry carries a zero covariance and draws no ellipse.
+
+``/_debug/ugv/odom`` is ``/ugv/odom`` with each unmeasured (``-1``) axis set to 0, so the
+3D panel can draw the x, y, yaw ellipse. The recorded ``/ugv/odom`` keeps ``-1``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import numpy as np
+import rclpy
+from geometry_msgs.msg import Point, Pose, PoseStamped
+from nav_msgs.msg import Odometry, Path
+from rclpy.duration import Duration
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from rclpy.parameter import Parameter
+from rclpy.qos import (
+    DurabilityPolicy,
+    QoSProfile,
+    ReliabilityPolicy,
+    qos_profile_sensor_data,
+)
+from rclpy.time import Time
+from std_msgs.msg import ColorRGBA
+from tf2_ros import Buffer, TransformException, TransformListener
+from visualization_msgs.msg import Marker, MarkerArray
+
+from evader_interfaces.msg import BeaconObservation
+from evader_perception.beacon_detector import installed_description, optional_parameter
+from evader_py.estimation.beacon_detector import body_in_map, quat_to_matrix, quat_xyzw
+from evader_py.estimation.debug_views import Sample, Trail, drawable_covariance
+from evader_py.estimation.reprojection import led_color
+from evader_py.estimation.rover_config import resolve_rover
+
+POSE_NS = "pose"
+LED_NS = "leds"
+ARROW_M = (0.45, 0.03, 0.03)
+UAV_SOURCES = {
+    "autopilot": ("/uav/mavros/local_position/odom", Odometry),
+    "sim": ("/sim/uav/pose", PoseStamped),
+}
+
+_LATCHED = QoSProfile(
+    depth=1,
+    durability=DurabilityPolicy.TRANSIENT_LOCAL,
+    reliability=ReliabilityPolicy.RELIABLE,
+)
+
+
+def _rgba(bgr: tuple[int, int, int]) -> ColorRGBA:
+    """OpenCV BGR (0..255) as a marker color."""
+    b, g, r = bgr
+    return ColorRGBA(r=r / 255.0, g=g / 255.0, b=b / 255.0, a=1.0)
+
+
+def _marker(stamp: object, frame: str, ns: str, index: int, kind: int) -> Marker:
+    """An ADD marker in ``frame`` with identity orientation."""
+    marker = Marker()
+    marker.header.stamp = stamp  # type: ignore[assignment]
+    marker.header.frame_id = frame
+    marker.ns = ns
+    marker.id = index
+    marker.type = kind
+    marker.action = Marker.ADD
+    marker.pose.orientation.w = 1.0
+    return marker
+
+
+def _clear(stamp: object, frame: str) -> Marker:
+    """Remove every marker this node has published."""
+    marker = Marker()
+    marker.header.stamp = stamp  # type: ignore[assignment]
+    marker.header.frame_id = frame
+    marker.action = Marker.DELETEALL
+    return marker
+
+
+def _pose(origin: np.ndarray, quat: tuple[float, float, float, float]) -> Pose:
+    """A pose message from a map position and an (x, y, z, w) quaternion."""
+    pose = Pose()
+    pose.position = Point(x=float(origin[0]), y=float(origin[1]), z=float(origin[2]))
+    pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w = quat
+    return pose
+
+
+def _sample(stamp: object, pose: Pose) -> Sample:
+    """A trail sample from a stamped pose."""
+    p, q = pose.position, pose.orientation
+    return Sample(
+        Time.from_msg(stamp).nanoseconds,  # type: ignore[arg-type]
+        float(p.x),
+        float(p.y),
+        float(p.z),
+        float(q.x),
+        float(q.y),
+        float(q.z),
+        float(q.w),
+    )
+
+
+class FoxgloveDebug(Node):
+    """Publishes developer views of the estimate, the detector and the vehicles."""
+
+    def __init__(self) -> None:
+        """Declare parameters, subscribe to the system topics and arm the debug publishers."""
+        super().__init__("foxglove_debug")
+        self.declare_parameter("rover_model", Parameter.Type.STRING)
+        self.declare_parameter("led_layout_m", Parameter.Type.DOUBLE_ARRAY)
+        self.declare_parameter("led_radius_m", 0.035)
+        self.declare_parameter("map_frame", "map")
+        self.declare_parameter("tf_wait_s", 0.3)
+        self.declare_parameter("min_step_m", 0.05)
+        self.declare_parameter("max_points", 4000)
+        self.declare_parameter("publish_period_s", 0.2)
+        self.declare_parameter("uav_path_source", "autopilot")
+        self.map = str(self.get_parameter("map_frame").value)
+        self.diameter = 2.0 * float(self.get_parameter("led_radius_m").value)
+        self.wait_ns = int(float(self.get_parameter("tf_wait_s").value) * 1e9)
+        self.step = float(self.get_parameter("min_step_m").value)
+        self.cap = int(self.get_parameter("max_points").value)
+        source = str(self.get_parameter("uav_path_source").value)
+        if source not in UAV_SOURCES:
+            raise ValueError(
+                f"uav_path_source must be one of {sorted(UAV_SOURCES)}, not {source!r}"
+            )
+
+        # Trails: path publisher, trail, changed since the last publish.
+        self.trails: dict[str, tuple[Trail, object, bool]] = {}
+        ugv_estimate = self._trail("/_debug/ugv/path_estimate")
+        self.create_subscription(
+            Odometry, "/ugv/odom", self._on_ugv_odom(ugv_estimate), qos_profile_sensor_data
+        )
+        ugv_actual = self._trail("/_debug/ugv/path_actual")
+        self.create_subscription(
+            PoseStamped, "/sim/ugv/pose", self._on_pose_stamped(ugv_actual), qos_profile_sensor_data
+        )
+        uav_topic, uav_type = UAV_SOURCES[source]
+        uav = self._trail("/_debug/uav/path")
+        on_uav = self._on_odom(uav) if uav_type is Odometry else self._on_pose_stamped(uav)
+        self.create_subscription(uav_type, uav_topic, on_uav, qos_profile_sensor_data)
+        self.create_timer(float(self.get_parameter("publish_period_s").value), self.publish_trails)
+
+        self.ugv_odom_pub = self.create_publisher(Odometry, "/_debug/ugv/odom", 10)
+
+        # Detector pose in the map.
+        self.layout = self._layout()
+        self.tf = Buffer(cache_time=Duration(seconds=10.0))
+        self.listener = TransformListener(self.tf, self, spin_thread=True)
+        self.markers_pub = self.create_publisher(MarkerArray, "/_debug/beacon/pose", 10)
+        self.beacon_odom_pub = self.create_publisher(Odometry, "/_debug/beacon/odom", 10)
+        self.create_subscription(
+            BeaconObservation, "/uav/beacon/observation", self.on_obs, qos_profile_sensor_data
+        )
+        self.pending: tuple[BeaconObservation, int] | None = None
+        self.create_timer(0.05, self.tick)
+        self.get_logger().info(f"foxglove_debug: /_debug topics, quad trail from {uav_topic}")
+
+    # --- trails ---
+
+    def _trail(self, topic: str) -> str:
+        """Arm one latched path publisher; returns the key for its callbacks."""
+        pub = self.create_publisher(Path, topic, _LATCHED)
+        self.trails[topic] = (Trail(self.step, self.cap), pub, False)
+        return topic
+
+    def _add(self, key: str, sample: Sample) -> None:
+        """Append a sample to one trail and mark it for the next publish."""
+        trail, pub, dirty = self.trails[key]
+        if trail.add(sample):
+            dirty = True
+        self.trails[key] = (trail, pub, dirty)
+
+    def _on_odom(self, key: str) -> Callable[[Odometry], None]:
+        def on(msg: Odometry) -> None:
+            self._add(key, _sample(msg.header.stamp, msg.pose.pose))
+
+        return on
+
+    def _on_ugv_odom(self, key: str) -> Callable[[Odometry], None]:
+        """The estimate trail, and the same odometry with a drawable covariance."""
+
+        def on(msg: Odometry) -> None:
+            self._add(key, _sample(msg.header.stamp, msg.pose.pose))
+            out = Odometry()
+            out.header = msg.header
+            out.child_frame_id = msg.child_frame_id
+            out.pose.pose = msg.pose.pose
+            out.pose.covariance = drawable_covariance(msg.pose.covariance)
+            out.twist.twist = msg.twist.twist
+            out.twist.covariance = drawable_covariance(msg.twist.covariance)
+            self.ugv_odom_pub.publish(out)
+
+        return on
+
+    def _on_pose_stamped(self, key: str) -> Callable[[PoseStamped], None]:
+        def on(msg: PoseStamped) -> None:
+            self._add(key, _sample(msg.header.stamp, msg.pose))
+
+        return on
+
+    def publish_trails(self) -> None:
+        """Publish each trail that gained a sample since the last period."""
+        for key, (trail, pub, dirty) in list(self.trails.items()):
+            if not dirty:
+                continue
+            pub.publish(self._path(trail))  # type: ignore[attr-defined]
+            self.trails[key] = (trail, pub, False)
+
+    def _path(self, trail: Trail) -> Path:
+        """The whole trail as one path in the map."""
+        path = Path()
+        path.header.frame_id = self.map
+        path.header.stamp = Time(nanoseconds=trail.points[-1].stamp_ns).to_msg()
+        for s in trail.points:
+            pose = PoseStamped()
+            pose.header.frame_id = self.map
+            pose.header.stamp = Time(nanoseconds=s.stamp_ns).to_msg()
+            pose.pose = _pose(np.array([s.x, s.y, s.z]), (s.qx, s.qy, s.qz, s.qw))
+            path.poses.append(pose)
+        return path
+
+    # --- detector pose ---
+
+    def _layout(self) -> np.ndarray | None:
+        """The rover LED layout, or None when ``rover_model`` is unset."""
+        model = optional_parameter(self, "rover_model")
+        if not model:
+            self.get_logger().error("rover_model is unset; /_debug/beacon topics will not publish")
+            return None
+        rover = resolve_rover(
+            model,
+            description=installed_description(str(model)),
+            led_layout_m=optional_parameter(self, "led_layout_m"),
+        )
+        self.get_logger().info(f"rover_model={rover.model} LEDs from {rover.layout_source}")
+        return rover.led_layout_body
+
+    def on_obs(self, obs: BeaconObservation) -> None:
+        """Hold the latest observation until its camera pose arrives."""
+        if self.layout is None:
+            return
+        self.pending = (obs, self.get_clock().now().nanoseconds + self.wait_ns)
+
+    def tick(self) -> None:
+        """Publish the held observation, or drop it after ``tf_wait_s``."""
+        if self.pending is None or self.layout is None:
+            return
+        obs, deadline = self.pending
+        if self.publish_beacon(obs) or self.get_clock().now().nanoseconds > deadline:
+            self.pending = None
+
+    def publish_beacon(self, obs: BeaconObservation) -> bool:
+        """Publish the detector pose for this observation. False when the camera TF is not in yet."""
+        stamp = obs.header.stamp
+        if not obs.pose_valid:
+            self.markers_pub.publish(MarkerArray(markers=[_clear(stamp, self.map)]))
+            return True
+        try:
+            cam = self.tf.lookup_transform(self.map, obs.header.frame_id, Time.from_msg(stamp))
+        except TransformException:
+            return False
+        r, t = cam.transform.rotation, cam.transform.translation
+        o = obs.pose.pose
+        origin, rotation, points = body_in_map(
+            quat_to_matrix(o.orientation.x, o.orientation.y, o.orientation.z, o.orientation.w),
+            np.array([o.position.x, o.position.y, o.position.z]),
+            quat_to_matrix(r.x, r.y, r.z, r.w),
+            np.array([t.x, t.y, t.z]),
+            self.layout,
+        )
+        quat = quat_xyzw(rotation)
+
+        arrow = _marker(stamp, self.map, POSE_NS, 0, Marker.ARROW)
+        arrow.pose = _pose(origin, quat)
+        arrow.scale.x, arrow.scale.y, arrow.scale.z = ARROW_M
+        arrow.color = ColorRGBA(r=1.0, g=0.0, b=1.0, a=1.0)
+        markers = [arrow]
+        for index, xyz in enumerate(points):
+            led = _marker(stamp, self.map, LED_NS, index + 1, Marker.SPHERE)
+            led.pose.position = Point(x=float(xyz[0]), y=float(xyz[1]), z=float(xyz[2]))
+            led.scale.x = led.scale.y = led.scale.z = self.diameter
+            led.color = _rgba(led_color(index))
+            markers.append(led)
+        self.markers_pub.publish(MarkerArray(markers=markers))
+
+        odom = Odometry()
+        odom.header.stamp = stamp
+        odom.header.frame_id = self.map
+        odom.pose.pose = _pose(origin, quat)
+        odom.pose.covariance = [0.0] * 36  # the observation's pose covariance is unmeasured
+        self.beacon_odom_pub.publish(odom)
+        return True
+
+
+def main() -> None:
+    """Run the debug views until the process is interrupted."""
+    rclpy.init()
+    node = FoxgloveDebug()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

@@ -9,14 +9,15 @@ Run commands from this `sim/` directory.
 | :--- | :--- |
 | `evadersim sim` | Start the browser session in the background; open http://localhost:8090/ |
 | `evadersim log` | Follow compose logs for the running session |
-| `evadersim test smoke` | One smoke run on a fresh stack (`record:=false`) |
-| `evadersim test track` | One track run on a fresh stack |
-| `evadersim test all` | `smoke` then `track`, each on a fresh stack |
+| `evadersim validate smoke` | One smoke run on a fresh stack (`record:=false`) |
+| `evadersim validate track` | One track run on a fresh stack |
+| `evadersim validate all` | `smoke` then `track`, each on a fresh stack |
 | `EVADER_SKIP_BUILD=1` | Skip companion/harness image rebuild |
 | `EVADER_FORCE_BUILD=1` | Rebuild even when images already exist |
 | `evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
 | `evadersim sweep` | Closed-path track grid; `evader analyze` per case, then `evader score` once (`--overnight` adds the heavy rover) |
 | `evadersim stop` / `down` | Stop containers; then `evader analyze` on the last run |
+| `evadersim build sim rqt` | Verbs run in order; the chain stops at the first failure. `log`, `rqt` and `attach` must come last |
 
 Analysis, scoring and pruning without the sim are evader-py's `evader` command ([`../evader-py/README.md`](../evader-py/README.md#the-evader-command)).
 
@@ -85,7 +86,7 @@ Every service shares the `gz` container's network namespace, so all ports below 
 | Flag | Default |
 | :--- | :--- |
 | `--rover-north`, `--rover-east`, `--rover-heading` | 3 m north, 0 east, heading 0 |
-| `--world FILE` | `assets/worlds/offroad_drive.sdf` (`air_ground` for `evadersim test`) |
+| `--world FILE` | `assets/worlds/offroad_drive.sdf` (`air_ground` for `evadersim validate`) |
 | `--rc FILE` | none; track only |
 | `--battery-low-fraction F` | `1.0` in tests |
 
@@ -128,4 +129,4 @@ The companion container mounts `sim/results/<test>/<case>/companion/` as `/log`,
 - In-container test service runs `python3 -m evadersim_py.smoke_track_runner` directly
 - `/sim/scripts/run_all_cases.sh`
 
-From the host: `evadersim test all`.
+From the host: `evadersim validate all`.

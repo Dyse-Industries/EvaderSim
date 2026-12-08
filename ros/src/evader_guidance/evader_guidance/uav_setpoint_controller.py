@@ -46,8 +46,10 @@ class UavSetpointController(LifecycleNode):
         self.velocity = None
         self.car = None
         self.track = None
+        self.mode = FlightPhase.IDLE
         self.phase = FlightPhase.IDLE
         self.target = None
+        self.velocity_cmd = None
         self.last_command_s = -math.inf
         self.timer = None
         self.pose_pub = None
@@ -142,12 +144,14 @@ class UavSetpointController(LifecycleNode):
         self.track = msg
 
     def _on_phase(self, msg: FlightPhase) -> None:
+        self.mode = msg.mode
         self.phase = msg.phase
         self.target = msg.target
+        self.velocity_cmd = msg.velocity
 
     def _on_car(self, msg: Odometry) -> None:
         self.car = car_estimate_from_odom(msg)
-        if self.phase == FlightPhase.FOLLOW:
+        if self.mode == FlightPhase.FOLLOW:
             self._command_follow()
 
     def _guided(self) -> bool:
@@ -209,12 +213,23 @@ class UavSetpointController(LifecycleNode):
         if not self._guided():
             self._log_idle("not_guided")
             return
-        if self.phase in (FlightPhase.GOTO, FlightPhase.HOLD):
+        if self.mode == FlightPhase.POSE:
             if self.target is None or self.pose is None:
                 self._log_idle("missing_pose" if self.pose is None else "missing_target")
                 return
             self._publish_pose()
-        elif self.phase == FlightPhase.FOLLOW:
+        elif self.mode == FlightPhase.VELOCITY:
+            if self.velocity_cmd is None:
+                self._log_idle("missing_velocity")
+                return
+            self.vel_pub.publish(
+                self.get_clock().now().to_msg(),
+                vx=float(self.velocity_cmd.linear.x),
+                vy=float(self.velocity_cmd.linear.y),
+                vz=float(self.velocity_cmd.linear.z),
+                yaw_rate=float(self.velocity_cmd.angular.z),
+            )
+        elif self.mode == FlightPhase.FOLLOW:
             decision = self._decision()
             if decision == law.FOLLOW:
                 if self.pose is None or self.velocity is None or self.car is None:

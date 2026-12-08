@@ -5,7 +5,7 @@ Four pipelines cover the full loop from hardware/design configs to scored runs. 
 | Pipeline | Stage | Entry | What it runs | What it produces |
 | :--- | :--- | :--- | :--- | :--- |
 | Design automation | Pre-run | `evader design` | **Declare** → **Fit** → **Synthesize** across registered models (thread-pooled per stage with stage barriers) | Validated `models/<name>.json` descriptors and `design_manifest.json` (consumed by companion and host) |
-| Sim test | Run | `evadersim test` or `evadersim sweep`, from `sim/` | Gazebo, both autopilots, and the companion. `evadersim_py` drives the car on `track`. | `run.json` with `step: done` (`status_code` 0) or a timeout (`stopped_at`, `status_code` 3). Container exits 0; host prints/returns the status. No accuracy scoring in the runner. |
+| Sim test | Run | `evadersim validate` or `evadersim sweep`, from `sim/` | Gazebo, both autopilots, and the companion. `evadersim_py` drives the car on `track`. | `run.json` with `step: done` (`status_code` 0) or a timeout (`stopped_at`, `status_code` 3). Container exits 0; host prints/returns the status. No accuracy scoring in the runner. |
 | Bag replay | Post-run | `evader analyze`, then `evader score` | Analyze one bag; score pools every analyzed run, samples draws from the pools and grades them | `runs/<stamp>/` (`manifest.json`, `models/`, `stats/`, `series/*.jsonl`); `groups/<group_id>/` (pool, `mc/`, `grade/`) plus root `index.json` |
 | Host runner | Offline | `evader scenario` | The car model and the quad plant, in process. No Gazebo and no ROS. | NEES and NIS against a chi-square band. The band is a statistic. A single seed is a demonstration. |
 
@@ -72,7 +72,7 @@ Each model design specifies the inputs and outputs of the stages it participates
 
 - **Pre-run** runs on the host and writes `config/` and `models/` before `compose up`.
 - **Run (`sim` / `test` profiles):** `gz`, `copter`, `rover`, `clock-bridge`, `companion` (mounts `config/sim.yaml` and `evader-py`, never `sim/`), `truth`, and `test` (`evadersim_py`).
-- **Post-run (`analysis` service):** the evader-py image (`evader-py/docker/Dockerfile`). evadersim runs `docker compose run --rm analysis <evader args>`: `evader analyze --run` on the last run after `evadersim test` or `evadersim stop`, and `evader score` once at the end of `evadersim sweep`. To rescore without the sim, run `evader score --root sim/results/analysis` on the host.
+- **Post-run (`analysis` service):** the evader-py image (`evader-py/docker/Dockerfile`). evadersim runs `docker compose run --rm analysis <evader args>`: `evader analyze --run` on the last run after `evadersim validate` or `evadersim stop`, and `evader score` once at the end of `evadersim sweep`. To rescore without the sim, run `evader score --root sim/results/analysis` on the host.
 
 ## Who sees truth
 
