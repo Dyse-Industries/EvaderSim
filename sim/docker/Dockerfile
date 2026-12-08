@@ -102,7 +102,7 @@ RUN git init /opt/ardupilot_gazebo \
 
 ENV GZ_VERSION=harmonic \
     GZ_SIM_SYSTEM_PLUGIN_PATH=/opt/ardupilot_gazebo/build \
-    GZ_SIM_RESOURCE_PATH=/sim/assets/models:/sim/assets/worlds:/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds
+    GZ_SIM_RESOURCE_PATH=/sim/assets/models:/description/models:/sim/assets/worlds:/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds
 
 
 # Same base digest as the companion image.
@@ -144,7 +144,7 @@ RUN /opt/.venv/bin/pip install --no-cache-dir pymavlink pyyaml
 ENV USER=root \
     GZ_VERSION=harmonic \
     GZ_PARTITION=evader \
-    GZ_SIM_RESOURCE_PATH=/sim/assets/models:/sim/assets/worlds \
+    GZ_SIM_RESOURCE_PATH=/sim/assets/models:/description/models:/sim/assets/worlds \
     FASTDDS_BUILTIN_TRANSPORTS=UDPv4
 
 

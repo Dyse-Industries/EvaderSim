@@ -29,7 +29,7 @@ reported_pose(p_true, R_true):
 | **Pre: Fit** | Static bench IMU/EKF3 log (no sim run) | `models/quad.json` (`noise.att_noise_std_rad`, `noise.pos_noise_std_m`) |
 | **Live** | `config/<sim\|field>.yaml` (`tf_wait_s`) | TF `map` → `uav/base_link` lookups in `ugv_estimator` |
 | **Post: P1 Analyze** | Recorded MCAP bag (`/uav/mavros/local_position/odom`), `truth.jsonl` | `stats/models/quad.json` (`bias_att_run`, reported-vs-truth `pos_rmse_m`, `att_rmse_rad`) |
-| **Post: P2 Pool** | Cohort `stats/models/quad.json` | `versions/<key>/models/quad.json` (pooled flight `noise.att_noise_std_rad`, `noise.pos_noise_std_m`) |
+| **Post: P2 Pool** | Cohort `stats/models/quad.json` | `cohorts/<id>/models/quad.json` (pooled flight `noise.att_noise_std_rad`, `noise.pos_noise_std_m`) |
 
 ## Open
 

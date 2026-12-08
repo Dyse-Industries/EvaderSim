@@ -11,7 +11,10 @@ python3 -m evadersim_py.smoke_track_runner
 Or via the service helper:
 
 ```bash
-/sim/scripts/run_case.sh smoke|track
+# Prefer on the host:
+evadersim test smoke|track
+# Inside the harness container the compose test service runs:
+python3 -m evadersim_py.smoke_track_runner
 ```
 
 | Path | What it is |

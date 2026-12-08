@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<!-- Synthetic heavier, slower variant of evadersim_rover: about 1.4x the chassis, 2x the
+     mass, a longer wheelbase and track, a 0.30 m shared LED edge (0.20 m on the nominal
+     rover), and reduced drive multipliers and wheel command limits so the same RC command
+     gives a slower rover. Same LED disk radius, so detection still works. Not measured. -->
+<robot name="evadersim_rover_heavy" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:include filename="rover.urdf.xacro"/>
+  <xacro:rover beacon_height="0.14" body_size="0.70 0.32 0.10" body_rgba="0.12 0.1 0.08 1"
+               mass="6.0" ixx="0.06" iyy="0.16" izz="0.2" steer_mass="0.08"
+               wheel_x="0.24" wheel_y="0.16" wheel_z="0.09" wheel_radius="0.09"
+               wheel_width="0.07" wheel_mass="0.35" wheel_i_axis="0.0012" wheel_i_radial="0.0007"
+               led_x0="0.03" led_y="0.15" shared="0.30" led_z="0.12"
+               steer_multiplier="-0.70" drive_multiplier="50.0" drive_cmd_max="3"/>
+</robot>

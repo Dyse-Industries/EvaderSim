@@ -47,8 +47,10 @@ RUN apt-get update \
         python3-wheel \
         ros-jazzy-cv-bridge \
         ros-jazzy-foxglove-bridge \
+        ros-jazzy-joint-state-publisher \
         ros-jazzy-mavros \
         ros-jazzy-mavros-msgs \
+        ros-jazzy-robot-state-publisher \
         ros-jazzy-rosbag2-storage-mcap \
         ros-jazzy-rqt \
         ros-jazzy-rqt-common-plugins \

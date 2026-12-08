@@ -7,11 +7,14 @@
 /uav/beacon_detector:
   ros__parameters:
     min_matched: 4
+    # Gazebo rover model the camera sees; selects the LED layout from the rover registry
+    # (evader_py.estimation.defaults). The launch argument rover_model replaces it.
+    rover_model: evadersim_rover
 
 # Within-run estimands for host cross-run pooling (bag-parameter-stats).
 /companion/run_stats:
   ros__parameters:
-    gate_px: 12.0
+    gate_px: 15.0
     publish_rate_hz: 1.0
     tf_rate_hz: 10.0
 
@@ -35,11 +38,15 @@
     # update_rate 30), so each frame is about one predict step. A timer predicts at this
     # rate between beacon frames so RC coasts the estimate when detections are sparse.
     process_dt_s: 0.0333333333
-    # Beacon frame origin (car base_link) above the map's z = 0: evadersim_rover/model.sdf base_link
-    # pose z 0.13 over the model origin. Assumes the map's z = 0 is the ground; not verified.
-    beacon_height_m: 0.13
-    # Nearest-centroid association gate (bring-up 10–15 px).
-    gate_px: 12.0
+    # Gazebo rover model; selects the LED layout, the beacon height above the map's z = 0
+    # (registry value; assumes the map's z = 0 is the ground, not verified) and the car
+    # coefficients from the rover registry. The launch argument rover_model replaces it.
+    rover_model: evadersim_rover
+    # Nearest-centroid association gate (bring-up 10–15 px). Raised with cam_sigma_px.
+    gate_px: 15.0
+    # Centroid measurement std written into filter R. Cohort residual std on
+    # ea2b92459a12e04c rectangle follow bags mean ~4.1 px (was sizing-note 0.3).
+    cam_sigma_px: 4.1
     # Keep predicting on RC through brief association gaps. 0.5 s cleared the filter during
     # ordinary flicker and zeroed the follow command while the car drove out of the FOV.
     lost_after_s: 5.0

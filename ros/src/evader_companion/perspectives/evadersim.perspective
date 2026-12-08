@@ -268,7 +268,7 @@
                   "type": "repr"
                 },
                 "topic": {
-                  "repr": "'/uav/bore_ir/image_raw'",
+                  "repr": "'/uav/bore_ir/debug_image'",
                   "type": "repr"
                 },
                 "zoom1": {
@@ -563,7 +563,7 @@
                   "type": "repr"
                 },
                 "topics": {
-                  "repr": "['/ugv/track_status/state', '/uav/beacon/observation/n_blobs', '/uav/beacon/observation/reprojection_rms_px']",
+                  "repr": "['/ugv/track_status/state', '/uav/beacon/observation/n_blobs', '/uav/beacon/observation/reprojection_rms_px', '/ugv/ugv_estimator/reprojection/rms_residual_px']",
                   "type": "repr"
                 }
               },

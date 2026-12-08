@@ -1,4 +1,4 @@
-"""Two-version P2->P4 cohort isolation and faithful model-parameter sensitivity tests."""
+"""Two-cohort P2->P4 isolation and faithful model-parameter sensitivity tests."""
 
 from __future__ import annotations
 
@@ -131,8 +131,8 @@ def _write_structured_replay(
 
 
 @pytest.mark.p4
-def test_two_version_cohort_isolation_and_car_param_sensitivity(tmp_path: Path) -> None:
-    """P2->P4 isolates version_key cohorts and reflects recorded car.json parameter changes."""
+def test_two_cohort_isolation_and_car_param_sensitivity(tmp_path: Path) -> None:
+    """P2->P4 isolates cohort_id cohorts and reflects recorded car.json parameter changes."""
     series = _make_synthetic_series()
     car_a = example_parameters()
     # Dramatically altered steer_gain & motor_gain so any code ignoring models/car.json fails.
@@ -141,12 +141,11 @@ def test_two_version_cohort_isolation_and_car_param_sensitivity(tmp_path: Path) 
     run_a = _write_structured_replay(tmp_path / "runs" / "run_a", "run_a", series, car_params=car_a)
     run_b = _write_structured_replay(tmp_path / "runs" / "run_b", "run_b", series, car_params=car_b)
 
-    vk_a = json.loads((run_a / "manifest.json").read_text())["version_key"]
-    vk_b = json.loads((run_b / "manifest.json").read_text())["version_key"]
-    assert vk_a != vk_b
+    cid_a = json.loads((run_a / "manifest.json").read_text())["cohort_id"]
+    cid_b = json.loads((run_b / "manifest.json").read_text())["cohort_id"]
+    assert cid_a != cid_b
 
-    pool_out = tmp_path / "pool"
-    versions_out = tmp_path / "versions"
+    cohorts_out = tmp_path / "cohorts"
     r_pool = _run(
         [
             sys.executable,
@@ -154,21 +153,18 @@ def test_two_version_cohort_isolation_and_car_param_sensitivity(tmp_path: Path) 
             "evader_py.host.pool",
             str(run_a),
             str(run_b),
-            "--out",
-            str(pool_out),
-            "--versions-out",
-            str(versions_out),
+            "--cohorts-out",
+            str(cohorts_out),
         ]
     )
     assert r_pool.returncode == 0, r_pool.stderr
-    # Multi-version pool must not emit a mixed flat distributions.json.
-    assert not (pool_out / "distributions.json").exists()
-    cohorts = json.loads((pool_out / "cohorts.json").read_text())["cohorts"]
-    assert set(cohorts) == {vk_a, vk_b}
-    assert cohorts[vk_a]["runs"] == ["run_a"]
-    assert cohorts[vk_b]["runs"] == ["run_b"]
+    index = json.loads((tmp_path / "index.json").read_text())["cohorts"]
+    assert set(index) == {cid_a, cid_b}
+    assert index[cid_a]["runs"] == ["run_a"]
+    assert index[cid_b]["runs"] == ["run_b"]
+    assert (cohorts_out / cid_a / "distributions.json").is_file()
+    assert (cohorts_out / cid_b / "distributions.json").is_file()
 
-    mc_out = tmp_path / "mc"
     r_sim = _run(
         [
             sys.executable,
@@ -176,26 +172,22 @@ def test_two_version_cohort_isolation_and_car_param_sensitivity(tmp_path: Path) 
             "evader_py.host.simulate",
             str(run_a),
             str(run_b),
-            "--pool",
-            str(pool_out),
+            "--cohorts-out",
+            str(cohorts_out),
             "--draws",
             "1",
             "--seed",
             "0",
             "--jobs",
             "1",
-            "--out",
-            str(mc_out),
         ]
     )
     assert r_sim.returncode == 0, r_sim.stderr
-    mc_cohorts = json.loads((mc_out / "cohorts.json").read_text())["cohorts"]
-    assert set(mc_cohorts) == {vk_a, vk_b}
-    # Zero legacy assumptions on structured replays.
-    assert mc_cohorts[vk_a]["legacy_assumptions"] == {"run_a": []}
-    assert mc_cohorts[vk_b]["legacy_assumptions"] == {"run_b": []}
+    summary_a = json.loads((cohorts_out / cid_a / "mc" / "summary.json").read_text())
+    summary_b = json.loads((cohorts_out / cid_b / "mc" / "summary.json").read_text())
+    assert summary_a["legacy_assumptions"] == {"run_a": []}
+    assert summary_b["legacy_assumptions"] == {"run_b": []}
 
-    grade_out = tmp_path / "grade"
     r_grade = _run(
         [
             sys.executable,
@@ -203,16 +195,13 @@ def test_two_version_cohort_isolation_and_car_param_sensitivity(tmp_path: Path) 
             "evader_py.host.grade",
             str(run_a),
             str(run_b),
-            "--mc",
-            str(mc_out),
-            "--out",
-            str(grade_out),
+            "--cohorts-out",
+            str(cohorts_out),
         ]
     )
     assert r_grade.returncode == 0, r_grade.stderr
-    assert not (grade_out / "verdict.json").exists()
-    verdict_a = json.loads((grade_out / vk_a / "verdict.json").read_text())
-    verdict_b = json.loads((grade_out / vk_b / "verdict.json").read_text())
+    verdict_a = json.loads((cohorts_out / cid_a / "grade" / "verdict.json").read_text())
+    verdict_b = json.loads((cohorts_out / cid_b / "grade" / "verdict.json").read_text())
     assert verdict_a["replays"] == ["run_a"]
     assert verdict_b["replays"] == ["run_b"]
 
@@ -228,11 +217,17 @@ def test_two_version_cohort_isolation_and_car_param_sensitivity(tmp_path: Path) 
     run_cam = _write_structured_replay(
         tmp_path / "runs" / "run_cam", "run_cam", series, car_params=car_a, camera=cam_dist
     )
-    pool_cam = tmp_path / "pool_cam"
-    mc_cam = tmp_path / "mc_cam"
+    cohorts_cam = tmp_path / "cohorts_cam"
     assert (
         _run(
-            [sys.executable, "-m", "evader_py.host.pool", str(run_cam), "--out", str(pool_cam)]
+            [
+                sys.executable,
+                "-m",
+                "evader_py.host.pool",
+                str(run_cam),
+                "--cohorts-out",
+                str(cohorts_cam),
+            ]
         ).returncode
         == 0
     )
@@ -243,43 +238,19 @@ def test_two_version_cohort_isolation_and_car_param_sensitivity(tmp_path: Path) 
                 "-m",
                 "evader_py.host.simulate",
                 str(run_cam),
-                "--pool",
-                str(pool_cam),
+                "--cohorts-out",
+                str(cohorts_cam),
                 "--draws",
                 "1",
                 "--seed",
                 "0",
                 "--jobs",
                 "1",
-                "--out",
-                str(mc_cam),
             ]
         ).returncode
         == 0
     )
-    est_a = (mc_out / vk_a / "draw_00" / "run_a" / "estimates.jsonl").read_text()
-    est_cam = (mc_cam / "draw_00" / "run_cam" / "estimates.jsonl").read_text()
+    cid_cam = json.loads((run_cam / "manifest.json").read_text())["cohort_id"]
+    est_a = (cohorts_out / cid_a / "mc" / "draw_00" / "run_a" / "estimates.jsonl").read_text()
+    est_cam = (cohorts_cam / cid_cam / "mc" / "draw_00" / "run_cam" / "estimates.jsonl").read_text()
     assert est_cam != est_a, "expected camera.json distortion to affect simulated estimates"
-
-    # Refusing cross-version mix against a single flat distributions.json.
-    flat_pool = tmp_path / "flat_pool"
-    flat_pool.mkdir()
-    (flat_pool / "distributions.json").write_text(
-        (versions_out / vk_a / "distributions.json").read_text()
-    )
-    r_bad = _run(
-        [
-            sys.executable,
-            "-m",
-            "evader_py.host.simulate",
-            str(run_a),
-            str(run_b),
-            "--pool",
-            str(flat_pool),
-            "--draws",
-            "1",
-            "--out",
-            str(tmp_path / "mc_bad"),
-        ]
-    )
-    assert r_bad.returncode != 0

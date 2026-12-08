@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 DATA_DIR = Path(__file__).parent / "data"
+PLANTED_COHORT = "planted_fixture"
 
 
 def _run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
@@ -32,28 +33,18 @@ def _write_jsonl(path: Path, rows: list[dict]) -> None:
 
 @pytest.mark.p4
 def test_p4_verdict_contract(harness_root: Path, require_path: Callable[[Path], Path]) -> None:
-    """P4 verdict contract (single-version flat or multi-version cohorts.json)."""
-    grade_dir = require_path(harness_root / "grade_latest")
-    cohorts_path = grade_dir / "cohorts.json"
-    if cohorts_path.is_file():
-        cohorts = json.loads(cohorts_path.read_text()).get("cohorts", {})
-        assert cohorts, "grade_latest/cohorts.json has no version cohorts"
-        verdict_paths = [
-            require_path(
-                Path(info["verdict_path"])
-                if Path(info["verdict_path"]).is_absolute()
-                else (grade_dir / info["verdict_path"]).resolve()
-            )
-            for info in cohorts.values()
-        ]
-    else:
-        verdict_paths = [require_path(grade_dir / "verdict.json")]
+    """P4 verdict contract under cohorts/<cohort_id>/grade/verdict.json."""
+    cohorts_dir = require_path(harness_root / "cohorts")
+    verdict_paths = sorted(cohorts_dir.glob("*/grade/verdict.json"))
+    assert verdict_paths, f"no grade/verdict.json under {cohorts_dir}"
 
     for path in verdict_paths:
+        require_path(path)
         verdict = _load_json(path)
         scored = verdict["scored_draws"]
         rmses = [row["mean_position_rmse_m"] for row in scored]
         assert rmses == sorted(rmses)
+        assert "cohort_id" in verdict
         for row in scored:
             for rid in verdict["replays"]:
                 assert rid in row["per_replay"]
@@ -64,7 +55,8 @@ def test_p4_planted_ranks_first(tmp_path: Path) -> None:
     """P4 planted truth-matching draw ranks first."""
     replay = DATA_DIR / "planted_replay"
     stamp = _load_json(replay / "source.json")["stamp"]
-    mc = tmp_path / "mc"
+    cohorts = tmp_path / "cohorts"
+    mc = cohorts / PLANTED_COHORT / "mc"
     d0 = mc / "draw_00" / stamp
     d0.mkdir(parents=True)
     (mc / "draw_00" / "draw.json").write_text(
@@ -85,21 +77,18 @@ def test_p4_planted_ranks_first(tmp_path: Path) -> None:
     # Planted estimates already match truth.jsonl in the fixture.
     shutil.copy(replay / "estimates.jsonl", d1 / "estimates.jsonl")
 
-    out = tmp_path / "out"
     result = _run(
         [
             sys.executable,
             "-m",
             "evader_py.host.grade",
             str(replay),
-            "--mc",
-            str(mc),
-            "--out",
-            str(out),
+            "--cohorts-out",
+            str(cohorts),
         ]
     )
     assert result.returncode == 0, result.stderr
-    verdict = _load_json(out / "verdict.json")
+    verdict = _load_json(cohorts / PLANTED_COHORT / "grade" / "verdict.json")
     assert verdict["reference"] == "truth"
     assert verdict["scored_draws"][0]["draw"] == "draw_01"
 
@@ -110,63 +99,61 @@ def test_p4_absurd_noise_worse_than_planted(tmp_path: Path) -> None:
     replay = DATA_DIR / "planted_replay"
     stamp = _load_json(replay / "source.json")["stamp"]
 
-    planted_mc = tmp_path / "planted_mc"
-    pdir = planted_mc / "draw_00" / stamp
+    planted_cohorts = tmp_path / "planted_cohorts"
+    pdir = planted_cohorts / PLANTED_COHORT / "mc" / "draw_00" / stamp
     pdir.mkdir(parents=True)
-    (planted_mc / "draw_00" / "draw.json").write_text(
+    (planted_cohorts / PLANTED_COHORT / "mc" / "draw_00" / "draw.json").write_text(
         json.dumps({"seed": 0, "params": {"gate_px": 5.0}, "noise": {"centroid_std_px": 0.4}})
         + "\n"
     )
     shutil.copy(replay / "estimates.jsonl", pdir / "estimates.jsonl")
-    planted_out = tmp_path / "planted_out"
     planted_grade = _run(
         [
             sys.executable,
             "-m",
             "evader_py.host.grade",
             str(replay),
-            "--mc",
-            str(planted_mc),
-            "--out",
-            str(planted_out),
+            "--cohorts-out",
+            str(planted_cohorts),
         ]
     )
     assert planted_grade.returncode == 0, planted_grade.stderr
-    planted_rmse = _load_json(planted_out / "verdict.json")["scored_draws"][0][
-        "mean_position_rmse_m"
-    ]
+    planted_rmse = _load_json(planted_cohorts / PLANTED_COHORT / "grade" / "verdict.json")[
+        "scored_draws"
+    ][0]["mean_position_rmse_m"]
 
-    absurd_mc = tmp_path / "absurd_mc"
+    absurd_cohorts = tmp_path / "absurd_cohorts"
+    absurd_src = DATA_DIR / "absurd_cohort" / PLANTED_COHORT / "distributions.json"
+    dest = absurd_cohorts / PLANTED_COHORT
+    dest.mkdir(parents=True)
+    (dest / "distributions.json").write_text(absurd_src.read_text())
     sim = _run(
         [
             sys.executable,
             "-m",
             "evader_py.host.simulate",
             str(replay),
-            "--pool",
-            str(DATA_DIR / "absurd_pool"),
+            "--cohorts-out",
+            str(absurd_cohorts),
             "--draws",
             "2",
             "--seed",
             "0",
-            "--out",
-            str(absurd_mc),
         ]
     )
     assert sim.returncode == 0, sim.stderr
-    absurd_out = tmp_path / "absurd_out"
     grade = _run(
         [
             sys.executable,
             "-m",
             "evader_py.host.grade",
             str(replay),
-            "--mc",
-            str(absurd_mc),
-            "--out",
-            str(absurd_out),
+            "--cohorts-out",
+            str(absurd_cohorts),
         ]
     )
     assert grade.returncode == 0, grade.stderr
-    absurd_rmse = _load_json(absurd_out / "verdict.json")["scored_draws"][0]["mean_position_rmse_m"]
+    absurd_rmse = _load_json(absurd_cohorts / PLANTED_COHORT / "grade" / "verdict.json")[
+        "scored_draws"
+    ][0]["mean_position_rmse_m"]
     assert absurd_rmse > planted_rmse

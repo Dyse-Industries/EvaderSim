@@ -5,8 +5,8 @@ Four pipelines cover the full loop from hardware/design configs to scored runs. 
 | Pipeline | Stage | Entry | What it runs | What it produces |
 | :--- | :--- | :--- | :--- | :--- |
 | Design automation | Pre-run | `python -m evader_py.host.design` | **Declare** → **Fit** → **Synthesize** across registered models (thread-pooled per stage with stage barriers) | Validated `models/<name>.json` descriptors and `design_manifest.json` (consumed by companion and host) |
-| Sim test | Run | `evadersim test`, from `sim/` | Gazebo, both autopilots, and the companion. `evadersim_py` drives the car on `track`. | `run.json` with `step: done` (exit 0) or a timeout (`stopped_at`, exit 3). No accuracy scoring in the runner. |
-| Bag replay (P1–P4) | Post-run | `python -m evader_py.host.analyze` | Generic P1–P4 plugin runner over recorded bags (thread-pooled per stage with stage barriers) | `runs/<run_id>/` (`manifest.json`, `models/`, `stats/`, `series/*.jsonl`) and pooled `versions/<version_key>/`. Exit 0 on valid bag + truth, exit 1 on failure. |
+| Sim test | Run | `evadersim test`, from `sim/` | Gazebo, both autopilots, and the companion. `evadersim_py` drives the car on `track`. | `run.json` with `step: done` (`status_code` 0) or a timeout (`stopped_at`, `status_code` 3). Container exits 0; host prints/returns the status. No accuracy scoring in the runner. |
+| Bag replay (P1–P4) | Post-run | `python -m evader_py.host.postrun` | P1 analyze by default; P2–P4 only when `--stages p2-p4` / `p1-p4` (or `EVADER_ANALYSIS_STAGES`) | `runs/<run_id>/` (`manifest.json`, `models/`, `stats/`, `series/*.jsonl`) and, when requested, `cohorts/<cohort_id>/` (pool + `mc/` + `grade/`) plus root `index.json`. |
 | Host runner | Offline | `python -m evader_py.host.scenario.filter_scenario_runner` | The car model and the quad plant, in process. No Gazebo and no ROS. | NEES and NIS against a chi-square band. The band is a statistic. A single seed is a demonstration. |
 
 The hand steps, the result directory, and the mission fields are [`quickstart.md`](quickstart.md). Each model design owns its own `## Pipeline Contract` (parameters, stats, and runner hooks).
@@ -42,14 +42,14 @@ run_prerun(design_cfg, registry, pool):
   for m in registry.models:
     write_repo_config(m.config_path, params[m.name])
 
-# Generic post-run runner (P1-P4, thread-pooled per stage with stage barriers)
-run_postrun(bags, registry, pool):
-  runs = pool.map(lambda bag: run_p1_models(bag, registry), bags)        # barrier: all P1 complete
-  for version_key, cohort in group_by_version(runs):
-    dists = pool.map(lambda m: m.pool(cohort), registry.stochastic)      # barrier: all P2 complete
-    mc = pool.map(lambda m: m.simulate(dists[m.name], cohort), registry.stochastic)  # barrier: all P3 complete
-    verdicts = pool.map(lambda m: m.score(mc[m.name], cohort.truth), registry.stochastic)
-    write_version_artifacts(version_key, dists, verdicts)
+# Post-run (default stages = P1 only; cohort scoring is explicit)
+run_postrun(analysis_root, bag=..., truth=..., stages="p1"):
+  analyze_bag(bag, truth) -> analysis_root/runs/<id>/
+run_postrun(analysis_root, stages="p2-p4"):
+  replays = valid(analysis_root/runs/*)   # barrier: P1 artifacts already written
+  pool(replays) -> cohorts/<cohort_id>/ + index.json
+  simulate(replays, cohorts) -> cohorts/<cohort_id>/mc/
+  grade(replays, cohorts) -> cohorts/<cohort_id>/grade/verdict.json
 ```
 
 ## Model Contract Template
@@ -63,8 +63,8 @@ The [modelling core](modelling-core-design.md) defines the common model lifecycl
 | **Pre: Synthesize** | Fitted upstream `models/*.json`, design targets | `models/<name>.json` or `config/<sim\|field>.yaml` (derived gains/gates/covariances) |
 | **Live** | `config/<sim\|field>.yaml`, `models/<name>.json` | Runtime ROS topics / TF |
 | **Post: P1 Analyze** | Recorded MCAP bag, `truth.jsonl`, `models/<name>.json` | `stats/models/<name>.json` (per-run metrics & residuals) |
-| **Post: P2 Pool** | Cohort `stats/models/<name>.json` | `versions/<key>/models/<name>.json` (pooled scalar distributions) |
-| **Post: P4 Score** | P3 MC runs, `truth.jsonl` | `verdicts/<name>.json` (ranked cohort score) |
+| **Post: P2 Pool** | Cohort `stats/models/<name>.json` | `cohorts/<id>/models/<name>.json` and `distributions.json` (pooled scalars) |
+| **Post: P4 Score** | P3 MC runs, `truth.jsonl` | `cohorts/<id>/grade/verdict.json` (ranked cohort score) |
 
 ## Docker Compose integration
 
@@ -72,7 +72,7 @@ The [modelling core](modelling-core-design.md) defines the common model lifecycl
 
 - **Pre-run** runs on the host and writes `config/` and `models/` before `compose up`.
 - **Run (`sim` / `test` profiles):** `gz`, `copter`, `rover`, `clock-bridge`, `companion` (mounts `config/sim.yaml` and `evader-py`, never `sim/`), `truth`, and `test` (`evadersim_py`).
-- **Post-run (`analysis` service):** `sim/analysis/run.sh` (or `watch.sh`) triggers P1–P4 (`analyze` → `pool` → `simulate` → `grade`) on closed bags after `evadersim stop` or `evadersim test`.
+- **Post-run (`analysis` service):** `sim/analysis/run.sh` (or `watch.sh`) runs `evader_py.host.postrun` on closed bags after `evadersim stop` or `evadersim test`. Default stages are **P1 only**; set `EVADER_ANALYSIS_STAGES=p1-p4` (or run `evadersim cohort` / `python -m evader_py.host.postrun --stages p2-p4`) for pool → simulate → grade.
 
 ## Who sees truth
 
@@ -107,7 +107,7 @@ The test process and the estimate recorder mount `sim/`. They are not the compan
 
 Commands, flags, and `run.json` fields are in [`sim/README.md`](../sim/README.md).
 
-A procedure that finishes exits 0 with `step: done` in `run.json`. Exit 3 means a step did not finish; `stopped_at` names the step. Offline accuracy scoring is not part of the runner.
+A procedure that finishes writes `step: done` and `status_code: 0` in `run.json`. `status_code: 3` means a step did not finish; `stopped_at` names the step. The test container exits 0 either way; the host CLI prints and returns the status code. Offline accuracy scoring is not part of the runner.
 
 ## Bag replay & P1–P4 pipeline
 
@@ -115,10 +115,13 @@ Run from the repository root with the host `.venv` (`pip install -e "./evader-py
 
 ```bash
 python -m evader_py.host.design CONFIG.json --out DIR [--jobs N]
+python -m evader_py.host.postrun --analysis-root DIR --bag BAG --truth PATH [--params PATH] [--stages p1]
+python -m evader_py.host.postrun --analysis-root DIR --stages p2-p4 [--draws N] [--seed INT]
+# Stage CLIs remain available for debugging:
 python -m evader_py.host.analyze path/to/bag.mcap [--truth PATH] [--params PATH] [--out DIR]
-python -m evader_py.host.pool REPLAY_DIR ... --out DIR
-python -m evader_py.host.simulate REPLAY_DIR ... --pool POOL_DIR --draws N [--seed INT] --out DIR
-python -m evader_py.host.grade REPLAY_DIR ... --mc MC_DIR --out DIR
+python -m evader_py.host.pool REPLAY_DIR ... --cohorts-out DIR
+python -m evader_py.host.simulate REPLAY_DIR ... --cohorts-out DIR --draws N [--seed INT]
+python -m evader_py.host.grade REPLAY_DIR ... --cohorts-out DIR
 ```
 
 `analyze` reruns the car filter and follow law on a recorded bag (joining truth after the filter runs) and writes `sim/results/analysis/runs/<run_id>/` (or `--out DIR`). Parameters come from `/parameter_events` in the bag, with `--params` overriding named keys.
@@ -127,22 +130,26 @@ python -m evader_py.host.grade REPLAY_DIR ... --mc MC_DIR --out DIR
 
 ```text
 runs/<run_id>/
-  manifest.json                  # model/env/sw hashes + version_key
+  manifest.json                  # model/env/sw hashes + cohort_id
   models/<name>.json             # base + params (+ optional noise / weights)
   stats/models/<name>.json       # per-model runtime & residual stats
   stats/mission.json             # run-level RMSE, lock fraction, RTF, completion
   series/{inputs,observations,estimates,truth}.jsonl
 
-versions/<version_key>/
+index.json                       # thin listing of cohort_ids + run counts
+cohorts/<cohort_id>/
   manifest.json
+  distributions.json             # P3 sampling input (MC scalars)
   models/<name>.json             # pooled distribution per scalar param/noise
   stats/{models/<name>.json, mission.json}
   run_placement.json             # descriptive per-run delta/percentile/z-score
+  mc/draw_*/                     # P3 draws
+  grade/verdict.json             # P4 ranked scores
 ```
 
 - Producers write one ordinary JSON descriptor per component; consumers read only the fields they need. Typed conversion belongs to the consumer, not the file reader.
 - Optional `weights` references an external artifact, excluded from scalar pooling. The manifest distinguishes its declared digest from a verified digest as specified in the modelling core.
-- Legacy flat files (`source.json`, `params.json`, `noise.json`, `metrics.json`, `*.jsonl`) remain supported alongside the structured layout during migration.
+- Readers still accept legacy flat files (`params.json`, `noise.json`, `metrics.json`, root `*.jsonl`) when present; new P1 writes use the structured layout only (`models/`, `stats/`, `series/`, plus `source.json` / `manifest.json`).
 
 Interactive per-component notebooks live in [`../analysis/notebooks/`](../analysis/README.md#component-notebooks-notebooks).
 

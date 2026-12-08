@@ -32,35 +32,64 @@ at rc_rate_hz. Until the first message the command is (0, 0).
 import collections
 import dataclasses
 import math
+from pathlib import Path
 
 import numpy as np
 import rclpy
+from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from builtin_interfaces.msg import Time as TimeMsg
-from geometry_msgs.msg import TransformStamped
+from geometry_msgs.msg import Point, TransformStamped
 from mavros_msgs.msg import RCIn
 from mavros_msgs.srv import MessageInterval
 from rclpy.duration import Duration
+from rclpy.exceptions import ParameterUninitializedException
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.parameter import Parameter
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.task import Future
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo
+from std_msgs.msg import Header, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from evader_interfaces.msg import BeaconObservation, TrackStatus
+from evader_interfaces.msg import BeaconObservation, RoverReprojection, TrackStatus
 from evader_msg_io import Ros2OdomPub, Ros2TrackStatusPub, YawOdom
 from evader_py.estimation import ekf
 from evader_py.estimation.beacon_detector import quat_to_matrix
 from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model
-from evader_py.estimation.defaults import (
-    SIM_LED_LAYOUT_BODY,
-    bore_camera,
-    example_parameters,
-)
+from evader_py.estimation.defaults import bore_camera
 from evader_py.estimation.rc_mapping import RcChannel, manual_command
+from evader_py.estimation.reprojection import FrameReprojection, frame_reprojection
+from evader_py.estimation.rover_config import (
+    DESCRIPTION_PACKAGE,
+    description_relpath,
+    encode_record,
+    resolve_rover,
+    resolved_config_record,
+)
 
 POSE_NAMES = ("X", "Y", "phi", "v")
+
+
+def optional_parameter(node: Node, name: str) -> object | None:
+    """Value of a parameter declared with a type and no default; None when nobody set it."""
+    try:
+        return node.get_parameter(name).value
+    except ParameterUninitializedException:
+        return None
+
+
+def installed_description(model: str | None) -> str | None:
+    """The rover's URDF from the evader_description share; None when not installed."""
+    if not model:
+        return None
+    try:
+        share = Path(get_package_share_directory(DESCRIPTION_PACKAGE))
+    except PackageNotFoundError:
+        return None
+    path = share / description_relpath(model)
+    return path.read_text() if path.is_file() else None
 
 
 class UgvEstimator(Node):
@@ -92,16 +121,20 @@ class UgvEstimator(Node):
         self.declare_parameter("throttle_rc", Parameter.Type.INTEGER_ARRAY)
         self.declare_parameter("steering_reversed_when_reversing", True)  # Rover PILOT_STEER_T 0
         self.declare_parameter("rc_rate_hz", 20.0)  # not a measured need
-        # Filter. No default where the value is a property of the vehicle or the camera:
-        # process step (the camera frame period in the sim) and the beacon frame origin height
-        # above the map's z = 0 (the model's state has no height).
+        # Filter. No default where the value is a property of the vehicle or the camera.
+        # process_dt_s: the process step (the camera frame period in the sim).
         self.declare_parameter("process_dt_s", Parameter.Type.DOUBLE)
+        # Which car: a rover registry name (evader_py.estimation.defaults). It sets the LED
+        # layout, the beacon frame origin height above the map's z = 0, and the car
+        # coefficients. No default: the field car has no registry entry yet.
+        self.declare_parameter("rover_model", Parameter.Type.STRING)
+        # Optional overrides of the registry's beacon height and LED layout (same layout
+        # parameter as the beacon detector; the two must agree).
         self.declare_parameter("beacon_height_m", Parameter.Type.DOUBLE)
-        # Same layout parameter as the beacon detector; the two must agree.
-        self.declare_parameter("led_layout_m", SIM_LED_LAYOUT_BODY.reshape(-1).tolist())
-        self.declare_parameter("gate_px", 12.0)  # nearest-centroid gate; bring-up 10–15 px
-        # Centroid measurement std (px) written into cam_sigma_px at start. Bring-up 0.3 is
-        # detector-only; under follow lean that R is too tight and the update is too corrective.
+        self.declare_parameter("led_layout_m", Parameter.Type.DOUBLE_ARRAY)
+        self.declare_parameter("gate_px", 15.0)  # nearest-centroid gate; bring-up 10–15 px
+        # Centroid measurement std (px) written into cam_sigma_px at start. Default tracks
+        # ekf.BRINGUP_SIGMA_C_PX (cohort residual ~4.1 px under follow lean).
         self.declare_parameter("cam_sigma_px", ekf.BRINGUP_SIGMA_C_PX)
         # Start std of X, Y (m), phi (rad), v (m/s). Guesses; the other states start exact.
         self.declare_parameter("initial_std", [0.05, 0.05, 0.02, 0.5])
@@ -114,14 +147,31 @@ class UgvEstimator(Node):
         self.tf_wait_ns = int(p("tf_wait_s") * 1e9)
         self.lost_after_ns = int(p("lost_after_s") * 1e9)
         self.locked_hold_ns = int(p("locked_hold_s") * 1e9)
-        self.beacon_height = p("beacon_height_m")
-        self.layout = np.array(p("led_layout_m"), dtype=np.float64).reshape(-1, 3)
+        rover = resolve_rover(
+            p("rover_model"),
+            description=installed_description(p("rover_model")),
+            led_layout_m=optional_parameter(self, "led_layout_m"),
+            beacon_height_m=optional_parameter(self, "beacon_height_m"),
+        )
+        self.beacon_height = rover.beacon_height_m
+        self.layout = rover.led_layout_body
         self.gate_px = p("gate_px")
         self.cam_sigma_px = float(p("cam_sigma_px"))
         if not math.isfinite(self.cam_sigma_px) or self.cam_sigma_px <= 0.0:
             raise ValueError("cam_sigma_px must be a positive finite centroid std, in pixels")
         self.initial_std = np.array(p("initial_std"), dtype=np.float64)
-        self.process = Model(example_parameters(), p("process_dt_s"), KINEMATIC, RK2)
+        self.process = Model(rover.parameters, p("process_dt_s"), KINEMATIC, RK2)
+        # Latched once, so every bag records the car, layout and beacon height this filter ran.
+        latched = QoSProfile(
+            depth=1,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+            reliability=ReliabilityPolicy.RELIABLE,
+        )
+        self.config_pub = self.create_publisher(String, "~/resolved_config", latched)
+        record = resolved_config_record(
+            rover, node=self.get_fully_qualified_name(), process_dt_s=self.process.dt
+        )
+        self.config_pub.publish(String(data=encode_record(record)))
         self.dt_ns = round(self.process.dt * 1e9)
         self.tf = Buffer(cache_time=Duration(seconds=10.0))
         self.listener = TransformListener(self.tf, self, spin_thread=True)
@@ -129,6 +179,7 @@ class UgvEstimator(Node):
             self, "/ugv/odom", frame_id=self.map, child_frame_id=self.car, broadcast_tf=True
         )
         self.status = Ros2TrackStatusPub(self, "/ugv/track_status", frame_id=self.map)
+        self.reprojection_pub = self.create_publisher(RoverReprojection, "~/reprojection", 10)
         self.create_subscription(BeaconObservation, "/uav/beacon/observation", self.on_obs, 10)
         self.create_subscription(CameraInfo, p("camera_info_topic"), self.on_info, 10)
         self.create_subscription(RCIn, "/ugv/mavros/rc/in", self.on_rc, 10)
@@ -154,7 +205,8 @@ class UgvEstimator(Node):
             f"process_dt_s={p('process_dt_s')} lost_after_s={p('lost_after_s')} "
             f"locked_hold_s={p('locked_hold_s')} gate_px={p('gate_px')} "
             f"cam_sigma_px={self.cam_sigma_px:g} "
-            f"beacon_height_m={p('beacon_height_m')}"
+            f"rover_model={rover.model} beacon_height_m={self.beacon_height} "
+            f"(from {rover.beacon_height_source}) led_layout_m from {rover.layout_source}"
         )
 
     def request_rc(self) -> None:
@@ -295,12 +347,16 @@ class UgvEstimator(Node):
             return  # start frame is not also pixel-updated (same centroids)
         if self._advance_to(t_ns) < 0:
             return  # older than the filter; frames arrive in stamp order, so this is a repeat
-        if len(obs.centroids_px) and self.geometry is not None:
+        if self.geometry is None:
+            self.publish(obs.header.stamp)
+            return
+        draft = ekf.pixel_draft(
+            self.estimate, self.layout, t_mc, R_mc, self.geometry, self.beacon_height
+        )
+        innov = None
+        if len(obs.centroids_px):
             centroids = np.array([[c.x, c.y] for c in obs.centroids_px], dtype=float)
             led_ids = [int(i) for i in obs.led_ids] if len(obs.led_ids) else None
-            draft = ekf.pixel_draft(
-                self.estimate, self.layout, t_mc, R_mc, self.geometry, self.beacon_height
-            )
             innov = ekf.pixel_innovation(
                 self.estimate, centroids, draft, self.gate_px, led_ids=led_ids
             )
@@ -308,6 +364,34 @@ class UgvEstimator(Node):
                 self.estimate = ekf.apply(self.estimate, innov)
                 self.last_fix = stamp
         self.publish(obs.header.stamp)
+        self.publish_reprojection(
+            obs.header,
+            frame_reprojection(
+                self.estimate,
+                draft,
+                innov,
+                self.layout,
+                t_mc,
+                R_mc,
+                self.geometry,
+                self.beacon_height,
+            ),
+        )
+
+    def publish_reprojection(self, header: Header, frame: FrameReprojection) -> None:
+        """Publish the estimate reprojected into this bore frame (the debug view draws it)."""
+        msg = RoverReprojection(header=header, updated=frame.updated)
+        msg.x_m, msg.y_m, msg.yaw_rad = frame.pose_xy_yaw
+        msg.led_ids = [int(i) for i in frame.led_ids]
+        msg.reprojected_px = [
+            Point(x=float(u), y=float(v), z=float(d))
+            for (u, v), d in zip(frame.reprojected_px, frame.depth_m, strict=True)
+        ]
+        msg.matched_led_ids = [int(i) for i in frame.matched_led_ids]
+        msg.predicted_px = [Point(x=float(u), y=float(v)) for u, v in frame.predicted_px]
+        msg.centroids_px = [Point(x=float(u), y=float(v)) for u, v in frame.centroids_px]
+        msg.rms_residual_px = frame.rms_residual_px
+        self.reprojection_pub.publish(msg)
 
     def _lose_if_stale(self, t_ns: int) -> bool:
         """Clear the estimate after lost_after_s without an association. True when cleared."""

@@ -12,16 +12,24 @@ does not invoke this script.
 Default is dry-run; pass ``--yes`` to delete. Also removes stamp-matched
 ``truth_<stamp>.jsonl`` beside the companion tree.
 
+``--stale`` instead removes replay folders under ``analysis/runs/`` whose
+``manifest.json`` was written by older manifest code: its ``schema`` differs from
+``MANIFEST_SCHEMA``, or it has no ``schema`` and lacks ``cohort_id`` or ``model``.
+Bags are kept, so those runs can be analyzed again. Quarantined folders are
+left alone (the pipeline already skips them).
+
 Examples:
   sim/analysis/prune_bags.py
   sim/analysis/prune_bags.py --yes
   sim/analysis/prune_bags.py --open --yes
   sim/analysis/prune_bags.py --results path/to/results --yes
+  sim/analysis/prune_bags.py --stale
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import shutil
 from pathlib import Path
@@ -53,8 +61,49 @@ def main(argv: list[str] | None = None) -> int:
         log.error("prune_bags: results root missing: %s", results)
         return 2
 
+    if args.stale:
+        try:
+            from evader_py.host.manifest import MANIFEST_SCHEMA
+        except ImportError as exc:
+            log.error("prune_bags: --stale needs evader_py on PYTHONPATH: %s", exc)
+            return 2
+        targets = _collect_stale(results / "analysis" / "runs", MANIFEST_SCHEMA)
+        return _report_and_delete(targets, yes=args.yes, what="stale replay folders")
     targets = _collect_corrupt(results, include_open=args.open)
     return _report_and_delete(targets, yes=args.yes)
+
+
+def _collect_stale(runs: Path, schema: int) -> list[tuple[Path, str]]:
+    """Return ``(path, reason)`` for each replay folder with an out-of-date manifest."""
+    if not runs.is_dir():
+        return []
+    found: list[tuple[Path, str]] = []
+    for run_dir in sorted(runs.iterdir()):
+        manifest = run_dir / "manifest.json"
+        if not manifest.is_file() or (run_dir / "quarantine.json").is_file():
+            continue
+        reason = _stale_reason(manifest, schema)
+        if reason is not None:
+            found.append((run_dir, reason))
+    return found
+
+
+def _stale_reason(manifest: Path, schema: int) -> str | None:
+    """Return a short reason when ``manifest`` predates the current manifest code."""
+    try:
+        data = json.loads(manifest.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        return f"manifest unreadable: {exc}"
+    if not isinstance(data, dict):
+        return "manifest is not an object"
+    if "schema" in data:
+        if data["schema"] != schema:
+            return f"manifest schema {data['schema']} (current {schema})"
+        return None
+    missing = [key for key in ("cohort_id", "model") if key not in data]
+    if missing:
+        return "manifest without schema, missing " + ", ".join(missing)
+    return None
 
 
 def _collect_corrupt(results: Path, *, include_open: bool) -> list[tuple[Path, str]]:
@@ -129,10 +178,12 @@ def _unique(items: list[tuple[Path, str]]) -> list[tuple[Path, str]]:
     return out
 
 
-def _report_and_delete(targets: list[tuple[Path, str]], *, yes: bool) -> int:
+def _report_and_delete(
+    targets: list[tuple[Path, str]], *, yes: bool, what: str = "corrupt bags"
+) -> int:
     """Print the dry-run or delete the collected paths."""
     if not targets:
-        log.info("prune_bags: no corrupt bags")
+        log.info("prune_bags: no %s", what)
         return 0
 
     mode = "DELETE" if yes else "dry-run"
@@ -165,6 +216,11 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
         "--open",
         action="store_true",
         help="also remove open bags with no metadata.yaml (use after stop|down)",
+    )
+    parser.add_argument(
+        "--stale",
+        action="store_true",
+        help="prune replay folders whose manifest predates the current schema (keeps bags)",
     )
     parser.add_argument("--results", type=Path, default=default_results, help="results root")
     return parser.parse_args(argv)

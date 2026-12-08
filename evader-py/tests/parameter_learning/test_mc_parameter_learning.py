@@ -144,9 +144,9 @@ def _build_replay_dir(spec: ScenarioSpec, replay_dir: Path) -> None:
     _write_jsonl(series / "truth.jsonl", truth)
 
 
-def _build_pool_dir(spec: ScenarioSpec, pool_dir: Path) -> None:
-    """Write a candidate P2 ``distributions.json`` purely from ``spec``."""
-    pool_dir.mkdir(parents=True, exist_ok=True)
+def _build_cohort_distributions(spec: ScenarioSpec, cohort_dir: Path) -> None:
+    """Write a candidate P2 ``distributions.json`` under ``cohort_dir`` from ``spec``."""
+    cohort_dir.mkdir(parents=True, exist_ok=True)
     distributions = {
         "centroid_std_px": _dist_entry((spec.centroid_std_px,)),
         "process_dt_s": _dist_entry((spec.dt_s,)),
@@ -163,7 +163,7 @@ def _build_pool_dir(spec: ScenarioSpec, pool_dir: Path) -> None:
         "process_noise_std_phi": _dist_entry((0.01,)),
         "process_noise_std_v": _dist_entry((0.05,)),
     }
-    (pool_dir / "distributions.json").write_text(
+    (cohort_dir / "distributions.json").write_text(
         json.dumps(distributions, indent=2) + "\n", encoding="utf-8"
     )
 
@@ -171,13 +171,13 @@ def _build_pool_dir(spec: ScenarioSpec, pool_dir: Path) -> None:
 def run_scenario(spec: ScenarioSpec, root: Path) -> dict[str, Any]:
     """Run one offline P3->P4 parameter-learning scenario from ``spec`` and return the verdict."""
     replay_dir = root / "replay"
-    pool_dir = root / "pool"
-    mc_dir = root / "mc"
-    grade_dir = root / "grade"
+    cohorts_dir = root / "cohorts"
     _build_replay_dir(spec, replay_dir)
-    _build_pool_dir(spec, pool_dir)
-    run_simulate([replay_dir], pool_dir, spec.draws, mc_dir, seed=spec.seed, jobs=1)
-    return grade_mc([replay_dir], mc_dir, grade_dir)
+    cohort_id = json.loads((replay_dir / "manifest.json").read_text(encoding="utf-8"))["cohort_id"]
+    _build_cohort_distributions(spec, cohorts_dir / cohort_id)
+    run_simulate([replay_dir], cohorts_dir, spec.draws, seed=spec.seed, jobs=1)
+    result = grade_mc([replay_dir], cohorts_dir)
+    return next(iter(result["cohorts"].values()))
 
 
 @pytest.fixture(scope="module")

@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>evader_description</name>
+  <version>0.1.0</version>
+  <description>Rover URDFs (xacro sources plus the generated model.urdf). Gazebo spawns
+    model.urdf, robot_state_publisher publishes it, and the companion nodes read the LEDs
+    from it.</description>
+  <maintainer email="noreply@example.com">EvaderSim</maintainer>
+  <license>Proprietary</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>joint_state_publisher</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

@@ -17,11 +17,12 @@ Static simulation content (not Python): Gazebo worlds, Gazebo models (`model://�
 | :--- | :--- |
 | `iris_downcam` | `iris_with_ardupilot` plus four 30 Hz cameras (60° HFOV): bore IR 1280×800 mono (companion input), bore RGB, forward IR, forward RGB |
 | `iris_with_ardupilot` | Local overlay of ArduPilot Gazebo model (`fdm_port_in` 9002, `lock_step` 0) |
-| `evadersim_rover` | 1/8 scale Ackermann car with 4-LED emissive beacon (`SIM_LED_LAYOUT_BODY`), steering on servo 1, throttle on servo 3 (`fdm_port_in` 9012, `lock_step` 0) |
 | `grid_plane` | Dark flat ground with 1 m / 5 m grid (tiled PBR; `air_ground`) |
 | `grass_plane` | Flat dry-grass ground (Fuel `grass_dry` texture, tiled PBR) |
 | `mud_box` | Flat mud patch (Fuel texture, PBR) |
 | `Oak tree`, `Pine Tree` | Fuel OpenRobotics trees for `offroad_drive` landmarks |
+
+The rovers (`evadersim_rover`, `evadersim_rover_heavy`) are URDFs in `ros/src/evader_description/models/`, because the companion publishes the same file on `/ugv/robot_description`. `sim/compose.yaml` mounts that folder at `/description/models`, and the spawner creates the rover from `/description/models/<rover_model>/model.urdf` (Gazebo converts URDF on load).
 
 ## Parameters (`params/`)
 

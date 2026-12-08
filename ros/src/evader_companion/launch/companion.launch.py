@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 import yaml
-from ament_index_python.packages import get_package_share_directory
+from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from launch import LaunchContext, LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, LogInfo, OpaqueFunction
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
@@ -63,6 +63,57 @@ def mounts(context: LaunchContext) -> list:
             )
         )
     return out
+
+
+def rover_model(context: LaunchContext) -> str:
+    """The rover_model argument, else the estimator's rover_model in the config yaml, else ""."""
+    arg = context.launch_configurations["rover_model"]
+    if arg:
+        return arg
+    name = context.launch_configurations["config"]
+    path = Path(get_package_share_directory("evader_companion")) / "config" / f"{name}.yaml"
+    with path.open() as f:
+        cfg = yaml.safe_load(f) or {}
+    node = cfg.get("/ugv/ugv_estimator") or {}
+    return str((node.get("ros__parameters") or {}).get("rover_model") or "")
+
+
+def rover_description(context: LaunchContext) -> list:
+    """Publish the rover's URDF on /ugv/robot_description and its links on TF (ugv/*).
+
+    The URDF is the file Gazebo spawns (evader_description). Joint states are all zero
+    (wheels straight, not spinning): nothing measures them in the sim or the field. The
+    estimator's map -> ugv/base_link transform places the rover.
+    """
+    model = rover_model(context)
+    if not model:
+        return [LogInfo(msg=["companion: no rover_model, so no /ugv/robot_description"])]
+    try:
+        share = Path(get_package_share_directory("evader_description"))
+    except PackageNotFoundError:
+        return [LogInfo(msg=["companion: evader_description not installed (rebuild the image)"])]
+    path = share / "models" / model / "model.urdf"
+    if not path.is_file():
+        return [LogInfo(msg=[f"companion: no description for rover_model {model} ({path})"])]
+    name = context.launch_configurations["config"]
+    params = str(Path(get_package_share_directory("evader_companion")) / "config" / f"{name}.yaml")
+    return [
+        LogInfo(msg=[f"companion: /ugv/robot_description from {path}"]),
+        field_node(
+            package="robot_state_publisher",
+            executable="robot_state_publisher",
+            name="robot_state_publisher",
+            namespace="ugv",
+            parameters=[params, {"robot_description": path.read_text(), "frame_prefix": "ugv/"}],
+        ),
+        field_node(
+            package="joint_state_publisher",
+            executable="joint_state_publisher",
+            name="joint_state_publisher",
+            namespace="ugv",
+            parameters=[params],
+        ),
+    ]
 
 
 # RGB image streams omitted from bags (operator/FPV still use them live on ROS).
@@ -171,6 +222,56 @@ def generate_launch_description() -> LaunchDescription:
             ),
         ]
 
+    def car_view_nodes(context: LaunchContext) -> list:
+        """Beacon detector and car estimator. A non-empty rover_model argument replaces the yaml's."""
+        rover = context.launch_configurations["rover_model"]
+        node_params: list = [params]
+        if rover:
+            node_params.append({"rover_model": rover})
+        return [
+            field_node(
+                package="evader_perception",
+                executable="beacon_detector",
+                name="beacon_detector",
+                namespace="uav",
+                parameters=node_params,
+                remappings=[
+                    ("image_raw", "/uav/bore_ir/image_raw"),
+                    ("camera_info", "/uav/bore_ir/camera_info"),
+                    ("observation", "/uav/beacon/observation"),
+                ],
+            ),
+            field_node(
+                package="evader_estimation",
+                executable="ugv_estimator",
+                name="ugv_estimator",
+                namespace="ugv",
+                parameters=node_params,
+            ),
+        ]
+
+    def debug_view(context: LaunchContext) -> list:
+        """Developer views: the bore debug image (drawn only while watched) and Foxglove."""
+        out: list = [
+            field_node(
+                package="evader_perception",
+                executable="bore_debug_view",
+                name="bore_debug_view",
+                namespace="uav",
+                parameters=[params],
+            )
+        ]
+        if context.launch_configurations["foxglove"] == "true":
+            out.append(
+                field_node(
+                    package="foxglove_bridge",
+                    executable="foxglove_bridge",
+                    name="foxglove_bridge",
+                    parameters=[params, {"port": 8765}],
+                )
+            )
+        return out
+
     # Every node added here takes `parameters=[params]`.
     return LaunchDescription(
         [
@@ -197,6 +298,20 @@ def generate_launch_description() -> LaunchDescription:
                 description="Run and case in the bag name, e.g. track_air_ground__n3_e0_h0",
             ),
             DeclareLaunchArgument(
+                "rover_model",
+                default_value="",
+                description=(
+                    "Rover registry name for the detector and estimator "
+                    "(evadersim_rover, evadersim_rover_heavy); empty keeps the config's"
+                ),
+            ),
+            DeclareLaunchArgument(
+                "foxglove",
+                default_value="true",
+                choices=["true", "false"],
+                description="Run foxglove_bridge on port 8765 (it sends only what a client subscribes to)",
+            ),
+            DeclareLaunchArgument(
                 "mission",
                 default_value="follow_car",
                 description="Boot mission: follow_car or none",
@@ -213,25 +328,9 @@ def generate_launch_description() -> LaunchDescription:
             OpaqueFunction(function=mounts),
             OpaqueFunction(function=recorder),
             OpaqueFunction(function=operator_ui),
-            field_node(
-                package="evader_perception",
-                executable="beacon_detector",
-                name="beacon_detector",
-                namespace="uav",
-                parameters=[params],
-                remappings=[
-                    ("image_raw", "/uav/bore_ir/image_raw"),
-                    ("camera_info", "/uav/bore_ir/camera_info"),
-                    ("observation", "/uav/beacon/observation"),
-                ],
-            ),
-            field_node(
-                package="evader_estimation",
-                executable="ugv_estimator",
-                name="ugv_estimator",
-                namespace="ugv",
-                parameters=[params],
-            ),
+            OpaqueFunction(function=car_view_nodes),
+            OpaqueFunction(function=rover_description),
+            OpaqueFunction(function=debug_view),
             field_node(
                 package="evader_estimation",
                 executable="run_stats",

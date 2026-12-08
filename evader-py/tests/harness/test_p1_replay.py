@@ -53,7 +53,7 @@ def test_p1_replay_contract(harness_root: Path, require_path: Callable[[Path], P
 
         if (folder / "manifest.json").is_file():
             manifest = _load_json(folder / "manifest.json")
-            assert "version_key" in manifest and "model" in manifest
+            assert "cohort_id" in manifest and "model" in manifest
             for name in COMPONENT_NAMES:
                 mpath = folder / "models" / f"{name}.json"
                 spath = folder / "stats" / "models" / f"{name}.json"

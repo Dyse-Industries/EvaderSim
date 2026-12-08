@@ -2,7 +2,7 @@
 
 No model base class: components register plain callables for the stages they participate in.
 Each stage executes in a ``ThreadPoolExecutor`` and joins at a stage barrier before the next
-stage begins.
+stage begins. Post-run orchestration is ``evader_py.host.postrun.run_postrun``.
 """
 
 from __future__ import annotations

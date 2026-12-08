@@ -148,7 +148,7 @@ class Config:
     # Filter.
     gate_px: float = 5.0
     filter_centroid_std_px: float | None = (
-        None  # the filter's cam_sigma_px; None keeps the bring-up 0.3
+        None  # the filter's cam_sigma_px; None keeps BRINGUP_SIGMA_C_PX
     )
     initial_std: tuple[float, float, float, float] = (
         0.01,
@@ -618,7 +618,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         "--filter-centroid-std-px",
         type=float,
         default=None,
-        help="the filter's assumed centroid std; default keeps the bring-up 0.3 px",
+        help="the filter's assumed centroid std; default keeps BRINGUP_SIGMA_C_PX",
     )
     parser.add_argument("--centroid-std-px", type=float, default=defaults.centroid_std_px)
     parser.add_argument("--led-drop", type=float, default=defaults.led_drop_probability)

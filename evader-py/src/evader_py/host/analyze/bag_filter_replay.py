@@ -13,11 +13,19 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model, State
+from evader_py.estimation.car_dynamics import (
+    KINEMATIC,
+    RK2,
+    Model,
+    Parameters,
+    State,
+    car_from_descriptor,
+)
 from evader_py.estimation.defaults import (
     SIM_LED_LAYOUT_BODY,
+    RoverPlatform,
     bore_camera,
-    example_parameters,
+    rover_platform,
 )
 from evader_py.estimation.ekf import (
     BRINGUP_SIGMA_C_PX,
@@ -41,6 +49,35 @@ POSE_NAMES = ("X", "Y", "phi", "v")
 NEES_NAMES = ("X", "Y", "phi")
 
 
+def _platform_from_params(params: dict) -> RoverPlatform:
+    """Resolve rover platform from ``params['rover_model']`` (default nominal)."""
+    return rover_platform(params.get("rover_model"))
+
+
+def _car_record(params: dict) -> dict:
+    """The companion's car descriptor, carried into params.json when the bag recorded one."""
+    car = params.get("car_descriptor")
+    return {} if car is None else {"car_descriptor": car}
+
+
+def _car_parameters(params: dict) -> Parameters:
+    """The car the companion ran (its resolved-config record), else the registry entry."""
+    if params.get("car_descriptor") is not None:
+        return car_from_descriptor(params["car_descriptor"])[0]
+    return _platform_from_params(params).parameters()
+
+
+def _process_noise(params: dict) -> dict[str, float]:
+    """Filter process noise: the defaults, overridden by finite non-negative values in params."""
+    process_noise = {name: float(PROCESS_NOISE_STD[name]) for name in ("X", "Y", "phi", "v")}
+    raw_q = params.get("process_noise_std")
+    if isinstance(raw_q, dict):
+        for name in process_noise:
+            if name in raw_q and math.isfinite(float(raw_q[name])) and float(raw_q[name]) >= 0.0:
+                process_noise[name] = float(raw_q[name])
+    return process_noise
+
+
 def build_p1_bundle(data: dict, params: dict, truth_rows: list[dict]) -> dict:
     """Run P1 filter replay and build all replay_folder payloads."""
     record = replay_consistency(data, params)
@@ -52,18 +89,14 @@ def build_p1_bundle(data: dict, params: dict, truth_rows: list[dict]) -> dict:
         raise ValueError("truth does not overlap replay timestamps")
 
     geometry: CameraGeometry = record["geometry"]
-    layout = np.asarray(SIM_LED_LAYOUT_BODY, float)
-    beacon_height_m = float(params["beacon_height_m"])
+    platform = _platform_from_params(params)
+    layout = np.asarray(params.get("led_positions_body_m", platform.led_layout_body), float)
+    beacon_height_m = float(params.get("beacon_height_m", platform.beacon_height_m))
 
     cam_sigma = float(params.get("cam_sigma_px", BRINGUP_SIGMA_C_PX))
     if not math.isfinite(cam_sigma) or cam_sigma <= 0.0:
         cam_sigma = float(BRINGUP_SIGMA_C_PX)
-    process_noise = {name: float(PROCESS_NOISE_STD[name]) for name in ("X", "Y", "phi", "v")}
-    raw_q = params.get("process_noise_std")
-    if isinstance(raw_q, dict):
-        for name in process_noise:
-            if name in raw_q and math.isfinite(float(raw_q[name])) and float(raw_q[name]) >= 0.0:
-                process_noise[name] = float(raw_q[name])
+    process_noise = _process_noise(params)
 
     params_out = {
         "process_dt_s": float(params["process_dt_s"]),
@@ -85,6 +118,8 @@ def build_p1_bundle(data: dict, params: dict, truth_rows: list[dict]) -> dict:
             "cy": float(geometry.cy),
         },
         "led_positions_body_m": layout.tolist(),
+        "rover_model": str(params.get("rover_model") or platform.model),
+        **_car_record(params),
     }
 
     truth_table = joined["truth_table"]
@@ -178,7 +213,8 @@ def build_p1_bundle(data: dict, params: dict, truth_rows: list[dict]) -> dict:
 def replay_consistency(data: dict, params: dict) -> dict:
     """The ``ugv_estimator`` loop on the bag's observations. Recorded odom is compared here."""
     geometry = _geometry(data.get("camera"))
-    process = Model(example_parameters(), float(params["process_dt_s"]), KINEMATIC, RK2)
+    car_params = _car_parameters(params)
+    process = Model(car_params, float(params["process_dt_s"]), KINEMATIC, RK2)
     rows, skipped, losses = _filter_rows(data, params, geometry, process)
     return {
         "rows": rows,
@@ -398,7 +434,8 @@ def _filter_rows(
     data: dict, params: dict, geometry: CameraGeometry, process: Model
 ) -> tuple[list[dict], int, int]:
     lost_ns = round(float(params["lost_after_s"]) * 1e9)
-    layout = np.asarray(SIM_LED_LAYOUT_BODY, float)
+    platform = _platform_from_params(params)
+    layout = np.asarray(params.get("led_positions_body_m", platform.led_layout_body), float)
     run = _Run(None, 0, None, 0)
     rows: list[dict] = []
     skipped = 0

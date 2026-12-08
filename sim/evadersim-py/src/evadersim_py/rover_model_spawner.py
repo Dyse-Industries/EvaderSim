@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import math
 import subprocess
 import sys
 import time
@@ -25,6 +24,7 @@ from typing import Any
 
 from evadersim_py import mavlink_connect
 from evadersim_py.gz_port_ready import gz_world_up, tcp_up, udp_port_bound
+from evadersim_py.gz_rover_spawn import spawn_request
 
 log = logging.getLogger(__name__)
 
@@ -39,13 +39,16 @@ def wait_for(check: Callable[[], bool], timeout: float, what: str) -> None:
     sys.exit(f"timed out waiting for {what}")
 
 
-def spawn_rover(north: float, east: float, yaw_deg: float, world: str) -> None:
+def spawn_rover(
+    north: float,
+    east: float,
+    yaw_deg: float,
+    world: str,
+    *,
+    model: str = "evadersim_rover",
+) -> None:
     """Create the rover in the Gazebo world at that north, east, and heading."""
-    yaw_enu = math.pi / 2 - math.radians(yaw_deg)
-    req = (
-        f'sdf_filename: "model://evadersim_rover", name: "rover", pose: {{position: {{x: {east}, '
-        f"y: {north}, z: 0.02}}, orientation: {{z: {math.sin(yaw_enu / 2)}, w: {math.cos(yaw_enu / 2)}}}}}"
-    )
+    req = spawn_request(model or "evadersim_rover", east, north, yaw_deg)
     out = subprocess.run(
         [
             "gz",
@@ -83,6 +86,11 @@ def main() -> None:
     ap.add_argument("--rover-north", type=float, default=3.0)
     ap.add_argument("--rover-east", type=float, default=0.0)
     ap.add_argument("--rover-heading", type=float, default=0.0, help="degrees from north")
+    ap.add_argument(
+        "--rover-model",
+        default="evadersim_rover",
+        help="Gazebo model:// name (evadersim_rover or evadersim_rover_heavy)",
+    )
     ap.add_argument("--quad", default="tcp:127.0.0.1:5760")
     ap.add_argument("--rover", default="tcp:127.0.0.1:5770")
     a = ap.parse_args()
@@ -91,7 +99,7 @@ def main() -> None:
     if udp_port_bound(9012):
         log.info("rover already present (UDP 9012 bound)")
     else:
-        spawn_rover(a.rover_north, a.rover_east, a.rover_heading, a.world)
+        spawn_rover(a.rover_north, a.rover_east, a.rover_heading, a.world, model=a.rover_model)
     host, port = a.rover.split(":")[1:]
     wait_for(lambda: tcp_up(host, int(port)), 300, "the rover autopilot")
     rover = mavlink_connect.connect(a.rover)  # the rover's SITL boots once this connects

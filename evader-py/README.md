@@ -30,7 +30,7 @@ Nodes import `estimation` and `guidance`. Everything under `host` stays off the 
 | Module | Does | Written model |
 | :--- | :--- | :--- |
 | `host.descriptors` | Pure-stdlib JSON descriptor read/write and component registry | [`modelling-core-design.md`](../documentation/modelling-core-design.md) |
-| `host.manifest` | Pure-stdlib manifest hashing, `version_key`, and weights version/SHA-256 checks | [`modelling-core-design.md`](../documentation/modelling-core-design.md) |
+| `host.manifest` | Pure-stdlib manifest hashing, `cohort_id`, and weights-tag/SHA-256 checks | [`modelling-core-design.md`](../documentation/modelling-core-design.md) |
 | `host.pipeline` | Generic thread-pooled stage runner (`run_prerun`, `run_stage_pool`) | [`pipelines.md`](../documentation/pipelines.md) |
 | `host.design` | Pre-run `Declare → Fit → Synthesize` CLI (`.parm` parsing + validated `models/*.json`) | [`pipelines.md`](../documentation/pipelines.md) |
 | `host.analyzers` | Thread-pooled per-model and mission behavioral analyzers (P1) | [`pipelines.md`](../documentation/pipelines.md) |
@@ -39,10 +39,11 @@ Nodes import `estimation` and `guidance`. Everything under `host` stays off the 
 | `host.stats.tracking` | Viewing-setpoint error after a position loop | [`pipelines.md`](../documentation/pipelines.md) |
 | `host.stats.param_stats` | Pool bags into one analysis folder | [`pipelines.md`](../documentation/pipelines.md) |
 | `host.scenario` | Multi-seed runner and offline 3D replay page | [`pipelines.md`](../documentation/pipelines.md) |
+| `host.postrun` | Post-run orchestrator (default P1; optional P2–P4) | [`pipelines.md`](../documentation/pipelines.md) |
 | `host.analyze` | P1: One bag → structured `runs/<run_id>/` replay folder | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.pool` | P2: Cohort pooling by `version_key`, `run_placement.json`, MC distributions | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.simulate` | P3: Monte Carlo replay simulation across pooled distributions | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.grade` | P4: Score MC draws against truth and emit `verdict.json` | [`pipelines.md`](../documentation/pipelines.md) |
+| `host.pool` | P2: Cohort pooling by `cohort_id` into `cohorts/<id>/`, `run_placement.json`, MC distributions | [`pipelines.md`](../documentation/pipelines.md) |
+| `host.simulate` | P3: Monte Carlo replay simulation into `cohorts/<id>/mc/` | [`pipelines.md`](../documentation/pipelines.md) |
+| `host.grade` | P4: Score MC draws against truth into `cohorts/<id>/grade/verdict.json` | [`pipelines.md`](../documentation/pipelines.md) |
 
 ## Install
 
@@ -66,6 +67,8 @@ The formatter and the style check are host tools. Python versions and style rule
 
 ```bash
 python -m evader_py.host.design CONFIG.json --out DIR [--jobs N]
+python -m evader_py.host.postrun --analysis-root DIR --bag BAG --truth PATH [--stages p1]
+python -m evader_py.host.postrun --analysis-root DIR --stages p2-p4 [--draws N]
 python -m evader_py.host.analyze BAG [--truth PATH] [--params PATH] [--out DIR]
 python -m evader_py.host.pool REPLAY_DIR ... --out DIR
 python -m evader_py.host.simulate REPLAY_DIR ... --pool POOL_DIR --draws N [--seed INT] --out DIR

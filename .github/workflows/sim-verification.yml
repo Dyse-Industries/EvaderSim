@@ -161,6 +161,17 @@ jobs:
         env:
           EVADER_ANALYSIS_STRICT: "1"
 
+      - name: Heavy rover matched case
+        run: |
+          evadersim cohort \
+            --shapes rectangle \
+            --sizes medium \
+            --speeds nominal \
+            --seeds 1 \
+            --rover-model evadersim_rover_heavy
+        env:
+          EVADER_ANALYSIS_STRICT: "1"
+
       - name: Estimator gate (P1–P4 harness contract, 9 checks)
         id: estimator
         continue-on-error: true
@@ -194,11 +205,27 @@ jobs:
           echo "$code" > /tmp/detector_gate.code
           exit "$code"
 
+      - name: Rover platform variant gate
+        id: platform
+        continue-on-error: true
+        run: |
+          set +e
+          python -m pytest \
+            evader-py/tests/harness/test_rover_platform_variant.py \
+            --harness-root="${ANALYSIS_ROOT}" \
+            --harness-require \
+            -q --tb=short
+          code=$?
+          echo "status=$([[ $code -eq 0 ]] && echo PASS || echo FAIL)" >> "$GITHUB_OUTPUT"
+          echo "$code" > /tmp/platform_gate.code
+          exit "$code"
+
       - name: Write component step summary
         if: ${{ !cancelled() }}
         env:
           DETECTOR_STATUS: ${{ steps.detector.outputs.status }}
           ESTIMATOR_STATUS: ${{ steps.estimator.outputs.status }}
+          PLATFORM_STATUS: ${{ steps.platform.outputs.status }}
         run: |
           python - <<'PY'
           import json
@@ -216,14 +243,9 @@ jobs:
           # Detector: P2 pool + P1 residual counts
           det = os.environ.get("DETECTOR_STATUS", "SKIP")
           det_metrics = "_missing artifacts_"
-          pool_path = root / "pool_latest" / "distributions.json"
-          pool_cohorts = root / "pool_latest" / "cohorts.json"
-          if not pool_path.is_file() and pool_cohorts.is_file():
-              first = next(iter(json.loads(pool_cohorts.read_text()).get("cohorts", {}).values()), None)
-              if first and first.get("distributions_path"):
-                  p = Path(first["distributions_path"])
-                  pool_path = p if p.is_absolute() else (pool_cohorts.parent / p).resolve()
-          if pool_path.is_file():
+          cohorts_dir = root / "cohorts"
+          pool_path = next(iter(sorted(cohorts_dir.glob("*/distributions.json"))), None)
+          if pool_path is not None and pool_path.is_file():
               dist = json.loads(pool_path.read_text())
               cs = dist.get("centroid_std_px", {})
               n_res = []
@@ -247,14 +269,8 @@ jobs:
           # Estimator: P4 top draw
           est = os.environ.get("ESTIMATOR_STATUS", "SKIP")
           est_metrics = "_missing verdict_"
-          verdict_path = root / "grade_latest" / "verdict.json"
-          grade_cohorts = root / "grade_latest" / "cohorts.json"
-          if not verdict_path.is_file() and grade_cohorts.is_file():
-              first = next(iter(json.loads(grade_cohorts.read_text()).get("cohorts", {}).values()), None)
-              if first and first.get("verdict_path"):
-                  p = Path(first["verdict_path"])
-                  verdict_path = p if p.is_absolute() else (grade_cohorts.parent / p).resolve()
-          if verdict_path.is_file():
+          verdict_path = next(iter(sorted(cohorts_dir.glob("*/grade/verdict.json"))), None)
+          if verdict_path is not None and verdict_path.is_file():
               top = json.loads(verdict_path.read_text())["scored_draws"][0]
               est_metrics = (
                   f"`mean_position_rmse_m`={top.get('mean_position_rmse_m')}; "
@@ -264,7 +280,22 @@ jobs:
               )
           lines.append(f"| **Estimator** | {est} | {est_metrics} |")
 
-          lines.extend(["", f"Artifacts under `{root}/pool_latest` and `{root}/grade_latest`."])
+          plat = os.environ.get("PLATFORM_STATUS", "SKIP")
+          plat_metrics = "_missing platform pair_"
+          runs = root / "runs"
+          if runs.is_dir():
+              models = set()
+              for folder in runs.iterdir():
+                  man = folder / "manifest.json"
+                  if not man.is_file():
+                      continue
+                  env = json.loads(man.read_text()).get("env") or {}
+                  if env.get("rover_model"):
+                      models.add(env["rover_model"])
+              plat_metrics = f"rover_models={sorted(models)}; gate → {plat}"
+          lines.append(f"| **Rover platform** | {plat} | {plat_metrics} |")
+
+          lines.extend(["", f"Artifacts under `{root}/cohorts/`."])
           summary = "\n".join(lines) + "\n"
           path = os.environ["GITHUB_STEP_SUMMARY"]
           with open(path, "a", encoding="utf-8") as fh:
@@ -272,14 +303,13 @@ jobs:
           print(summary)
           PY
 
-      - name: Upload pool_latest and grade_latest
+      - name: Upload cohorts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: sim-verification-${{ github.run_id }}
           path: |
-            ${{ env.ANALYSIS_ROOT }}/pool_latest/
-            ${{ env.ANALYSIS_ROOT }}/grade_latest/
+            ${{ env.ANALYSIS_ROOT }}/cohorts/
           if-no-files-found: warn
           retention-days: 14
 
@@ -287,7 +317,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           fail=0
-          for f in /tmp/detector_gate.code /tmp/estimator_gate.code; do
+          for f in /tmp/detector_gate.code /tmp/estimator_gate.code /tmp/platform_gate.code; do
             if [[ -f "$f" ]] && [[ "$(cat "$f")" != "0" ]]; then
               echo "gate failed: $f -> $(cat "$f")"
               fail=1

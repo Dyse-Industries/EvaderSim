@@ -16,6 +16,7 @@ setup(
     entry_points={
         "console_scripts": [
             "beacon_detector = evader_perception.beacon_detector:main",
+            "bore_debug_view = evader_perception.bore_debug_view:main",
         ]
     },
 )

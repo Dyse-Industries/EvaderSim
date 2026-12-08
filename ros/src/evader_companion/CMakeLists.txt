@@ -3,6 +3,6 @@ project(evader_companion)
 
 find_package(ament_cmake REQUIRED)
 
-install(DIRECTORY launch config perspectives DESTINATION share/${PROJECT_NAME})
+install(DIRECTORY launch config perspectives foxglove DESTINATION share/${PROJECT_NAME})
 
 ament_package()

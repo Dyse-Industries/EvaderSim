@@ -1,0 +1,201 @@
+<?xml version="1.0"?>
+<!-- Ackermann rover with a 4-LED roof beacon, for Gazebo (through libsdformat's URDF
+     conversion), robot_state_publisher, RViz, Foxglove and the companion nodes.
+
+     Frames. base_link is the beacon frame: the LED positions are in it, and the car
+     estimator publishes map -> ugv/base_link. base_footprint is the ground point under it,
+     so the beacon height is the base_link -> base_footprint distance. Each LED is a link
+     led_<i>; i is the LED index the detector and filter use.
+
+     LED layout: two triangles sharing an edge (Mr Scott, 2026-12-03). led_0 = right-angle
+     vertex on the shared edge, led_1 = other end of the shared edge, led_2 = equilateral
+     apex (forward), led_3 = right-triangle third vertex (rearward). Emissive white disks
+     (radius 0.035 m, axis +z) stand in for 850 nm LEDs behind a bandpass filter; the radius
+     is sized for about a 4 px disk from 20 m with the bore camera, not a measured lamp.
+
+     Chassis, mass, wheel and drive values are placeholders, not measured.
+
+     Edit this macro or a rover's .urdf.xacro, then regenerate that rover's model.urdf:
+       xacro urdf/<rover>.urdf.xacro > models/<rover>/model.urdf
+     A test fails while a model.urdf differs from its xacro output. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:macro name="inertia_box" params="mass ixx iyy izz">
+    <inertial>
+      <mass value="${mass}"/>
+      <inertia ixx="${ixx}" ixy="0" ixz="0" iyy="${iyy}" iyz="0" izz="${izz}"/>
+    </inertial>
+  </xacro:macro>
+
+  <!-- A massless-in-practice link. Gazebo gives a link with no inertial 1 kg, so these
+       carry 1 g. -->
+  <xacro:macro name="tiny_inertial">
+    <xacro:inertia_box mass="0.001" ixx="1e-9" iyy="1e-9" izz="1e-9"/>
+  </xacro:macro>
+
+  <xacro:macro name="led" params="index x y z">
+    <link name="led_${index}">
+      <visual>
+        <geometry><cylinder radius="0.035" length="0.002"/></geometry>
+        <material name="led_white"><color rgba="1 1 1 1"/></material>
+      </visual>
+      <xacro:tiny_inertial/>
+    </link>
+    <joint name="led_${index}_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="led_${index}"/>
+      <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+    </joint>
+    <!-- Kept as its own Gazebo link, so the emissive material below reaches only the LED
+         and not every base_link visual. -->
+    <gazebo reference="led_${index}_joint">
+      <preserveFixedJoint>true</preserveFixedJoint>
+    </gazebo>
+    <gazebo reference="led_${index}">
+      <visual>
+        <cast_shadows>false</cast_shadows>
+        <material>
+          <ambient>1 1 1 1</ambient>
+          <diffuse>1 1 1 1</diffuse>
+          <emissive>1 1 1 1</emissive>
+        </material>
+      </visual>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:macro name="wheel" params="name parent x y z radius width mass i_axis i_radial">
+    <link name="${name}">
+      <visual>
+        <origin xyz="0 0 0" rpy="${-pi/2} 0 0"/>
+        <geometry><cylinder radius="${radius}" length="${width}"/></geometry>
+        <material name="tyre"><color rgba="0.05 0.05 0.05 1"/></material>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0" rpy="${-pi/2} 0 0"/>
+        <geometry><cylinder radius="${radius}" length="${width}"/></geometry>
+      </collision>
+      <xacro:inertia_box mass="${mass}" ixx="${i_radial}" iyy="${i_axis}" izz="${i_radial}"/>
+    </link>
+    <joint name="${name}_joint" type="continuous">
+      <parent link="${parent}"/>
+      <child link="${name}"/>
+      <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+    </joint>
+    <gazebo reference="${name}">
+      <mu1>1.0</mu1>
+      <mu2>1.0</mu2>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:macro name="steer" params="side x y z mass">
+    <link name="front_${side}_steer">
+      <xacro:inertia_box mass="${mass}" ixx="1e-05" iyy="1e-05" izz="1e-05"/>
+    </link>
+    <joint name="front_${side}_steering_joint" type="revolute">
+      <parent link="base_link"/>
+      <child link="front_${side}_steer"/>
+      <origin xyz="${x} ${y} ${z}" rpy="0 0 0"/>
+      <axis xyz="0 0 1"/>
+      <!-- effort and velocity are required in URDF; large values leave the joint unlimited
+           as the SDF model was. -->
+      <limit lower="-0.6" upper="0.6" effort="1e6" velocity="1e6"/>
+    </joint>
+  </xacro:macro>
+
+  <!-- ArduPilot steering (channel 0) or drive (channel 2) control of one joint. -->
+  <xacro:macro name="control" params="channel joint multiplier type p i d cmd_max">
+    <control channel="${channel}">
+      <jointName>${joint}</jointName>
+      <useForce>1</useForce>
+      <multiplier>${multiplier}</multiplier>
+      <offset>-0.5</offset>
+      <servo_min>1000</servo_min>
+      <servo_max>2000</servo_max>
+      <type>${type}</type>
+      <p_gain>${p}</p_gain><i_gain>${i}</i_gain><d_gain>${d}</d_gain>
+      <i_max>1</i_max><i_min>-1</i_min>
+      <cmd_max>${cmd_max}</cmd_max><cmd_min>${-cmd_max}</cmd_min>
+    </control>
+  </xacro:macro>
+
+  <!-- beacon_height: base_link above the ground. wheel_z: wheel centre above the ground.
+       led_x0, led_y: the shared edge (led_0 at y = -led_y, led_1 at y = +led_y);
+       shared = shared edge length; led_z: LED plane above base_link. -->
+  <xacro:macro name="rover" params="beacon_height body_size body_rgba mass ixx iyy izz
+                                     steer_mass wheel_x wheel_y wheel_z wheel_radius
+                                     wheel_width wheel_mass wheel_i_axis wheel_i_radial
+                                     led_x0 led_y shared led_z
+                                     steer_multiplier drive_multiplier drive_cmd_max">
+    <link name="base_link">
+      <visual>
+        <geometry><box size="${body_size}"/></geometry>
+        <material name="body"><color rgba="${body_rgba}"/></material>
+      </visual>
+      <collision>
+        <geometry><box size="${body_size}"/></geometry>
+      </collision>
+      <xacro:inertia_box mass="${mass}" ixx="${ixx}" iyy="${iyy}" izz="${izz}"/>
+    </link>
+    <gazebo reference="base_link">
+      <sensor name="imu_sensor" type="imu">
+        <pose>0 0 0 ${pi} 0 0</pose>
+        <always_on>1</always_on>
+        <update_rate>1000</update_rate>
+      </sensor>
+    </gazebo>
+
+    <link name="base_footprint"/>
+    <joint name="base_footprint_joint" type="fixed">
+      <parent link="base_link"/>
+      <child link="base_footprint"/>
+      <origin xyz="0 0 ${-beacon_height}" rpy="0 0 0"/>
+    </joint>
+
+    <xacro:led index="0" x="${led_x0}" y="${-led_y}" z="${led_z}"/>
+    <xacro:led index="1" x="${led_x0}" y="${led_y}" z="${led_z}"/>
+    <xacro:led index="2" x="${led_x0 + shared * sqrt(3.0) / 2.0}" y="0" z="${led_z}"/>
+    <xacro:led index="3" x="${led_x0 - shared}" y="${-led_y}" z="${led_z}"/>
+
+    <xacro:property name="wz" value="${wheel_z - beacon_height}"/>
+    <xacro:steer side="left" x="${wheel_x}" y="${wheel_y}" z="${wz}" mass="${steer_mass}"/>
+    <xacro:steer side="right" x="${wheel_x}" y="${-wheel_y}" z="${wz}" mass="${steer_mass}"/>
+    <xacro:wheel name="front_left_wheel" parent="front_left_steer" x="0" y="0" z="0"
+                 radius="${wheel_radius}" width="${wheel_width}" mass="${wheel_mass}"
+                 i_axis="${wheel_i_axis}" i_radial="${wheel_i_radial}"/>
+    <xacro:wheel name="front_right_wheel" parent="front_right_steer" x="0" y="0" z="0"
+                 radius="${wheel_radius}" width="${wheel_width}" mass="${wheel_mass}"
+                 i_axis="${wheel_i_axis}" i_radial="${wheel_i_radial}"/>
+    <xacro:wheel name="rear_left_wheel" parent="base_link" x="${-wheel_x}" y="${wheel_y}" z="${wz}"
+                 radius="${wheel_radius}" width="${wheel_width}" mass="${wheel_mass}"
+                 i_axis="${wheel_i_axis}" i_radial="${wheel_i_radial}"/>
+    <xacro:wheel name="rear_right_wheel" parent="base_link" x="${-wheel_x}" y="${-wheel_y}" z="${wz}"
+                 radius="${wheel_radius}" width="${wheel_width}" mass="${wheel_mass}"
+                 i_axis="${wheel_i_axis}" i_radial="${wheel_i_radial}"/>
+
+    <!-- Actuator mapping and joint gains: starting values from the simulation guide
+         (section 4.1). Not tuned or measured; uncertainty unknown. ArduPilotPlugin
+         POSITION+useForce control only acts on joints that have a JointPosition component;
+         the joint state publisher system creates it. Without it the steering never moves. -->
+    <gazebo>
+      <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher"/>
+      <plugin name="ArduPilotPlugin" filename="ArduPilotPlugin">
+        <fdm_addr>127.0.0.1</fdm_addr>
+        <fdm_port_in>9012</fdm_port_in>
+        <connectionTimeoutMaxCount>5</connectionTimeoutMaxCount>
+        <lock_step>0</lock_step>
+        <modelXYZToAirplaneXForwardZDown degrees="true">0 0 0 180 0 0</modelXYZToAirplaneXForwardZDown>
+        <gazeboXYZToNED degrees="true">0 0 0 180 0 90</gazeboXYZToNED>
+        <imuName>base_link::imu_sensor</imuName>
+        <xacro:control channel="0" joint="front_left_steering_joint" multiplier="${steer_multiplier}"
+                       type="POSITION" p="20.0" i="0.0" d="0.5" cmd_max="10"/>
+        <xacro:control channel="0" joint="front_right_steering_joint" multiplier="${steer_multiplier}"
+                       type="POSITION" p="20.0" i="0.0" d="0.5" cmd_max="10"/>
+        <xacro:control channel="2" joint="rear_left_wheel_joint" multiplier="${drive_multiplier}"
+                       type="VELOCITY" p="2.0" i="0.1" d="0.0" cmd_max="${drive_cmd_max}"/>
+        <xacro:control channel="2" joint="rear_right_wheel_joint" multiplier="${drive_multiplier}"
+                       type="VELOCITY" p="2.0" i="0.1" d="0.0" cmd_max="${drive_cmd_max}"/>
+      </plugin>
+    </gazebo>
+  </xacro:macro>
+</robot>

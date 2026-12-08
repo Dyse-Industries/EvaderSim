@@ -10,6 +10,7 @@ pose = {
     "e": float(os.environ.get("ROVER_EAST", "0")),
     "yaw_deg": float(os.environ.get("ROVER_HEADING", "0")),
 }
-print(spawn_rover(pose, os.environ.get("WORLD_NAME", "air_ground")))
+model = os.environ.get("ROVER_MODEL", "evadersim_rover")
+print(spawn_rover(pose, os.environ.get("WORLD_NAME", "air_ground"), model=model))
 PY
 python3 -m evadersim_py.gz_port_ready udp --port 9012 --timeout 60

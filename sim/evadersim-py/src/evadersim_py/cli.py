@@ -13,6 +13,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from evadersim_py.runtime import (
+    run_analysis_oneshot,
+    run_test,
+    save_last_run,
+)
+
 USAGE = """\
 usage: evadersim <verb> [args]
 
@@ -25,9 +31,12 @@ usage: evadersim <verb> [args]
   log [compose logs args...]
       follow compose logs for the running session (default: -f).
   test <smoke|track|all> [start flags]
-      run one procedure via ./scripts/run_set.sh
-  cohort [--shapes ...] [--sizes ...] [--speeds ...] [--seeds N] [--dry-run]
-      run closed-path cohort sweep (rectangle, triangle, asterisk) and P1-P4 analysis
+      run one procedure on a fresh stack; post-run analysis is P1 only
+  cohort [--shapes ...] [--sizes ...] [--speeds ...] [--seeds N]
+         [--rover-model NAME] [--dry-run]
+      run closed-path cohort sweep (rectangle, triangle, asterisk); P1 per case,
+      then one P2-P4 pass over the cohort. Progress log: tail -f sim/results/cohort.status.
+      --rover-model selects Gazebo model:// name (default evadersim_rover).
       start flags (sim and test): --rover-north N --rover-east E --rover-heading DEG
       --world FILE --rc FILE [--battery-low-fraction F]
       FILE is under this directory. The world name is the file stem and must match
@@ -43,13 +52,16 @@ usage: evadersim <verb> [args]
       ros2 launch evader_companion rqt.launch.py). The sim must be running.
       write mounts the bringup perspective read-write so a Perspectives Export can replace it.
   stop|down [--no-analysis] [--strict]
-      stop the session and any test; then one-shot post-run analysis.
+      stop the session and any test; then one-shot P1 analysis.
       --no-analysis (or EVADER_SKIP_ANALYSIS=1) skips analysis.
       --strict (or EVADER_ANALYSIS_STRICT=1) propagates analysis exit code.
-  prune [--yes] [--open]
+      EVADER_ANALYSIS_STAGES=p1-p4 requests full cohort scoring after stop.
+  prune [--yes] [--open] [--stale]
       list (default) or delete companion bags that fail the analyze topic gate
       (no MCAP, or missing CONSISTENCY_TOPICS). --open also removes bags with
       no metadata.yaml. Matching truth_<stamp>.jsonl go too. Not run by stop|down.
+      --stale instead lists or deletes analysis/runs folders whose manifest was
+      written by older manifest code (schema mismatch); their bags are kept.
 """
 
 _WORLD_NAME_RE = re.compile(r'<world name="([^"]*)"')
@@ -202,59 +214,6 @@ def _export_start(cfg: _StartConfig) -> None:
     os.environ["BATTERY_LOW_FRACTION"] = cfg.battery_low_fraction or "1.0"
 
 
-def _save_last_run(sim_dir: Path) -> None:
-    test = os.environ.get("TEST", "sim")
-    case = os.environ.get("CASE", "session")
-    stamp = os.environ["STAMP"]
-    (sim_dir / "results" / test / case).mkdir(parents=True, exist_ok=True)
-    (sim_dir / "results" / ".last_run").write_text(
-        f"TEST={test}\nCASE={case}\nSTAMP={stamp}\n",
-        encoding="utf-8",
-    )
-
-
-def _load_last_run(sim_dir: Path) -> bool:
-    last_run = sim_dir / "results" / ".last_run"
-    if not last_run.is_file():
-        return False
-    for line in last_run.read_text(encoding="utf-8").splitlines():
-        if "=" in line:
-            key, val = line.split("=", 1)
-            os.environ[key.strip()] = val.strip()
-    return True
-
-
-def _run_analysis_oneshot(sim_dir: Path) -> int:
-    if os.environ.get("EVADER_SKIP_ANALYSIS", "0") in ("1", "true"):
-        _out("analysis: skipped (EVADER_SKIP_ANALYSIS)")
-        return 0
-    if not _load_last_run(sim_dir):
-        _err("analysis: no results/.last_run; skip one-shot")
-        return 0
-    proc = subprocess.run(
-        [
-            "docker",
-            "compose",
-            "-p",
-            "sim",
-            "--profile",
-            "summary",
-            "run",
-            "--rm",
-            "--no-deps",
-            "--build",
-            "analysis",
-        ],
-        cwd=sim_dir,
-        check=False,
-    )
-    if proc.returncode != 0:
-        _err(f"analysis: one-shot exited {proc.returncode}")
-        if os.environ.get("EVADER_ANALYSIS_STRICT", "0") == "1":
-            return proc.returncode
-    return 0
-
-
 def _docker_ps_ids(*filters: str) -> list[str]:
     argv = ["docker", "ps", "-q"]
     for flt in filters:
@@ -401,11 +360,16 @@ def _cmd_test(sim_dir: Path, args: Sequence[str]) -> None:
         _err(USAGE)
         raise SystemExit(2)
     _export_start(cfg)
-    run_set = str(sim_dir / "scripts" / "run_set.sh")
     if procedure == "all":
-        subprocess.run([run_set, "smoke"], cwd=sim_dir, check=True)
-        _exec([run_set, "track"])
-    _exec([run_set, procedure])
+        smoke_status = run_test(sim_dir, "smoke")
+        if smoke_status != 0:
+            raise SystemExit(smoke_status)
+        raise SystemExit(run_test(sim_dir, "track"))
+    if procedure not in ("smoke", "track"):
+        _err(f"unknown procedure {procedure}")
+        _err(USAGE)
+        raise SystemExit(2)
+    raise SystemExit(run_test(sim_dir, procedure))
 
 
 def _cmd_stop(sim_dir: Path, args: Sequence[str]) -> None:
@@ -448,13 +412,13 @@ def _cmd_stop(sim_dir: Path, args: Sequence[str]) -> None:
         cwd=sim_dir,
         check=True,
     )
-    raise SystemExit(_run_analysis_oneshot(sim_dir))
+    raise SystemExit(run_analysis_oneshot(sim_dir))
 
 
 def _dispatch(sim_dir: Path, cmd: str, args: Sequence[str]) -> None:
     if cmd == "prune":
         prev = os.environ.get("PYTHONPATH", "")
-        evader_py = str(sim_dir.parent / "evader-py")
+        evader_py = str(sim_dir.parent / "evader-py" / "src")
         os.environ["PYTHONPATH"] = f"{evader_py}:{prev}" if prev else evader_py
         _exec([sys.executable, str(sim_dir / "analysis" / "prune_bags.py"), *args])
 
@@ -494,7 +458,7 @@ def _dispatch(sim_dir: Path, cmd: str, args: Sequence[str]) -> None:
         (sim_dir / "results" / os.environ["TEST"] / os.environ["CASE"] / "companion").mkdir(
             parents=True, exist_ok=True
         )
-        _save_last_run(sim_dir)
+        save_last_run(sim_dir)
         _exec(["docker", "compose", "-p", "sim", "--profile", "sim", "up", "-d", *cfg.positional])
     if cmd == "log":
         _exec(["docker", "compose", "-p", "sim", "logs", *(args or ["-f"])])

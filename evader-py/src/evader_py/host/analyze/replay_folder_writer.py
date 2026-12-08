@@ -64,10 +64,8 @@ def write_replay_folder(  # noqa: PLR0913
     write_jsonl(series_dir / "estimates.jsonl", series["estimates"])
     write_jsonl(series_dir / "truth.jsonl", series["truth"])
 
-    # Flat compatibility files for legacy readers/fixtures.
-    write_json(dest / "params.json", params)
-    write_json(dest / "noise.json", noise)
-    write_json(dest / "metrics.json", metrics)
+    # params/noise/metrics live under models/ and stats/; keep args for call-site stability.
+    _ = (params, noise, metrics)
 
     # Clear any stale quarantine marker from an earlier failed attempt in the same folder.
     (dest / "quarantine.json").unlink(missing_ok=True)

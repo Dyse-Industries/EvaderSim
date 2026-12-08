@@ -29,6 +29,10 @@ CONSISTENCY_TOPICS = (
 TRACKING_TOPICS = ("/ugv/odom", "/tf")
 TRACK_STATUS_TOPIC = "/ugv/track_status"
 RUN_STATS_TOPIC = "/companion/run_stats"
+# Latched JSON records of the car configuration each node resolved (evader_py.estimation.rover_config).
+ESTIMATOR_CONFIG_TOPIC = "/ugv/ugv_estimator/resolved_config"
+DETECTOR_CONFIG_TOPIC = "/uav/beacon_detector/resolved_config"
+RESOLVED_CONFIG_TOPICS = (ESTIMATOR_CONFIG_TOPIC, DETECTOR_CONFIG_TOPIC)
 # TrackStatus.msg constants (evader_interfaces).
 TRACK_ACQUIRING = 0
 TRACK_LOCKED = 1
@@ -76,6 +80,7 @@ def empty_record(source: str) -> dict:
         "run_stats": [],
         "params": [],
         "truth": [],
+        "resolved_config": {},
         "topics": set(),
         "read": "",
         "source": source,
@@ -146,6 +151,7 @@ def read_mcap(path: Path) -> dict:
         | {
             TRACK_STATUS_TOPIC,
             RUN_STATS_TOPIC,
+            *RESOLVED_CONFIG_TOPICS,
         }
     )
     with _mcap_handle(path) as handle:
@@ -385,6 +391,8 @@ def _take_topic(data: dict, topic: str, msg: object) -> None:
                 "height_variance_m2": float(msg.height_variance_m2),
             }
         )
+    elif topic in RESOLVED_CONFIG_TOPICS:
+        data["resolved_config"][topic] = json.loads(msg.data)
     elif topic == RUN_STATS_TOPIC:
         from evader_py.estimation.run_stats import LEGACY_ID_MAP
 
@@ -411,6 +419,9 @@ def _take_extract(data: dict, kind: str, row: dict) -> None:
         data["topics"].add(RUN_STATS_TOPIC)
     elif kind == "truth":
         data["truth"].append(row)
+    elif kind == "resolved_config":
+        data["resolved_config"][row["topic"]] = row["config"]
+        data["topics"].add(row["topic"])
     elif kind == "camera":
         data["camera"] = row
         data["topics"].add(_KIND_TOPIC[kind])

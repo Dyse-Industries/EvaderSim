@@ -96,8 +96,12 @@ Every service shares the `gz` container's network namespace, so all ports below 
 | `smoke` | Clock, mavros links, GUIDED + arm/disarm | `results/smoke/<case>/run.json` |
 | `track` | Arm both, start `FollowCar` 150 s via mission client, drive 4 m leg or RC, wait disarm | `results/track/<case>/run.json` |
 
-Exit `0` when `step: done`. Timeouts and `MIN_EXPECTED_RTF` failures return `3`.
-`run.json` includes `rtf`, `sim_span_s`, and `wall_span_s` after track.
+The test container always exits `0` so compose does not treat a soft procedure
+outcome as a stack failure. `run.json` carries `status_code` (`0` when
+`step: done`; `3` on timeout / unfinished step / `MIN_EXPECTED_RTF` / lock
+warning) and `stopped_at` when unfinished. The host CLI prints that code and
+returns it. `run.json` also includes `rtf`, `sim_span_s`, and `wall_span_s`
+after track.
 
 ## Operator services
 
@@ -112,15 +116,15 @@ The companion container mounts `sim/results/<test>/<case>/companion/` as `/log`,
 | Path | Role |
 | :--- | :--- |
 | `evadersim-py/` | Sim helpers package (`evadersim_py` import): smoke/track runner, Gazebo ready/spawn, truth, estimates, car driver, follow camera, gz_controls. See [`evadersim-py/README.md`](evadersim-py/README.md). |
-| `scripts/` | Thin wrappers used by the compose test service |
+| `scripts/` | Host helpers (`run_set.sh` compatibility) and compose health/spawn stubs |
 | `analysis/` | Post-run launch (`run.sh`) + optional watcher; see [`analysis/README.md`](analysis/README.md) |
 | `assets/` | Static sim content: `params/`, `worlds/`, `models/`; see [`assets/README.md`](assets/README.md) |
 | `docker/` | `Dockerfile` for SITL, Gazebo, clock-bridge, harness, and analysis targets |
 
 ## Service + scripts
 
-- `/sim/scripts/run_set.sh smoke|track` (host: one fresh stack; used by `evadersim test`)
-- `/sim/scripts/run_case.sh smoke|track` (in-container procedure)
+- `/sim/scripts/run_set.sh smoke|track` (compatibility wrapper around `evadersim_py.runtime.run_test`)
+- In-container test service runs `python3 -m evadersim_py.smoke_track_runner` directly
 - `/sim/scripts/run_all_cases.sh`
 
 From the host: `evadersim test all`.

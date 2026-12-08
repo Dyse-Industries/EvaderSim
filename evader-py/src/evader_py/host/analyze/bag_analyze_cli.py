@@ -32,9 +32,8 @@ from evader_py.estimation.car_dynamics import (
     car_from_descriptor,
 )
 from evader_py.estimation.defaults import (
-    SIM_LED_LAYOUT_BODY,
     bore_camera,
-    example_parameters,
+    rover_platform,
 )
 from evader_py.estimation.ekf import (
     _POSE_STD,
@@ -48,6 +47,8 @@ from evader_py.guidance.viewing_follow import FollowGains, follow_descriptor
 from evader_py.host.analyze.bag_filter_replay import build_p1_bundle, join_tracking, replay_tracking
 from evader_py.host.analyze.companion_bag_reader import (
     CONSISTENCY_TOPICS,
+    DETECTOR_CONFIG_TOPIC,
+    ESTIMATOR_CONFIG_TOPIC,
     open_record,
     session_stamp,
 )
@@ -94,11 +95,17 @@ def build_descriptors_from_replay(
         else follow_gains
     )
     configured_centroid_std = float(params.get("cam_sigma_px", BRINGUP_SIGMA_C_PX))
-    led_layout = params.get("led_positions_body_m", SIM_LED_LAYOUT_BODY)
+    platform = rover_platform(params.get("rover_model"))
+    led_layout = params.get("led_positions_body_m", platform.led_layout_body)
+    beacon_height = float(params.get("beacon_height_m", platform.beacon_height_m))
+    if params.get("car_descriptor") is not None:
+        car_params, _ = car_from_descriptor(params["car_descriptor"])
+    else:
+        car_params = platform.parameters()
     return {
-        "car": car_descriptor(example_parameters(), dt_s=float(params["process_dt_s"])),
+        "car": car_descriptor(car_params, dt_s=float(params["process_dt_s"])),
         "camera": camera_descriptor(cam_geom),
-        "beacon": beacon_descriptor(float(params["beacon_height_m"]), led_layout),
+        "beacon": beacon_descriptor(beacon_height, led_layout),
         "detector": detector_descriptor(
             min_matched=4, centroid_std_px=configured_centroid_std, pose_std=_POSE_STD
         ),
@@ -137,6 +144,9 @@ CONSISTENCY_KEYS = (
     "throttle_rc",
     "steering_reversed_when_reversing",
 )
+# The node no longer declares these when the rover description supplies them; the
+# resolved-config record (or the rover registry for older bags) fills them after this check.
+_FILLED_LATER = ("beacon_height_m",)
 _PREFERRED = ("ugv_estimator",)
 _KEYS = CONSISTENCY_KEYS
 
@@ -181,12 +191,14 @@ def execute(
     overlay = Path(params_path) if params_path is not None else None
     truth_file = Path(truth_path) if truth_path is not None else None
 
+    env_sw = find_env_sw_for_bag(path)
     try:
         data = open_record(path)
         missing = [topic for topic in CONSISTENCY_TOPICS if topic not in data["topics"]]
         if missing:
             raise Stop("topics present", "missing " + ", ".join(missing))
-        params, _, _ = _resolve_params(data["params"], overlay)
+        params, origins, _ = _resolve_params(data["params"], overlay)
+        assumptions = _apply_resolved_config(params, origins, data, env_sw)
         truth = _resolve_truth(path, data, truth_file)
         if not truth["rows"]:
             raise Stop("truth file", "missing required truth data")
@@ -205,6 +217,7 @@ def execute(
         "path": str(path.resolve().parent),
         "name": path.name,
         "stamp": run_id,
+        "assumptions": assumptions,
     }
     tracking_rows = None
     tracking_stats = None
@@ -263,7 +276,6 @@ def execute(
         tracking_stats=tracking_stats,
         run_meta=run_meta,
     )
-    env_sw = find_env_sw_for_bag(path)
     manifest = build_run_manifest(run_id, descriptors, env_sw=env_sw, source=source)
 
     write_replay_folder(
@@ -284,6 +296,42 @@ def execute(
         mission_stats=mission_stats,
     )
     return 0
+
+
+def _apply_resolved_config(
+    params: dict[str, Any], origins: dict[str, str], data: dict, env_sw: dict | None
+) -> list[str]:
+    """Fill rover model, LED layout, beacon height and car from what the companion ran.
+
+    The estimator's latched resolved-config record wins. A ``--params`` overlay key still
+    replaces it. A bag without the record (recorded before the record existed) falls back to
+    the rover registry entry for the run's environment, and the returned assumption says so.
+    """
+    configs = data.get("resolved_config") or {}
+    est = configs.get(ESTIMATOR_CONFIG_TOPIC)
+    det = configs.get(DETECTOR_CONFIG_TOPIC)
+    if est is not None:
+        if det is not None and det["led_layout_body_m"] != est["led_layout_body_m"]:
+            raise Stop(
+                "resolved config",
+                "beacon_detector and ugv_estimator ran different LED layouts: "
+                f"{det['led_layout_body_m']} vs {est['led_layout_body_m']}",
+            )
+        params["rover_model"] = est["rover_model"]
+        params["led_positions_body_m"] = est["led_layout_body_m"]
+        if origins.get("beacon_height_m") != "yaml":
+            params["beacon_height_m"] = float(est["beacon_height_m"])
+        params["car_descriptor"] = est["car"]
+        return []
+
+    rover_model = None
+    if env_sw and isinstance(env_sw.get("env"), dict):
+        rover_model = env_sw["env"].get("rover_model")
+    platform = rover_platform(rover_model)
+    params.setdefault("rover_model", platform.model)
+    params.setdefault("led_positions_body_m", platform.led_layout_body.tolist())
+    params.setdefault("beacon_height_m", platform.beacon_height_m)
+    return ["legacy_rover_platform_from_env"]
 
 
 def analysis_root() -> Path:
@@ -375,7 +423,7 @@ def _flatten(document: dict, prefix: str = "") -> dict:
 
 
 def _coerce(values: dict) -> tuple[dict, str]:
-    missing = [key for key in _KEYS if key not in values]
+    missing = [key for key in _KEYS if key not in values and key not in _FILLED_LATER]
     bad: list[str] = []
     coerced: dict = {}
     for key in _KEYS:

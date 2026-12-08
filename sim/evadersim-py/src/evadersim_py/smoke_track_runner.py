@@ -275,8 +275,39 @@ def _record_lock(run: dict[str, Any], lock: LockHold) -> None:
         log.error("lock hold failed: %d LOCKED→LOST after first lock", lock.losses)
 
 
+def _status_code(run: dict[str, Any]) -> int:
+    """Logical procedure outcome: 0 done, 3 unfinished / RTF / lock warning."""
+    if run.get("rtf_fail") or run.get("lock_fail"):
+        return 3
+    return 0 if run.get("step") == "done" else 3
+
+
+def _finish(run_dir: Path, run: dict[str, Any]) -> int:
+    """Write ``run.json``, log the logical status, always exit 0 for compose."""
+    code = _status_code(run)
+    run["status_code"] = code
+    if code != 0 and "stopped_at" not in run and run.get("step") not in (None, "done"):
+        run["stopped_at"] = run["step"]
+    write_json(str(run_dir / "run.json"), run)
+    log.info(json.dumps(run))
+    if code == 0:
+        log.info("test: done (status_code=0)")
+    else:
+        log.error(
+            "test: procedure warning (status_code=%s stopped_at=%s); see run.json",
+            code,
+            run.get("stopped_at", run.get("step")),
+        )
+    return 0
+
+
 def main() -> int:
-    """Run the procedure named by TEST and write its record."""
+    """Run the procedure named by TEST and write its record.
+
+    Procedure outcomes (timeout, RTF, lock) are recorded in ``run.json`` as
+    ``status_code`` and logged. The process always exits 0 so compose does not
+    treat a soft procedure warning as a container failure.
+    """
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     name = os.environ.get("TEST", "")
     if not name:
@@ -324,7 +355,10 @@ def main() -> int:
         )
     ports = boot(world, pose)
     if ports is None:
-        return 3
+        return _finish(
+            run_dir,
+            {"step": "boot_failed", "stopped_at": "boot", "spawn": pose},
+        )
     try:
         if proc["goal"] == "none":
             link(run_dir / "run.json")
@@ -349,11 +383,7 @@ def main() -> int:
         env_manifest_path = run_dir / "env_manifest.json"
         if env_manifest_path.is_file():
             run["env_manifest"] = env_manifest_path.name
-        write_json(str(run_dir / "run.json"), run)
-        log.info(json.dumps(run))
-        if run.get("rtf_fail") or run.get("lock_fail"):
-            return 3
-        return 0 if run.get("step") == "done" else 3
+        return _finish(run_dir, run)
     finally:
         ports.close()
 

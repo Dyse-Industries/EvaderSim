@@ -18,6 +18,7 @@ from evader_py.estimation.ekf_measurement import predict_pixels
 from evader_py.estimation.run_stats import LEGACY_ID_MAP, RunStatsAccumulator, quat_to_rpy
 from evader_py.geom.pinhole_frames import CameraGeometry, body_rotation
 from evader_py.host.pipeline import run_stage_pool
+from evader_py.host.stats.fits import fit_beacon, fit_block, fit_estimator
 
 TRUTH_NAMES = ("X", "Y", "phi")
 
@@ -224,7 +225,7 @@ def analyze_beacon(
         ),
         "n_frames": len(counts),
     }
-    return _base_stat(desc, metrics)
+    return {**_base_stat(desc, metrics), **fit_block(fit_beacon(observations, n_leds))}
 
 
 def analyze_detector(  # noqa: PLR0913
@@ -294,8 +295,9 @@ def analyze_estimator(
     *,
     run_stats: dict[str, float] | None = None,
     locked_fraction: float | None = None,
+    estimates: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Compute estimator consistency and track health stats."""
+    """Compute estimator consistency and track health stats, and fit the innovation scale."""
     rs = run_stats or {}
     n_steps = int(metrics_summary.get("n_steps", 0))
     n_updates = int(metrics_summary.get("n_updates", 0))
@@ -308,7 +310,7 @@ def analyze_estimator(
         "lock_loss_count": _finite(rs.get("lock_loss_count")),
         "locked_fraction": _finite(locked_fraction),
     }
-    return _base_stat(desc, metrics)
+    return {**_base_stat(desc, metrics), **fit_block(fit_estimator(estimates or []))}
 
 
 def analyze_quad(
@@ -527,6 +529,7 @@ def analyze_all(  # noqa: PLR0913
                     metrics_summary,
                     run_stats=run_stats,
                     locked_fraction=locked_frac,
+                    estimates=estimates,
                 ),
             ),
             (

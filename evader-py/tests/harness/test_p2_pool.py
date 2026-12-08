@@ -1,4 +1,4 @@
-"""P2 pool distributions contract, per-version pooling, and planted degraded-run placement."""
+"""P2 pool distributions contract, per-cohort pooling, and planted degraded-run placement."""
 
 from __future__ import annotations
 
@@ -43,24 +43,12 @@ ENTRY_KEYS = ("n", "mean", "std", "p50", "p95", "max", "samples")
 def test_p2_distributions_contract(
     harness_root: Path, require_path: Callable[[Path], Path]
 ) -> None:
-    """P2 distributions contract (single-version flat or multi-version cohorts.json)."""
-    pool_dir = require_path(harness_root / "pool_latest")
-    cohorts_path = pool_dir / "cohorts.json"
-    if cohorts_path.is_file():
-        cohorts = json.loads(cohorts_path.read_text()).get("cohorts", {})
-        assert cohorts, "cohorts.json has no version cohorts"
-        dist_paths = [
-            require_path(
-                Path(info["distributions_path"])
-                if Path(info["distributions_path"]).is_absolute()
-                else (pool_dir / info["distributions_path"]).resolve()
-            )
-            for info in cohorts.values()
-        ]
-    else:
-        dist_paths = [require_path(pool_dir / "distributions.json")]
-
+    """P2 distributions contract under cohorts/<cohort_id>/distributions.json."""
+    cohorts_dir = require_path(harness_root / "cohorts")
+    dist_paths = sorted(cohorts_dir.glob("*/distributions.json"))
+    assert dist_paths, f"no distributions.json under {cohorts_dir}"
     for path in dist_paths:
+        require_path(path)
         distributions = json.loads(path.read_text())
         for key in INITIAL_STD_KEYS:
             assert key in distributions
@@ -80,15 +68,15 @@ def test_p2_empty_cohort_exits_nonzero(tmp_path: Path) -> None:
     """P2 empty cohort exits nonzero."""
     empty = tmp_path / "empty"
     empty.mkdir()
-    out = tmp_path / "pool"
+    out = tmp_path / "cohorts"
     result = subprocess.run(
-        [sys.executable, "-m", "evader_py.host.pool", str(empty), "--out", str(out)],
+        [sys.executable, "-m", "evader_py.host.pool", str(empty), "--cohorts-out", str(out)],
         check=False,
         capture_output=True,
         text=True,
     )
     assert result.returncode != 0
-    assert not (out / "distributions.json").exists()
+    assert not list(out.glob("*/distributions.json"))
 
 
 def _make_structured_run(
@@ -154,7 +142,7 @@ def test_p2_planted_degraded_run_lands_at_tail_of_placement(tmp_path: Path) -> N
         "env": {"world_file": "air_ground.sdf"},
         "sw": {"git_commit": "abc123", "git_dirty": False},
     }
-    # Note: detector noise is identical across runs so they share one version_key, while mission RMSE degrades.
+    # Detector noise is identical across runs so they share one cohort_id; mission RMSE degrades.
     nominal_runs = [
         _make_structured_run(
             tmp_path,
@@ -169,18 +157,20 @@ def test_p2_planted_degraded_run_lands_at_tail_of_placement(tmp_path: Path) -> N
         tmp_path, "run_degraded", env_sw=env_sw, centroid_std_px=0.5, position_rmse_m=2.50
     )
 
-    pool_out = tmp_path / "pool_latest"
-    versions_out = tmp_path / "versions"
-    pool_replays([*nominal_runs, degraded], pool_out, versions_dir=versions_out)
+    cohorts_out = tmp_path / "cohorts"
+    pool_replays([*nominal_runs, degraded], cohorts_out)
 
-    version_dirs = [p for p in versions_out.iterdir() if p.is_dir()]
-    assert len(version_dirs) == 1
-    vdir = version_dirs[0]
-    assert (vdir / "models" / "detector.json").is_file()
-    assert (vdir / "stats" / "models" / "detector.json").is_file()
-    assert (vdir / "stats" / "mission.json").is_file()
+    index = json.loads((tmp_path / "index.json").read_text())
+    assert len(index["cohorts"]) == 1
+    cohort_dirs = [p for p in cohorts_out.iterdir() if p.is_dir()]
+    assert len(cohort_dirs) == 1
+    cdir = cohort_dirs[0]
+    assert (cdir / "models" / "detector.json").is_file()
+    assert (cdir / "stats" / "models" / "detector.json").is_file()
+    assert (cdir / "stats" / "mission.json").is_file()
+    assert (cdir / "distributions.json").is_file()
 
-    placement = json.loads((vdir / "run_placement.json").read_text())
+    placement = json.loads((cdir / "run_placement.json").read_text())
     deg = placement["runs"]["run_degraded"]["mission.position_rmse_m"]
     nom = placement["runs"]["run_0"]["mission.position_rmse_m"]
     assert deg["percentile_rank"] == pytest.approx(1.0)

@@ -1,6 +1,6 @@
 """P4 — Score MC draws against replay truth.
 
-python -m evader_py.host.grade REPLAY_DIR [REPLAY_DIR ...] --mc MC_DIR --out DIR
+python -m evader_py.host.grade REPLAY_DIR [REPLAY_DIR ...] --cohorts-out DIR
 """
 
 from __future__ import annotations
@@ -8,15 +8,13 @@ from __future__ import annotations
 import argparse
 import json
 import math
-from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from evader_py.host.analyze.replay_folder_writer import series_file
-from evader_py.host.pool import _version_key_of
-from evader_py.host.simulate import _read_jsonl, _replay_id
+from evader_py.host.replay_io import group_by_cohort, read_jsonl, replay_id
 from evader_py.host.stats import consistency
 
 NEES_NAMES = ("X", "Y", "phi")
@@ -95,12 +93,12 @@ def _grade_cohort(
     mc_dir: Path,
     out_dir: Path,
     *,
-    version_key: str,
+    cohort_id: str,
 ) -> dict[str, Any]:
-    replay_ids = [_replay_id(rdir) for rdir in replay_dirs]
+    replay_ids = [replay_id(rdir) for rdir in replay_dirs]
     truths: dict[str, list[dict[str, Any]]] = {}
     for rdir, rid in zip(replay_dirs, replay_ids, strict=True):
-        truths[rid] = _read_jsonl(series_file(rdir, "truth.jsonl"))
+        truths[rid] = read_jsonl(series_file(rdir, "truth.jsonl"))
 
     draw_dirs = sorted(p for p in mc_dir.iterdir() if p.is_dir() and p.name.startswith("draw_"))
     if not draw_dirs:
@@ -111,7 +109,7 @@ def _grade_cohort(
         draw_meta = json.loads((ddir / "draw.json").read_text())
         per_replay: dict[str, dict[str, float]] = {}
         for rid in replay_ids:
-            sim_est = _read_jsonl(ddir / rid / "estimates.jsonl")
+            sim_est = read_jsonl(ddir / rid / "estimates.jsonl")
             per_replay[rid] = _score_against_truth(sim_est, truths[rid])
 
         pos_vals = [m["position_rmse_m"] for m in per_replay.values()]
@@ -134,7 +132,7 @@ def _grade_cohort(
 
     scored_draws.sort(key=lambda row: row["mean_position_rmse_m"])
     verdict = {
-        "version_key": version_key,
+        "cohort_id": cohort_id,
         "replays": replay_ids,
         "reference": "truth",
         "scored_draws": scored_draws,
@@ -146,66 +144,39 @@ def _grade_cohort(
 
 def grade_mc(
     replay_dirs: list[Path],
-    mc_dir: Path,
-    out_dir: Path,
+    cohorts_dir: Path,
 ) -> dict[str, Any]:
-    """Score every ``draw_*`` in ``mc_dir`` grouped strictly by ``version_key``."""
+    """Score every cohort's ``mc/draw_*`` into ``cohorts_dir/<cohort_id>/grade/verdict.json``."""
     valid_dirs = [rdir for rdir in replay_dirs if not (rdir / "quarantine.json").is_file()]
     if not valid_dirs:
         raise ValueError("no valid replay directories after quarantine filter")
 
-    grouped: dict[str, list[Path]] = defaultdict(list)
-    for rdir in valid_dirs:
-        grouped[_version_key_of(rdir)].append(rdir)
-
-    cohorts_file = mc_dir / "cohorts.json"
-    if cohorts_file.is_file():
-        mc_cohorts = json.loads(cohorts_file.read_text()).get("cohorts", {})
-        out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / "verdict.json").unlink(missing_ok=True)
-        verdicts: dict[str, Any] = {}
-        for vkey, vdirs in sorted(grouped.items()):
-            if vkey not in mc_cohorts:
-                raise ValueError(f"missing MC cohort for version_key {vkey!r}")
-            raw_mc = Path(mc_cohorts[vkey]["mc_dir"])
-            c_mc = raw_mc if raw_mc.is_absolute() else (mc_dir / raw_mc).resolve()
-            verdicts[vkey] = _grade_cohort(vdirs, c_mc, out_dir / vkey, version_key=vkey)
-        cohorts_out = {
-            "cohorts": {
-                vkey: {
-                    "verdict_path": f"{vkey}/verdict.json",
-                    "replays": v["replays"],
-                    "top_draw": v["scored_draws"][0]["draw"],
-                    "top_mean_position_rmse_m": v["scored_draws"][0]["mean_position_rmse_m"],
-                }
-                for vkey, v in verdicts.items()
-            }
-        }
-        (out_dir / "cohorts.json").write_text(json.dumps(cohorts_out, indent=2) + "\n")
-        return cohorts_out
-
-    if len(grouped) > 1:
-        raise ValueError(
-            "cannot grade multiple version_keys against a single flat mc_dir; "
-            "run simulate with version grouping first"
-        )
-
-    vkey, vdirs = next(iter(grouped.items()))
-    (out_dir / "cohorts.json").unlink(missing_ok=True)
-    return _grade_cohort(vdirs, mc_dir, out_dir, version_key=vkey)
+    grouped = group_by_cohort(valid_dirs)
+    verdicts: dict[str, Any] = {}
+    for cid, vdirs in grouped.items():
+        mc_dir = cohorts_dir / cid / "mc"
+        if not mc_dir.is_dir():
+            raise ValueError(f"missing MC cohort for cohort_id {cid!r} at {mc_dir}")
+        grade_out = cohorts_dir / cid / "grade"
+        verdicts[cid] = _grade_cohort(vdirs, mc_dir, grade_out, cohort_id=cid)
+    return {"cohorts": verdicts}
 
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point for P4 grade."""
     parser = argparse.ArgumentParser(
         prog="python -m evader_py.host.grade",
-        description="Score MC draws against replay truth across a cohort",
+        description="Score MC draws against replay truth across cohorts",
     )
     parser.add_argument("replay_dirs", nargs="+", type=Path, help="P1 replay_folder paths")
-    parser.add_argument("--mc", required=True, type=Path, help="P3 mc_folder path")
-    parser.add_argument("--out", required=True, type=Path, help="Output directory for verdict.json")
+    parser.add_argument(
+        "--cohorts-out",
+        required=True,
+        type=Path,
+        help="Cohorts root (reads <id>/mc/, writes <id>/grade/verdict.json)",
+    )
     args = parser.parse_args(argv)
-    grade_mc(args.replay_dirs, args.mc, args.out)
+    grade_mc(args.replay_dirs, args.cohorts_out)
     return 0
 
 

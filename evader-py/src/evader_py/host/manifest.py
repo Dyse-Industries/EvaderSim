@@ -1,4 +1,4 @@
-"""Manifest hashing, weight-version path resolution, and ``version_key`` derivation.
+"""Manifest hashing, weights-tag path resolution, and ``cohort_id`` derivation.
 
 Pure stdlib: does not import model implementations, NumPy, or learned-model loaders.
 """
@@ -11,7 +11,11 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-UNVERSIONED_KEY = "unversioned"
+# Rover descriptions (Gazebo spawns them; the companion publishes them on /ugv/robot_description).
+ROVER_DESCRIPTION_MODELS = "ros/src/evader_description/models"
+
+# Bump when the keys of the run manifest change; `evadersim prune --stale` reads it.
+MANIFEST_SCHEMA = 1
 
 
 class WeightsVersionError(LookupError):
@@ -138,14 +142,23 @@ def collect_env_sw(
     *,
     world_file: str | Path | None = None,
     image_digests: dict[str, str] | None = None,
+    rover_model: str | None = None,
 ) -> dict[str, Any]:
-    """Collect environment (world, SDFs, ArduPilot parms, images) and software (git) identity."""
+    """Collect environment (world, SDFs, ArduPilot parms, images) and software (git) identity.
+
+    When ``rover_model`` is set, also records the active rover SDF path/hash so two
+    runs that spawn different vehicles get distinct ``cohort_id`` values even though
+    every ``models/*/model.sdf`` is listed under ``model_sdfs``.
+    """
     sim_assets = repo_root / "sim" / "assets"
-    model_sdfs: dict[str, str] = {}
-    if (sim_assets / "models").is_dir():
-        for sdf in sorted((sim_assets / "models").glob("*/model.sdf")):
-            rel = str(sdf.relative_to(repo_root))
-            model_sdfs[rel] = file_sha256(sdf)
+    model_sdfs: dict[str, str] = {
+        str(path.relative_to(repo_root)): file_sha256(path)
+        for models_dir, pattern in (
+            (sim_assets / "models", "*/model.sdf"),
+            (repo_root / ROVER_DESCRIPTION_MODELS, "*/model.urdf"),
+        )
+        for path in sorted(models_dir.glob(pattern))
+    }
 
     parms: dict[str, str] = {}
     if (sim_assets / "params").is_dir():
@@ -170,10 +183,18 @@ def collect_env_sw(
         else:
             world_rel = str(world_file)
 
+    active_model = rover_model or "evadersim_rover"
+    rover_sdf_rel = f"{ROVER_DESCRIPTION_MODELS}/{active_model}/model.urdf"
+    rover_sdf_path = repo_root / rover_sdf_rel
+    rover_sdf_sha = file_sha256(rover_sdf_path) if rover_sdf_path.is_file() else None
+
     return {
         "env": {
             "world_file": world_rel,
             "world_sha256": world_sha,
+            "rover_model": active_model,
+            "rover_sdf": rover_sdf_rel if rover_sdf_sha is not None else None,
+            "rover_sdf_sha256": rover_sdf_sha,
             "model_sdfs": model_sdfs,
             "ardupilot_parms": parms,
             "image_digests": dict(image_digests or {}),
@@ -208,26 +229,32 @@ def build_run_manifest(
     env_sw: dict[str, Any] | None = None,
     source: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build ``manifest.json`` for one run and derive ``version_key``."""
+    """Build ``manifest.json`` for one run and derive ``cohort_id``.
+
+    ``cohort_id`` always hashes model descriptors. When both env and sw are present they
+    are folded into the same hash; otherwise they are recorded as null and runs still
+    cohort by model content.
+    """
     model_hashes = {
         name: descriptor_hashes(desc, base_dir=base_dir)
         for name, desc in sorted(descriptors.items())
     }
-    model_key = canonical_sha256(model_hashes)[:16]
 
     if env_sw and env_sw.get("env") is not None and env_sw.get("sw") is not None:
         env = env_sw["env"]
         sw = env_sw["sw"]
-        version_key = canonical_sha256({"model": model_hashes, "env": env, "sw": sw})[:16]
+        payload: dict[str, Any] = {"model": model_hashes, "env": env, "sw": sw}
     else:
         env = None
         sw = None
-        version_key = UNVERSIONED_KEY
+        payload = {"model": model_hashes}
+
+    cohort_id = canonical_sha256(payload)[:16]
 
     manifest: dict[str, Any] = {
+        "schema": MANIFEST_SCHEMA,
         "run_id": run_id,
-        "version_key": version_key,
-        "model_key": model_key,
+        "cohort_id": cohort_id,
         "model": model_hashes,
         "env": env,
         "sw": sw,

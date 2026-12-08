@@ -1,6 +1,6 @@
 """P3 — Monte Carlo simulation from pooled parameter distributions.
 
-python -m evader_py.host.simulate REPLAY_DIR [REPLAY_DIR ...] --pool POOL_DIR --draws N [--seed INT] [--jobs N] --out DIR
+python -m evader_py.host.simulate REPLAY_DIR [REPLAY_DIR ...] --cohorts-out DIR --draws N [--seed INT] [--jobs N]
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ import hashlib
 import json
 import os
 import shutil
-from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -29,8 +28,8 @@ from evader_py.host.pool import (
     POOL_NOISE_KEYS,
     POOL_PARAM_KEYS,
     PROCESS_NOISE_KEYS,
-    _version_key_of,
 )
+from evader_py.host.replay_io import group_by_cohort, read_jsonl, replay_id
 from evader_py.host.stats import consistency
 
 POSE_NAMES = ("X", "Y", "phi", "v")
@@ -38,25 +37,17 @@ TRUTH_NAMES = ("X", "Y", "phi")
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    """Compatibility wrapper; prefer ``evader_py.host.replay_io.read_jsonl``."""
+    return read_jsonl(path)
 
 
 def _replay_id(replay_dir: Path) -> str:
-    manifest_path = replay_dir / "manifest.json"
-    if manifest_path.is_file():
-        rid = json.loads(manifest_path.read_text()).get("run_id")
-        if rid:
-            return str(rid)
-    source_path = replay_dir / "source.json"
-    if source_path.is_file():
-        stamp = json.loads(source_path.read_text()).get("stamp")
-        if stamp:
-            return str(stamp)
-    return replay_dir.name
+    """Compatibility wrapper; prefer ``evader_py.host.replay_io.replay_id``."""
+    return replay_id(replay_dir)
 
 
-def _replay_seed(draw_seed: int, replay_id: str) -> int:
-    digest = hashlib.sha256(f"{draw_seed}:{replay_id}".encode()).digest()
+def _replay_seed(draw_seed: int, replay_id_value: str) -> int:
+    digest = hashlib.sha256(f"{draw_seed}:{replay_id_value}".encode()).digest()
     return int.from_bytes(digest[:8], "little")
 
 
@@ -302,7 +293,7 @@ def _run_cohort_simulate(
     replay_dirs: list[Path],
     distributions: dict[str, Any],
     *,
-    version_key: str,
+    cohort_id: str,
     pool_source: str,
     draws: int,
     out_dir: Path,
@@ -322,7 +313,7 @@ def _run_cohort_simulate(
     (out_dir / "run.json").write_text(
         json.dumps(
             {
-                "version_key": version_key,
+                "cohort_id": cohort_id,
                 "replay_dirs": replay_dir_strs,
                 "pool_dir": pool_source,
                 "draws": draws,
@@ -358,7 +349,7 @@ def _run_cohort_simulate(
             list(executor.map(_execute_draw, draw_jobs))
 
     summary = {
-        "version_key": version_key,
+        "cohort_id": cohort_id,
         "draws": draws,
         "seed": seed,
         "jobs": workers,
@@ -372,18 +363,12 @@ def _run_cohort_simulate(
 
 def run_simulate(
     replay_dirs: list[Path],
-    pool_dir: Path,
+    cohorts_dir: Path,
     draws: int,
-    out_dir: Path,
     seed: int = 0,
     jobs: int | None = None,
 ) -> dict[str, Any]:
-    """Run ``draws`` MC samples grouped strictly by ``version_key``.
-
-    Single-version cohorts write directly into ``out_dir``; multi-version cohorts write
-    ``out_dir/<version_key>/`` plus ``out_dir/cohorts.json`` and refuse to mix versions
-    against a single flat ``distributions.json``.
-    """
+    """Run ``draws`` MC samples into ``cohorts_dir/<cohort_id>/mc/`` for each cohort."""
     if draws < 1:
         raise ValueError("draws must be >= 1")
     workers = _default_jobs(draws) if jobs is None else int(jobs)
@@ -395,72 +380,25 @@ def run_simulate(
     if not valid_dirs:
         raise ValueError("no valid replay directories after quarantine filter")
 
-    grouped: dict[str, list[Path]] = defaultdict(list)
-    for rdir in valid_dirs:
-        grouped[_version_key_of(rdir)].append(rdir)
-
-    cohorts_file = pool_dir / "cohorts.json"
-    cohorts_meta = (
-        json.loads(cohorts_file.read_text()).get("cohorts", {}) if cohorts_file.is_file() else None
-    )
-
-    if len(grouped) == 1:
-        vkey, vdirs = next(iter(grouped.items()))
-        if cohorts_meta and vkey in cohorts_meta:
-            raw_dist = Path(cohorts_meta[vkey]["distributions_path"])
-            dist_path = raw_dist if raw_dist.is_absolute() else (pool_dir / raw_dist).resolve()
-        else:
-            dist_path = pool_dir / "distributions.json"
+    grouped = group_by_cohort(valid_dirs)
+    summaries: dict[str, Any] = {}
+    for cid, vdirs in grouped.items():
+        dist_path = cohorts_dir / cid / "distributions.json"
+        if not dist_path.is_file():
+            raise ValueError(f"missing pooled distributions for cohort_id {cid!r} at {dist_path}")
         distributions = json.loads(dist_path.read_text())
-        (out_dir / "cohorts.json").unlink(missing_ok=True)
-        return _run_cohort_simulate(
+        mc_out = cohorts_dir / cid / "mc"
+        summaries[cid] = _run_cohort_simulate(
             vdirs,
             distributions,
-            version_key=vkey,
-            pool_source=os.path.relpath(dist_path.resolve(), out_dir.resolve()),
+            cohort_id=cid,
+            pool_source=os.path.relpath(dist_path.resolve(), mc_out.resolve()),
             draws=draws,
-            out_dir=out_dir,
+            out_dir=mc_out,
             seed=seed,
             workers=workers,
         )
-
-    if not cohorts_meta:
-        raise ValueError(
-            "cannot simulate multiple version_keys against a single flat pool; "
-            "run pool with version grouping first"
-        )
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for stale in out_dir.glob("draw_*"):
-        if stale.is_dir():
-            shutil.rmtree(stale)
-    (out_dir / "run.json").unlink(missing_ok=True)
-    (out_dir / "summary.json").unlink(missing_ok=True)
-
-    cohort_summaries: dict[str, Any] = {}
-    for vkey, vdirs in sorted(grouped.items()):
-        if vkey not in cohorts_meta:
-            raise ValueError(f"missing pooled distributions for version_key {vkey!r}")
-        raw_dist = Path(cohorts_meta[vkey]["distributions_path"])
-        dist_path = raw_dist if raw_dist.is_absolute() else (pool_dir / raw_dist).resolve()
-        distributions = json.loads(dist_path.read_text())
-        c_out = out_dir / vkey
-        cohort_summaries[vkey] = _run_cohort_simulate(
-            vdirs,
-            distributions,
-            version_key=vkey,
-            pool_source=os.path.relpath(dist_path.resolve(), c_out.resolve()),
-            draws=draws,
-            out_dir=c_out,
-            seed=seed,
-            workers=workers,
-        )
-
-    cohorts_payload = {
-        "cohorts": {vkey: {"mc_dir": vkey, **summary} for vkey, summary in cohort_summaries.items()}
-    }
-    (out_dir / "cohorts.json").write_text(json.dumps(cohorts_payload, indent=2) + "\n")
-    return cohorts_payload
+    return {"cohorts": summaries}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -470,7 +408,12 @@ def main(argv: list[str] | None = None) -> int:
         description="Simulate MC draws from pooled distributions onto replay truth/inputs",
     )
     parser.add_argument("replay_dirs", nargs="+", type=Path, help="P1 replay_folder paths")
-    parser.add_argument("--pool", required=True, type=Path, help="P2 pool directory")
+    parser.add_argument(
+        "--cohorts-out",
+        required=True,
+        type=Path,
+        help="Cohorts root (reads <id>/distributions.json, writes <id>/mc/)",
+    )
     parser.add_argument("--draws", required=True, type=int, help="Number of MC draws")
     parser.add_argument("--seed", type=int, default=0, help="Base RNG seed (default: 0)")
     parser.add_argument(
@@ -479,13 +422,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Parallel draw workers (default: min(draws, CPU count))",
     )
-    parser.add_argument("--out", required=True, type=Path, help="Output MC directory")
     args = parser.parse_args(argv)
     run_simulate(
         args.replay_dirs,
-        args.pool,
+        args.cohorts_out,
         args.draws,
-        args.out,
         seed=args.seed,
         jobs=args.jobs,
     )

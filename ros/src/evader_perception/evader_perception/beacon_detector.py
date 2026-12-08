@@ -5,16 +5,50 @@ Stateless per frame. Knows nothing about the UAV pose; the observation is in the
 camera optical frame and stamped with the frame's capture time.
 """
 
+from pathlib import Path
+
 import numpy as np
 import rclpy
+from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
+from rclpy.exceptions import ParameterUninitializedException
 from rclpy.executors import ExternalShutdownException
 from rclpy.lifecycle import LifecycleNode, LifecycleState, TransitionCallbackReturn
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.node import Node
+from rclpy.parameter import Parameter
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
+from std_msgs.msg import String
 
 from evader_msg_io import Ros2BeaconObservationPub
 from evader_py.estimation import beacon_detector as beacon
-from evader_py.estimation.defaults import SIM_LED_LAYOUT_BODY, SIM_LED_TRIANGLES
+from evader_py.estimation.defaults import SIM_LED_TRIANGLES
+from evader_py.estimation.rover_config import (
+    DESCRIPTION_PACKAGE,
+    description_relpath,
+    encode_record,
+    resolve_rover,
+    resolved_config_record,
+)
+
+
+def optional_parameter(node: Node, name: str) -> object | None:
+    """Value of a parameter declared with a type and no default; None when nobody set it."""
+    try:
+        return node.get_parameter(name).value
+    except ParameterUninitializedException:
+        return None
+
+
+def installed_description(model: str | None) -> str | None:
+    """The rover's URDF from the evader_description share; None when not installed."""
+    if not model:
+        return None
+    try:
+        share = Path(get_package_share_directory(DESCRIPTION_PACKAGE))
+    except PackageNotFoundError:
+        return None
+    path = share / description_relpath(model)
+    return path.read_text() if path.is_file() else None
 
 
 class BeaconDetector(LifecycleNode):
@@ -27,8 +61,11 @@ class BeaconDetector(LifecycleNode):
         self.declare_parameter("threshold", 200)
         self.declare_parameter("min_blob_area_px", 1)
         self.declare_parameter("max_blob_area_px", 400)
-        # Sim car visual poses, the same layout the model package uses.
-        self.declare_parameter("led_layout_m", SIM_LED_LAYOUT_BODY.reshape(-1).tolist())
+        # Which car the camera is looking at: a rover registry name (evader_py.estimation.defaults).
+        # No default: the field car has no registry entry yet, so the node refuses to start.
+        self.declare_parameter("rover_model", Parameter.Type.STRING)
+        # Optional override of the registry's LED layout (x, y, z per LED, metres, flattened).
+        self.declare_parameter("led_layout_m", Parameter.Type.DOUBLE_ARRAY)
         # LED index triples the solver may solve from, flattened.
         self.declare_parameter("led_triangles", [i for tri in SIM_LED_TRIANGLES for i in tri])
         # Bring-up: match gate, pose acceptance RMS, LEDs that must match.
@@ -43,7 +80,12 @@ class BeaconDetector(LifecycleNode):
             p("min_blob_area_px"),
             p("max_blob_area_px"),
         )
-        self.layout = np.array(p("led_layout_m"), dtype=np.float64).reshape(-1, 3)
+        rover = resolve_rover(
+            p("rover_model"),
+            description=installed_description(p("rover_model")),
+            led_layout_m=optional_parameter(self, "led_layout_m"),
+        )
+        self.layout = rover.led_layout_body
         flat = list(p("led_triangles"))
         self.triangles = [tuple(flat[i : i + 3]) for i in range(0, len(flat), 3)]
         self.gate, self.max_rms = p("match_gate_px"), p("max_rms_px")
@@ -53,6 +95,19 @@ class BeaconDetector(LifecycleNode):
         self.active = False
         self.configured = False
         self._camera_info_logged = False
+        # Latched once, so every bag records the layout this node solved with.
+        latched = QoSProfile(
+            depth=1,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+            reliability=ReliabilityPolicy.RELIABLE,
+        )
+        self.config_pub = self.create_publisher(String, "~/resolved_config", latched)
+        record = resolved_config_record(rover, node=self.get_fully_qualified_name())
+        self.config_pub.publish(String(data=encode_record(record)))
+        self.get_logger().info(
+            f"rover_model={rover.model} led_layout_m from {rover.layout_source}: "
+            f"{np.round(self.layout, 4).tolist()}"
+        )
 
     def on_configure(self, state: LifecycleState) -> TransitionCallbackReturn:
         """Subscribe to the camera. Publishing waits for activate."""

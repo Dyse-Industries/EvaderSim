@@ -1,6 +1,6 @@
-"""P2 — Pool per-run models and stats by version_key into cohort distributions and placement.
+"""P2 — Pool per-run models and stats by cohort_id into cohort distributions and placement.
 
-python -m evader_py.host.pool REPLAY_DIR [REPLAY_DIR ...] --out DIR [--versions-out DIR]
+python -m evader_py.host.pool REPLAY_DIR [REPLAY_DIR ...] --cohorts-out DIR
 """
 
 from __future__ import annotations
@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -17,7 +16,8 @@ import numpy as np
 
 from evader_py.estimation.ekf import BRINGUP_SIGMA_C_PX, PROCESS_NOISE_STD
 from evader_py.host.descriptors import COMPONENT_NAMES, CONTROLLER_NAMES
-from evader_py.host.manifest import UNVERSIONED_KEY
+from evader_py.host.replay_io import group_by_cohort
+from evader_py.host.stats.fits import fit_placement_inputs, pool_fits
 
 POOL_PARAM_KEYS = (
     "process_dt_s",
@@ -97,7 +97,7 @@ def _compute_placement(
     run_ids: list[str],
     pooled_stats: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    """Compute descriptive per-run placement (delta, percentile, robust z) vs version cohort.
+    """Compute descriptive per-run placement (delta, percentile, robust z) vs cohort.
 
     Purely descriptive: emits no boolean verdict or pass/fail cutoff.
     """
@@ -147,13 +147,6 @@ def _run_id_of(rdir: Path) -> str:
     return rdir.name
 
 
-def _version_key_of(rdir: Path) -> str:
-    manifest = _read_json_if(rdir / "manifest.json")
-    if manifest and manifest.get("version_key"):
-        return str(manifest["version_key"])
-    return UNVERSIONED_KEY
-
-
 def _extract_mc_params_and_noise(rdir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     """Read MC-relevant params/noise from ``models/`` (preferred) or legacy flat JSONs."""
     est_desc = _read_json_if(rdir / "models" / "estimator.json")
@@ -196,7 +189,7 @@ def _extract_mc_params_and_noise(rdir: Path) -> tuple[dict[str, Any], dict[str, 
 
 
 def _compute_mc_distributions(rdirs: list[Path]) -> dict[str, Any]:
-    """Compute MC scalar parameter/noise distributions for one version cohort."""
+    """Compute MC scalar parameter/noise distributions for one cohort."""
     samples: dict[str, list[float]] = {
         key: []
         for key in (*POOL_NOISE_KEYS, *POOL_PARAM_KEYS, *INITIAL_STD_KEYS, *PROCESS_NOISE_KEYS)
@@ -245,34 +238,30 @@ def _compute_mc_distributions(rdirs: list[Path]) -> dict[str, Any]:
     return distributions
 
 
-def pool_by_version(replay_dirs: list[Path], versions_dir: Path) -> dict[str, dict[str, Any]]:  # noqa: C901
-    """Group runs by ``version_key`` and write per-cohort distributions, models, stats, and placement."""
-    grouped: dict[str, list[Path]] = defaultdict(list)
-    for rdir in replay_dirs:
-        if (rdir / "quarantine.json").is_file():
-            continue
-        grouped[_version_key_of(rdir)].append(rdir)
+def pool_cohorts(replay_dirs: list[Path], cohorts_dir: Path) -> dict[str, dict[str, Any]]:
+    """Group runs by ``cohort_id`` and write per-cohort distributions, models, stats, and placement."""
+    valid = [rdir for rdir in replay_dirs if not (rdir / "quarantine.json").is_file()]
+    grouped = group_by_cohort(valid)
 
     written: dict[str, dict[str, Any]] = {}
-    for vkey, rdirs in sorted(grouped.items()):
-        vdir = versions_dir / vkey
-        vdir.mkdir(parents=True, exist_ok=True)
+    for cid, rdirs in grouped.items():
+        cdir = cohorts_dir / cid
+        cdir.mkdir(parents=True, exist_ok=True)
 
         run_ids = [_run_id_of(d) for d in rdirs]
         first_manifest = _read_json_if(rdirs[0] / "manifest.json") or {}
-        version_manifest = {
-            "version_key": vkey,
+        cohort_manifest = {
+            "cohort_id": cid,
             "n_runs": len(rdirs),
             "runs": run_ids,
-            "model_key": first_manifest.get("model_key"),
             "model": first_manifest.get("model"),
             "env": first_manifest.get("env"),
             "sw": first_manifest.get("sw"),
         }
-        (vdir / "manifest.json").write_text(json.dumps(version_manifest, indent=2) + "\n")
+        (cdir / "manifest.json").write_text(json.dumps(cohort_manifest, indent=2) + "\n")
 
         distributions = _compute_mc_distributions(rdirs)
-        (vdir / "distributions.json").write_text(json.dumps(distributions, indent=2) + "\n")
+        (cdir / "distributions.json").write_text(json.dumps(distributions, indent=2) + "\n")
 
         all_placement_inputs: dict[str, dict[str, Any]] = {}
 
@@ -307,8 +296,8 @@ def pool_by_version(replay_dirs: list[Path], versions_dir: Path) -> dict[str, di
                         [(rid, doc.get("noise", {})) for rid, doc in model_docs],
                         skip_keys={"weights"},
                     )
-                (vdir / "models").mkdir(parents=True, exist_ok=True)
-                (vdir / "models" / f"{name}.json").write_text(
+                (cdir / "models").mkdir(parents=True, exist_ok=True)
+                (cdir / "models" / f"{name}.json").write_text(
                     json.dumps(pooled_model, indent=2) + "\n"
                 )
 
@@ -332,12 +321,14 @@ def pool_by_version(replay_dirs: list[Path], versions_dir: Path) -> dict[str, di
                         [(rid, doc.get("noise", {})) for rid, doc in stat_docs],
                         skip_keys={"weights"},
                     )
-                (vdir / "stats" / "models").mkdir(parents=True, exist_ok=True)
-                (vdir / "stats" / "models" / f"{name}.json").write_text(
+                pooled_stat.update(pool_fits(stat_docs))
+                (cdir / "stats" / "models").mkdir(parents=True, exist_ok=True)
+                (cdir / "stats" / "models" / f"{name}.json").write_text(
                     json.dumps(pooled_stat, indent=2) + "\n"
                 )
                 for mkey, summary in pooled_metrics.items():
                     all_placement_inputs[f"models.{name}.{mkey}"] = summary
+                all_placement_inputs.update(fit_placement_inputs(name, pooled_stat["fit"]))
 
         # Pool mission stats.
         mission_docs: list[tuple[str, dict[str, Any]]] = []
@@ -350,43 +341,52 @@ def pool_by_version(replay_dirs: list[Path], versions_dir: Path) -> dict[str, di
                 [(rid, doc.get("metrics", {})) for rid, doc in mission_docs]
             )
             pooled_mission = {
-                "version_key": vkey,
+                "cohort_id": cid,
                 "n_runs": len(mission_docs),
                 "metrics": pooled_mission_metrics,
             }
-            (vdir / "stats").mkdir(parents=True, exist_ok=True)
-            (vdir / "stats" / "mission.json").write_text(
+            (cdir / "stats").mkdir(parents=True, exist_ok=True)
+            (cdir / "stats" / "mission.json").write_text(
                 json.dumps(pooled_mission, indent=2) + "\n"
             )
             for mkey, summary in pooled_mission_metrics.items():
                 all_placement_inputs[f"mission.{mkey}"] = summary
 
         placement = _compute_placement(run_ids, all_placement_inputs)
-        placement["version_key"] = vkey
-        (vdir / "run_placement.json").write_text(json.dumps(placement, indent=2) + "\n")
-        written[vkey] = {
-            "manifest": version_manifest,
+        placement["cohort_id"] = cid
+        (cdir / "run_placement.json").write_text(json.dumps(placement, indent=2) + "\n")
+        written[cid] = {
+            "manifest": cohort_manifest,
             "distributions": distributions,
-            "distributions_path": str((vdir / "distributions.json").resolve()),
-            "version_dir": str(vdir.resolve()),
+            "cohort_dir": str(cdir.resolve()),
             "placement": placement,
         }
 
     return written
 
 
-def pool_replays(
-    replay_dirs: list[Path],
-    out_dir: Path,
-    *,
-    versions_dir: Path | None = None,
-) -> dict[str, Any]:
-    """Pool ``replay_dirs`` grouped strictly by ``version_key``.
+def write_cohort_index(cohorts_dir: Path, by_cohort: dict[str, dict[str, Any]]) -> Path:
+    """Write ``index.json`` beside ``cohorts_dir`` listing cohort ids and run counts."""
+    index_path = cohorts_dir.parent / "index.json"
+    index = {
+        "cohorts": {
+            cid: {
+                "n_runs": info["manifest"]["n_runs"],
+                "runs": info["manifest"]["runs"],
+                "cohort_dir": cid,
+            }
+            for cid, info in sorted(by_cohort.items())
+        }
+    }
+    index_path.write_text(json.dumps(index, indent=2) + "\n")
+    return index_path
 
-    Writes per-version ``versions/<version_key>/distributions.json`` (plus pooled models,
-    stats, and ``run_placement.json``) and ``out_dir/cohorts.json``. When all valid runs
-    share a single ``version_key``, also writes ``out_dir/distributions.json``; when
-    multiple versions are present, refuses to mix them into a flat ``distributions.json``.
+
+def pool_replays(replay_dirs: list[Path], cohorts_dir: Path) -> dict[str, Any]:
+    """Pool ``replay_dirs`` into ``cohorts_dir/<cohort_id>/`` and refresh root ``index.json``.
+
+    Each cohort directory receives ``distributions.json``, pooled models/stats, and
+    ``run_placement.json``. Returns a map of ``cohort_id`` → distributions.
     """
     if not replay_dirs:
         raise ValueError("at least one REPLAY_DIR is required")
@@ -395,48 +395,27 @@ def pool_replays(
     if not valid_dirs:
         raise ValueError("no valid replay directories after quarantine filter")
 
-    out_dir.mkdir(parents=True, exist_ok=True)
-    target_versions_dir = versions_dir if versions_dir is not None else out_dir.parent / "versions"
-    by_version = pool_by_version(valid_dirs, target_versions_dir)
-
-    cohorts_index = {
-        vkey: {
-            "n_runs": info["manifest"]["n_runs"],
-            "runs": info["manifest"]["runs"],
-            "version_dir": os.path.relpath(info["version_dir"], out_dir.resolve()),
-            "distributions_path": os.path.relpath(info["distributions_path"], out_dir.resolve()),
-        }
-        for vkey, info in sorted(by_version.items())
-    }
-    (out_dir / "cohorts.json").write_text(json.dumps({"cohorts": cohorts_index}, indent=2) + "\n")
-
-    flat_dist_path = out_dir / "distributions.json"
-    if len(by_version) == 1:
-        sole_dist = next(iter(by_version.values()))["distributions"]
-        flat_dist_path.write_text(json.dumps(sole_dist, indent=2) + "\n")
-        return sole_dist
-
-    # Multiple version_keys: never leave a stale mixed flat distributions.json behind.
-    flat_dist_path.unlink(missing_ok=True)
-    return {vkey: info["distributions"] for vkey, info in by_version.items()}
+    cohorts_dir.mkdir(parents=True, exist_ok=True)
+    by_cohort = pool_cohorts(valid_dirs, cohorts_dir)
+    write_cohort_index(cohorts_dir, by_cohort)
+    return {cid: info["distributions"] for cid, info in by_cohort.items()}
 
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point for P2 pool."""
     parser = argparse.ArgumentParser(
         prog="python -m evader_py.host.pool",
-        description="Pool replay folders into per-version models, stats, placement, and MC distributions",
+        description="Pool replay folders into per-cohort models, stats, placement, and MC distributions",
     )
     parser.add_argument("replay_dirs", nargs="+", type=Path, help="P1 replay_folder paths")
-    parser.add_argument("--out", required=True, type=Path, help="Output pool directory")
     parser.add_argument(
-        "--versions-out",
+        "--cohorts-out",
+        required=True,
         type=Path,
-        default=None,
-        help="Output root for versions/<version_key>/ (default: <out>/../versions when structured runs exist)",
+        help="Output root for cohorts/<cohort_id>/",
     )
     args = parser.parse_args(argv)
-    pool_replays(args.replay_dirs, args.out, versions_dir=args.versions_out)
+    pool_replays(args.replay_dirs, args.cohorts_out)
     return 0
 
 

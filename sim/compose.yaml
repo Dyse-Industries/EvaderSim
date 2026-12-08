@@ -26,6 +26,7 @@ x-env: &env
   ROVER_NORTH: ${ROVER_NORTH:-3}
   ROVER_EAST: ${ROVER_EAST:-0}
   ROVER_HEADING: ${ROVER_HEADING:-0}
+  ROVER_MODEL: ${ROVER_MODEL:-evadersim_rover}
   RC_FILE: ${RC_FILE:-}
   BATTERY_LOW_FRACTION: ${BATTERY_LOW_FRACTION:-1.0}
   # Companion mission client (follow_car | none). Smoke sets none; track sets duration.
@@ -41,13 +42,14 @@ x-env: &env
   # gz/truth (root) and `gz topic -l` stays empty. Pin one partition for the whole stack.
   GZ_PARTITION: ${GZ_PARTITION:-evader}
   GZ_VERSION: harmonic
-  # Local assets first so overlays (e.g. iris_with_ardupilot lock_step=0) win.
-  GZ_SIM_RESOURCE_PATH: /sim/assets/models:/sim/assets/worlds:/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds
+  # Local assets first so overlays (e.g. iris_with_ardupilot lock_step=0) win. The rover
+  # models come from the companion's description package (mounted at /description/models).
+  GZ_SIM_RESOURCE_PATH: /sim/assets/models:/description/models:/sim/assets/worlds:/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds
 
 x-gazebo-base: &gazebo-base
   image: evader:gazebo
   build: { context: docker, target: gazebo }
-  volumes: [".:/sim"]
+  volumes: [".:/sim", "../ros/src/evader_description/models:/description/models:ro"]
   environment: *env
   init: true
 
@@ -68,7 +70,8 @@ services:
   gz:
     <<: *gazebo-base
     ipc: shareable
-    ports: ["127.0.0.1:8090:8090"]
+    # 8090 operator page; 8765 foxglove_bridge (companion) for the Foxglove app on the Mac.
+    ports: ["127.0.0.1:8090:8090", "127.0.0.1:8765:8765"]
     command: >
       bash -o pipefail -c "mkdir -p $$RUN && { gz sim -s -r -v1 --headless-rendering $$WORLD_FILE; } 2>&1 | tee $$RUN/gz.log"
     # Pose topic + iris JSON port 9002. Rover port 9012 waits for rover-spawn.
@@ -197,7 +200,7 @@ services:
       bash -c "s=${STAMP:-}; s=$${s:-$$(date +%Y-%m-%d_%H-%M-%S)};
       exec ros2 launch evader_companion companion.launch.py config:=sim
       mission:=$${MISSION:-follow_car} follow_duration_s:=$${FOLLOW_DURATION_S:-3600.0}
-      record:=$${RECORD:-true}
+      record:=$${RECORD:-true} rover_model:=${ROVER_MODEL:-evadersim_rover}
       bag_stamp:=$$s bag_label:=${TEST:-sim}_${CASE:-session} > >(tee /log/companion.log) 2>&1"
 
   # --- truth and estimate records ----------------------------------------------------------
@@ -228,7 +231,8 @@ services:
   test:
     image: evader:harness
     build: { context: docker, dockerfile: Dockerfile, target: harness }
-    volumes: [".:/sim"]
+    # The rover URDFs: the spawner reads the spawn height from them.
+    volumes: [".:/sim", "../ros/src/evader_description/models:/description/models:ro"]
     environment:
       <<: *env
       FASTDDS_BUILTIN_TRANSPORTS: UDPv4
@@ -239,7 +243,8 @@ services:
     depends_on: [companion, truth, estimate-recorder]
     working_dir: /sim
     command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { /sim/scripts/run_case.sh $$TEST; } 2>&1 | tee $$RUN/test.log"
+      bash -o pipefail -c "mkdir -p $$RUN && {
+      export TEST=$${TEST:?missing TEST}; python3 -m evadersim_py.smoke_track_runner; } 2>&1 | tee $$RUN/test.log"
 
   # --- sim profile: browser operator UI runs on the companion; Gazebo helpers stay here.
   gz-controls:
@@ -276,9 +281,10 @@ services:
     working_dir: /sim
     command: >
       bash -o pipefail -c "mkdir -p $$RUN && { python3 -m evadersim_py.rover_model_spawner --world $$WORLD_NAME
-      --rover-north $$ROVER_NORTH --rover-east $$ROVER_EAST --rover-heading $$ROVER_HEADING; } 2>&1 | tee $$RUN/rover-model-spawner.log"
+      --rover-north $$ROVER_NORTH --rover-east $$ROVER_EAST --rover-heading $$ROVER_HEADING
+      --rover-model $$ROVER_MODEL; } 2>&1 | tee $$RUN/rover-model-spawner.log"
 
-  # --- post-run analysis (not the companion; may join truth). Tools go in analysis/run.sh. ---
+  # --- post-run analysis (not the companion; may join truth). Default P1 via analysis/run.sh. ---
   analysis:
     image: evader:analysis
     build: { context: docker, dockerfile: Dockerfile, target: analysis }
