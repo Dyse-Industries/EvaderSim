@@ -134,6 +134,28 @@ def quat_to_matrix(x: float, y: float, z: float, w: float) -> np.ndarray:
     )
 
 
+def body_in_map(
+    rotation_body_in_camera: np.ndarray,
+    translation_body_in_camera: np.ndarray,
+    rotation_camera_in_map: np.ndarray,
+    translation_camera_in_map: np.ndarray,
+    points_body: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Body origin, body rotation, and body points, expressed in the map.
+
+    The body rotation and translation are the detector pose: the beacon frame in the
+    camera optical frame. The camera rotation and translation are that optical frame
+    in the map. ``points_body`` is (n, 3) in the beacon frame; n may be 0.
+    """
+    rotation = rotation_camera_in_map @ rotation_body_in_camera
+    origin = rotation_camera_in_map @ np.asarray(
+        translation_body_in_camera, dtype=float
+    ) + np.asarray(translation_camera_in_map, dtype=float)
+    points = np.asarray(points_body, dtype=float).reshape(-1, 3)
+    placed = points @ rotation.T + origin
+    return origin, rotation, placed
+
+
 DETECTOR_DEFAULT_BASE = "beacon_pnp_v1"
 
 

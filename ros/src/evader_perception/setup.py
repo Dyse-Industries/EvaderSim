@@ -17,6 +17,7 @@ setup(
         "console_scripts": [
             "beacon_detector = evader_perception.beacon_detector:main",
             "bore_debug_view = evader_perception.bore_debug_view:main",
+            "pose_reprojection = evader_perception.pose_reprojection:main",
         ]
     },
 )

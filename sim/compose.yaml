@@ -158,9 +158,11 @@ services:
     depends_on:
       gz:
         condition: service_healthy
+    # path_actual turns the bridged model poses into /uav/path_actual and /ugv/path_actual.
     command: >
       bash -o pipefail -c "mkdir -p $$RUN && cfg=bridge.yaml && { [ '${TEST:-sim}' != sim ] || cfg=bridge_operator.yaml; }
-      && { ros2 run ros_gz_bridge parameter_bridge
+      && { python3 -m evadersim_py.path_actual > $$RUN/path_actual.log 2>&1 &
+      ros2 run ros_gz_bridge parameter_bridge
       --ros-args -p config_file:=/sim/assets/$$cfg; } 2>&1 | tee $$RUN/clock.log"
   # The system under test mounts its log folder and the evader-py tree. It does not mount sim/.
   companion:
@@ -192,6 +194,7 @@ services:
       - "../ros/src/evader_estimation/evader_estimation:/opt/evader/lib/python3.12/site-packages/evader_estimation:ro"
       - "../ros/src/evader_estimation/scripts/companion_health:/opt/evader/lib/evader_estimation/companion_health:ro"
       - "../ros/src/evader_perception/evader_perception:/opt/evader/lib/python3.12/site-packages/evader_perception:ro"
+      - "../ros/src/evader_perception/scripts/pose_reprojection:/opt/evader/lib/evader_perception/pose_reprojection:ro"
       - "../ros/src/evader_guidance/evader_guidance:/opt/evader/lib/python3.12/site-packages/evader_guidance:ro"
     environment:
       ROS_DOMAIN_ID: "11"

@@ -115,7 +115,8 @@ def write_env_manifest(sim_dir: Path) -> None:
         from evader_py.host.manifest import collect_env_sw
 
         digests: dict[str, str] = {}
-        for img in ("evader:companion", "evader:test", "evader:analysis"):
+        # Image names of the companion, test and analysis services in compose.yaml.
+        for img in ("evader-companion:dev", "evader:harness", "evader:analysis"):
             proc = subprocess.run(
                 ["docker", "image", "inspect", "--format", "{{.Id}}", img],
                 check=False,

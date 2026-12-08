@@ -11,6 +11,12 @@
     # (evader_py.estimation.defaults). The launch argument rover_model replaces it.
     rover_model: evadersim_rover
 
+# Detector pose and its LEDs in the map, drawn in Foxglove next to the vehicle trails.
+/uav/pose_reprojection:
+  ros__parameters:
+    rover_model: evadersim_rover
+    led_radius_m: 0.035
+
 # Within-run estimands for host cross-run pooling (bag-parameter-stats).
 /companion/run_stats:
   ros__parameters:

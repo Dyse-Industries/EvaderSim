@@ -91,7 +91,27 @@
           "visible": false
         }
       },
-      "topics": {},
+      "topics": {
+        "/ugv/path_actual": {
+          "visible": true,
+          "type": "line",
+          "lineWidth": 2,
+          "gradient": ["#ff8000", "#ff8000"]
+        },
+        "/uav/path_actual": {
+          "visible": true,
+          "type": "line",
+          "lineWidth": 2,
+          "gradient": ["#00c8ff", "#00c8ff"]
+        },
+        "/uav/beacon/pose_reprojection": {
+          "visible": true,
+          "namespaces": {
+            "leds": {"visible": true},
+            "pose": {"visible": true}
+          }
+        }
+      },
       "layers": {
         "grid": {
           "visible": true,
@@ -238,7 +258,27 @@
           "visible": false
         }
       },
-      "topics": {},
+      "topics": {
+        "/ugv/path_actual": {
+          "visible": true,
+          "type": "line",
+          "lineWidth": 2,
+          "gradient": ["#ff8000", "#ff8000"]
+        },
+        "/uav/path_actual": {
+          "visible": true,
+          "type": "line",
+          "lineWidth": 2,
+          "gradient": ["#00c8ff", "#00c8ff"]
+        },
+        "/uav/beacon/pose_reprojection": {
+          "visible": true,
+          "namespaces": {
+            "leds": {"visible": true},
+            "pose": {"visible": true}
+          }
+        }
+      },
       "layers": {
         "grid": {
           "visible": true,
@@ -385,7 +425,27 @@
           "visible": false
         }
       },
-      "topics": {},
+      "topics": {
+        "/ugv/path_actual": {
+          "visible": true,
+          "type": "line",
+          "lineWidth": 2,
+          "gradient": ["#ff8000", "#ff8000"]
+        },
+        "/uav/path_actual": {
+          "visible": true,
+          "type": "line",
+          "lineWidth": 2,
+          "gradient": ["#00c8ff", "#00c8ff"]
+        },
+        "/uav/beacon/pose_reprojection": {
+          "visible": true,
+          "namespaces": {
+            "leds": {"visible": true},
+            "pose": {"visible": true}
+          }
+        }
+      },
       "layers": {
         "grid": {
           "visible": true,

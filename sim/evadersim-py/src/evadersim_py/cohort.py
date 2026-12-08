@@ -63,6 +63,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Gazebo rover model name (evadersim_rover or evadersim_rover_heavy)",
     )
     parser.add_argument("--dry-run", action="store_true", help="Print commands without executing")
+    parser.add_argument(
+        "--no-postrun",
+        action="store_true",
+        help="Skip the P2-P4 pass after the cases (P1 still runs per case)",
+    )
     args = parser.parse_args(argv)
 
     cases = list(product(args.shapes, args.sizes, args.speeds, range(args.seeds)))
@@ -76,6 +81,8 @@ def main(argv: list[str] | None = None) -> int:
         case_name = f"cohort_{shape}_{size}_{speed}_s{seed}{rover_suffix}"
         label = f"{shape}/{size}/{speed} s{seed} {args.rover_model}"
         left = n - i
+        # A fresh STAMP per case gives each case its own P1 folder (runs/<stamp>).
+        os.environ.pop("STAMP", None)
         os.environ.update(
             {
                 "TEST": "track",
@@ -105,35 +112,40 @@ def main(argv: list[str] | None = None) -> int:
         else:
             _append_status(f"{i}/{n} ok {label}")
 
+    # Failed cases are results: they stay in the cohort and P2-P4 still runs.
+    case_status = 1 if failed else 0
+    summary = f"{len(failed)} failed" if failed else "all passed"
     if failed:
         log.error("cohort: %d/%d cases failed", len(failed), n)
         for name, code in failed:
             log.error("  %s -> %s", name, code)
-        _append_status(f"{n}/{n} stopped ({len(failed)} failed)")
-        return 1
 
     if args.dry_run:
         _append_status(f"{n}/{n} done")
         log.info("cohort: dry-run complete (%d cases)", n)
         return 0
 
-    _append_status(f"{n}/{n} running p2-p4")
-    log.info("cohort: %d/%d cases passed; running P2-P4", n, n)
+    if args.no_postrun:
+        _append_status(f"{n}/{n} done ({summary}; p2-p4 skipped)")
+        return case_status
+
+    _append_status(f"{n}/{n} running p2-p4 ({summary})")
+    log.info("cohort: %d/%d cases ran (%s); running P2-P4", n, n, summary)
     analysis_root = SIM_DIR / "results" / "analysis"
     try:
         sys.path.insert(0, str(ROOT / "evader-py" / "src"))
         from evader_py.host.postrun import run_postrun
 
         run_postrun(analysis_root, stages="p2-p4")
-        _append_status(f"{n}/{n} done")
-        return 0
+        _append_status(f"{n}/{n} done ({summary})")
+        return case_status
     except Exception as exc:
         log.warning("cohort: host postrun failed (%s); falling back to analysis image", exc)
         status = run_analysis_oneshot(SIM_DIR, stages="p2-p4")
         if status == 0:
-            _append_status(f"{n}/{n} done")
-        else:
-            _append_status(f"{n}/{n} failed p2-p4 status_code={status}")
+            _append_status(f"{n}/{n} done ({summary})")
+            return case_status
+        _append_status(f"{n}/{n} failed p2-p4 status_code={status}")
         return status
 
 

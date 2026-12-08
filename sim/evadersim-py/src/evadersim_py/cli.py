@@ -34,13 +34,14 @@ usage: evadersim <verb> [args]
   test <smoke|track|all> [start flags]
       run one procedure on a fresh stack; post-run analysis is P1 only
   cohort [--shapes ...] [--sizes ...] [--speeds ...] [--seeds N]
-         [--rover-model NAME] [--dry-run]
+         [--rover-model NAME] [--no-postrun] [--dry-run]
       run closed-path cohort sweep (rectangle, triangle, asterisk); P1 per case,
       then one P2-P4 pass over the cohort. Progress log: tail -f sim/results/cohort.status.
       --rover-model selects Gazebo model:// name (default evadersim_rover).
   super-cohort [--seeds N] [--dry-run]
       run the full overnight cohort: all shapes/sizes/speeds on evadersim_rover,
       plus the matched medium/nominal rectangle case on evadersim_rover_heavy.
+      Failed cases are recorded and the run continues; P2-P4 runs once at the end.
       start flags (sim and test): --rover-north N --rover-east E --rover-heading DEG
       --world FILE --rc FILE [--battery-low-fraction F]
       FILE is under this directory. The world name is the file stem and must match
@@ -437,10 +438,12 @@ def _dispatch(sim_dir: Path, cmd: str, args: Sequence[str]) -> None:
         prev = os.environ.get("PYTHONPATH", "")
         sim_py = str(sim_dir / "evadersim-py")
         os.environ["PYTHONPATH"] = f"{sim_py}:{prev}" if prev else sim_py
-        rc = subprocess.run([sys.executable, "-m", "evadersim_py.cohort", *args]).returncode
-        if rc != 0:
-            raise SystemExit(rc)
-        _exec(
+        # Failed nominal cases do not stop the heavy phase. P2-P4 runs once, after
+        # the heavy phase, over both rovers' P1 folders.
+        nominal = subprocess.run(
+            [sys.executable, "-m", "evadersim_py.cohort", "--no-postrun", *args]
+        ).returncode
+        heavy = subprocess.run(
             [
                 sys.executable,
                 "-m",
@@ -455,7 +458,8 @@ def _dispatch(sim_dir: Path, cmd: str, args: Sequence[str]) -> None:
                 "evadersim_rover_heavy",
                 *args,
             ]
-        )
+        ).returncode
+        raise SystemExit(nominal or heavy)
     if cmd == "build":
         services = [] if list(args) == ["all"] else list(args)
         _exec(

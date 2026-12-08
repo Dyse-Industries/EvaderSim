@@ -61,6 +61,7 @@ RUN apt-get update \
         ros-jazzy-rqt-topic \
         ros-jazzy-tf2-ros-py \
         ros-jazzy-vision-msgs \
+        ros-jazzy-visualization-msgs \
         x11-apps \
  && rm -rf /var/lib/apt/lists/*
 
