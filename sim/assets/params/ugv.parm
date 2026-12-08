@@ -8,3 +8,7 @@ COMPASS_USE3 0
 EK3_SRC1_POSXY 0
 EK3_SRC1_VELXY 0
 EK3_SRC1_YAW 0
+# The companion link is SERIAL1 (TELEM1): SITL tcp 5762 + 10 x instance, which the sim
+# mavlink-router uses, and the port to wire the field SiK radio to. RC_CHANNELS feeds the
+# estimator's command; Rover's default is 1 Hz. 20 Hz is not a measured need.
+SR1_RC_CHAN 20

@@ -25,9 +25,8 @@ fusion is deferred) and goes on /ugv/track_status only.
 The process command is the car's manual command: its steering and throttle RC
 channels as the car's flight controller reports them on /ugv/mavros/rc/in
 (RC_CHANNELS, which carries an active RC override too), converted as ArduRover's
-Manual mode converts them (evader_py.estimation.rc_mapping). The node asks the car for RC_CHANNELS
-at rc_rate_hz and repeats the request until the messages arrive at that rate. Until the first
-message the command is (0, 0).
+Manual mode converts them (evader_py.estimation.rc_mapping). The RC_CHANNELS rate is the car's
+SR1_RC_CHAN parameter (ugv.parm). Until the first message the command is (0, 0).
 """
 
 import collections
@@ -41,14 +40,12 @@ from ament_index_python.packages import PackageNotFoundError, get_package_share_
 from builtin_interfaces.msg import Time as TimeMsg
 from geometry_msgs.msg import Point, TransformStamped
 from mavros_msgs.msg import RCIn
-from mavros_msgs.srv import MessageInterval
 from rclpy.duration import Duration
 from rclpy.exceptions import ParameterUninitializedException
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-from rclpy.task import Future
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo
 from std_msgs.msg import Header, String
@@ -121,7 +118,6 @@ class UgvEstimator(Node):
         self.declare_parameter("steer_rc", Parameter.Type.INTEGER_ARRAY)
         self.declare_parameter("throttle_rc", Parameter.Type.INTEGER_ARRAY)
         self.declare_parameter("steering_reversed_when_reversing", True)  # Rover PILOT_STEER_T 0
-        self.declare_parameter("rc_rate_hz", 20.0)  # not a measured need
         # Filter. No default where the value is a property of the vehicle or the camera.
         # process_dt_s: the process step (the camera frame period in the sim).
         self.declare_parameter("process_dt_s", Parameter.Type.DOUBLE)
@@ -143,7 +139,6 @@ class UgvEstimator(Node):
         self.steer_ch, self.throttle_ch = p("steer_channel"), p("throttle_channel")
         self.steer_rc, self.throttle_rc = RcChannel(*p("steer_rc")), RcChannel(*p("throttle_rc"))
         self.reverse_steer = p("steering_reversed_when_reversing")
-        self.rc_rate_hz = p("rc_rate_hz")
         self.map, self.uav, self.car = p("map_frame"), p("uav_frame"), p("car_frame")
         self.tf_wait_ns = int(p("tf_wait_s") * 1e9)
         self.lost_after_ns = int(p("lost_after_s") * 1e9)
@@ -185,11 +180,6 @@ class UgvEstimator(Node):
         self.create_subscription(CameraInfo, p("camera_info_topic"), self.on_info, 10)
         self.create_subscription(RCIn, "/ugv/mavros/rc/in", self.on_rc, 10)
         self.command = (0.0, 0.0)  # (steer, throttle) for predict; held between RC messages
-        self.cli_interval = self.create_client(MessageInterval, "/ugv/mavros/set_message_interval")
-        self.rc_pending = False  # a rate request is waiting for its reply
-        self.rc_requests = 0
-        self.rc_stamps = collections.deque(maxlen=10)  # header stamps (s) of the last RC messages
-        self.rc_timer = self.create_timer(2.0, self.request_rc)
         self.create_timer(1.0 / p("pair_rate_hz"), self.pair)
         self.create_timer(self.process.dt, self.on_predict_timer)
         self.create_timer(1.0 / p("status_rate_hz"), self.publish_status)
@@ -212,51 +202,8 @@ class UgvEstimator(Node):
             f"(from {rover.beacon_height_source}) led_layout_m from {rover.layout_source}"
         )
 
-    def request_rc(self) -> None:
-        """Ask the car for RC_CHANNELS (message 65) until it arrives at rc_rate_hz. Never blocks.
-
-        The service reply alone is not proof. In the 2026-12-07 sweep the reply said success
-        while the car sent no COMMAND_ACK and RC_CHANNELS stayed at 1 Hz in 26 of 54 runs.
-        So the rate the node receives decides, and the request repeats until it holds.
-        """
-        if self.rc_pending or not self.cli_interval.service_is_ready():
-            return
-        if self._rc_rate_holds():
-            self.rc_timer.cancel()
-            self.get_logger().info(f"RC_CHANNELS arriving at {self.rc_rate_hz:g} Hz")
-            return
-        if self.rc_requests:
-            self.get_logger().warn(
-                "RC_CHANNELS still slower than rc_rate_hz; asking the car again",
-                throttle_duration_sec=10.0,
-            )
-        self.rc_requests += 1
-        self.rc_pending = True
-        future = self.cli_interval.call_async(
-            MessageInterval.Request(message_id=65, message_rate=self.rc_rate_hz)
-        )
-        future.add_done_callback(self.on_rc_interval)
-
-    def on_rc_interval(self, future: Future) -> None:
-        """Let the timer check the rate again. A refused request is an error worth a warning."""
-        self.rc_pending = False
-        result = future.result()
-        if result is None or not result.success:
-            self.get_logger().warn(
-                "car did not accept the RC_CHANNELS rate request; retrying",
-                throttle_duration_sec=10.0,
-            )
-
-    def _rc_rate_holds(self) -> bool:
-        """True once the median gap of the last RC messages is within 1.5 rate periods."""
-        if len(self.rc_stamps) < self.rc_stamps.maxlen:
-            return False
-        gaps = np.diff(np.asarray(self.rc_stamps, dtype=float))
-        return float(np.median(gaps)) <= 1.5 / self.rc_rate_hz
-
     def on_rc(self, msg: RCIn) -> None:
         """Store the manual steer and throttle command from the car's RC input."""
-        self.rc_stamps.append(msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9)
         n = max(self.steer_ch, self.throttle_ch)
         if len(msg.channels) < n:
             return

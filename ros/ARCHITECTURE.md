@@ -74,7 +74,7 @@ In: `/uav/bore_ir/image_raw`, `/uav/bore_ir/camera_info`. Out: `/uav/beacon/obse
 - Pixel updates prefer detector `led_ids` when the solve labeled the blobs; otherwise they fall back to nearest-centroid pairing inside `gate_px`.
 - Height above the beacon on that status is the quad height minus the pose-fix height, from the PnP range alone, and only when the frame has a valid pose. Baro fusion is not in the node. Height variance is `-1`.
 - Builds the car process (`evader_py.estimation.car_dynamics.Model`, kinematic, RK2, `example_parameters()`). `process_dt_s` has no default; sim sets the bore IR frame period, 1/30 s.
-- Reads the car's RC sticks from `/ugv/mavros/rc/in`, asks the car for RC_CHANNELS at 20 Hz, and converts steering and throttle as ArduRover Manual does (`evader_py.estimation.rc_mapping`). Until the first message the command is `(0, 0)`. The channel numbers and RC calibration are parameters with no default; `sim.yaml` carries the sim car's, and the field values are unmeasured.
+- Reads the car's RC sticks from `/ugv/mavros/rc/in`, gets RC_CHANNELS at 20 Hz from the car's `SR1_RC_CHAN` (`sim/assets/params/ugv.parm`), and converts steering and throttle as ArduRover Manual does (`evader_py.estimation.rc_mapping`). Until the first message the command is `(0, 0)`. The channel numbers and RC calibration are parameters with no default; `sim.yaml` carries the sim car's, and the field values are unmeasured.
 - Does not publish `/ugv/model_param`. The filter contract is [`../documentation/estimation/evader-ekf-design.md`](../documentation/estimation/evader-ekf-design.md).
 
 ## run_stats
