@@ -1,9 +1,7 @@
-"""The quad URDF (evader_description) against its xacro, the mounts file and the Gazebo SDF.
+"""The quad URDF (evader_description) against its xacro and the mounts file.
 
 The companion publishes this URDF on /uav/robot_description, and its camera frames replace
-config/mounts/sim.yaml on TF. Gazebo spawns this URDF; the old SDF quad
-(sim/assets/models/iris_downcam) stays as the reference until the URDF quad has flown, and these
-tests keep their cameras equal, so a mount changed in one place fails here.
+config/mounts/sim.yaml on TF. Gazebo spawns this URDF directly.
 """
 
 from __future__ import annotations
@@ -23,8 +21,6 @@ PACKAGE = ROOT / "ros" / "src" / "evader_description"
 MODEL = "evadersim_quad"
 URDF = PACKAGE / "models" / MODEL / "model.urdf"
 MOUNTS = ROOT / "ros" / "src" / "evader_companion" / "config" / "mounts" / "sim.yaml"
-SDF = ROOT / "sim" / "assets" / "models" / "iris_downcam" / "model.sdf"
-CAMERAS = ("downcam", "borecam_rgb", "fwdcam_rgb", "fwdcam_ir")
 
 
 def _need(path: Path) -> Path:
@@ -108,41 +104,3 @@ def test_bore_ir_mount_equals_the_mounts_file() -> None:
     p, r = _pose_in_base(_robot(), "bore_ir_optical")
     np.testing.assert_allclose(p, mount["xyz"], atol=1e-9)
     np.testing.assert_allclose(r, _quat_xyzw(mount["quat_xyzw"]), atol=1e-7)
-
-
-def _sdf_camera(sdf: ET.Element, name: str) -> dict:
-    link = sdf.find(f".//link[@name='{name}_link']")
-    sensor = link.find(f"sensor[@name='{name}']")
-    noise = sensor.find("camera/noise/stddev")
-    return {
-        "pose": [float(v) for v in link.find("pose").text.split()],
-        "topic": sensor.find("topic").text,
-        "always_on": sensor.find("always_on").text,
-        "rate": float(sensor.find("update_rate").text),
-        "hfov": float(sensor.find("camera/horizontal_fov").text),
-        "size": (sensor.find("camera/image/width").text, sensor.find("camera/image/height").text),
-        "format": sensor.find("camera/image/format").text,
-        "noise": float(noise.text) if noise is not None else 0.0,
-    }
-
-
-@pytest.mark.parametrize("name", CAMERAS)
-def test_cameras_equal_the_gazebo_sdf(name: str) -> None:
-    """Each URDF camera has the pose and sensor settings of the iris_downcam SDF camera."""
-    sdf = _sdf_camera(ET.parse(_need(SDF)).getroot(), name)
-    robot = _robot()
-    p, r = _pose_in_base(robot, f"{name}_link")
-    np.testing.assert_allclose(p, sdf["pose"][:3], atol=1e-9)
-    np.testing.assert_allclose(r, _rpy(*sdf["pose"][3:]), atol=1e-6)
-    sensor = robot.find(f"gazebo[@reference='{name}_link']/sensor[@name='{name}']")
-    noise = sensor.find("camera/noise/stddev")
-    urdf = {
-        "topic": sensor.find("topic").text,
-        "always_on": sensor.find("always_on").text,
-        "rate": float(sensor.find("update_rate").text),
-        "hfov": float(sensor.find("camera/horizontal_fov").text),
-        "size": (sensor.find("camera/image/width").text, sensor.find("camera/image/height").text),
-        "format": sensor.find("camera/image/format").text,
-        "noise": float(noise.text) if noise is not None else 0.0,
-    }
-    assert urdf == {k: v for k, v in sdf.items() if k != "pose"}

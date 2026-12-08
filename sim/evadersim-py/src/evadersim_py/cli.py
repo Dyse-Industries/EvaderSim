@@ -38,6 +38,9 @@ usage: evadersim <verb> [args]
       run closed-path cohort sweep (rectangle, triangle, asterisk); P1 per case,
       then one P2-P4 pass over the cohort. Progress log: tail -f sim/results/cohort.status.
       --rover-model selects Gazebo model:// name (default evadersim_rover).
+  super-cohort [--seeds N] [--dry-run]
+      run the full overnight cohort: all shapes/sizes/speeds on evadersim_rover,
+      plus the matched medium/nominal rectangle case on evadersim_rover_heavy.
       start flags (sim and test): --rover-north N --rover-east E --rover-heading DEG
       --world FILE --rc FILE [--battery-low-fraction F]
       FILE is under this directory. The world name is the file stem and must match
@@ -430,6 +433,29 @@ def _dispatch(sim_dir: Path, cmd: str, args: Sequence[str]) -> None:
         sim_py = str(sim_dir / "evadersim-py")
         os.environ["PYTHONPATH"] = f"{sim_py}:{prev}" if prev else sim_py
         _exec([sys.executable, "-m", "evadersim_py.cohort", *args])
+    if cmd == "super-cohort":
+        prev = os.environ.get("PYTHONPATH", "")
+        sim_py = str(sim_dir / "evadersim-py")
+        os.environ["PYTHONPATH"] = f"{sim_py}:{prev}" if prev else sim_py
+        rc = subprocess.run([sys.executable, "-m", "evadersim_py.cohort", *args]).returncode
+        if rc != 0:
+            raise SystemExit(rc)
+        _exec(
+            [
+                sys.executable,
+                "-m",
+                "evadersim_py.cohort",
+                "--shapes",
+                "rectangle",
+                "--sizes",
+                "medium",
+                "--speeds",
+                "nominal",
+                "--rover-model",
+                "evadersim_rover_heavy",
+                *args,
+            ]
+        )
     if cmd == "build":
         services = [] if list(args) == ["all"] else list(args)
         _exec(

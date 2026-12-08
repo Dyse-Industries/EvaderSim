@@ -15,8 +15,6 @@ Static simulation content (not Python): Gazebo worlds, Gazebo models (`model://�
 
 | Model | Role |
 | :--- | :--- |
-| `iris_downcam` | `iris_with_ardupilot` plus four 30 Hz cameras (60° HFOV): bore IR 1280×800 mono (companion input), bore RGB, forward IR, forward RGB |
-| `iris_with_ardupilot` | Local overlay of ArduPilot Gazebo model (`fdm_port_in` 9002, `lock_step` 0) |
 | `grid_plane` | Dark flat ground with 1 m / 5 m grid (tiled PBR; `air_ground`) |
 | `grass_plane` | Flat dry-grass ground (Fuel `grass_dry` texture, tiled PBR) |
 | `mud_box` | Flat mud patch (Fuel texture, PBR) |

@@ -1,6 +1,6 @@
 # Companion architecture
 
-**Status:** Describes the tree as of 2026-12-04 · Light, not traced. The code wins where this page differs.
+**Status:** Describes the tree as of 2026-12-08 · Light, not traced. The code wins where this page differs.
 
 The companion is the software that runs on the quad's Raspberry Pi 5. In the sim it is the `companion` service of [`../sim/README.md`](../sim/README.md), from the same image. Build and development steps are in [`README.md`](README.md).
 

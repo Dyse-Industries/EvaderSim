@@ -1,5 +1,5 @@
 # Oldest interpreter the package allows. The companion and sim images run 3.12.
-# Targeting the floor keeps fixes valid on both. See documentation/developers.md.
+# Targeting the floor keeps fixes valid on both. See CONTRIBUTING.md.
 target-version = "py311"
 line-length = 100
 
