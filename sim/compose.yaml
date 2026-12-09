@@ -221,6 +221,13 @@ services:
     # Smoke sets COMPANION_STOP_GRACE=10s when record:=false.
     stop_signal: SIGINT
     stop_grace_period: ${COMPANION_STOP_GRACE:-30s}
+    healthcheck:
+      test: >-
+        bash -c 'source /opt/ros/jazzy/setup.bash && source /opt/evader/setup.bash &&
+        ros2 topic echo --once --field data /companion/health | head -1 | grep -Eq "\{\"level\":\"(ok|warn)\""'
+      interval: 10s
+      timeout: 10s
+      start_period: 60s
     command: >
       bash -c "s=${STAMP:-}; s=$${s:-$$(date +%Y-%m-%d_%H-%M-%S)};
       exec ros2 launch evader_companion companion.launch.py config:=sim
@@ -266,7 +273,10 @@ services:
     network_mode: service:gz
     ipc: service:gz
     profiles: [test]
-    depends_on: [companion, truth, estimate-recorder]
+    depends_on:
+      companion: { condition: service_healthy }
+      truth: { condition: service_started }
+      estimate-recorder: { condition: service_started }
     working_dir: /sim
     command: >
       bash -o pipefail -c "mkdir -p $$RUN && {
@@ -344,6 +354,10 @@ services:
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUNBUFFERED: "1"
     init: true
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import evader_py, urllib.request; urllib.request.urlopen('http://127.0.0.1:8888/api')"]
+      interval: 5s
+      start_period: 1s
     command: >
       jupyter notebook --no-browser --ip=0.0.0.0 --port=8888
       --ServerApp.root_dir=/workspace/analysis
