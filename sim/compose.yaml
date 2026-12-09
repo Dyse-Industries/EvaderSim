@@ -15,6 +15,8 @@
 # ROS services also share its IPC namespace so Fast DDS shared memory works, as with
 # --ipc host on the Pi. Each service tees its output to <service>.log in $RUN.
 
+name: sim
+
 x-env: &env
   PYTHONPATH: /sim/evadersim-py/src
   PYTHONUNBUFFERED: "1"
@@ -312,7 +314,7 @@ services:
   # may join truth. evadersim passes the command: docker compose run --rm analysis <args>.
   analysis:
     image: evader:analysis
-    build: { context: ../evader-py, dockerfile: docker/Dockerfile }
+    build: { context: ../evader-py, dockerfile: docker/Dockerfile, target: analysis }
     profiles: [analysis]
     volumes:
       - "../ros/src/evader_description/models:/opt/evader/share/evader_description/models:ro"
@@ -321,3 +323,27 @@ services:
       - "../ros/src/evader_companion/config/sim.yaml:/opt/sim.yaml:ro"
     working_dir: /sim
     init: true
+
+  notebook:
+    image: evader:notebook
+    build: { context: ../evader-py, dockerfile: docker/Dockerfile, target: notebook }
+    profiles: [notebook]
+    user: "${USER_UID:-1000}:${USER_GID:-1000}"
+    ports: ["127.0.0.1:8888:8888"]
+    volumes:
+      - "..:/workspace:ro"
+      - "../analysis/notebooks:/workspace/analysis/notebooks"
+    working_dir: /workspace
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      HOME: /tmp
+      PYTHONPATH: /workspace/evader-py/src:/workspace/sim/evadersim-py/src
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    init: true
+    command: >
+      jupyter notebook --no-browser --ip=0.0.0.0 --port=8888
+      --ServerApp.root_dir=/workspace/analysis

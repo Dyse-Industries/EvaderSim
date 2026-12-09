@@ -443,6 +443,8 @@ def _dispatch(sim_dir: Path, cmd: str, args: Sequence[str]) -> None:
                 "test",
                 "--profile",
                 "analysis",
+                "--profile",
+                "notebook",
                 "build",
                 *services,
             ]

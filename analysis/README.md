@@ -6,6 +6,8 @@ All notebooks load data, models, and replay helpers directly from `evader-py` an
 
 ## End-user analysis demos (`notebooks/`)
 
+Run the notebooks in Docker: `cd sim && docker compose -p sim --profile notebook up notebook`, then open http://127.0.0.1:8888/ (token `evader`).
+
 Each notebook exercises one `evader-py` model or subsystem over the `evader analyze` / `evader score` directory contract (`runs/<run_id>/` and `groups/<group_id>/`), with no ROS or Docker required. Every notebook follows the same four-section skeleton:
 
 1. **Choose single run:** Select `runs/<run_id>/` from `index.json` and load `models/<name>.json`, `stats/models/<name>.json` (or `stats/mission.json`), and `series/*.jsonl`.

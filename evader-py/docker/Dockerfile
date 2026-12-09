@@ -2,7 +2,7 @@
 # No Gazebo, no ROS DDS. Build context is evader-py/. Packages come from
 # pyproject.toml, so the pins live in one place.
 # Compose mounts the live checkout at /opt/evader-py; PYTHONPATH puts its src first.
-FROM ubuntu:24.04
+FROM ubuntu:24.04 AS analysis
 
 ARG DEBIAN_FRONTEND=noninteractive
 
@@ -26,3 +26,7 @@ ENV VIRTUAL_ENV=/opt/venv \
     PYTHONUNBUFFERED=1
 
 ENTRYPOINT ["evader"]
+
+FROM analysis AS notebook
+RUN /opt/venv/bin/pip install --no-cache-dir "notebook==7.6.6" "ipykernel==7.4.0"
+ENTRYPOINT []
