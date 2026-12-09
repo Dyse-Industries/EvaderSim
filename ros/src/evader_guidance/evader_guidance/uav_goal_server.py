@@ -30,6 +30,7 @@ import threading
 from collections.abc import Callable
 
 import rclpy
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import PoseStamped, Twist
 from lifecycle_msgs.msg import State as LifeState
 from lifecycle_msgs.msg import Transition
@@ -156,10 +157,13 @@ class UavGoalServer(Node):
             reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
+
         self._rover_arm_pub = self.create_publisher(
             RoverArmCommand, "/uav/rover_arm_command", latch
         )
-        self._publish_rover_arm(RoverArmCommand.RELEASE)
+        self._diag_pub = self.create_publisher(DiagnosticArray, "/diagnostics", 10)
+        self.create_timer(1.0, self._publish_diagnostics, callback_group=cb)
+        self._publish_rover_arm(RoverArmCommand.DISARM)
         self.life = {
             node: (
                 self.create_client(GetState, f"{node}/get_state", callback_group=cb),
@@ -229,6 +233,36 @@ class UavGoalServer(Node):
         if changed:
             self.get_logger().info("track lost" if lost else "track held")
         self._sync_rover_arm(following=following, idle=idle, track_state=track_state)
+
+    def _publish_diagnostics(self) -> None:
+        st, pose = self._snapshot()
+        connected = bool(st and st.connected)
+        pose_ok = pose is not None
+        phase = getattr(self, "phase", "IDLE")
+        if not connected:
+            level, msg = DiagnosticStatus.ERROR, "mavros disconnected"
+        elif not pose_ok:
+            level, msg = DiagnosticStatus.WARN, "waiting for local_position/pose"
+        else:
+            level, msg = DiagnosticStatus.OK, f"phase={phase}"
+        now = self.get_clock().now().to_msg()
+        diag = DiagnosticStatus(
+            level=level,
+            name="uav_goal_server: status",
+            message=msg,
+            hardware_id="uav",
+            values=[
+                KeyValue(key="phase", value=str(phase)),
+                KeyValue(key="mavros_connected", value=str(connected).lower()),
+                KeyValue(key="pose_ok", value=str(pose_ok).lower()),
+                KeyValue(key="armed", value=str(bool(st and st.armed)).lower()),
+                KeyValue(key="mode", value=st.mode if st else "unknown"),
+                KeyValue(key="rover_arm_cmd", value=str(self._rover_arm_cmd)),
+            ],
+        )
+        arr = DiagnosticArray(status=[diag])
+        arr.header.stamp = now
+        self._diag_pub.publish(arr)
 
     def _publish_rover_arm(self, command: int) -> None:
         """Latch one RoverArmCommand value if it changed."""
@@ -789,7 +823,7 @@ class UavGoalServer(Node):
         try:
             if rclpy.ok():
                 self._set_phase(FlightPhase.IDLE)
-                self._publish_rover_arm(RoverArmCommand.RELEASE)
+                self._publish_rover_arm(RoverArmCommand.DISARM)
                 self.cli_mode.call_async(SetMode.Request(custom_mode="LAND"))
         except Exception:
             pass

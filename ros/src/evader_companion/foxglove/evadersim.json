@@ -122,6 +122,9 @@
         },
         "/_debug/beacon/odom": {
           "visible": true
+        },
+        "/uav/fwd_ir/image_raw": {
+          "visible": true
         }
       },
       "layers": {
@@ -301,6 +304,9 @@
         },
         "/_debug/beacon/odom": {
           "visible": true
+        },
+        "/uav/fwd_ir/image_raw": {
+          "visible": true
         }
       },
       "layers": {
@@ -479,6 +485,9 @@
           "visible": true
         },
         "/_debug/beacon/odom": {
+          "visible": true
+        },
+        "/uav/fwd_ir/image_raw": {
           "visible": true
         }
       },

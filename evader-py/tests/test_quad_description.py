@@ -21,6 +21,7 @@ PACKAGE = ROOT / "ros" / "src" / "evader_description"
 MODEL = "evadersim_quad"
 URDF = PACKAGE / "models" / MODEL / "model.urdf"
 MOUNTS = ROOT / "ros" / "src" / "evader_companion" / "config" / "mounts" / "sim.yaml"
+SIM_YAML = ROOT / "ros" / "src" / "evader_companion" / "config" / "sim.yaml"
 
 
 def _need(path: Path) -> Path:
@@ -104,3 +105,14 @@ def test_bore_ir_mount_equals_the_mounts_file() -> None:
     p, r = _pose_in_base(_robot(), "bore_ir_optical")
     np.testing.assert_allclose(p, mount["xyz"], atol=1e-9)
     np.testing.assert_allclose(r, _quat_xyzw(mount["quat_xyzw"]), atol=1e-7)
+
+
+def test_estimator_process_dt_equals_bore_ir_period() -> None:
+    """/ugv/ugv_estimator process_dt_s in config/sim.yaml equals 1 / update_rate of downcam."""
+    sim_cfg = yaml.safe_load(_need(SIM_YAML).read_text())
+    process_dt_s = float(sim_cfg["/ugv/ugv_estimator"]["ros__parameters"]["process_dt_s"])
+    sensor = _robot().find("gazebo/sensor[@name='downcam']")
+    assert sensor is not None
+    rate_el = sensor.find("update_rate")
+    assert rate_el is not None and rate_el.text is not None
+    assert process_dt_s == pytest.approx(1.0 / float(rate_el.text), abs=1e-9)

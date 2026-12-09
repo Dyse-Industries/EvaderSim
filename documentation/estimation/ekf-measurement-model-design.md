@@ -47,3 +47,8 @@ pixel_measurement(car_pose, centroids_px, led_ids, camera_pose, sensor_model, ga
 ## References
 
 [5] T. Collins and A. Bartoli, "Infinitesimal Plane-Based Pose Estimation," *IJCV*, vol. 109, pp. 252–286, 2014.
+
+## Notebooks
+
+- **Analysis demo** (`analysis/notebooks/estimator.ipynb`): Evaluates shared camera-pose `R` vs. baseline diagonal `R` and split 2-DOF common-mode ($\chi^2(2)$) vs. 6-DOF differential LED ($\chi^2(6)$) NIS residuals.
+- **Sizing & tuning** (`analysis/tuning/`): Shared camera-pose `R` (`(sigma_cu_px, sigma_cv_px)`, `sigma_led_px`, optional tilt-scale slope) fit from **Bag** frame-averaged centroid shift std vs. per-LED shape std (`truth.jsonl` projected through recorded camera pose), stratified by quad tilt after `stamp_lag_s` correction.

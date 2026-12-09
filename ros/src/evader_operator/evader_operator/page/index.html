@@ -361,7 +361,30 @@ async function sendMission(action) {
   }
 }
 
+function refreshActiveStreams() {
+  if ($("driver_view").value) {
+    $("view").src = "";
+    setDriverView();
+  }
+  const grid = $("camgrid");
+  for (const box of grid.querySelectorAll("input[data-toggle]:checked")) {
+    const name = box.dataset.toggle;
+    const img = $(`cam_${name}`);
+    if (img) img.src = "";
+    setOptionalCamera(name, true);
+  }
+}
+
+let reconnectTimer = null;
+
 function connect() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    $("connect").textContent = "Take control";
+    setState("Not connected", false);
+    return;
+  }
   if (ws) {
     releasing = true;
     clearInterval(timer);
@@ -379,6 +402,7 @@ function connect() {
     $("connect").textContent = "Release control";
     setState("Controlling the car", true);
     updateActionButtons();
+    refreshActiveStreams();
   };
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
@@ -396,9 +420,15 @@ function connect() {
   };
   ws.onclose = () => {
     clearInterval(timer); ws = null; greeted = false;
-    $("connect").textContent = "Take control";
-    setState("Not connected", false);
     updateActionButtons();
+    if (releasing) {
+      $("connect").textContent = "Take control";
+      setState("Not connected", false);
+    } else {
+      $("connect").textContent = "Cancel reconnect";
+      setState("Reconnecting...", false);
+      reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, 1500);
+    }
   };
 }
 

@@ -21,6 +21,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from evader_py.estimation.defaults import SIM_LED_RADIUS_M
 from evader_py.geom.pinhole_frames import CameraGeometry, project_points, yaw_rotation
 
 
@@ -33,7 +34,7 @@ class LedSpotModel:
     pixel edge for the disk's edge coverage. ``rim_points``: polygon points on the rim.
     """
 
-    radius_m: float = 0.035
+    radius_m: float = SIM_LED_RADIUS_M
     spot_dn: float = 255.0
     background_dn: float = 1.0
     supersample: int = 8

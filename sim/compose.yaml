@@ -315,6 +315,7 @@ services:
     build: { context: ../evader-py, dockerfile: docker/Dockerfile }
     profiles: [analysis]
     volumes:
+      - "../ros/src/evader_description/models:/opt/evader/share/evader_description/models:ro"
       - ".:/sim"
       - "../evader-py:/opt/evader-py"
       - "../ros/src/evader_companion/config/sim.yaml:/opt/sim.yaml:ro"

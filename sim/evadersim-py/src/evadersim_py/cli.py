@@ -38,15 +38,14 @@ usage: evadersim <verb> [args] [, <verb> [args]...]
       follow compose logs for the running session (default: -f).
   validate <smoke|track|all> [start flags]
       run one procedure on a fresh stack, then evader analyze on its bag
-  sweep [--shapes ...] [--sizes ...] [--speeds ...] [--seeds N]
-        [--rover-model NAME] [--no-score] [--dry-run]
-      run the closed-path track grid (rectangle, triangle, asterisk); evader analyze
-      per case, then evader score once. Progress log: tail -f sim/results/sweep.status.
-      --rover-model selects Gazebo model:// name (default evadersim_rover).
-  sweep --overnight [--seeds N] [--dry-run]
-      the full grid on evadersim_rover, plus the matched medium/nominal rectangle
-      case on evadersim_rover_heavy. Failed cases are recorded and the run
-      continues; evader score runs once at the end.
+  sweep [--rover-models ...] [--worlds ...] [--shapes ...] [--sizes ...]
+        [--speeds ...] [--seeds N] [--overnight] [--no-score] [--dry-run]
+      run the closed-path track grid; cases loop over rover models, then worlds,
+      then paths (rectangle, triangle, asterisk x size x speed x seed). The asterisk
+      brakes to a stop at every tip and at the center. evader analyze per case,
+      then evader score once. Progress log: tail -f sim/results/sweep.status.
+      Defaults: evadersim_rover, air_ground, 1 seed. --overnight runs every rover
+      model and every world. Failed cases are recorded and the run continues.
       start flags (sim and validate): --rover-north N --rover-east E --rover-heading DEG
       --world FILE --rc FILE [--battery-low-fraction F]
       FILE is under this directory. The world name is the file stem and must match
@@ -429,31 +428,7 @@ def _dispatch(sim_dir: Path, cmd: str, args: Sequence[str]) -> None:
         prev = os.environ.get("PYTHONPATH", "")
         sim_py = str(sim_dir / "evadersim-py")
         os.environ["PYTHONPATH"] = f"{sim_py}:{prev}" if prev else sim_py
-        if "--overnight" not in args:
-            _exec([sys.executable, "-m", "evadersim_py.sweep", *args])
-        rest = [a for a in args if a != "--overnight"]
-        # Failed nominal cases do not stop the heavy phase. evader score runs once,
-        # after the heavy phase, over both rovers' analyzed runs.
-        nominal = subprocess.run(
-            [sys.executable, "-m", "evadersim_py.sweep", "--no-score", *rest]
-        ).returncode
-        heavy = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "evadersim_py.sweep",
-                "--shapes",
-                "rectangle",
-                "--sizes",
-                "medium",
-                "--speeds",
-                "nominal",
-                "--rover-model",
-                "evadersim_rover_heavy",
-                *rest,
-            ]
-        ).returncode
-        raise SystemExit(nominal or heavy)
+        _exec([sys.executable, "-m", "evadersim_py.sweep", *args])
     if cmd == "build":
         services = [] if list(args) == ["all"] else list(args)
         _exec(

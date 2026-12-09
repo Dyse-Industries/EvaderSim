@@ -21,8 +21,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
-import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -30,74 +28,18 @@ import numpy as np
 
 from evader_py.estimation.car_dynamics import Parameters, car_descriptor
 from evader_py.estimation.defaults import rover_platform
+from evader_py.estimation.description import rover_geometry_from_urdf
 
 RECORD_VERSION = 1
 FROM_REGISTRY = "rover_model"
 FROM_PARAMETER = "parameter"
 FROM_DESCRIPTION = "description"
 DESCRIPTION_PACKAGE = "evader_description"
-BEACON_LINK = "base_link"
-GROUND_LINK = "base_footprint"
-LED_LINK = re.compile(r"led_(\d+)")
 
 
 def description_relpath(model: str) -> str:
     """Path of a rover's URDF inside the ``evader_description`` package share."""
     return f"models/{model}/model.urdf"
-
-
-def _fixed_offset(joint: ET.Element) -> np.ndarray:
-    """A fixed joint's child position in its parent link; the joint must not rotate it."""
-    origin = joint.find("origin")
-    xyz = (
-        [0.0, 0.0, 0.0]
-        if origin is None
-        else [float(v) for v in origin.get("xyz", "0 0 0").split()]
-    )
-    rpy = (
-        [0.0, 0.0, 0.0]
-        if origin is None
-        else [float(v) for v in origin.get("rpy", "0 0 0").split()]
-    )
-    if any(abs(v) > 1e-12 for v in rpy):
-        raise ValueError(f"joint {joint.get('name')} rotates its child; expected a pure offset")
-    return np.array(xyz, dtype=np.float64)
-
-
-def rover_geometry_from_urdf(text: str) -> tuple[np.ndarray, float]:
-    """LED layout in ``base_link`` and beacon height from a rover's URDF.
-
-    The LEDs are the links ``led_<i>``, each on a fixed joint from ``base_link``; ``i`` is the
-    LED index. ``base_link`` is the beacon frame and ``base_footprint`` (fixed, straight
-    below it) is the ground, so the beacon height is the distance between them. Raises
-    ``ValueError`` when the URDF does not have that shape.
-    """
-    root = ET.fromstring(text)
-    leds: dict[int, np.ndarray] = {}
-    height = None
-    for joint in root.findall("joint"):
-        parent = joint.find("parent")
-        child = joint.find("child")
-        if parent is None or child is None:
-            continue
-        child_link = child.get("link") or ""
-        match = LED_LINK.fullmatch(child_link)
-        if not match and child_link != GROUND_LINK:
-            continue
-        if parent.get("link") != BEACON_LINK or joint.get("type") != "fixed":
-            raise ValueError(f"{child_link} must hang on a fixed joint from {BEACON_LINK}")
-        offset = _fixed_offset(joint)
-        if match:
-            leds[int(match.group(1))] = offset
-        else:
-            if abs(offset[0]) > 1e-12 or abs(offset[1]) > 1e-12 or offset[2] >= 0.0:
-                raise ValueError(f"{GROUND_LINK} must be straight below {BEACON_LINK}")
-            height = float(-offset[2])
-    if height is None:
-        raise ValueError(f"URDF has no {GROUND_LINK} under {BEACON_LINK}")
-    if sorted(leds) != list(range(len(leds))) or len(leds) < 3:
-        raise ValueError(f"LED links must be led_0 .. led_<n-1> with n >= 3; found {sorted(leds)}")
-    return np.array([leds[i] for i in range(len(leds))], dtype=np.float64), height
 
 
 @dataclass(frozen=True)

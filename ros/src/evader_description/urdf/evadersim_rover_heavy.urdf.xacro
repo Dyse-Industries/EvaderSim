@@ -5,7 +5,7 @@
      gives a slower rover. Same LED disk radius, so detection still works. Not measured. -->
 <robot name="evadersim_rover_heavy" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <xacro:include filename="rover.urdf.xacro"/>
-  <xacro:rover beacon_height="0.14" body_size="0.70 0.32 0.10" body_rgba="0.12 0.1 0.08 1"
+  <xacro:rover beacon_height="0.14" body_size="0.70 0.32 0.10" body_rgba="0.85 0.35 0.05 1"
                mass="6.0" ixx="0.06" iyy="0.16" izz="0.2" steer_mass="0.08"
                wheel_x="0.24" wheel_y="0.16" wheel_z="0.09" wheel_radius="0.09"
                wheel_width="0.07" wheel_mass="0.35" wheel_i_axis="0.0012" wheel_i_radial="0.0007"

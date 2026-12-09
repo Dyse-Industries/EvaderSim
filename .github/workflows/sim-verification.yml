@@ -50,6 +50,7 @@ jobs:
         run: |
           PYTHONPATH="ros/src/evader_operator" python -m pytest \
             evader-py/tests evader-py/tests/harness sim/evadersim-py/tests \
+            -m "not multi_seed" \
             --harness-root=sim/results/no-runs-in-ci-unit -q --tb=short
           PYTHONPATH="evader-py/src:ros/src/evader_operator:ros/src/evader_guidance:ros/src/evader_estimation" \
             python -m pytest \
@@ -57,6 +58,36 @@ jobs:
               ros/src/evader_guidance/tests \
               ros/src/evader_estimation/evader_estimation/tests \
               -q --tb=short
+
+  # ---------------------------------------------------------------------------
+  # Multi-seed host scenarios. Merge to main, manual dispatch, or nightly.
+  # ---------------------------------------------------------------------------
+  multi-seed-scenarios:
+    name: Multi-seed host scenarios
+    if: >
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install host packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -e "./evader-py[test]"
+
+      - name: Run multi-seed host scenarios
+        run: |
+          python -m pytest evader-py/tests -m multi_seed -q --tb=short
 
   # ---------------------------------------------------------------------------
   # Decide whether a scheduled nightly should re-run Gazebo.

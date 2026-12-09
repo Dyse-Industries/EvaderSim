@@ -69,3 +69,11 @@ on_beacon_observation(obs, stamp):
 
 [1] G. Welch and G. Bishop, "An Introduction to the Kalman Filter," UNC Chapel Hill, Tech. Rep. TR 95-041, Apr. 2004.
 [2] F. L. Lewis, L. Xie, and D. Popa, *Optimal and Robust Estimation*, 2nd ed. CRC Press, 2008, pp. 273–275, 283.
+
+## Notebooks
+
+- **Analysis demo** (`analysis/notebooks/estimator.ipynb`): Follows the four-section `runs/<run_id>/` and `groups/<group_id>/` skeleton via `evader-py` (bag replay or `evader scenario` ideal-model run with provenance banner, `/ugv/odom` vs. truth shaded by `/ugv/track_status`, `1σ`/`2σ` envelopes, NEES/NIS against `χ²(2)`/`χ²(6)` with gate-conditioned `γ(τ, m)` toggle, candidate comparison, and `grade/verdict.json`).
+- **Sizing & tuning** (`analysis/tuning/`): Manual implementation of filter tuning before automation:
+  - `PROCESS_NOISE_STD` (**Model + Bag Replay** across 20-seed `evader scenario` and 3–5 s / 30 s coast bags until NEES/DOF is inside 95% $\chi^2$ on $\ge 90\%$ of steps) and `initial_std` (**Model + Bag** matched to `detector.json` `noise.pose_std`).
+  - Gating (`gate_px` and frame NIS $\chi^2_{0.999}(2m)$ / split 2-DOF + 6-DOF) and reseed rule `N` (`30`–`60` consecutive rejections + pose stability) (**Model + Bag Replay** against 15–30 px spike tests, $\gamma(\tau, m)$ contraction bounds, `0/20` wrong-LED-pair seeds, and nominal tilted bags).
+  - `lost_after_s` / FOV-scaled `pos_std` threshold and `locked_hold_s` (**Sim Layer 1 & 3 + Bag** across 30 s coasts and SITL re-acquisition Cases A–C) and range fusion $\sigma_Z$ ablation (**Model + Bag**).

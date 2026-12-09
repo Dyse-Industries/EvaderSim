@@ -37,7 +37,7 @@ from tf2_ros import Buffer, TransformException, TransformListener
 from evader_interfaces.msg import BeaconObservation, RoverReprojection, TrackStatus
 from evader_perception.beacon_detector import installed_description, optional_parameter
 from evader_py.estimation.beacon_detector import quat_to_matrix
-from evader_py.estimation.defaults import bore_camera
+from evader_py.estimation.defaults import SIM_LED_RADIUS_M, bore_camera
 from evader_py.estimation.ir_reproduction import LedSpotModel, render_ir
 from evader_py.estimation.reprojection import FrameReprojection, draw_bore_semantic
 from evader_py.estimation.rover_config import resolve_rover
@@ -83,7 +83,7 @@ class BoreDebugView(Node):
         self.declare_parameter("map_frame", "map")
         # LED disk radius. Same value as the disk radius in
         # evader_description/urdf/rover.urdf.xacro (a sim stand-in, not a measured lamp).
-        self.declare_parameter("led_radius_m", 0.035)
+        self.declare_parameter("led_radius_m", SIM_LED_RADIUS_M)
         # How long a frame waits for the estimator's reprojection before it is drawn without it.
         self.declare_parameter("wait_s", 0.3)
         # The same rover as the estimator: registry name and optional overrides.

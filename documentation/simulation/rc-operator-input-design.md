@@ -24,3 +24,8 @@ flowchart LR
 - Field transmitter protocol/channel layout is unmeasured (TOML maps use ArduPilot defaults).
 - Field `CarRcRadio` device backend is unimplemented.
 - Real Xbox controller via browser Gamepad API and background-tab throttling are unverified.
+
+## Notebooks
+
+- **Analysis demo** (`analysis/notebooks/rc_mapping.ipynb`): Follows the four-section `runs/<run_id>/` and `groups/<group_id>/` skeleton via `evader-py` (raw `/ugv/mavros/rc/in` to normalized `(steer, throttle)` replay with speed/reverse transitions, `sat_frac` / `dz_frac` / `rate_hz` and deadzone clipping checks, and group-level anomaly placement).
+- **Sizing & tuning** (`analysis/tuning/`): RC trim, deadzone, and endpoint calibration studies.

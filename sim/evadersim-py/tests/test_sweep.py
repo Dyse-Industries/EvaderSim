@@ -16,14 +16,16 @@ SIM_DIR = Path(__file__).resolve().parents[2]
 @pytest.fixture
 def cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, list]:
     """Stub the per-case test and the evader call; record what each saw."""
-    seen: dict[str, list] = {"stamps": [], "evader": []}
-    codes = iter([3, 0])
+    seen: dict[str, list] = {"stamps": [], "evader": [], "cases": []}
+    codes = iter([3, 0, 0, 0, 0, 0, 0, 0])
 
     def fake_run_test(_sim_dir: Path, _procedure: str) -> int:
         stamp = f"stamp{len(seen['stamps'])}"
         assert "STAMP" not in os.environ
         os.environ["STAMP"] = stamp
         seen["stamps"].append(stamp)
+        seen["cases"].append(os.environ["CASE"])
+        assert os.environ["WORLD_FILE"] == f"/sim/assets/worlds/{os.environ['WORLD_NAME']}.sdf"
         return next(codes)
 
     def fake_run_evader(_sim_dir: Path, *args: str) -> int:
@@ -42,6 +44,8 @@ def cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, list]:
         "SWEEP_SPEED_MPS",
         "SWEEP_SEED",
         "ROVER_MODEL",
+        "WORLD_FILE",
+        "WORLD_NAME",
         "PYTHONPATH",
     ):
         if key in os.environ:
@@ -61,8 +65,8 @@ def test_failed_case_still_scores(cases: dict[str, list]) -> None:
     assert cases["stamps"] == ["stamp0", "stamp1"]
     assert cases["evader"] == [("score", "--root", runtime.ANALYSIS_ROOT)]
     status = sweep.STATUS_PATH.read_text(encoding="utf-8")
-    assert "1/2 failed rectangle/medium/nominal s0" in status
-    assert "2/2 ok rectangle/medium/nominal s1" in status
+    assert "1/2 failed rover/air_ground/rectangle/medium/nominal s0" in status
+    assert "2/2 ok rover/air_ground/rectangle/medium/nominal s1" in status
     assert status.rstrip().endswith("2/2 done (1 failed)")
 
 
@@ -72,6 +76,25 @@ def test_no_score_skips_evader_score(cases: dict[str, list]) -> None:
     assert cases["evader"] == []
     status = sweep.STATUS_PATH.read_text(encoding="utf-8")
     assert status.rstrip().endswith("2/2 done (1 failed; score skipped)")
+
+
+def test_overnight_loops_vehicles_then_worlds_then_paths(cases: dict[str, list]) -> None:
+    """--overnight covers every rover model and world, vehicle outermost, paths innermost."""
+    args = ["--shapes", "rectangle", "asterisk", "--sizes", "small", "--speeds", "slow"]
+    sweep.main([*args, "--overnight", "--no-score"])
+    assert cases["cases"] == [
+        f"sweep_{rover}_{world}_{shape}_small_slow_s0"
+        for rover in ("rover", "rover_heavy")
+        for world in ("air_ground", "offroad_drive")
+        for shape in ("rectangle", "asterisk")
+    ]
+
+
+def test_worlds_exist() -> None:
+    """Every sweep world has a file whose world name is its stem."""
+    for world in sweep.WORLDS:
+        text = (SIM_DIR / "assets" / "worlds" / f"{world}.sdf").read_text(encoding="utf-8")
+        assert f'<world name="{world}">' in text
 
 
 def test_manifest_image_names_match_compose() -> None:

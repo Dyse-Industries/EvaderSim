@@ -130,6 +130,7 @@
     </gazebo>
     <gazebo reference="${name}_link">
       <sensor name="${name}" type="camera">
+        <gz_frame_id>uav/${optical}_optical</gz_frame_id>
         <always_on>${always_on}</always_on>
         <update_rate>${rate}</update_rate>
         <topic>${topic}</topic>

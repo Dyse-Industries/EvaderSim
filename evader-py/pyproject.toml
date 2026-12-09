@@ -30,4 +30,5 @@ markers = [
   "p2: pool distributions",
   "p3: mc simulate",
   "p4: grade / verdict",
+  "multi_seed: multi-seed host scenarios (schedule / merge CI)",
 ]

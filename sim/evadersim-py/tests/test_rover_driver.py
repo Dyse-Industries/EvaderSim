@@ -93,13 +93,45 @@ class TruthTailerLifecycle(unittest.TestCase):
 class ComputeSticks(unittest.TestCase):
     """Heading/throttle stick law."""
 
-    def test_large_steer_keeps_min_throttle(self) -> None:
-        """Large heading error keeps throttle at the steer floor."""
+    def test_large_steer_allows_zero_throttle(self) -> None:
+        """Large heading error at speed lets throttle fall to zero (a coasting turn)."""
         car = {"n": 0.0, "e": 0.0, "yaw_ned": 0.0}
-        # Target behind the car: ~180° heading error → saturated steer, PI wants 0 throttle.
+        # Target behind the car: ~180 deg heading error, saturated steer, rover above target speed.
         steer, throttle, _ = cd._compute_sticks(car, [-10.0, 0.0], 0.8, 0.8, 0.1, 0.0)
         self.assertGreater(abs(steer), 0.5)
-        self.assertGreaterEqual(throttle, cd.STEER_MIN_THROTTLE)
+        self.assertEqual(throttle, 0.0)
+
+
+class BrakeToStop(unittest.TestCase):
+    """Stop-and-go braking at a waypoint."""
+
+    def _run(self, speeds: list[float]) -> tuple[dict[str, Any] | None, list[tuple[float, float]]]:
+        sticks = FakeSticks()
+        states = iter([(10.0 + 0.1 * i, {"n": 0.0, "e": 0.0}, v) for i, v in enumerate(speeds)])
+        tailer = type("T", (), {"state": lambda _self: next(states, None)})()
+        with patch.object(cd, "wait_sim") as dwell, patch.object(cd.time, "sleep"):
+            record = cd.brake_to_stop(sticks, "truth.jsonl", tailer, lambda: False, {})
+        self.dwell = dwell
+        return record, sticks.calls
+
+    def test_brakes_until_slow_then_neutral(self) -> None:
+        """Reverse throttle while fast, neutral once below the stop speed, then a dwell."""
+        record, history = self._run([2.0, 1.0, 0.1])
+        assert record is not None
+        self.assertEqual(history[:2], [(0.0, cd.BRAKE_THROTTLE)] * 2)
+        self.assertEqual(history[-1], (0.0, 0.0))
+        self.assertTrue(record["stopped"])
+        self.assertAlmostEqual(record["speed_mps"], 2.0)
+        self.assertAlmostEqual(record["brake_s"], 0.2)
+        self.assertEqual(self.dwell.call_args.args[1], cd.STOP_DWELL_S)
+
+    def test_brake_limit_ends_braking(self) -> None:
+        """Braking stops after BRAKE_LIMIT_S of sim time even if the rover is still moving."""
+        n = int(cd.BRAKE_LIMIT_S / 0.1) + 2
+        record, history = self._run([1.0] * n)
+        assert record is not None
+        self.assertFalse(record["stopped"])
+        self.assertEqual(history[-1], (0.0, 0.0))
 
 
 class LegLimit(unittest.TestCase):
@@ -138,6 +170,44 @@ class LegLimit(unittest.TestCase):
         self.assertEqual(len(limits), 2)
         self.assertAlmostEqual(limits[0], leg_limit_sim_s(10.0, 1.0))
         self.assertAlmostEqual(limits[1], leg_limit_sim_s(30.0, 1.0))
+
+
+class StopAndGo(unittest.TestCase):
+    """apply_drive brakes at every waypoint only when the path asks for it."""
+
+    def _drive(self, stop_at_waypoints: bool) -> dict[str, Any]:
+        drive = {
+            "speed_mps": 1.0,
+            "stop_s": 0.0,
+            "waypoints": [[5.0, 0.0], [0.0, 0.0]],
+            "stop_at_waypoints": stop_at_waypoints,
+        }
+        run: dict[str, Any] = {}
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(cd, "drive_leg", return_value=True),
+            patch.object(cd, "brake_to_stop", return_value={"stopped": True}) as brake,
+            patch.object(cd, "wait_sim"),
+        ):
+            tru = str(Path(tmp) / "truth.jsonl")
+            Path(tru).write_text("")
+            apply_drive(
+                drive, {"n": 0.0, "e": 0.0, "yaw_deg": 0.0}, tru, lambda: False, FakeSticks(), run
+            )
+        run["brake_calls"] = brake.call_count
+        return run
+
+    def test_stops_at_every_waypoint(self) -> None:
+        """Stop-and-go brakes once per arrived waypoint and records each stop."""
+        run = self._drive(True)
+        self.assertEqual(run["brake_calls"], 2)
+        self.assertEqual(run["stops"], [{"stopped": True}] * 2)
+
+    def test_no_stops_by_default(self) -> None:
+        """Closed paths without the flag never brake."""
+        run = self._drive(False)
+        self.assertEqual(run["brake_calls"], 0)
+        self.assertNotIn("stops", run)
 
 
 class WaitSim(unittest.TestCase):

@@ -45,3 +45,7 @@ warped_img = warpPerspective(img, H)
 ## Open
 
 - Timestamp lag between image capture and odom attitude misaligns \(R_{\mathrm{corr}}\).
+
+## Notebooks
+
+- **Sizing & tuning** (`analysis/tuning/`): `attitude_alpha` (`attitude_ref == "smooth"`) computed analytically (**Model**, `Pre: Synthesize`) from design target `cutoff_hz` and `models/camera.json` `fps` (never feeds `beacon_detector` or `ugv_estimator`).

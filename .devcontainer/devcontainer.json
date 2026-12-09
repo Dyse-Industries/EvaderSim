@@ -18,6 +18,8 @@
     "vscode": {
       "extensions": [
         "ms-python.python",
+        "ms-toolsai.jupyter",
+        "ms-toolsai.jupyter-renderers",
         "charliermarsh.ruff",
         "xaver.clang-format"
       ],
@@ -25,18 +27,8 @@
         "python.defaultInterpreterPath": "/opt/.venv/bin/python",
         "ruff.path": ["/opt/.venv/bin/ruff"],
         "ruff.configuration": "/workspace/ruff.toml",
-        "python.analysis.extraPaths": [
-          "/workspace/evader-py/src",
-          "/workspace/sim/evadersim-py/src",
-          "/workspace/ros/src/evader_interfaces",
-          "/workspace/ros/src/evader_estimation",
-          "/workspace/ros/src/evader_perception",
-          "/workspace/ros/src/evader_guidance",
-          "/workspace/ros/src/evader_operator",
-          "/opt/evader/lib/python3.12/site-packages",
-          "/opt/ros/jazzy/lib/python3.12/site-packages",
-          "/opt/evader-py/src"
-        ]
+        "python.analysis.extraPaths": [ "...same list as now..." ],
+        "cursorpyright.analysis.extraPaths": [ "...the same list..." ]
       }
     }
   }

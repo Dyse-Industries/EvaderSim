@@ -37,3 +37,8 @@ For camera geometry, the current pre-run CLI only emits the nominal simulation m
 ## References
 
 [1] OpenCV, "Camera Calibration and 3D Reconstruction," *OpenCV 4.13.0 documentation*.
+
+## Notebooks
+
+- **Analysis demos** (`analysis/notebooks/beacon.ipynb`, `analysis/notebooks/camera.ipynb`): Follow the four-section `runs/<run_id>/` and `groups/<group_id>/` skeleton via `evader-py` (`beacon.ipynb`: 4-LED shared-edge dual-triangle roof layout, `SIM_LED_LAYOUT_BODY` projection, `inter_led_err_px` / `all_4_visible_frac` checks, and pooled percentile/z-score placement; `camera.ipynb`: `(du, dv)` quiver/scatter with `stamp_lag_s` slider, tilt-stratified `p50_px`/`p95_px` residuals, distortion-path check, and `verdicts/camera.json`).
+- **Sizing & tuning** (`analysis/tuning/`): Manual implementation of the fitting/sizing pipeline before automation—`led_positions_body_m` / `led_triangles` / `beacon_height_m` (**Model + Bench** optical sizing verified against `inter_led_err_px` and `all_4_visible_frac` on **Bag**), `sigma_led_m` (**Bench** caliper/CAD tolerance), `noise.sigma_c_px` (**Bench + Bag** residual std decomposing per-LED shape noise from common-mode frame shift), and `stamp_lag_s` (**Bag** cross-correlation of `/uav/beacon/observation` against `/uav/mavros/local_position/odom` / TF during quad lean). Field intrinsics `K`, 5-parameter OpenCV distortion, and `config/mounts/field.yaml` extrinsics remain external calibration inputs.

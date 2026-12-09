@@ -80,17 +80,17 @@ class SetpointDirective:
 
 @dataclass(frozen=True)
 class PhaseOutcome:
-    phase: str                       # current or next custom phase name
-    setpoint: SetpointDirective      # primitive streamed by uav_setpoint_controller
-    distance_m: float = math.nan     # action feedback metric
-    done: bool = False               # True -> exit ACTIVE_GOAL
-    timeout_s: float | None = None   # optional per-phase watchdog
+    phase: str  # current or next custom phase name
+    setpoint: SetpointDirective  # primitive streamed by uav_setpoint_controller
+    distance_m: float = math.nan  # action feedback metric
+    done: bool = False  # True -> exit ACTIVE_GOAL
+    timeout_s: float | None = None  # optional per-phase watchdog
 
 
 class GoalProgram(Protocol):
     name: str
-    climb_height_m: float            # target altitude if launched from ground
-    initial_phase: str               # first custom phase upon entering ACTIVE_GOAL
+    climb_height_m: float  # target altitude if launched from ground
+    initial_phase: str  # first custom phase upon entering ACTIVE_GOAL
 
     def tick(self, phase: str, ctx: GoalContext) -> PhaseOutcome: ...
 ```
@@ -163,3 +163,8 @@ With default airborne `HOVER` (§1) and rover `RELEASE` (§3) in place:
 1. **`uav_mission.py`:** Expose `/uav/mission/hover` (`std_srvs/srv/Trigger`) alongside `start_follow_car` and `cancel_and_land`. If airborne (`ACTIVE_GOAL` or `HOVER`), `hover` cancels any running goal straight into stationary `HOVER` at the current `(x, y, z, yaw)`; if on the ground in `LANDED_ARMED`, `hover` accepts a `HoverAt` launch to `follow.height_m` above the pad and holds in `HOVER`. `cancel_and_land` commands `LANDING` when airborne and is a safe no-op when already in `LANDED_ARMED`.
 2. **`mission_link.py` & `operator_bridge.py`:** Accept `"hover"` in `MissionLink.call()` and `POST /mission` / WebSocket action dispatch.
 3. **`page/index.html`:** Add **Hover** next to **Follow rover** and **Cancel & land** (and leave room for **Return home** once `ReturnHome` is added).
+
+## Notebooks
+
+- **Analysis demo** (`analysis/notebooks/follow.ipynb`): Follows the four-section `runs/<run_id>/` and `groups/<group_id>/` skeleton via `evader-py` (top-down UAV-vs-UGV replay with `/ugv/track_status` and camera FOV footprint, target-in-FOV retention and `COASTING` → `LOCKED` vs. `LOST` checks, and pooled `stats/mission.json` / `grade/verdict.json`).
+- **Sizing & tuning** (`analysis/tuning/`): Viewing-follow gain, standoff distance, and re-acquisition timeout tuning.

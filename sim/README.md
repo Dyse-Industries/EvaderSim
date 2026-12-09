@@ -15,7 +15,7 @@ Run commands from this `sim/` directory.
 | `EVADER_SKIP_BUILD=1` | Skip companion/harness image rebuild |
 | `EVADER_FORCE_BUILD=1` | Rebuild even when images already exist |
 | `evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
-| `evadersim sweep` | Closed-path track grid; `evader analyze` per case, then `evader score` once (`--overnight` adds the heavy rover) |
+| `evadersim sweep` | Closed-path track grid, looping rover models, then worlds, then paths; `evader analyze` per case, then `evader score` once (`--overnight` runs every rover model and world) |
 | `evadersim stop` / `down` | Stop containers; then `evader analyze` on the last run |
 | `evadersim build, sim, rqt` | Comma-separated verbs run in order; the chain stops at the first failure. `log`, `rqt` and `attach` must come last |
 

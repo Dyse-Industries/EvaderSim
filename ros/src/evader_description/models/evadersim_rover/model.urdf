@@ -11,7 +11,7 @@
         <box size="0.50 0.22 0.08"/>
       </geometry>
       <material name="body">
-        <color rgba="0.1 0.1 0.12 1"/>
+        <color rgba="0.10 0.25 0.75 1"/>
       </material>
     </visual>
     <collision>

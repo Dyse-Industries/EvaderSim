@@ -46,3 +46,8 @@ Measured on Gazebo / ArduCopter (`2026-12-04_19-27-34`, not field-validated):
 ## Open
 
 - Measured `tau`, `c_d`, navigation noise magnitudes, and field tilt envelope.
+
+## Notebooks
+
+- **Analysis demo** (`analysis/notebooks/quad.ipynb`): Follows the four-section `runs/<run_id>/` and `groups/<group_id>/` skeleton via `evader-py` (MAVROS/TF `p_rep`, `R_rep` vs. `truth.jsonl` alongside pursuit lean, `bias_att_run` / `pos_rmse_m` / `att_rmse_rad` checks with attitude-vs-reprojection lag cross-correlation, and pooled `models/quad.json` / `run_placement.json`).
+- **Sizing & tuning** (`analysis/tuning/`): Thrust/torque constant calibration and lean-envelope sizing.

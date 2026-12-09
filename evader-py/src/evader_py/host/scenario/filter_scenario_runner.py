@@ -156,6 +156,17 @@ class Config:
         0.01,
     )  # X, Y, phi, v; 5 cm already outgrows the 5 px gate on some seeds
     nees_names: tuple[str, ...] = consistency.DEFAULT_NEES_NAMES
+    # Scenario extensions (coast, spike, partial/outlier frames, truth noise, explicit seeds).
+    duration_s: float | None = None
+    coast: tuple[tuple[float, float], ...] = ()
+    spike: tuple[tuple[float, float], ...] = ()
+    spike_px: tuple[float, float] = (15.0, 30.0)
+    spike_labeled: bool = True
+    partial_probability: float = 0.0
+    outlier_probability: float = 0.0
+    outlier_gate_fraction: tuple[float, float] = (1.05, 1.5)
+    truth_noise: bool = False
+    seeds: tuple[int, ...] | None = None
 
 
 # ---------------------------------------------------------------- system under test
@@ -289,22 +300,44 @@ class FollowUser:
 USERS = {"scripted": ScriptedUser, "follow": FollowUser}
 
 
+def _in_windows(t: float, windows: tuple[tuple[float, float], ...]) -> bool:
+    return any(start <= t < end for start, end in windows)
+
+
 def _frame(
     truth: State,
     camera: tuple[np.ndarray, np.ndarray],
     config: Config,
     layout: np.ndarray,
     rng: np.random.Generator,
+    spike_shift: np.ndarray | None = None,
 ) -> tuple[np.ndarray, list[int]]:
     """Centroids the detector would report, and the LED each came from (-1 for a false one)."""
     geometry = bore_camera()
     pred = predict_pixels(truth, layout, camera[0], camera[1], geometry, config.cg_height_m)
+    in_image = list(np.flatnonzero(pred.in_image))
+    if (
+        config.partial_probability > 0.0
+        and len(in_image) > 2
+        and rng.random() < config.partial_probability
+    ):
+        keep = int(rng.integers(2, len(in_image)))
+        in_image = list(rng.choice(in_image, size=keep, replace=False))
     blobs, source = [], []
-    for led in np.flatnonzero(pred.in_image):
+    for led in in_image:
         if rng.random() < config.led_drop_probability:
             continue
-        blobs.append(pred.pixels[led] + rng.normal(0.0, config.centroid_std_px, 2))
+        px = pred.pixels[led] + rng.normal(0.0, config.centroid_std_px, 2)
+        if spike_shift is not None:
+            px = px + spike_shift
+        blobs.append(px)
         source.append(int(led))
+    if config.outlier_probability > 0.0 and in_image and rng.random() < config.outlier_probability:
+        angle = rng.uniform(0.0, 2.0 * math.pi)
+        dist = config.gate_px * rng.uniform(*config.outlier_gate_fraction)
+        anchor = pred.pixels[in_image[0]]
+        blobs.append(anchor + np.array([math.cos(angle), math.sin(angle)]) * dist)
+        source.append(-1)
     for _ in range(
         rng.poisson(config.false_centroids_per_frame) if config.false_centroids_per_frame > 0 else 0
     ):
@@ -350,21 +383,40 @@ def run_one(
         rng,
     )
     user = USERS[config.user](config)
-    steps = round(profile.duration_s / config.dt)
+    duration = profile.duration_s if config.duration_s is None else config.duration_s
+    steps = round(duration / config.dt)
     names = config.nees_names
     reported = plant.reported_pose()
     out, labels, commands = [], [], []
+    spike_shifts: dict[tuple[float, float], np.ndarray] = {}
+    for w in config.spike:
+        ang = rng.uniform(0.0, 2.0 * math.pi)
+        mag = rng.uniform(*config.spike_px)
+        spike_shifts[w] = np.array([math.cos(ang), math.sin(ang)]) * mag
     for k in range(steps):
         t = (k + 1) * config.dt
         given = reported
         command, quad_velocity, quad_yaw_rate, setpoint = user(k * config.dt, sut.estimate, given)
         disturbed = np.asarray(command) + rng.normal(0.0, 1.0, 2) * np.asarray(config.command_noise)
         truth = process.step(truth, disturbed)
+        if config.truth_noise:
+            from evader_py.estimation import ekf as _ekf
+
+            p_std = np.array(
+                [_ekf.PROCESS_NOISE_STD.get(n, 0.0) * math.sqrt(config.dt) for n in process.names]
+            )
+            truth = State(process.names, truth.values + rng.normal(0.0, 1.0, process.n) * p_std)
         plant.step(quad_velocity, quad_yaw_rate, config.dt)
         true_pose = plant.plant_pose()
         centroids, source = (None, [])
-        if k % config.frame_every == 0:
-            centroids, source = _frame(truth, quad_model.camera(true_pose), config, layout, rng)
+        if k % config.frame_every == 0 and not _in_windows(t, config.coast):
+            active_spike = next(
+                (spike_shifts[w] for w in config.spike if w[0] <= t < w[1]),
+                None,
+            )
+            centroids, source = _frame(
+                truth, quad_model.camera(true_pose), config, layout, rng, active_spike
+            )
         reported = plant.reported_pose()
         camera = quad_model.camera(reported)
         rec = sut.step(command, camera, centroids)
@@ -451,19 +503,45 @@ def join(record: list[dict], labels: list[dict]) -> list[dict]:
 
 
 def run_set(config: Config, out_dir: str) -> str:
-    """All seeds, written as one run folder. Returns the folder."""
+    """All seeds, written as runs/<id>/ (manifest.json, series/*.jsonl) + consistency.json."""
     process = build_process(config)
     stamp = _dt.datetime.now(_dt.UTC).strftime("%Y%m%dT%H%M%SZ")
     folder = Path(out_dir) / f"analysis_{config.profile}_{stamp}"
+    runs_dir = folder / "runs"
+    seed_list = list(config.seeds) if config.seeds is not None else list(range(config.runs))
     joined = []
-    for r in range(config.runs):
+    for r in seed_list:
         record, labels, commands = run_one(config, r, process)
-        seed_dir = folder / f"seed_{r:03d}"
-        _write_jsonl(seed_dir / "filter" / "estimates.jsonl", record)
-        _write_jsonl(seed_dir / "harness" / "truth.jsonl", labels)
-        _write_jsonl(seed_dir / "user" / "commands.jsonl", commands)
+        run_id = f"seed_{r:03d}"
+        run_dir = runs_dir / run_id
+        series_dir = run_dir / "series"
+        inputs = [
+            {"t": c["t"], "command": c["car_command"], "quad": c["quad_command"]} for c in commands
+        ]
+        observations = [
+            {
+                "t": rec["t"],
+                "camera_position": rec["camera_position"],
+                "camera_rotation": rec["camera_rotation"],
+                "measured_px": rec["measured_px"],
+            }
+            for rec in record
+        ]
+        _write_jsonl(series_dir / "inputs.jsonl", inputs)
+        _write_jsonl(series_dir / "observations.jsonl", observations)
+        _write_jsonl(series_dir / "estimates.jsonl", record)
+        _write_jsonl(series_dir / "truth.jsonl", labels)
         rows = join(record, labels)
-        _write_jsonl(seed_dir / "joined.jsonl", rows)
+        _write_jsonl(run_dir / "joined.jsonl", rows)
+        run_manifest = {
+            "run_id": run_id,
+            "profile": config.profile,
+            "seed": r,
+            "dt": config.dt,
+            "config": asdict(config),
+        }
+        with (run_dir / "manifest.json").open("w") as f:
+            json.dump(run_manifest, f, indent=1, default=_json_default)
         joined.append(rows)
     summary = summarize(joined)
     with (folder / "consistency.json").open("w") as f:

@@ -19,6 +19,7 @@ from evadersim_py.rover_driver import (
     path_length_m,
     path_waypoints,
     rover_state,
+    wait_sim,
 )
 from evadersim_py.sitl_flight_helpers import (
     LAND_LIMIT_S,
@@ -31,7 +32,6 @@ from evadersim_py.sitl_flight_helpers import (
     ensure_ugv_armed,
     link,
     wait_disarm,
-    wait_flag,
 )
 from evadersim_py.sitl_world_boot import boot
 
@@ -40,6 +40,11 @@ log = logging.getLogger(__name__)
 # Goal server arms the rover only after LOCKED; wait for /uav/rover_arm_command ARM.
 ROVER_ARM_BEFORE_DRIVE_S = 120.0
 STATUS_HEARTBEAT_S = 15.0
+# After the drive ends, keep following this long (sim seconds), then end FollowCar and land.
+# Waiting out the whole FollowCar duration left ~250 s of hover over a parked, creeping rover.
+POST_PATH_HOLD_S = 20.0
+# Paths that brake to a stop at every waypoint (stop-and-go).
+STOP_AND_GO_SHAPES = frozenset({"asterisk"})
 # RoverArmCommand.msg
 _ROVER_ARM = 2
 
@@ -207,10 +212,14 @@ def follow(  # noqa: PLR0915
         run["goal_accepted"] = bool(flight.accepted)
         run["goal_message"] = flight.message
         sticks = Sticks()
-        log.info("waiting for FOLLOW + LOCKED before drive (%.0fs)", ROVER_ARM_BEFORE_DRIVE_S)
-        ready_to_arm = wait_flag(
-            lambda: flight.goal_phase == "FOLLOW" and lock.acquired, ROVER_ARM_BEFORE_DRIVE_S
+        log.info("waiting for FOLLOW + LOCKED before drive (%.0fs sim)", ROVER_ARM_BEFORE_DRIVE_S)
+        wait_sim(
+            tru,
+            ROVER_ARM_BEFORE_DRIVE_S,
+            stop=lambda: flight.goal_phase == "FOLLOW" and lock.acquired,
+            run=run,
         )
+        ready_to_arm = flight.goal_phase == "FOLLOW" and lock.acquired
         run["rover_arm_before_drive"] = ready_to_arm and ensure_ugv_armed(
             node, flight, run, armed_key="ugv_armed", sent_key="ugv_arm_sent"
         )
@@ -250,11 +259,13 @@ def follow(  # noqa: PLR0915
             run["goal_message"] = flight.message
             _record_lock(run, lock)
             return
-        run["step"] = "wait done"
-        run["goal_done"] = wait_flag(
-            lambda: flight.done or flight.goal_phase == "HOVER",
-            float(proc["duration_s"]) + LAND_LIMIT_S + 30,
-        )
+        # Follow the stopped rover for POST_PATH_HOLD_S, then end the case. FollowCar's
+        # duration is only an upper bound; the case does not wait it out.
+        run["step"] = "hold"
+        run["post_path_hold_s"] = POST_PATH_HOLD_S
+        wait_sim(tru, POST_PATH_HOLD_S, stop=lambda: flight.done, run=run)
+        run["goal_ended_before_hold"] = bool(flight.done)
+        run["goal_done"] = "sim_stalled" not in run
         run["goal_message"] = flight.message
         # FollowCar completes into HOVER; freeze lock scoring and command LAND explicitly.
         lock.freeze()
@@ -345,6 +356,7 @@ def main() -> int:
         drive_cfg = proc.setdefault("drive", {})
         drive_cfg["waypoints"] = waypoints
         drive_cfg["speed_mps"] = speed_mps
+        drive_cfg["stop_at_waypoints"] = shape in STOP_AND_GO_SHAPES
         drive_cfg.setdefault("stop_s", 1.0)
         length = path_length_m(waypoints, pose)
         proc["duration_s"] = max(

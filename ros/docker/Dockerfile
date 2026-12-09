@@ -80,6 +80,7 @@ ENV RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
 COPY ros/src /ws/src
 RUN . /opt/ros/jazzy/setup.sh \
  && cd /ws \
+ && pip3 install --no-cache-dir 'xacro==2.1.2' \
  && colcon build --merge-install --install-base /opt/evader \
         --cmake-args -DCMAKE_BUILD_TYPE=Release \
  && rm -rf /ws/build /ws/log
@@ -93,9 +94,6 @@ COPY evader-py /opt/evader-py
 RUN python3 -m venv --system-site-packages /opt/.venv \
  && /opt/.venv/bin/pip install --no-cache-dir -e '/opt/evader-py[test]' \
  && sha256sum /opt/evader-py/pyproject.toml | awk '{print $1}' > /opt/evader/.evader-py-pyproject-fp
-
-# Fails the build when any evader-py test fails.
-RUN cd /opt/evader-py && /opt/.venv/bin/python -m pytest -q -p no:cacheprovider tests
 
 # Default interpreter. #!/usr/bin/env python follows PATH.
 ENV VIRTUAL_ENV=/opt/.venv \

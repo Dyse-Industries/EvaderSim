@@ -59,3 +59,12 @@ step(state, (steer_cmd, throttle_cmd), dt):
 [7] D. Kalaria, Q. Lin, and J. M. Dolan, "Delay-aware Robust Control for Safe Autonomous Driving," *IV*, 2022.
 [8] A. Liniger, A. Domahidi, and M. Morari, "Optimization-based autonomous racing of 1:43 scale RC cars," *Optim. Control Appl. Methods*, vol. 36, no. 5, pp. 628–647, 2015.
 [9] J. Kong et al., "Kinematic and dynamic vehicle models for autonomous driving control design," *IV*, 2015, pp. 1094–1099.
+
+## Notebooks
+
+- **Analysis demo** (`analysis/notebooks/car.ipynb`): Follows the four-section `runs/<run_id>/` and `groups/<group_id>/` skeleton via `evader-py` (open-loop `rk2_kinematic` / `rk2_dynamic` rollout fan over `truth.jsonl`, `pos_rmse_m` / `heading_rmse_rad` / `final_drift_m` and 1-step residuals vs. speed and throttle sign, and P3 MC rollout fan ranked in `verdicts/car.json`).
+- **Sizing & tuning** (`analysis/tuning/`): Manual implementation of car dynamics fitting before automation (`l_f`, `l_r`, `m`, `I_z`, `mot_slewrate`, `atc_accel_max`, `atc_decel_max`, and `rc_mapping.json` remain `Pre: Declare` inputs from chassis specs and ArduRover `.parm`):
+  - `tau_steer`, `tau_throttle`, `delay_steps`, `steer_gain`, `throttle_gain`, `esc_deadzone` (**Bench + Bag** step/chirp RC logs, fit separately for `Manual` vs. `Guided`).
+  - `C_m1`, `C_m2`, `C_r`, `C_d` (**Bag** multi-window open-loop rollout fits over straight-line accel and coast-down logs, validated across 2–3+ diverse bags).
+  - `C_af`, `C_ar`, `switch_speed_mps` (**Bag** speed-swept slalom and steady-state circle logs in `Manual` mode, checking low-speed slip-angle singularity).
+  - Coast braking `v_0` and decoupled `v_0,cov` (**Model + Bag** zero-throttle coast segments).

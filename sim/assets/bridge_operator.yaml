@@ -49,6 +49,23 @@
   publisher_queue: 2
   subscriber_queue: 2
 
+- ros_topic_name: /uav/fwd_ir/image_raw
+  gz_topic_name: /fwdcam_ir/image
+  ros_type_name: sensor_msgs/msg/Image
+  gz_type_name: gz.msgs.Image
+  direction: GZ_TO_ROS
+  lazy: true
+  qos_profile: SENSOR_DATA
+  publisher_queue: 2
+  subscriber_queue: 2
+
+- ros_topic_name: /uav/fwd_ir/camera_info
+  gz_topic_name: /fwdcam_ir/camera_info
+  ros_type_name: sensor_msgs/msg/CameraInfo
+  gz_type_name: gz.msgs.CameraInfo
+  direction: GZ_TO_ROS
+  lazy: true
+
 - ros_topic_name: /sim/overview/image_raw
   gz_topic_name: /simcam/image
   ros_type_name: sensor_msgs/msg/Image

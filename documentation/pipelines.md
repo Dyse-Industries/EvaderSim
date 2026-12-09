@@ -148,7 +148,7 @@ groups/<group_id>/
 - Optional `weights` references an external artifact, excluded from scalar pooling. The manifest distinguishes its declared digest from a verified digest as specified in the modelling core.
 - Readers still accept legacy flat files (`params.json`, `noise.json`, `metrics.json`, root `*.jsonl`) when present; new analyze writes use the structured layout only (`models/`, `stats/`, `series/`, plus `source.json` / `manifest.json`).
 
-Interactive per-component notebooks live in [`../analysis/notebooks/`](../analysis/README.md#component-notebooks-notebooks).
+Interactive per-component analysis demos live in [`../analysis/notebooks/`](../analysis/README.md#end-user-analysis-demos-notebooks), and sizing/tuning notebooks live in [`../analysis/tuning/`](../analysis/README.md#tuning-and-development-notebooks-tuning); both use `evader-py` and `evadersim-py` directly without extra loader/saver modules.
 
 ## Host runner
 

@@ -16,10 +16,14 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from evader_py.estimation.car_dynamics import LINEAR, Parameters
-from evader_py.geom.pinhole_frames import CameraGeometry, make_camera, optical_mount
-
-_SDF_QUAD = "sim/assets/models/iris_downcam/model.sdf"
-_HFOV_RAD = math.pi / 3.0
+from evader_py.estimation.description import (
+    camera_from_urdf,
+    led_disk_radius,
+    model_urdf_text,
+    rover_geometry_from_urdf,
+    rover_rigid_body,
+)
+from evader_py.geom.pinhole_frames import CameraGeometry
 
 # Sim LED link poses (led_<i>) in the rover URDF's base_link. The URDF marks the
 # chassis, wheel, and mass values as placeholders. These coordinates are the
@@ -31,16 +35,6 @@ _HFOV_RAD = math.pi / 3.0
 # against the rest. Expected to be replaced by the layout optimization.
 # Change ros/src/evader_description/urdf/evadersim_rover.urdf.xacro with it
 # (tests/test_rover_description.py checks they agree).
-_SHARED = 0.20
-SIM_LED_LAYOUT_BODY = np.array(
-    [
-        [0.02, -0.10, 0.12],
-        [0.02, 0.10, 0.12],
-        [0.02 + _SHARED * math.sqrt(3.0) / 2.0, 0.0, 0.12],
-        [0.02 - _SHARED, -0.10, 0.12],
-    ],
-    dtype=float,
-)
 SIM_LED_TRIANGLES = ((0, 1, 3), (0, 1, 2))  # right triangle, equilateral
 SIM_LED_SOURCE = (
     "ros/src/evader_description/models/evadersim_rover/model.urdf led_<i> link poses in base_link "
@@ -80,17 +74,14 @@ _HEAVY_ROVER_SDF = "ros/src/evader_description/models/evadersim_rover_heavy/mode
 DEFAULT_ROVER_MODEL = "evadersim_rover"
 HEAVY_ROVER_MODEL = "evadersim_rover_heavy"
 
-# Scaled shared-edge layout for the heavy chassis (0.30 m shared edge vs 0.20 m nominal).
-_HEAVY_SHARED = 0.30
-HEAVY_LED_LAYOUT_BODY = np.array(
-    [
-        [0.03, -0.15, 0.12],
-        [0.03, 0.15, 0.12],
-        [0.03 + _HEAVY_SHARED * math.sqrt(3.0) / 2.0, 0.0, 0.12],
-        [0.03 - _HEAVY_SHARED, -0.15, 0.12],
-    ],
-    dtype=float,
-)
+_NOMINAL = model_urdf_text(DEFAULT_ROVER_MODEL)
+_HEAVY = model_urdf_text(HEAVY_ROVER_MODEL)
+SIM_LED_LAYOUT_BODY, _NOMINAL_HEIGHT = rover_geometry_from_urdf(_NOMINAL)
+HEAVY_LED_LAYOUT_BODY, _HEAVY_HEIGHT = rover_geometry_from_urdf(_HEAVY)
+_NOMINAL_MASS, _NOMINAL_IZZ, _NOMINAL_LF, _NOMINAL_LR = rover_rigid_body(_NOMINAL)
+_HEAVY_MASS, _HEAVY_IZZ, _HEAVY_LF, _HEAVY_LR = rover_rigid_body(_HEAVY)
+SIM_LED_RADIUS_M = led_disk_radius(_NOMINAL)
+
 HEAVY_LED_SOURCE = (
     f"{_HEAVY_ROVER_SDF} led_<i> link poses in base_link "
     "(4-LED shared-edge right + equilateral, 0.30 m shared edge); "
@@ -112,10 +103,10 @@ class RoverPlatform:
 def sim_body_mass_placeholder() -> tuple:
     """Body-link mass written in the sim model, with its provenance.
 
-    The single-track model wants one rigid mass. The sim body link is 3 kg
-    and the wheels are separate links, so this number is not that mass.
+    The single-track model wants one rigid mass. The sim body link is
+    separate from the wheels, so this number is not that mass.
     """
-    return 3.0, f"{_ROVER_SDF} base_link mass; file says the value is a placeholder"
+    return _NOMINAL_MASS, f"{_ROVER_SDF} base_link mass; file says the value is a placeholder"
 
 
 def example_parameters() -> Parameters:
@@ -131,7 +122,7 @@ def example_parameters() -> Parameters:
         "so this is not the single-track yaw inertia. The file says the value is a placeholder"
     )
     axle_source = (
-        f"{_ROVER_SDF} wheel poses at x = 0.16 and x = -0.16 in base_link; "
+        f"{_ROVER_SDF} wheel poses at x = {_NOMINAL_LF} and x = -{_NOMINAL_LR} in base_link; "
         "the body origin is not a measured center of gravity. "
         "The file says the chassis values are placeholders"
     )
@@ -162,9 +153,9 @@ def example_parameters() -> Parameters:
             source=_ROUND_SOURCE,
         ),
         mass=mass,
-        yaw_inertia=0.1,
-        lf=0.16,
-        lr=0.16,
+        yaw_inertia=_NOMINAL_IZZ,
+        lf=_NOMINAL_LF,
+        lr=_NOMINAL_LR,
         provenance=(
             ("mass", "placeholder", mass_source),
             ("yaw_inertia", "placeholder", inertia_source),
@@ -182,15 +173,15 @@ def heavy_parameters() -> Parameters:
         "synthetic placeholder, not measured"
     )
     axle_source = (
-        f"{_HEAVY_ROVER_SDF} wheel poses at x = ±0.24 in base_link; "
+        f"{_HEAVY_ROVER_SDF} wheel poses at x = {_HEAVY_LF} and x = -{_HEAVY_LR} in base_link; "
         "synthetic placeholder, not measured"
     )
     return replace(
         example_parameters(),
-        mass=6.0,
-        yaw_inertia=0.2,
-        lf=0.24,
-        lr=0.24,
+        mass=_HEAVY_MASS,
+        yaw_inertia=_HEAVY_IZZ,
+        lf=_HEAVY_LF,
+        lr=_HEAVY_LR,
         motor_gain=0.5,
         steer_gain=0.7,
         throttle_gain=0.5,
@@ -224,14 +215,14 @@ _ROVER_PLATFORMS: dict[str, RoverPlatform] = {
         model=DEFAULT_ROVER_MODEL,
         sdf_relpath=_ROVER_SDF,
         led_layout_body=SIM_LED_LAYOUT_BODY,
-        beacon_height_m=0.13,
+        beacon_height_m=_NOMINAL_HEIGHT,
         parameters=example_parameters,
     ),
     HEAVY_ROVER_MODEL: RoverPlatform(
         model=HEAVY_ROVER_MODEL,
         sdf_relpath=_HEAVY_ROVER_SDF,
         led_layout_body=HEAVY_LED_LAYOUT_BODY,
-        beacon_height_m=0.14,
+        beacon_height_m=_HEAVY_HEIGHT,
         parameters=heavy_parameters,
     ),
 }
@@ -247,33 +238,9 @@ def rover_platform(model: str | None = None) -> RoverPlatform:
 
 def bore_camera() -> CameraGeometry:
     """Declared bore camera: 1280×800, 60° horizontal field, sim mount."""
-    return make_camera(
-        "bore",
-        1280,
-        800,
-        _HFOV_RAD,
-        np.array([0.0, 0.0, -0.05]),
-        optical_mount(0.0, math.pi / 2.0, 0.0),
-        (
-            f"{_SDF_QUAD} downcam_link pose 0 0 -0.05 0 1.5707963 0; "
-            "1280×800 and 60° horizontal field from that sensor. "
-            "Principal point is the image center. Distortion is unset."
-        ),
-    )
+    return camera_from_urdf(model_urdf_text("evadersim_quad"), "downcam", "bore")
 
 
 def forward_ir_camera() -> CameraGeometry:
     """Sim forward IR camera. Same 60° field, image reduced to 640×400."""
-    return make_camera(
-        "forward_ir",
-        640,
-        400,
-        _HFOV_RAD,
-        np.array([0.12, -0.03, 0.0]),
-        optical_mount(0.0, 0.0, 0.0),
-        (
-            f"{_SDF_QUAD} fwdcam_ir_link pose 0.12 -0.03 0 0 0 0; "
-            "640×400 is that sensor's rendered size, 60° field. "
-            "Principal point is the image center. Distortion is unset."
-        ),
-    )
+    return camera_from_urdf(model_urdf_text("evadersim_quad"), "fwdcam_ir", "forward_ir")

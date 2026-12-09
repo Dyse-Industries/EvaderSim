@@ -20,9 +20,15 @@ ROVER_RC = ("127.0.0.1", 5511)
 STEER_CH, THROTTLE_CH, MODE_CH, MODE_POS1 = 1, 3, 8, 1165
 STEER_GAIN = 1.5
 SPEED_KP, SPEED_KI, THROTTLE_MAX = 0.3, 0.3, 0.8
-# Keep this much throttle whenever |steer| is large so ArduRover does not see the
-# rudder-disarm corner (full steer + idle throttle) mid-leg.
-STEER_MIN_THROTTLE = 0.2
+# Throttle may drop to zero with full steer (a coasting turn): ugv_sim.parm sets
+# ARMING_RUDDER 0, so that stick corner no longer disarms the rover.
+# Stop-and-go paths (asterisk): at each waypoint, brake with reverse throttle until the
+# truth speed falls below STOP_SPEED_MPS (or BRAKE_LIMIT_S of sim time passes), then hold
+# neutral for STOP_DWELL_S before the next leg.
+BRAKE_THROTTLE = -0.6
+STOP_SPEED_MPS = 0.15
+BRAKE_LIMIT_S = 4.0
+STOP_DWELL_S = 1.0
 ARRIVE_M = 1.0
 RUNAWAY_M = 100.0
 LEG_LIMIT_S = 60.0
@@ -359,9 +365,48 @@ def _compute_sticks(
     throttle = SPEED_KP * (v_target - speed_now) + SPEED_KI * integ
     steer = max(-1.0, min(1.0, STEER_GAIN * err))
     throttle = min(max(throttle, 0.0), THROTTLE_MAX)
-    if abs(steer) > 0.5:
-        throttle = max(throttle, STEER_MIN_THROTTLE)
     return steer, throttle, integ
+
+
+def brake_to_stop(
+    sticks: Sticks,
+    tru: str,
+    tailer: TruthTailer,
+    stop: Callable[[], bool],
+    run: dict[str, Any],
+) -> dict[str, float] | None:
+    """Brake with reverse throttle until the rover is nearly stopped, then hold neutral.
+
+    Truth speed is unsigned, so braking ends at the first sample below STOP_SPEED_MPS,
+    before reverse throttle can drive the rover backwards. Returns the stop record
+    (sim time, speed at the start, braking time), or None when truth never arrived.
+    """
+    t_start: float | None = None
+    v_start = 0.0
+    deadline = time.monotonic() + NO_TRUTH_WALL_S
+    while not stop():
+        state = tailer.state()
+        if state is None:
+            if time.monotonic() > deadline:
+                break
+            time.sleep(0.02)
+            continue
+        t, _car, speed = state
+        if t_start is None:
+            t_start, v_start = t, speed
+        if speed < STOP_SPEED_MPS or t - t_start >= BRAKE_LIMIT_S:
+            sticks.set(0.0, 0.0)
+            wait_sim(tru, STOP_DWELL_S, stop=stop, tailer=tailer, run=run)
+            return {
+                "sim_time": t_start,
+                "speed_mps": round(v_start, 3),
+                "brake_s": round(t - t_start, 3),
+                "stopped": speed < STOP_SPEED_MPS,
+            }
+        sticks.set(0.0, BRAKE_THROTTLE)
+        time.sleep(0.02)
+    sticks.set(0.0, 0.0)
+    return None
 
 
 def drive_leg(  # noqa: PLR0913
@@ -476,7 +521,7 @@ def wait_sim(
     """Wait for seconds of truth sim time, bounded by stop() and wall_timeout_s."""
     if seconds <= 0:
         return
-    budget = max(wall_timeout_s, seconds * 5.0)
+    budget = max(wall_timeout_s, seconds * 10.0)
     deadline = time.monotonic() + budget
     with _tailer_ctx(tru, tailer) as owned:
         target: float | None = None
@@ -507,7 +552,11 @@ def apply_drive(  # noqa: PLR0913
     rc_path: str = "",
     allow: Callable[[], bool] | None = None,
 ) -> None:
-    """Play the RC rows, follow sweep waypoints, or steer one leg ahead of start."""
+    """Play the RC rows, follow sweep waypoints, or steer one leg ahead of start.
+
+    With ``drive["stop_at_waypoints"]`` the rover brakes to a stop at every waypoint
+    (stop-and-go); the stops are recorded in ``run["stops"]``.
+    """
     with TruthTailer(tru) as tailer:
         if rows is not None:
             run["rc_file"] = rc_path
@@ -518,6 +567,8 @@ def apply_drive(  # noqa: PLR0913
         waypoints = drive.get("waypoints")
         if waypoints:
             run["path_waypoints"] = len(waypoints)
+            stop_at_waypoints = bool(drive.get("stop_at_waypoints"))
+            stops: list[dict[str, float]] = []
             arrived = 0
             prev_n, prev_e = float(pose["n"]), float(pose["e"])
             for target in waypoints:
@@ -539,9 +590,15 @@ def apply_drive(  # noqa: PLR0913
                 ):
                     arrived += 1
                     prev_n, prev_e = tgt[0], tgt[1]
+                    if stop_at_waypoints:
+                        record = brake_to_stop(sticks, tru, tailer, done, run)
+                        if record is not None:
+                            stops.append(record)
                 else:
                     break
             run["legs_arrived"] = arrived
+            if stop_at_waypoints:
+                run["stops"] = stops
         else:
             dist_m = float(drive["distance_m"])
             target = forward_target(pose["n"], pose["e"], pose["yaw_deg"], dist_m)

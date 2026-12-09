@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Run a grid of seeded closed-path track cases; analyze each, then ``evader score`` once."""
+"""Run a grid of closed-path track cases; analyze each, then ``evader score`` once.
+
+Cases iterate vehicles first, then worlds, then paths (shape, size, speed, seed), so a
+sweep cut short still covers every vehicle and world it reached.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +21,9 @@ ROOT = Path(__file__).resolve().parents[4]
 SIM_DIR = ROOT / "sim"
 STATUS_PATH = SIM_DIR / "results" / "sweep.status"
 
+ROVER_MODELS = ("evadersim_rover", "evadersim_rover_heavy")
+# World files under sim/assets/worlds; the world name is the file stem.
+WORLDS = ("air_ground", "offroad_drive")
 SHAPES = ("rectangle", "triangle", "asterisk")
 SIZES = {
     "small": 4.0,
@@ -30,10 +37,18 @@ SPEEDS = {
 }
 
 
-def _reset_status(n: int, rover_model: str) -> None:
+def _reset_status(n: int, rover_models: list[str], worlds: list[str]) -> None:
     """Start a fresh append-only progress log for ``tail -f``."""
     STATUS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    STATUS_PATH.write_text(f"0/{n} start rover_model={rover_model}\n", encoding="utf-8")
+    STATUS_PATH.write_text(
+        f"0/{n} start rover_models={','.join(rover_models)} worlds={','.join(worlds)}\n",
+        encoding="utf-8",
+    )
+
+
+def _short(rover_model: str) -> str:
+    """Case-name tag for a rover model (``evadersim_rover_heavy`` -> ``rover_heavy``)."""
+    return rover_model.removeprefix("evadersim_")
 
 
 def _append_status(line: str) -> None:
@@ -58,9 +73,23 @@ def main(argv: list[str] | None = None) -> int:
         "--seeds", type=int, default=1, help="Number of seeds per (shape, size, speed)"
     )
     parser.add_argument(
-        "--rover-model",
-        default="evadersim_rover",
-        help="Gazebo rover model name (evadersim_rover or evadersim_rover_heavy)",
+        "--rover-models",
+        nargs="+",
+        default=[ROVER_MODELS[0]],
+        choices=ROVER_MODELS,
+        help="Gazebo rover models, outermost loop (default evadersim_rover)",
+    )
+    parser.add_argument(
+        "--worlds",
+        nargs="+",
+        default=[WORLDS[0]],
+        choices=WORLDS,
+        help="worlds under assets/worlds, second loop (default air_ground)",
+    )
+    parser.add_argument(
+        "--overnight",
+        action="store_true",
+        help="every rover model and every world (other flags still narrow the paths)",
     )
     parser.add_argument("--dry-run", action="store_true", help="Print commands without executing")
     parser.add_argument(
@@ -70,16 +99,25 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    cases = list(product(args.shapes, args.sizes, args.speeds, range(args.seeds)))
+    rover_models = list(ROVER_MODELS) if args.overnight else args.rover_models
+    worlds = list(WORLDS) if args.overnight else args.worlds
+    cases = list(
+        product(rover_models, worlds, args.shapes, args.sizes, args.speeds, range(args.seeds))
+    )
     n = len(cases)
-    _reset_status(n, args.rover_model)
-    log.info("sweep: %d cases rover_model=%s (progress: %s)", n, args.rover_model, STATUS_PATH)
+    _reset_status(n, rover_models, worlds)
+    log.info(
+        "sweep: %d cases rover_models=%s worlds=%s (progress: %s)",
+        n,
+        ",".join(rover_models),
+        ",".join(worlds),
+        STATUS_PATH,
+    )
 
     failed: list[tuple[str, int]] = []
-    for i, (shape, size, speed, seed) in enumerate(cases, start=1):
-        rover_suffix = "" if args.rover_model == "evadersim_rover" else f"_{args.rover_model}"
-        case_name = f"sweep_{shape}_{size}_{speed}_s{seed}{rover_suffix}"
-        label = f"{shape}/{size}/{speed} s{seed} {args.rover_model}"
+    for i, (rover_model, world, shape, size, speed, seed) in enumerate(cases, start=1):
+        case_name = f"sweep_{_short(rover_model)}_{world}_{shape}_{size}_{speed}_s{seed}"
+        label = f"{_short(rover_model)}/{world}/{shape}/{size}/{speed} s{seed}"
         left = n - i
         # A fresh STAMP per case gives each case its own analysis folder (runs/<stamp>).
         os.environ.pop("STAMP", None)
@@ -91,7 +129,9 @@ def main(argv: list[str] | None = None) -> int:
                 "SWEEP_SIZE_M": str(SIZES[size]),
                 "SWEEP_SPEED_MPS": str(SPEEDS[speed]),
                 "SWEEP_SEED": str(seed),
-                "ROVER_MODEL": args.rover_model,
+                "ROVER_MODEL": rover_model,
+                "WORLD_FILE": f"/sim/assets/worlds/{world}.sdf",
+                "WORLD_NAME": world,
                 "PYTHONPATH": (
                     f"{SIM_DIR / 'evadersim-py' / 'src'}:"
                     f"{ROOT / 'ros' / 'src' / 'evader_operator'}:"

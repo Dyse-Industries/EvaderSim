@@ -24,6 +24,8 @@ import track_sequences as ts
 
 from evader_py.host.stats import consistency
 
+pytestmark = pytest.mark.multi_seed
+
 POSITION_RMS_PLACEHOLDER_M = 0.1  # placeholder, not a requirement
 Z_MAX = 4.0  # error beyond 4 filter standard deviations counts as inconsistent
 NOISE_SIGMAS_PX = (2.0, 3.5, 5.0)

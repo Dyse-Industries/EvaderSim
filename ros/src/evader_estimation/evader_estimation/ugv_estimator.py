@@ -38,6 +38,7 @@ import numpy as np
 import rclpy
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from builtin_interfaces.msg import Time as TimeMsg
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import Point, TransformStamped
 from mavros_msgs.msg import RCIn
 from rclpy.duration import Duration
@@ -210,6 +211,8 @@ class UgvEstimator(Node):
         self.waiting = collections.deque(maxlen=64)
         self.last_fix = None  # rclpy Time of the last start or associated frame
         self.height = math.nan  # UAV height above the beacon plane at the last pose fix
+        self._last_diag_ns = 0
+        self.diag_pub = self.create_publisher(DiagnosticArray, "/diagnostics", 10)
         self.unpaired = 0
         self._tf_ready = False  # True after the first successful map -> uav lookup
         self._tf_wait_logged = False
@@ -375,7 +378,7 @@ class UgvEstimator(Node):
                 t_mc,
                 R_mc,
                 self.geometry,
-                self.beacon_height,
+                fix[2] if fix is not None else self.beacon_height,
             ),
         )
 
@@ -498,6 +501,36 @@ class UgvEstimator(Node):
             height_above_beacon_m=self.height,
             height_variance_m2=-1.0,  # unmeasured
         )
+        if now.nanoseconds - self._last_diag_ns >= 1_000_000_000:
+            self._last_diag_ns = now.nanoseconds
+            state_names = {
+                TrackStatus.ACQUIRING: "ACQUIRING",
+                TrackStatus.LOCKED: "LOCKED",
+                TrackStatus.COASTING: "COASTING",
+                TrackStatus.LOST: "LOST",
+            }
+            if self.geometry is None:
+                level, msg = DiagnosticStatus.WARN, "waiting for camera_info"
+            elif state == TrackStatus.LOCKED:
+                level, msg = DiagnosticStatus.OK, "LOCKED"
+            elif state == TrackStatus.LOST:
+                level, msg = DiagnosticStatus.ERROR, "LOST"
+            else:
+                level, msg = DiagnosticStatus.WARN, state_names.get(state, str(state))
+            diag = DiagnosticStatus(
+                level=level,
+                name="ugv_estimator: track_status",
+                message=msg,
+                hardware_id="ugv",
+                values=[
+                    KeyValue(key="state", value=state_names.get(state, str(state))),
+                    KeyValue(
+                        key="camera_info", value="ok" if self.geometry is not None else "missing"
+                    ),
+                    KeyValue(key="height_above_beacon_m", value=f"{self.height:.2f}"),
+                ],
+            )
+            self.diag_pub.publish(DiagnosticArray(header=Header(stamp=now.to_msg()), status=[diag]))
 
 
 def main() -> None:

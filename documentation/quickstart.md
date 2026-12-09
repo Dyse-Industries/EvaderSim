@@ -19,8 +19,7 @@ After you edit the companion code, `evadersim build companion` rebuilds just the
 ## 2. Start the containers
 
 ```bash
-evadersim sim
-evadersim log
+evadersim sim, log
 ```
 
 This starts Gazebo, both autopilots, the companion and the browser controller in the background. `evadersim log` follows container output; each service also writes one to `results/sim/session/`.

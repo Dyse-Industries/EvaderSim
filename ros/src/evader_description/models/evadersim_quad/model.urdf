@@ -497,6 +497,7 @@
   </gazebo>
   <gazebo reference="downcam_link">
     <sensor name="downcam" type="camera">
+      <gz_frame_id>uav/bore_ir_optical</gz_frame_id>
       <always_on>1</always_on>
       <update_rate>30</update_rate>
       <topic>downcam/image</topic>
@@ -542,6 +543,7 @@
   </gazebo>
   <gazebo reference="borecam_rgb_link">
     <sensor name="borecam_rgb" type="camera">
+      <gz_frame_id>uav/bore_rgb_optical</gz_frame_id>
       <always_on>1</always_on>
       <update_rate>30</update_rate>
       <topic>borecam_rgb/image</topic>
@@ -582,6 +584,7 @@
   </gazebo>
   <gazebo reference="fwdcam_rgb_link">
     <sensor name="fwdcam_rgb" type="camera">
+      <gz_frame_id>uav/fwd_rgb_optical</gz_frame_id>
       <always_on>1</always_on>
       <update_rate>30</update_rate>
       <topic>fwdcam_rgb/image</topic>
@@ -622,6 +625,7 @@
   </gazebo>
   <gazebo reference="fwdcam_ir_link">
     <sensor name="fwdcam_ir" type="camera">
+      <gz_frame_id>uav/fwd_ir_optical</gz_frame_id>
       <always_on>0</always_on>
       <update_rate>30</update_rate>
       <topic>fwdcam_ir/image</topic>
