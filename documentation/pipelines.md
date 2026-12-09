@@ -66,13 +66,9 @@ Each model design specifies the inputs and outputs of the stages it participates
 | **Post: Pool** | Group `stats/models/<name>.json` | `groups/<id>/models/<name>.json` and `distributions.json` (pooled scalars) |
 | **Post: Grade** | Sampled draws, `truth.jsonl` | `groups/<id>/grade/verdict.json` (ranked draws) |
 
-## Docker Compose integration
+## Where it runs
 
-`sim/compose.yaml` (`-p sim`) wires the runtime and post-run services around the generated configs:
-
-- **Pre-run** runs on the host and writes `config/` and `models/` before `compose up`.
-- **Run (`sim` / `test` profiles):** `gz`, `copter`, `rover`, `clock-bridge`, `companion` (mounts `config/sim.yaml` and `evader-py`, never `sim/`), `truth`, and `test` (`evadersim_py`).
-- **Post-run (`analysis` service):** the evader-py image (`evader-py/docker/Dockerfile`). evadersim runs `docker compose run --rm analysis <evader args>`: `evader analyze --run` on the last run after `evadersim validate` or `evadersim stop`, and `evader score` once at the end of `evadersim sweep`. To rescore without the sim, run `evader score --root sim/results/analysis` on the host.
+Pre-run runs on the host. The run uses the `sim` or `test` profile of `sim/compose.yaml`; post-run is the one-shot `analysis` service (`evader analyze` after a validate run or `evadersim stop`, `evader score` once at the end of a sweep). To rescore without the sim, run `evader score --root sim/results/analysis` on the host. Services and commands: [`compose.md`](compose.md).
 
 ## Who sees truth
 

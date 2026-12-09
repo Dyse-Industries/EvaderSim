@@ -12,7 +12,7 @@ cd sim
 evadersim build
 ```
 
-That builds every image: Gazebo with ArduPilot SITL, the ROS clock and camera bridge, the companion (the same image that runs on the drone's Raspberry Pi, including rqt), and the test and analysis images. `evadersim build all` does the same. The first build takes a while because it compiles ArduPilot.
+That builds every image ([list](compose.md)). The first build takes a while because it compiles ArduPilot.
 
 After you edit the companion code, `evadersim build companion` rebuilds just the companion.
 

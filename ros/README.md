@@ -14,11 +14,13 @@ Each package under `src/` has its own short guide:
 | `src/evader_estimation/` | `ugv_estimator`: the car filter on `/ugv/odom`, and `/ugv/track_status` |
 | `src/evader_guidance/` | `uav_goal_server`: MAVROS server for `HoverAt` / `FollowCar`. `uav_mission`: sole FollowCar client (auto-start + operator services). `uav_setpoint_controller`: sole setpoint publisher |
 | `docker/Dockerfile` | `companion` target: ROS 2 Jazzy base, mavros, mavlink-router (pinned), the built workspace in `/opt/evader`, and `evader-py` in `/opt/.venv` with its pinned NumPy and OpenCV |
-| `compose.yaml` | `companion` (image as built) and `dev` (mounts `src/` for rebuilds) |
+| `compose.yaml` | `companion` and `dev`; see [`../documentation/compose.md`](../documentation/compose.md) |
 
 ## Build
 
 Run from this `ros/` directory. The image context is the repository root, so the build can install `../evader-py`.
+
+This tags the same `evader-companion:dev` that the sim uses, but as root. Before running the sim, rebuild it from `sim/` ([why](../documentation/compose.md)).
 
 ```bash
 docker compose build companion

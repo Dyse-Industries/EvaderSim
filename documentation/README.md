@@ -10,6 +10,7 @@ Start the sim first: [`quickstart.md`](quickstart.md). What the three pipelines 
 | [`roadmap.md`](roadmap.md) | High-level project priorities: ConOps scenario gymnasium, operator training UI, fitting, and autonomy |
 | [`system.md`](system.md) | The stack that runs and component boundaries |
 | [`pipelines.md`](pipelines.md) | Scored sim, bag replay, and the host runner |
+| [`compose.md`](compose.md) | Docker Compose files, profiles, services, images, ports and raw commands |
 
 ## Design & research
 
@@ -25,7 +26,7 @@ Start the sim first: [`quickstart.md`](quickstart.md). What the three pipelines 
 
 ## Code & operations
 
-- [`../sim/README.md`](../sim/README.md) — SITL images, services, ports, CLI, and test procedures
+- [`../sim/README.md`](../sim/README.md) — evadersim CLI and test procedures
 - [`../ros/README.md`](../ros/README.md) & [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md) — Companion ROS 2 workspace, nodes, interfaces, and open items
 - [`../evader-py/README.md`](../evader-py/README.md) — Pure-Python algorithms, module map, and host verification CLI
 - [`../analysis/README.md`](../analysis/README.md) — Interactive GNC and algorithm notebooks
