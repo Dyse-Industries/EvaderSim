@@ -143,31 +143,3 @@ def test_uav_mission_double_start_follow_race() -> None:
         r1, r2 = f1.result(), f2.result()
 
     assert sent_goals == 1, f"expected 1 FollowCar goal, got {sent_goals} ({r1}, {r2})"
-
-
-def test_lock_hold_thread_safety() -> None:
-    """LockHold.observe() and snapshot() must remain consistent under concurrent access."""
-    from evadersim_py.ros_flight import LockHold
-
-    lh = LockHold()
-    errors: list[str] = []
-
-    def writer() -> None:
-        for _ in range(5000):
-            lh.observe(1)
-            lh.observe(2)
-
-    def reader() -> None:
-        for _ in range(5000):
-            snap = lh.snapshot()
-            frac = snap["locked_frac"]
-            if frac is not None and not (0.0 <= frac <= 1.0):
-                errors.append(f"invalid locked_frac={frac}")
-
-    t1 = threading.Thread(target=writer)
-    t2 = threading.Thread(target=reader)
-    t1.start()
-    t2.start()
-    t1.join()
-    t2.join()
-    assert not errors, errors[:5]

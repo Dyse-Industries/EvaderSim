@@ -36,6 +36,7 @@ class UavMission(Node):
         self._handle = None
         self._req_gen = 0
         self._active_kind = ""
+        self._pending_kind = ""
         self._done = True
         self._hover_parked = False
         self._message = ""
@@ -159,19 +160,27 @@ class UavMission(Node):
         return bool(result.get("ok")), str(result.get("message", ""))
 
     def _start_follow(self, reason: str) -> tuple[bool, str]:
-        """Send FollowCar unless FollowCar is already the active running goal."""
+        """Send FollowCar unless FollowCar is already active or pending."""
         with self._lock:
-            if self._handle is not None and not self._done and self._active_kind == "follow_car":
+            if (
+                self._handle is not None and not self._done and self._active_kind == "follow_car"
+            ) or getattr(self, "_pending_kind", "") == "follow_car":
                 return False, "goal already active"
-        duration = float(self.get_parameter("follow_car.duration_s").value)
-        goal = FollowCar.Goal()
-        goal.duration_s = duration
-        return self._send_goal(
-            "follow_car",
-            self._client,
-            goal,
-            f"FollowCar duration_s={duration:.1f} ({reason})",
-        )
+            self._pending_kind = "follow_car"
+        try:
+            duration = float(self.get_parameter("follow_car.duration_s").value)
+            goal = FollowCar.Goal()
+            goal.duration_s = duration
+            return self._send_goal(
+                "follow_car",
+                self._client,
+                goal,
+                f"FollowCar duration_s={duration:.1f} ({reason})",
+            )
+        finally:
+            with self._lock:
+                if getattr(self, "_pending_kind", "") == "follow_car":
+                    self._pending_kind = ""
 
     def _start_hover(self, reason: str) -> tuple[bool, str]:
         """Send HoverAt at the current pose (or follow.height_m above ground if not airborne)."""
@@ -210,6 +219,7 @@ class UavMission(Node):
             self._handle = None
             self._done = True
             self._active_kind = ""
+            self._pending_kind = ""
             self._message = message
             if succeeded:
                 # Goal completed into stationary airborne HOVER; stay active until cancel_and_land.

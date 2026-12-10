@@ -669,11 +669,12 @@ class UavGoalServer(Node):
                 # An executing goal can only succeed or abort unless a cancel was requested.
                 goal.abort()
                 return result
-        self.busy = True
-        self._active_goal = goal
-        self._land_requested = False
-        self.landing = False
-        self.following = program.name == "follow_car"
+        with self.lock:
+            self.busy = True
+            self._active_goal = goal
+            self._land_requested = False
+            self.landing = False
+            self.following = program.name == "follow_car"
         self.last_phase = None
         self._sync_rover_arm()
         t_phase = float(self.get_parameter("phase_timeout_s").value)
@@ -774,23 +775,25 @@ class UavGoalServer(Node):
                 result.message += "; landed" if landed else "; land timeout"
             goal.canceled() if goal.is_cancel_requested else goal.abort()
         finally:
-            self.following = False
-            self.distance_gains = None
+            with self.lock:
+                self.following = False
+                self.distance_gains = None
+                if self._active_goal is goal:
+                    self._active_goal = None
+                    self.busy = False
             if not preempted and not hovering_after_done:
                 self._bring_down()
-            if self._active_goal is goal:
-                self._active_goal = None
-                self.busy = False
             self._sync_rover_arm()
         self.get_logger().info(result.message)
         return result
 
     def _on_land_srv(self, _req: Trigger.Request, res: Trigger.Response) -> Trigger.Response:
         """Command LAND from post-goal HOVER or interrupt an active goal; no-op on ground."""
-        if self.busy:
-            self._land_requested = True
-            res.success, res.message = True, "land requested"
-            return res
+        with self.lock:
+            if self.busy:
+                self._land_requested = True
+                res.success, res.message = True, "land requested"
+                return res
         st, _ = self._snapshot()
         if st is None or not st.armed:
             res.success, res.message = True, "already on ground"

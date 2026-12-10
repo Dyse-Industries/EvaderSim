@@ -70,36 +70,45 @@ class LockHold:
         self._frozen = False
         self._samples = 0
         self._locked = 0
+        self._lock = threading.Lock()
 
     def freeze(self) -> None:
         """Freeze lock-hold tracking (e.g. after landing)."""
-        self._frozen = True
+        with self._lock:
+            self._frozen = True
 
     def observe(self, state: int) -> None:
         """Record one ``TrackStatus.state`` sample (0=IDLE, 1=LOCKED, 2=COASTING, 3=LOST)."""
-        if self._frozen:
-            return
-        if self.acquired or state == 1:
-            self._samples += 1
+        with self._lock:
+            if self._frozen:
+                return
+            if self.acquired or state == 1:
+                self._samples += 1
+                if state == 1:
+                    self._locked += 1
             if state == 1:
-                self._locked += 1
-        if state == 1:
-            self.acquired = True
-        elif state == 3 and self._last in (1, 2):
-            self.losses += 1
-        self._last = state
+                self.acquired = True
+            elif state == 3 and self._last in (1, 2):
+                self.losses += 1
+            self._last = state
 
     on_state = observe
 
     @property
     def ok(self) -> bool:
         """True when lock was acquired and never lost."""
-        return self.acquired and self.losses == 0
+        with self._lock:
+            return self.acquired and self.losses == 0
 
     def snapshot(self) -> dict[str, Any]:
         """Return summary dict for ``run.json``."""
-        frac = round(self._locked / self._samples, 3) if self._samples else None
-        return {"lock_acquired": self.acquired, "lock_losses": self.losses, "locked_frac": frac}
+        with self._lock:
+            frac = round(self._locked / self._samples, 3) if self._samples else None
+            return {
+                "lock_acquired": self.acquired,
+                "lock_losses": self.losses,
+                "locked_frac": frac,
+            }
 
 
 def battery_param() -> float:
