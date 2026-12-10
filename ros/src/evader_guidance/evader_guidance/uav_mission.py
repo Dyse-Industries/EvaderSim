@@ -4,12 +4,10 @@
 from __future__ import annotations
 
 import threading
-import time
 from typing import Any
 
 import rclpy
 from geometry_msgs.msg import PoseStamped
-from mavros_msgs.msg import State
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
@@ -20,23 +18,19 @@ from std_srvs.srv import Trigger
 
 from evader_interfaces.action import FollowCar, HoverAt
 
-MISSION_NONE = "none"
-MISSION_FOLLOW = "follow_car"
 STATE_IDLE = "idle"
 STATE_ACTIVE = "active"
 
 
 class UavMission(Node):
-    """Mission client for auto-start and operator Follow / Hover / Cancel-and-land."""
+    """Mission client for operator Follow / Hover / Cancel-and-land (no auto-start)."""
 
     def __init__(self) -> None:
         """Declare params, services, and the action clients."""
         super().__init__("uav_mission")
-        self.declare_parameter("mission", MISSION_FOLLOW)
         self.declare_parameter("follow_car.duration_s", 3600.0)
         self.declare_parameter("follow.height_m", 20.0)
         self.declare_parameter("server_wait_s", 120.0)
-        self.declare_parameter("bringup_wait_s", 300.0)
         cb = ReentrantCallbackGroup()
         self._lock = threading.Lock()
         self._handle = None
@@ -47,10 +41,7 @@ class UavMission(Node):
         self._message = ""
         self._state = STATE_IDLE
         self._goal_phase = ""
-        self._uav_connected = False
-        self._ugv_connected = False
         self._pose: PoseStamped | None = None
-        self._waiting_logged = False
         state_qos = QoSProfile(
             depth=1,
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
@@ -67,8 +58,6 @@ class UavMission(Node):
             self, HoverAt, "/uav/goal_server/hover_at", callback_group=cb
         )
         self._land_client = self.create_client(Trigger, "/uav/goal_server/land", callback_group=cb)
-        self.create_subscription(State, "/uav/mavros/state", self._on_uav_state, 10)
-        self.create_subscription(State, "/ugv/mavros/state", self._on_ugv_state, 10)
         self.create_subscription(
             PoseStamped,
             "/uav/mavros/local_position/pose",
@@ -78,72 +67,10 @@ class UavMission(Node):
         self.create_service(Trigger, "~/start_follow_car", self._on_start, callback_group=cb)
         self.create_service(Trigger, "~/hover", self._on_hover, callback_group=cb)
         self.create_service(Trigger, "~/cancel_and_land", self._on_cancel, callback_group=cb)
-        self._booted = False
-        self._boot_timer = None
-        self._boot_deadline = 0.0
-        mission = str(self.get_parameter("mission").value).strip()
-        if mission == MISSION_FOLLOW:
-            wait_s = float(self.get_parameter("bringup_wait_s").value)
-            self._boot_deadline = time.monotonic() + wait_s
-            self._boot_timer = self.create_timer(0.5, self._boot_once, callback_group=cb)
-            self.get_logger().info(
-                f"mission=follow_car; waiting for UAV+UGV connected (timeout {wait_s:.0f} s)"
-            )
-        elif mission != MISSION_NONE:
-            self.get_logger().error(
-                f"unknown mission {mission!r}; expected {MISSION_FOLLOW!r} or {MISSION_NONE!r}"
-            )
-        else:
-            self.get_logger().info("mission=none; waiting for start_follow_car")
-
-    def _on_uav_state(self, msg: State) -> None:
-        self._uav_connected = bool(msg.connected)
-
-    def _on_ugv_state(self, msg: State) -> None:
-        self._ugv_connected = bool(msg.connected)
 
     def _on_pose(self, msg: PoseStamped) -> None:
         with self._lock:
             self._pose = msg
-
-    def _bringup_ready(self) -> bool:
-        return self._uav_connected and self._ugv_connected
-
-    def _boot_once(self) -> None:
-        """Send FollowCar once both FCUs report connected."""
-        if self._booted:
-            return
-        if not self._bringup_ready():
-            if time.monotonic() >= self._boot_deadline:
-                self._booted = True
-                if self._boot_timer is not None:
-                    self._boot_timer.cancel()
-                    self._boot_timer = None
-                self.get_logger().error(
-                    "auto-start FollowCar failed: bring-up timed out "
-                    f"(uav_connected={self._uav_connected} "
-                    f"ugv_connected={self._ugv_connected})"
-                )
-                return
-            if not self._waiting_logged:
-                self._waiting_logged = True
-                self.get_logger().info("waiting for bring-up: UAV connected, UGV connected")
-            return
-        ok, message = self._start_follow("auto-start")
-        if ok:
-            self._booted = True
-            if self._boot_timer is not None:
-                self._boot_timer.cancel()
-                self._boot_timer = None
-            self.get_logger().info(f"auto-start FollowCar: {message}")
-        elif time.monotonic() >= self._boot_deadline:
-            self._booted = True
-            if self._boot_timer is not None:
-                self._boot_timer.cancel()
-                self._boot_timer = None
-            self.get_logger().error(f"auto-start FollowCar failed: {message}")
-        else:
-            self.get_logger().warning(f"auto-start FollowCar retry pending: {message}")
 
     def _publish_state(self, state: str) -> None:
         self._state = state

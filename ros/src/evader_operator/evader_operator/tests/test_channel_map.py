@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from evader_operator.channel_map import ChannelMap, VehicleInput, axis_to_pwm, rc_packet
+from evader_operator.channel_map import ChannelMap, VehicleInput
+from evader_py.rc_channels import axis_to_pwm, rc_packet
 
 MAPS = Path(__file__).resolve().parent.parent / "maps"
 

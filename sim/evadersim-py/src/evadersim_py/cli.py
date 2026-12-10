@@ -2,139 +2,86 @@
 
 from __future__ import annotations
 
+import argparse
 import datetime
 import getpass
+import math
 import os
 import re
 import shutil
 import subprocess
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass, field
 from pathlib import Path
 
-from evadersim_py.runtime import (
+from evadersim_py.scenario_orchestrator import (
+    LIGHTING_PRESETS,
+    SWEEP_ROVER_MODELS,
+    SWEEP_SHAPES,
+    SWEEP_SIZES,
+    SWEEP_SPEEDS,
+    SWEEP_WORLDS,
+    Scenario,
+    Step,
     analyze_last_run,
+    build_sweep_scenarios,
+    prepare_scenario,
+    run_sweep,
     run_test,
-    save_last_run,
 )
-
-USAGE = """\
-usage: evadersim <verb> [args] [, <verb> [args]...]
-
-  Verbs are separated by commas (`,`) and run in order.
-  The chain stops at the first verb that fails and exits with its code.
-  log, rqt and attach do not return, so they can only be the last verb.
-  Example: evadersim build, sim --world assets/worlds/offroad_drive.sdf, rqt
-
-  build [all | service...]
-      build compose images. No args or all builds every image (sim, test and
-      analysis profiles); name services to build only those.
-  sim [start flags] [compose up args...]
-      start the browser session in the background; open http://localhost:8090/
-      The companion flies the quad. Take the sticks: the bridge moves Guided to Loiter
-      and the goal server stops sending. Use evadersim log to follow container output.
-  log [compose logs args...]
-      follow compose logs for the running session (default: -f).
-  validate <smoke|track|all> [start flags]
-      run one procedure on a fresh stack, then evader analyze on its bag
-  sweep [--rover-models ...] [--worlds ...] [--shapes ...] [--sizes ...]
-        [--speeds ...] [--seeds N] [--overnight] [--no-score] [--dry-run]
-      run the closed-path track grid; cases loop over rover models, then worlds,
-      then paths (rectangle, triangle, asterisk x size x speed x seed). The asterisk
-      brakes to a stop at every tip and at the center. evader analyze per case,
-      then evader score once. Progress log: tail -f sim/results/sweep.status.
-      Defaults: evadersim_rover, air_ground, 1 seed. --overnight runs every rover
-      model and every world. Failed cases are recorded and the run continues.
-      start flags (sim and validate): --rover-north N --rover-east E --rover-heading DEG
-      --world FILE --rc FILE [--battery-low-fraction F]
-      FILE is under this directory. The world name is the file stem and must match
-      the sdf world name. Default pose is 3 m north, heading 0. Default world is
-      assets/worlds/air_ground.sdf (use --world for offroad_drive.sdf).
-      --rc is a stick trace for track. battery-low-fraction defaults to 1.0 for validate.
-      Armed is not a flag.
-  attach [name] [command...]
-      shell in the running companion (ROS 2 sourced). A command runs there instead.
-      name selects among companions when more than one is up.
-  rqt
-      open the rqt viewer on the Mac through XQuartz (companion image,
-      ros2 launch evader_companion rqt.launch.py). The sim must be running.
-      The perspective is mounted read-write: Perspectives, Export saves over the repo file.
-  stop|down [--no-analysis] [--strict]
-      stop the session and any validate run; then evader analyze on the last run.
-      --no-analysis (or EVADER_SKIP_ANALYSIS=1) skips analysis.
-      --strict (or EVADER_ANALYSIS_STRICT=1) propagates analysis exit code.
-
-Analysis, scoring and pruning without the sim are evader-py's evader command
-(evader --help); results are under sim/results/analysis.
-"""
 
 _WORLD_NAME_RE = re.compile(r'<world name="([^"]*)"')
 _ROS_SOURCE = "source /opt/ros/jazzy/setup.bash && source /opt/evader/setup.bash"
-# These never return on their own, so nothing can run after them.
-_FINAL_VERBS = frozenset(("log", "rqt", "attach"))
-# False while a chain has verbs left to run: _exec then waits instead of replacing the process.
-_replace_process = True
+_ALL_PROFILES = (
+    "--profile",
+    "sim",
+    "--profile",
+    "test",
+    "--profile",
+    "analysis",
+    "--profile",
+    "notebook",
+)
 
 
-@dataclass
-class _StartConfig:
-    rover_north: str = "3"
-    rover_east: str = "0"
-    rover_heading: str = "0"
-    world_file: str = "/sim/assets/worlds/air_ground.sdf"
-    world_name: str = "air_ground"
-    rc_file: str = ""
-    battery_low_fraction: str = ""
-    positional: list[str] = field(default_factory=list)
+def _err(msg: str) -> None:
+    sys.stderr.write(f"{msg}\n")
 
 
-def _err(message: str) -> None:
-    sys.stderr.write(f"{message}\n")
-
-
-def _out(message: str) -> None:
-    sys.stdout.write(f"{message}\n")
+def _positive_float(raw: str) -> float:
+    try:
+        val = float(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid float: {raw!r}") from exc
+    if not math.isfinite(val) or val <= 0.0:
+        raise argparse.ArgumentTypeError(f"must be finite and positive: {raw!r}")
+    return val
 
 
 def _resolve_sim_dir() -> Path:
-    env_dir = os.environ.get("EVADERSIM_SIM_DIR")
-    if env_dir:
-        candidate = Path(env_dir)
+    candidates = [Path(d) for d in [os.environ.get("EVADERSIM_SIM_DIR", "")] if d]
+    candidates += [Path(__file__).resolve().parents[3], Path("/workspace/sim"), Path("/sim")]
+    for candidate in candidates:
         if (candidate / "compose.yaml").is_file():
             return candidate.resolve()
-
-    pkg_dir = Path(__file__).resolve().parent
-    for candidate in (pkg_dir.parents[2], Path("/workspace/sim"), Path("/sim")):
-        if (candidate / "compose.yaml").is_file():
-            return candidate.resolve()
-
     _err(
         "evadersim: could not locate sim/ directory containing compose.yaml (set EVADERSIM_SIM_DIR)"
     )
     raise SystemExit(1)
 
 
-def _init_env() -> None:
-    os.environ.setdefault("USERNAME", getpass.getuser())
-    os.environ.setdefault("USER_UID", str(os.getuid()))
-    os.environ.setdefault("USER_GID", str(os.getgid()))
-    os.environ.setdefault("STAMP", datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S"))
-
-
 def _require_docker(cmd: str) -> None:
     if not Path("/.dockerenv").exists():
         return
     docker = shutil.which("docker")
-    if docker is None:
-        _err(
-            f"evadersim: '{cmd}' cannot run inside a container without Docker access; run it on the host."
-        )
-        raise SystemExit(1)
-    probe = subprocess.run(
-        [docker, "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
+    ok = (
+        docker is not None
+        and subprocess.run(
+            [docker, "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
+        ).returncode
+        == 0
     )
-    if probe.returncode != 0:
+    if not ok:
         _err(
             f"evadersim: '{cmd}' cannot run inside a container without Docker access; run it on the host."
         )
@@ -142,125 +89,129 @@ def _require_docker(cmd: str) -> None:
 
 
 def _exec(argv: Sequence[str]) -> None:
-    if _replace_process:
-        os.execvp(argv[0], list(argv))
-    raise SystemExit(subprocess.run(list(argv), check=False).returncode)
+    os.execvp(argv[0], list(argv))
 
 
-def _resolve_sim_relpath(sim_dir: Path, raw: str, label: str) -> tuple[str, Path]:
+def _resolve_relpath(sim_dir: Path, raw: str, label: str) -> tuple[str, Path]:
     if raw.startswith("/sim/"):
-        rel = raw[len("/sim/") :]
-        return raw, sim_dir / rel
+        return raw, sim_dir / raw[5:]
     if raw.startswith("/"):
         _err(f"{label} must be under sim/: {raw}")
         raise SystemExit(2)
     return f"/sim/{raw}", sim_dir / raw
 
 
-def _set_world(sim_dir: Path, cfg: _StartConfig, raw: str) -> None:
-    world_file, host_path = _resolve_sim_relpath(sim_dir, raw, "world file")
+def _resolve_world(sim_dir: Path, raw: str) -> tuple[str, str]:
+    world_file, host_path = _resolve_relpath(sim_dir, raw, "world file")
     if not host_path.is_file():
         _err(f"world file not found: {host_path}")
         raise SystemExit(2)
-    stem = host_path.stem
     match = _WORLD_NAME_RE.search(host_path.read_text(encoding="utf-8", errors="replace"))
     name = match.group(1) if match else ""
-    if name != stem:
-        _err(f'world name "{name}" does not match the file stem "{stem}"')
+    if name != host_path.stem:
+        _err(f'world name "{name}" does not match the file stem "{host_path.stem}"')
         raise SystemExit(2)
-    cfg.world_file = world_file
-    cfg.world_name = stem
+    return world_file, host_path.stem
 
 
-def _set_rc(sim_dir: Path, cfg: _StartConfig, raw: str) -> None:
-    rc_file, host_path = _resolve_sim_relpath(sim_dir, raw, "RC file")
-    if not host_path.is_file():
-        _err(f"RC file not found: {host_path}")
-        raise SystemExit(2)
-    cfg.rc_file = rc_file
-
-
-def _parse_start(sim_dir: Path, args: Sequence[str], cfg: _StartConfig) -> _StartConfig:
-    idx = 0
-    while idx < len(args):
-        flag = args[idx]
-        if flag in (
-            "--rover-north",
-            "--rover-east",
-            "--rover-heading",
-            "--world",
-            "--rc",
-            "--battery-low-fraction",
-        ):
-            if idx + 1 >= len(args):
-                _err(f"missing value for {flag}")
-                raise SystemExit(2)
-            val = args[idx + 1]
-            if flag == "--rover-north":
-                cfg.rover_north = val
-            elif flag == "--rover-east":
-                cfg.rover_east = val
-            elif flag == "--rover-heading":
-                cfg.rover_heading = val
-            elif flag == "--world":
-                _set_world(sim_dir, cfg, val)
-            elif flag == "--rc":
-                _set_rc(sim_dir, cfg, val)
-            else:
-                cfg.battery_low_fraction = val
-            idx += 2
-        else:
-            cfg.positional.append(flag)
-            idx += 1
-    return cfg
-
-
-def _export_start(cfg: _StartConfig) -> None:
-    os.environ["ROVER_NORTH"] = cfg.rover_north
-    os.environ["ROVER_EAST"] = cfg.rover_east
-    os.environ["ROVER_HEADING"] = cfg.rover_heading
-    os.environ["WORLD_FILE"] = cfg.world_file
-    os.environ["WORLD_NAME"] = cfg.world_name
-    os.environ["RC_FILE"] = cfg.rc_file
-    os.environ["BATTERY_LOW_FRACTION"] = cfg.battery_low_fraction or "1.0"
-
-
-def _docker_ps_ids(*filters: str) -> list[str]:
-    argv = ["docker", "ps", "-q"]
+def _docker_ps(*filters: str) -> list[tuple[str, str]]:
+    argv = ["docker", "ps", "--format", "{{.ID}}\t{{.Names}}"]
     for flt in filters:
         argv.extend(["--filter", flt])
-    proc = subprocess.run(argv, capture_output=True, text=True, check=True)
-    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    out = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+    return [tuple(line.split("\t", 1)) for line in out.splitlines() if "\t" in line]  # type: ignore[misc]
 
 
-def _docker_name(cid: str) -> str:
-    proc = subprocess.run(
-        ["docker", "ps", "--filter", f"id={cid}", "--format", "{{.Names}}"],
-        capture_output=True,
-        text=True,
-        check=True,
+def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Scenario:
+    world_arg = "assets/worlds/offroad_drive.sdf" if ns.off_road and ns.world is None else ns.world
+    world_file, world_name = (
+        _resolve_world(sim_dir, world_arg)
+        if world_arg is not None
+        else ("/sim/assets/worlds/air_ground.sdf", "air_ground")
     )
-    return proc.stdout.strip()
-
-
-def _cmd_rqt(sim_dir: Path, args: Sequence[str]) -> None:
-    if args:
-        _err(f"unknown argument: {args[0]}")
-        _err(USAGE)
+    rc_file = ""
+    if ns.rc is not None:
+        rc_file, host_rc = _resolve_relpath(sim_dir, ns.rc, "RC file")
+        if not host_rc.is_file():
+            _err(f"RC file not found: {host_rc}")
+            raise SystemExit(2)
+    if rc_file and name not in ("sim", "track"):
+        _err(f"{name} does not drive; an RC file is only for track")
         raise SystemExit(2)
 
-    ids = _docker_ps_ids(
+    if name == "smoke":
+        steps: tuple[Step, ...] = (Step("link"),)
+    elif name == "sim":
+        steps = ()  # The operator starts the follow from the operator page.
+    elif rc_file:
+        steps = (Step("follow"), Step("drive_rc", {"rc_file": rc_file}))
+    else:
+        steps = (Step("follow"), Step("drive_leg"))
+
+    return Scenario(
+        name=name,
+        case="session" if name == "sim" else "",
+        world_file=world_file,
+        world_name=world_name,
+        pose={
+            "n": float(ns.rover_north),
+            "e": float(ns.rover_east),
+            "yaw_deg": float(ns.rover_heading),
+        },
+        rover_model="evadersim_rover_heavy" if ns.heavy else (ns.rover_model or "evadersim_rover"),
+        steps=steps,
+        record=name != "smoke",
+        battery_low_fraction=ns.battery_low_fraction or "1.0",
+        quad_alt_m="" if ns.alt is None else str(ns.alt),
+        lighting=ns.lighting or "",
+    )
+
+
+def _cmd_build(_sim_dir: Path, ns: argparse.Namespace) -> None:
+    services = [] if list(ns.services) == ["all"] else list(ns.services)
+    _exec(["docker", "compose", "-p", "sim", *_ALL_PROFILES, "build", *services])
+
+
+def _cmd_sim(sim_dir: Path, ns: argparse.Namespace) -> None:
+    prepare_scenario(sim_dir, _scenario_from_args(sim_dir, ns, "sim"))
+    _exec(["docker", "compose", "-p", "sim", "--profile", "sim", "up", "-d", *ns.compose_args])
+
+
+def _cmd_log(_sim_dir: Path, ns: argparse.Namespace) -> None:
+    _exec(["docker", "compose", "-p", "sim", "logs", "-f", *ns.services])
+
+
+def _cmd_status(sim_dir: Path, ns: argparse.Namespace) -> None:
+    from evadersim_py.status import print_status
+
+    print_status(sim_dir, tail=ns.tail)
+
+
+def _cmd_validate(sim_dir: Path, ns: argparse.Namespace) -> None:
+    for name in ("smoke", "track") if ns.procedure == "all" else (ns.procedure,):
+        status = run_test(sim_dir, _scenario_from_args(sim_dir, ns, name))
+        if status != 0:
+            raise SystemExit(status)
+    raise SystemExit(0)
+
+
+def _cmd_sweep(sim_dir: Path, ns: argparse.Namespace) -> None:
+    raise SystemExit(
+        run_sweep(sim_dir, build_sweep_scenarios(ns), dry_run=ns.dry_run, no_score=ns.no_score)
+    )
+
+
+def _cmd_rqt(sim_dir: Path, _ns: argparse.Namespace) -> None:
+    entries = _docker_ps(
         "label=com.docker.compose.service=gz", "label=com.docker.compose.project=sim"
     )
-    if not ids:
-        _err("no sim is running. Start one with: evadersim sim")
+    if len(entries) != 1:
+        _err(
+            "no sim is running. Start one with: evadersim sim"
+            if not entries
+            else "more than one Gazebo container is running."
+        )
         raise SystemExit(1)
-    if len(ids) > 1:
-        _err("more than one Gazebo container is running:")
-        for cid in ids:
-            _err(f"  {_docker_name(cid)}")
-        raise SystemExit(1)
-
     if (
         subprocess.run(
             ["docker", "image", "inspect", "evader-companion:dev"],
@@ -272,17 +223,15 @@ def _cmd_rqt(sim_dir: Path, args: Sequence[str]) -> None:
     ):
         _err("image evader-companion:dev is missing. Build it with: evadersim build companion")
         raise SystemExit(1)
-    if shutil.which("xhost") is None:
-        _err("xhost is not on PATH. Open XQuartz, then run this again.")
-        raise SystemExit(1)
-    if subprocess.run(["xhost", "+localhost"], check=False).returncode != 0:
+    if (
+        shutil.which("xhost") is None
+        or subprocess.run(["xhost", "+localhost"], check=False).returncode != 0
+    ):
         _err(
-            "XQuartz refused the display. In XQuartz: Settings, Security, Allow connections from network clients. "
-            "Quit XQuartz, reopen it, then run this again."
+            "XQuartz unavailable or refused display. Enable network clients in XQuartz Settings and retry."
         )
         raise SystemExit(1)
-
-    perspective = (
+    persp = (
         sim_dir.parent
         / "ros"
         / "src"
@@ -290,17 +239,13 @@ def _cmd_rqt(sim_dir: Path, args: Sequence[str]) -> None:
         / "perspectives"
         / "evadersim.perspective"
     )
-    # Read-write so Perspectives, Export saves the layout back to the repo file.
-    mount = (
-        f"{perspective}:/opt/evader/share/evader_companion/perspectives/evadersim.perspective:rw"
-    )
     _exec(
         [
             "docker",
             "run",
             "--rm",
             "--network",
-            f"container:{ids[0]}",
+            f"container:{entries[0][0]}",
             "-e",
             "ROS_DOMAIN_ID=11",
             "-e",
@@ -308,7 +253,7 @@ def _cmd_rqt(sim_dir: Path, args: Sequence[str]) -> None:
             "-e",
             "DISPLAY=host.docker.internal:0",
             "-v",
-            mount,
+            f"{persp}:/opt/evader/share/evader_companion/perspectives/evadersim.perspective:rw",
             "evader-companion:dev",
             "ros2",
             "launch",
@@ -318,221 +263,227 @@ def _cmd_rqt(sim_dir: Path, args: Sequence[str]) -> None:
     )
 
 
-def _cmd_attach(args: Sequence[str]) -> None:
-    ids = _docker_ps_ids(
+def _cmd_attach(_sim_dir: Path, ns: argparse.Namespace) -> None:
+    entries = _docker_ps(
         "label=com.docker.compose.service=companion",
         "label=com.docker.compose.project=sim",
         "label=com.docker.compose.oneoff=False",
     )
-    entries = [(cid, _docker_name(cid)) for cid in ids]
-    rest = list(args)
+    rest = list(ns.rest)
     if rest:
-        want = rest[0]
-        matched = [(cid, name) for cid, name in entries if want in (cid, cid[:12], name)]
+        matched = [e for e in entries if rest[0] in (e[0], e[0][:12], e[1])]
         if matched:
-            entries = matched
-            rest.pop(0)
-    if not entries:
-        _err("no companion is running. Start one with: evadersim sim")
-        _err("a validate run (evadersim validate track) has one until the case exits.")
+            entries, rest = matched, rest[1:]
+    if len(entries) != 1:
+        _err(
+            "no companion is running. Start one with: evadersim sim"
+            if not entries
+            else "more than one companion is running; pass a name."
+        )
         raise SystemExit(1)
-    if len(entries) > 1:
-        _err("more than one companion is running:")
-        for _, name in entries:
-            _err(f"  {name}")
-        _err("pick one: evadersim attach <name>")
-        raise SystemExit(1)
-
-    cid = entries[0][0]
     is_tty = sys.stdin.isatty()
     if not rest:
         if not is_tty:
             _err("companion shell needs a terminal")
             raise SystemExit(1)
-        _exec(["docker", "exec", "-it", cid, "bash", "-c", f"{_ROS_SOURCE} && exec bash -i"])
-    flags = "-it" if is_tty else "-i"
+        _exec(
+            ["docker", "exec", "-it", entries[0][0], "bash", "-c", f"{_ROS_SOURCE} && exec bash -i"]
+        )
+        return
     _exec(
-        ["docker", "exec", flags, cid, "bash", "-c", f'{_ROS_SOURCE} && exec "$@"', "bash", *rest]
-    )
-
-
-def _cmd_validate(sim_dir: Path, args: Sequence[str]) -> None:
-    if not args:
-        _err("missing procedure")
-        _err(USAGE)
-        raise SystemExit(2)
-    procedure, *rest = args
-    cfg = _parse_start(sim_dir, rest, _StartConfig())
-    if cfg.positional:
-        _err(f"unknown argument: {cfg.positional[0]}")
-        _err(USAGE)
-        raise SystemExit(2)
-    _export_start(cfg)
-    if procedure == "all":
-        smoke_status = run_test(sim_dir, "smoke")
-        if smoke_status != 0:
-            raise SystemExit(smoke_status)
-        raise SystemExit(run_test(sim_dir, "track"))
-    if procedure not in ("smoke", "track"):
-        _err(f"unknown procedure {procedure}")
-        _err(USAGE)
-        raise SystemExit(2)
-    raise SystemExit(run_test(sim_dir, procedure))
-
-
-def _cmd_stop(sim_dir: Path, args: Sequence[str]) -> None:
-    for arg in args:
-        if arg == "--no-analysis":
-            os.environ["EVADER_SKIP_ANALYSIS"] = "1"
-        elif arg == "--strict":
-            os.environ["EVADER_ANALYSIS_STRICT"] = "1"
-        else:
-            _err(f"unknown argument: {arg}")
-            _err(USAGE)
-            raise SystemExit(2)
-    subprocess.run(
         [
             "docker",
-            "compose",
-            "-p",
-            "sim",
-            "--profile",
-            "sim",
-            "--profile",
-            "test",
-            "--profile",
-            "analysis",
-            "down",
-            "--remove-orphans",
-        ],
-        cwd=sim_dir,
-        check=True,
+            "exec",
+            "-it" if is_tty else "-i",
+            entries[0][0],
+            "bash",
+            "-c",
+            f'{_ROS_SOURCE} && exec "$@"',
+            "bash",
+            *rest,
+        ]
+    )
+
+
+def _cmd_notebook(sim_dir: Path, ns: argparse.Namespace) -> None:
+    base = ["docker", "compose", "-p", "sim", "--profile", "notebook"]
+    if ns.action == "start":
+        _exec([*base, "up", "-d", "notebook"])
+        return
+    if ns.action == "stop":
+        _exec([*base, "rm", "-sf", "notebook"])
+        return
+    nb_dir = sim_dir.parent / "analysis" / "notebooks"
+    targets = [
+        f"/workspace/analysis/notebooks/{Path(p).name}"
+        for p in (ns.notebooks or sorted(nb_dir.glob("*.ipynb")))
+    ]
+    if not targets:
+        _err(f"no notebooks found in {nb_dir}")
+        raise SystemExit(1)
+    extra = (["--execute"] if ns.execute else []) + (["--output-dir", ns.out] if ns.out else [])
+    _exec(
+        [
+            *base,
+            "run",
+            "--rm",
+            "--no-deps",
+            "notebook",
+            "jupyter",
+            "nbconvert",
+            "--to",
+            ns.format,
+            *extra,
+            *targets,
+        ]
+    )
+
+
+def _cmd_stop(sim_dir: Path, ns: argparse.Namespace) -> None:
+    if ns.no_analysis:
+        os.environ["EVADER_SKIP_ANALYSIS"] = "1"
+    if ns.strict:
+        os.environ["EVADER_ANALYSIS_STRICT"] = "1"
+    subprocess.run(
+        ["docker", "compose", "-p", "sim", "stop", "companion"], cwd=sim_dir, check=False
     )
     subprocess.run(
-        ["docker", "compose", "-p", "sim-training", "down", "--remove-orphans"],
-        cwd=sim_dir,
-        check=True,
-    )
-    subprocess.run(
-        ["docker", "compose", "-p", "sim-tests", "down", "--remove-orphans"],
+        ["docker", "compose", "-p", "sim", *_ALL_PROFILES, "down", "--remove-orphans"],
         cwd=sim_dir,
         check=True,
     )
     raise SystemExit(analyze_last_run(sim_dir))
 
 
-def _dispatch(sim_dir: Path, cmd: str, args: Sequence[str]) -> None:
-    _require_docker(cmd)
-
-    if cmd == "sweep":
-        prev = os.environ.get("PYTHONPATH", "")
-        sim_py = str(sim_dir / "evadersim-py")
-        os.environ["PYTHONPATH"] = f"{sim_py}:{prev}" if prev else sim_py
-        _exec([sys.executable, "-m", "evadersim_py.sweep", *args])
-    if cmd == "build":
-        services = [] if list(args) == ["all"] else list(args)
-        _exec(
-            [
-                "docker",
-                "compose",
-                "-p",
-                "sim",
-                "--profile",
-                "sim",
-                "--profile",
-                "test",
-                "--profile",
-                "analysis",
-                "--profile",
-                "notebook",
-                "build",
-                *services,
-            ]
-        )
-    if cmd == "sim":
-        cfg = _parse_start(sim_dir, args, _StartConfig())
-        _export_start(cfg)
-        os.environ.setdefault("TEST", "sim")
-        os.environ.setdefault("CASE", "session")
-        (sim_dir / "results" / os.environ["TEST"] / os.environ["CASE"] / "companion").mkdir(
-            parents=True, exist_ok=True
-        )
-        save_last_run(sim_dir)
-        _exec(["docker", "compose", "-p", "sim", "--profile", "sim", "up", "-d", *cfg.positional])
-    if cmd == "log":
-        _exec(["docker", "compose", "-p", "sim", "logs", *(args or ["-f"])])
-    if cmd == "validate":
-        _cmd_validate(sim_dir, args)
-    if cmd == "attach":
-        _cmd_attach(args)
-    if cmd == "rqt":
-        _cmd_rqt(sim_dir, args)
-    if cmd in ("stop", "down"):
-        _cmd_stop(sim_dir, args)
-
-    _err(f"unknown command {cmd}")
-    _err(USAGE)
-    raise SystemExit(2)
+def _add_pin_flags(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--rover-model", default=None, metavar="NAME", help="Rover URDF/model name.")
+    p.add_argument("--heavy", action="store_true", help="Use evadersim_rover_heavy.")
+    p.add_argument(
+        "--world",
+        default=None,
+        metavar="FILE",
+        help="World SDF path under sim/ (or name in sweep).",
+    )
+    p.add_argument("--off-road", action="store_true", help="Use offroad_drive world.")
+    p.add_argument(
+        "--alt",
+        type=_positive_float,
+        default=None,
+        metavar="METERS",
+        help="Quad target altitude (m).",
+    )
+    p.add_argument(
+        "--lighting", choices=LIGHTING_PRESETS, default=None, help="World lighting preset."
+    )
 
 
-def _split_chain(args: Sequence[str]) -> list[tuple[str, list[str]]]:
-    """Split ``build, sim --world W, rqt`` into ``[(build, []), (sim, [--world, W]), (rqt, [])]``."""
-    segments: list[list[str]] = [[]]
-    for arg in args:
-        if arg == "," or arg.endswith(","):
-            if arg != ",":
-                segments[-1].append(arg[:-1])
-            segments.append([])
-        else:
-            segments[-1].append(arg)
-    if any(not seg for seg in segments):
-        _err("evadersim: empty verb segment around ','")
-        raise SystemExit(2)
-    for seg in segments[:-1]:
-        if seg[0] in _FINAL_VERBS:
-            _err(f"{seg[0]} does not return, so it must be the last verb")
-            raise SystemExit(2)
-    return [(seg[0], seg[1:]) for seg in segments]
+def _add_start_flags(p: argparse.ArgumentParser) -> None:
+    _add_pin_flags(p)
+    p.add_argument("--rover-north", default="3", help="Initial rover north position (m).")
+    p.add_argument("--rover-east", default="0", help="Initial rover east position (m).")
+    p.add_argument("--rover-heading", default="0", help="Initial rover heading (deg).")
+    p.add_argument("--rc", default=None, metavar="FILE", help="Stick trace file under sim/.")
+    p.add_argument(
+        "--battery-low-fraction",
+        default="",
+        metavar="F",
+        help="Battery low fraction (default: 1.0).",
+    )
 
 
-def _exit_code(exc: SystemExit) -> int:
-    if exc.code is None:
-        return 0
-    return exc.code if isinstance(exc.code, int) else 1
+def build_parser() -> argparse.ArgumentParser:
+    """Build the ``evadersim`` argument parser."""
+    parser = argparse.ArgumentParser(
+        prog="evadersim", description="Drive the Gazebo SITL simulation stack."
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("build", help="Build compose images.")
+    p.add_argument("services", nargs="*", help="Services to build (default or 'all': all).")
+    p.set_defaults(func=_cmd_build)
+
+    p = sub.add_parser("sim", help="Start the browser session in the background.")
+    _add_start_flags(p)
+    p.add_argument(
+        "compose_args", nargs="*", help="Extra arguments passed to docker compose up (after --)."
+    )
+    p.set_defaults(func=_cmd_sim)
+
+    p = sub.add_parser("log", help="Follow compose logs for the running session.")
+    p.add_argument("services", nargs="*", help="Services to follow (default: all).")
+    p.set_defaults(func=_cmd_log)
+
+    p = sub.add_parser("status", help="Dump git, Docker, sim run, and replay status.")
+    p.add_argument("--tail", type=int, default=5, help="Max recent runs/replays to show.")
+    p.set_defaults(func=_cmd_status)
+
+    p = sub.add_parser("validate", help="Run one validation procedure on a fresh stack.")
+    p.add_argument("procedure", choices=("smoke", "track", "all"), help="Procedure to run.")
+    _add_start_flags(p)
+    p.set_defaults(func=_cmd_validate)
+
+    p = sub.add_parser("sweep", help="Run the closed-path track grid.")
+    _add_pin_flags(p)
+    p.add_argument("--shapes", nargs="+", default=list(SWEEP_SHAPES), choices=SWEEP_SHAPES)
+    p.add_argument("--sizes", nargs="+", default=list(SWEEP_SIZES), choices=list(SWEEP_SIZES))
+    p.add_argument("--speeds", nargs="+", default=list(SWEEP_SPEEDS), choices=list(SWEEP_SPEEDS))
+    p.add_argument("--seeds", type=int, default=1)
+    p.add_argument(
+        "--rover-models", nargs="+", default=[SWEEP_ROVER_MODELS[0]], choices=SWEEP_ROVER_MODELS
+    )
+    p.add_argument("--worlds", nargs="+", default=[SWEEP_WORLDS[0]], choices=SWEEP_WORLDS)
+    p.add_argument("--alts", nargs="+", type=_positive_float, default=None)
+    p.add_argument("--lightings", nargs="+", choices=LIGHTING_PRESETS, default=None)
+    p.add_argument("--overnight", action="store_true")
+    p.add_argument("--shuffle", action="store_true")
+    p.add_argument("--shuffle-seed", type=int, default=None)
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--no-score", action="store_true")
+    p.set_defaults(func=_cmd_sweep)
+
+    p = sub.add_parser(
+        "attach", help="Open a ROS 2 shell or run a command in the running companion."
+    )
+    p.add_argument("rest", nargs=argparse.REMAINDER, help="[name] [command...]")
+    p.set_defaults(func=_cmd_attach)
+
+    sub.add_parser("rqt", help="Open the rqt viewer on the Mac through XQuartz.").set_defaults(
+        func=_cmd_rqt
+    )
+
+    nb = sub.add_parser("notebook", help="Start, stop, or export Jupyter notebooks.")
+    nb_sub = nb.add_subparsers(dest="action", required=True)
+    nb_sub.add_parser("start", help="Start the Jupyter notebook server.")
+    nb_sub.add_parser("stop", help="Stop the Jupyter notebook server.")
+    nb_exp = nb_sub.add_parser("export", help="Export notebooks via nbconvert.")
+    nb_exp.add_argument("--format", choices=("html", "pdf"), default="html")
+    nb_exp.add_argument("--execute", action="store_true")
+    nb_exp.add_argument("--out", default=None, metavar="DIR")
+    nb_exp.add_argument("notebooks", nargs="*")
+    nb.set_defaults(func=_cmd_notebook)
+
+    p = sub.add_parser("stop", aliases=["down"], help="Stop the stack and run evader analyze.")
+    p.add_argument("--no-analysis", action="store_true")
+    p.add_argument("--strict", action="store_true")
+    p.set_defaults(func=_cmd_stop)
+    return parser
 
 
 def main(argv: Sequence[str] | None = None) -> None:
     """Run the ``evadersim`` CLI."""
-    global _replace_process
-    args = list(sys.argv[1:] if argv is None else argv)
-    if not args:
-        _err(USAGE)
-        raise SystemExit(2)
-    if args[0] in ("-h", "--help", "help"):
-        sys.stdout.write(USAGE)
-        raise SystemExit(0)
-    chain = _split_chain(args)
-
+    ns = build_parser().parse_args(sys.argv[1:] if argv is None else list(argv))
     sim_dir = _resolve_sim_dir()
     os.chdir(sim_dir)
-    stamp_given = "STAMP" in os.environ
-    _init_env()
-    base_env = dict(os.environ)
-    for idx, (verb, verb_args) in enumerate(chain):
-        # Each verb sees the environment it would get run on its own, with its own STAMP.
-        os.environ.clear()
-        os.environ.update(base_env)
-        if not stamp_given:
-            os.environ["STAMP"] = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        _replace_process = idx == len(chain) - 1
-        if len(chain) > 1:
-            _out(f"evadersim: {verb} {' '.join(verb_args)}".rstrip())
-        try:
-            _dispatch(sim_dir, verb, verb_args)
-        except SystemExit as exc:
-            code = _exit_code(exc)
-            if code != 0 or _replace_process:
-                raise SystemExit(code) from None
+    os.environ.setdefault("USERNAME", getpass.getuser())
+    os.environ.setdefault("USER_UID", str(os.getuid()))
+    os.environ.setdefault("USER_GID", str(os.getgid()))
+    os.environ.setdefault("STAMP", datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S"))
+    _require_docker(ns.command)
+    try:
+        ns.func(sim_dir, ns)
+    except KeyboardInterrupt:
+        sys.stderr.write("evadersim: interrupted\n")
+        raise SystemExit(130) from None
 
 
 if __name__ == "__main__":

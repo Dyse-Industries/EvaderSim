@@ -27,6 +27,7 @@ import math
 import os
 import signal
 import threading
+import time
 from collections.abc import Callable
 
 import rclpy
@@ -812,21 +813,33 @@ class UavGoalServer(Node):
         res.message = "LAND: disarmed" if landed else "LAND: timeout"
         return res
 
-    def emergency_shutdown(self) -> None:
-        """Idempotent best-effort LAND burst when tearing down while armed."""
+    def emergency_shutdown(self, timeout_s: float = 45.0) -> None:
+        """Land and wait for disarm when connected; best-effort burst if no link."""
         if self._shutdown_done:
             return
         self._shutdown_done = True
         st, _ = self._snapshot()
         if st is not None and not st.armed and not self._arm_commanded:
             return
-        try:
-            if rclpy.ok():
+        # LAND over raw MAVLink first, while mavlink-router still runs: in the field the
+        # router's UART is the only path to the autopilot, and mavros may already be gone.
+        send_raw_land_burst()
+        if st is not None and st.connected and rclpy.ok():
+            try:
                 self._set_phase(FlightPhase.IDLE)
                 self._publish_rover_arm(RoverArmCommand.DISARM)
-                self.cli_mode.call_async(SetMode.Request(custom_mode="LAND"))
-        except Exception:
-            pass
+                self._call(self.cli_mode, SetMode.Request(custom_mode="LAND"))
+                deadline = time.monotonic() + timeout_s
+                while time.monotonic() < deadline and rclpy.ok():
+                    cur, _ = self._snapshot()
+                    if cur is not None and not cur.armed:
+                        self._bring_down()
+                        return
+                    if cur is None or not cur.connected:
+                        break
+                    time.sleep(0.2)
+            except Exception:
+                pass
         send_raw_land_burst()
 
     # --- hover goal -----------------------------------------------------------------
@@ -859,15 +872,23 @@ def main() -> None:
     rclpy.init()
     node = UavGoalServer()
     atexit.register(node.emergency_shutdown)
+    ex = MultiThreadedExecutor(num_threads=max(4, os.cpu_count() or 4))
+    ex.add_node(node)
+    landing = threading.Event()
+
+    def _land_then_stop() -> None:
+        node.emergency_shutdown()
+        rclpy.try_shutdown()
 
     def _on_signal(_signum: int, _frame: object) -> None:
-        node.emergency_shutdown()
-        raise KeyboardInterrupt
+        # Land on a worker thread so the executor keeps delivering mavros state; the
+        # first SIGINT/SIGTERM starts it, later ones are ignored until it finishes.
+        if not landing.is_set():
+            landing.set()
+            threading.Thread(target=_land_then_stop, name="land_on_shutdown").start()
 
     signal.signal(signal.SIGINT, _on_signal)
     signal.signal(signal.SIGTERM, _on_signal)
-    ex = MultiThreadedExecutor(num_threads=max(4, os.cpu_count() or 4))
-    ex.add_node(node)
     try:
         ex.spin()
     except (KeyboardInterrupt, ExternalShutdownException):

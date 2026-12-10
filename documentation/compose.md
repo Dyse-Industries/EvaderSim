@@ -11,14 +11,14 @@ flowchart LR
     gz --> rover-spawn --> rover
     gz --> clock-bridge
     gz --> truth
+    gz --> gz-controls
     copter --> companion
     rover --> companion
     clock-bridge --> companion
   end
   subgraph sim["--profile sim"]
-    gz-controls
     simcam
-    rover-model-spawner
+    serial0-hold
   end
   subgraph test["--profile test"]
     estimate-recorder

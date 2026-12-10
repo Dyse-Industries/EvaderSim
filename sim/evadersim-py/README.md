@@ -25,8 +25,7 @@ python3 -m evadersim_py.smoke_track_runner
 | Module | Role |
 | :--- | :--- |
 | `smoke_track_runner.py` | Procedure orchestration and `main` |
-| `sitl_world_boot.py` | World boot, rover spawn, serial-0 hold |
-| `rover_model_spawner.py` | Browser-drive only: spawn the rover model, hold serial-0 so SITL boots, relay rover status text |
+| `gz_boot.py` | Start up gazebo and spawn the needed models |
 | `rover_driver.py` | Rover RC sticks, built-in leg, RC replay |
 | `sitl_flight_helpers.py` | FollowCar, arming, battery, smoke link check |
 | `gz_port_ready.py` | Block until Gazebo or a TCP/UDP port is up |
@@ -34,6 +33,5 @@ python3 -m evadersim_py.smoke_track_runner
 | `truth_logger.py` | Gazebo poses to `truth.jsonl` |
 | `ros_estimates.py` | `/ugv/odom` to `estimates.jsonl` |
 | `gz_follow_camera.py` | Gazebo spectator camera framed on quad+rover |
-| `mavlink_connect.py`, `harness_jsonl.py`, `enu_to_ned.py` | Shared helpers |
 
 Static Gazebo and ArduPilot assets live in `../assets/` (`params`, `worlds`, `models`). Compose and CLI: [`../README.md`](../README.md).

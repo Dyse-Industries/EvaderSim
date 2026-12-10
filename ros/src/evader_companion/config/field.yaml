@@ -26,9 +26,8 @@
       height_m: 20.0
       trail_m: [0.0, 0.0]
 
-# Mission client auto-starts FollowCar. Operator UI can start or cancel-and-land.
+# Mission client: the operator UI starts FollowCar or cancels and lands (no auto-start).
 /uav/mission:
   ros__parameters:
-    mission: follow_car
     follow_car:
       duration_s: 3600.0

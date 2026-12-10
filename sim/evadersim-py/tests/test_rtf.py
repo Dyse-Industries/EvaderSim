@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from evadersim_py.harness_jsonl import rtf_from_truth
+from evadersim_py.scenario_runner import rtf_from_truth
 
 
 def _write_truth(path: Path, sim_times: list[float]) -> None:

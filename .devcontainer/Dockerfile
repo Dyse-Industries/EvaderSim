@@ -29,6 +29,19 @@ RUN if [ "$(id -u)" -eq 0 ]; then \
    && sudo rm -rf /var/lib/apt/lists/*; \
     fi
 
+# Gazebo Python bindings for evadersim-py (gz.msgs10, gz.transport13). Editor only.
+RUN if [ "$(id -u)" -eq 0 ]; then S=; else S=sudo; fi \
+  && $S apt-get update \
+  && $S apt-get install -y --no-install-recommends curl gnupg lsb-release \
+  && curl -fsSL https://packages.osrfoundation.org/gazebo.gpg \
+      | $S tee /usr/share/keyrings/pkgs-osrf-archive-keyring.gpg >/dev/null \
+  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/pkgs-osrf-archive-keyring.gpg] http://packages.osrfoundation.org/gazebo/ubuntu-stable $(lsb_release -cs) main" \
+      | $S tee /etc/apt/sources.list.d/gazebo-stable.list >/dev/null \
+  && $S apt-get update \
+  && $S apt-get install -y --no-install-recommends python3-gz-msgs10 python3-gz-transport13 \
+  && $S rm -rf /var/lib/apt/lists/* \
+  && /opt/.venv/bin/pip install --no-cache-dir pymavlink
+
 ENV AMENT_PREFIX_PATH=/opt/evader:/opt/ros/jazzy \
     CMAKE_PREFIX_PATH=/opt/evader \
     COLCON_PREFIX_PATH=/opt/evader \

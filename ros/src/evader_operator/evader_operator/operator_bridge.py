@@ -587,16 +587,42 @@ def _subscribe_rosout(node: Any, bridge: Bridge) -> None:
     node.create_subscription(Log, "/rosout", _on_log, qos)
 
 
+def _spin(node: Any, stop: threading.Event) -> None:
+    """Spin the ROS node until shutdown, then signal the asyncio bridge to stop."""
+    import rclpy
+    from rclpy.executors import ExternalShutdownException
+
+    try:
+        rclpy.spin(node)
+    except ExternalShutdownException:
+        pass
+    finally:
+        stop.set()
+
+
 async def run_bridge(
     bridge: Bridge,
     host: str,
     port: int,
+    stop: threading.Event | None = None,
 ) -> None:
     """Serve HTTP/WebSocket and run the send/status loops."""
     server = await asyncio.start_server(bridge.handle_connection, host, port)
     log.info("control page on http://%s:%d/", host, port)
     async with server:
-        await asyncio.gather(server.serve_forever(), bridge.run_loops())
+        tasks = [
+            asyncio.create_task(server.serve_forever()),
+            asyncio.create_task(bridge.run_loops()),
+        ]
+        if stop is not None:
+            tasks.append(asyncio.create_task(asyncio.to_thread(stop.wait)))
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks:
+                task.cancel()
+            server.close()
+            await server.wait_closed()
 
 
 def main(argv: list[str] | None = None) -> None:  # noqa: PLR0915
@@ -631,6 +657,7 @@ def main(argv: list[str] | None = None) -> None:  # noqa: PLR0915
     node = None
     cameras = None
     gz_pub = None
+    stop: threading.Event | None = None
     if args.use_ros:
         import rclpy
         from std_msgs.msg import String
@@ -640,9 +667,10 @@ def main(argv: list[str] | None = None) -> None:  # noqa: PLR0915
         log.bind(node.get_logger())
         cameras = Cameras(node)
         gz_pub = node.create_publisher(String, "/sim/gz_controls/cmd", 10)
+        stop = threading.Event()
 
         spin_thread = threading.Thread(
-            target=rclpy.spin, args=(node,), daemon=True, name="operator_bridge_spin"
+            target=_spin, args=(node, stop), daemon=True, name="operator_bridge_spin"
         )
         spin_thread.start()
 
@@ -715,7 +743,7 @@ def main(argv: list[str] | None = None) -> None:  # noqa: PLR0915
             v.link = MavrosLink(node, ns, v.map.mode_set, v.map.mode_slots)
 
     try:
-        asyncio.run(run_bridge(bridge, args.host, args.port))
+        asyncio.run(run_bridge(bridge, args.host, args.port, stop=stop))
     except (KeyboardInterrupt, asyncio.CancelledError):
         pass
     finally:

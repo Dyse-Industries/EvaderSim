@@ -10,7 +10,6 @@ from launch import LaunchContext, LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, LogInfo, OpaqueFunction
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
-from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -319,10 +318,68 @@ def generate_launch_description() -> LaunchDescription:
                     executable="foxglove_bridge",
                     name="foxglove_bridge",
                     # include_hidden: the foxglove_debug views are on hidden /_debug/ topics.
-                    parameters=[params, {"port": 8765, "include_hidden": True}],
+                    parameters=[
+                        params,
+                        {
+                            "port": 8765,
+                            "include_hidden": True,
+                            "capabilities": [
+                                "clientPublish",
+                                "services",
+                                "connectionGraph",
+                                "assets",
+                            ],
+                        },
+                    ],
                 )
             )
         return out
+
+    def guidance_nodes(context: LaunchContext) -> list:
+        """UAV setpoint controller, goal server, and mission client.
+
+        A non-empty quad_alt_m argument overrides follow.height_m on all three nodes.
+        """
+        alt_raw = context.launch_configurations["quad_alt_m"].strip()
+        alt_override: list = []
+        if alt_raw:
+            alt_val = float(alt_raw)
+            if alt_val <= 0.0:
+                raise ValueError(f"quad_alt_m must be positive, got {alt_raw!r}")
+            alt_override.append({"follow.height_m": alt_val})
+        return [
+            field_node(
+                package="evader_guidance",
+                executable="uav_setpoint_controller",
+                name="setpoint_controller",
+                namespace="uav",
+                parameters=[params, *alt_override],
+            ),
+            field_node(
+                package="evader_guidance",
+                executable="uav_goal_server",
+                name="goal_server",
+                namespace="uav",
+                parameters=[params, *alt_override],
+                # emergency_shutdown waits up to 45 s for the land and disarm.
+                sigterm_timeout="50",
+            ),
+            field_node(
+                package="evader_guidance",
+                executable="uav_mission",
+                name="mission",
+                namespace="uav",
+                parameters=[
+                    params,
+                    {
+                        "follow_car.duration_s": float(
+                            context.launch_configurations["follow_duration_s"]
+                        ),
+                    },
+                    *alt_override,
+                ],
+            ),
+        ]
 
     # Every node added here takes `parameters=[params]`.
     return LaunchDescription(
@@ -367,6 +424,11 @@ def generate_launch_description() -> LaunchDescription:
                 ),
             ),
             DeclareLaunchArgument(
+                "quad_alt_m",
+                default_value="",
+                description="Optional quad target altitude setpoint in meters; empty keeps the config's",
+            ),
+            DeclareLaunchArgument(
                 "fpv_reliable",
                 default_value="false",
                 description="Reliable bore camera feed into the FPV node (operator sim session)",
@@ -378,18 +440,17 @@ def generate_launch_description() -> LaunchDescription:
                 description="Run foxglove_bridge on port 8765 (it sends only what a client subscribes to)",
             ),
             DeclareLaunchArgument(
-                "mission",
-                default_value="follow_car",
-                description="Boot mission: follow_car or none",
-            ),
-            DeclareLaunchArgument(
                 "follow_duration_s",
                 default_value="3600.0",
-                description="FollowCar duration_s when mission is follow_car",
+                description="FollowCar duration_s for operator-started follows",
             ),
             LogInfo(msg=["companion: config ", config, " params ", params]),
             ExecuteProcess(
-                cmd=["mavlink-routerd", "-c", router], output="screen", sigterm_timeout="10"
+                # Ignore launch's SIGINT so the router outlives the goal server's LAND burst;
+                # launch's SIGTERM 10 s later stops it.
+                cmd=["bash", "-c", 'trap "" INT; exec mavlink-routerd -c "$0"', router],
+                output="screen",
+                sigterm_timeout="10",
             ),
             mavros("uav"),
             mavros("ugv"),
@@ -414,34 +475,6 @@ def generate_launch_description() -> LaunchDescription:
                 namespace="companion",
                 parameters=[params],
             ),
-            field_node(
-                package="evader_guidance",
-                executable="uav_setpoint_controller",
-                name="setpoint_controller",
-                namespace="uav",
-                parameters=[params],
-            ),
-            field_node(
-                package="evader_guidance",
-                executable="uav_goal_server",
-                name="goal_server",
-                namespace="uav",
-                parameters=[params],
-            ),
-            field_node(
-                package="evader_guidance",
-                executable="uav_mission",
-                name="mission",
-                namespace="uav",
-                parameters=[
-                    params,
-                    {
-                        "mission": LaunchConfiguration("mission"),
-                        "follow_car.duration_s": ParameterValue(
-                            LaunchConfiguration("follow_duration_s"), value_type=float
-                        ),
-                    },
-                ],
-            ),
+            OpaqueFunction(function=guidance_nodes),
         ]
     )

@@ -9,8 +9,9 @@ from __future__ import annotations
 import socket
 from typing import Protocol
 
+from evader_py.rc_channels import CHANNEL_COUNT, rc_packet
+
 from . import operator_logger as log
-from .channel_map import CHANNEL_COUNT, rc_packet
 
 
 class CarRcRadio(Protocol):

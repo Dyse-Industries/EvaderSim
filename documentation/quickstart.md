@@ -19,7 +19,7 @@ After you edit the companion code, `evadersim build companion` rebuilds just the
 ## 2. Start the containers
 
 ```bash
-evadersim sim, log
+evadersim sim && evadersim log
 ```
 
 This starts Gazebo, both autopilots, the companion and the browser controller in the background. `evadersim log` follows container output; each service also writes one to `results/sim/session/`.
@@ -27,7 +27,7 @@ This starts Gazebo, both autopilots, the companion and the browser controller in
 Wait for this line in the log, about a minute after start-up on the Mac:
 
 ```
-rover-model-spawner: the rover is yours; arm it with throttle at zero and steering held right
+serial0-hold: quad connected; the companion mission flies it. Take the sticks: Loiter without landing
 ```
 
 The companion auto-starts FollowCar once both autopilots are connected and the quad has a local pose: it arms, climbs and follows the car. The operator page can start FollowCar again or cancel-and-land.

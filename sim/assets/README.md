@@ -4,12 +4,12 @@ Static simulation content (not Python): Gazebo worlds, Gazebo models (`model://â
 
 ## Worlds (`worlds/`)
 
-`evadersim sim` defaults to `offroad_drive.sdf`; `evadersim validate` and `scripts/run_set.sh` default to `air_ground.sdf`. Compose and `evadersim` take `--world` under `sim/`. File stem must match `<world name>`.
+`evadersim sim`, `evadersim validate`, and `scripts/run_set.sh` default to `air_ground.sdf`. Compose and `evadersim` take `--world` under `sim/`. File stem must match `<world name>`.
 
 | World | Use |
 | :--- | :--- |
-| `offroad_drive.sdf` | Sim default: flat grass texture, mud patches, trees for operator drive practice. World frame is ENU. |
-| `air_ground.sdf` | Test default: 1 ms physics step, RTF 1, 200 m dark flat grid ground (IR stand-in). Quad (`quad`) starts at the origin, nose north. |
+| `offroad_drive.sdf` | Flat grass texture, mud patches, trees for operator drive practice. World frame is ENU. |
+| `air_ground.sdf` | Default: 1 ms physics step, RTF 1, 200 m dark flat grid ground (IR stand-in). Quad (`quad`) starts at the origin, nose north. |
 
 ## Models (`models/`)
 

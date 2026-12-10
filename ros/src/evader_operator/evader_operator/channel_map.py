@@ -8,29 +8,20 @@ keyboard. The bridge owns one ChannelMap per vehicle.
 
 from __future__ import annotations
 
-import struct
 import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-CHANNEL_COUNT = 16
-PWM_MIN, PWM_CENTER, PWM_MAX = 1000, 1500, 2000
-# 0 tells SITL "no change" for that channel.
-PWM_UNSET = 0
+from evader_py.rc_channels import (
+    CHANNEL_COUNT,
+    PWM_UNSET,
+    axis_to_pwm,
+    clamp,
+)
 
 AXES = ("left_x", "left_y", "right_x", "right_y", "left_trigger", "right_trigger")
 BUTTONS = ("a", "b", "x", "y", "left_bumper", "right_bumper", "back", "start")
-
-
-def clamp(value: float, low: float, high: float) -> float:
-    """Limit value to the closed interval from low to high."""
-    return max(low, min(high, value))
-
-
-def axis_to_pwm(value: float) -> int:
-    """Map -1..1 to 1000..2000 microseconds."""
-    return round(PWM_CENTER + 500 * clamp(value, -1.0, 1.0))
 
 
 @dataclass
@@ -190,10 +181,3 @@ class VehicleInput:
             out[ch - 1] = axis_to_pwm(source.value(self.axes))
         out[self.map.mode_channel - 1] = self.mode_pwm
         return out
-
-
-def rc_packet(pwm: list[int]) -> bytes:
-    """The SITL RC input packet: 16 little-endian uint16 pulse widths."""
-    if len(pwm) != CHANNEL_COUNT:
-        raise ValueError(f"expected {CHANNEL_COUNT} channels, got {len(pwm)}")
-    return struct.pack("<16H", *pwm)

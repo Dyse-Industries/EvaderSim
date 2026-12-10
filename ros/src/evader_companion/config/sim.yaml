@@ -83,11 +83,10 @@
       height_m: 20.0
       trail_m: [0.0, 0.0]
 
-# Mission client: sole FollowCar action owner. Boot mission is follow_car unless launch
-# overrides mission:=none (smoke). follow_duration_s launch arg overrides duration_s.
+# Mission client: starts FollowCar only when the operator asks (no auto-start).
+# The follow_duration_s launch arg overrides duration_s.
 /uav/mission:
   ros__parameters:
-    mission: follow_car
     follow_car:
       duration_s: 3600.0
 

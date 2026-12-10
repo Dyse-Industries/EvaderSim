@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .channel_map import CHANNEL_COUNT, PWM_CENTER
+from evader_py.rc_channels import CHANNEL_COUNT, PWM_CENTER
 
 # Match evader_interfaces/msg/RoverArmCommand.msg
 RELEASE = 0

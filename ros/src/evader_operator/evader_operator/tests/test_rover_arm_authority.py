@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import unittest
 
-from evader_operator.channel_map import CHANNEL_COUNT, PWM_CENTER
 from evader_operator.rover_arm_authority import ARM, DISARM, RELEASE, RoverArmAuthority
+from evader_py.rc_channels import CHANNEL_COUNT, PWM_CENTER
 
 
 class RoverArmAuthorityTests(unittest.TestCase):

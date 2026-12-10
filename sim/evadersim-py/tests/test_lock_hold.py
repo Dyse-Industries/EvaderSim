@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import unittest
 
-from evadersim_py.sitl_flight_helpers import TRACK_COASTING, TRACK_LOCKED, TRACK_LOST, LockHold
+from evadersim_py.ros_flight import LockHold
+
+TRACK_LOCKED, TRACK_COASTING, TRACK_LOST = 1, 2, 3
 
 
 class LockHoldTests(unittest.TestCase):

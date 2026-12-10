@@ -3,7 +3,7 @@
 import math
 import unittest
 
-from evadersim_py.gz_follow_camera import framing_pose, rpy_to_quat
+from evadersim_py.gz.spectator_camera import framing_pose, rpy_to_quat
 
 
 class Framing(unittest.TestCase):

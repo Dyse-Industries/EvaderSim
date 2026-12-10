@@ -10,19 +10,19 @@ from pathlib import Path
 
 import pytest
 
-from evadersim_py import gz_rover_spawn
+from evadersim_py.gz import startup as gz_boot
 
 MODELS = Path(__file__).resolve().parents[3] / "ros" / "src" / "evader_description" / "models"
 
 
 def test_quad_request_names_quad_and_faces_north(monkeypatch: pytest.MonkeyPatch) -> None:
     """Heading 0 (north) is ENU yaw 90 deg, as the world include used to place it."""
-    monkeypatch.setattr(gz_rover_spawn, "DESCRIPTION_MODELS", MODELS)
-    req = gz_rover_spawn.quad_spawn_request("evadersim_quad", 0.0, 0.0, 0.0)
+    monkeypatch.setattr(gz_boot, "DESCRIPTION_MODELS", MODELS)
+    req = gz_boot.entity_request("evadersim_quad", "quad", 0.0, 0.0, gz_boot.QUAD_SPAWN_Z_M, 0.0)
     assert 'name: "quad"' in req
     assert str(MODELS / "evadersim_quad" / "model.urdf") in req
     assert f"z: {math.sin(math.pi / 4)}" in req
-    assert f"z: {gz_rover_spawn.QUAD_SPAWN_Z_M}" in req
+    assert f"z: {gz_boot.QUAD_SPAWN_Z_M}" in req
 
 
 def test_spawn_height_is_the_leg_bottom() -> None:
@@ -38,4 +38,4 @@ def test_spawn_height_is_the_leg_bottom() -> None:
         if c.find("geometry/cylinder") is not None
     ]
     assert len(bottoms) == 4
-    assert -min(bottoms) == pytest.approx(gz_rover_spawn.QUAD_SPAWN_Z_M, abs=1e-9)
+    assert -min(bottoms) == pytest.approx(gz_boot.QUAD_SPAWN_Z_M, abs=1e-9)

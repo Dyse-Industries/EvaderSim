@@ -13,11 +13,21 @@ Run commands from this `sim/` directory.
 | `evadersim validate track` | One track run on a fresh stack |
 | `evadersim validate all` | `smoke` then `track`, each on a fresh stack |
 | `EVADER_SKIP_BUILD=1` | Skip companion/harness image rebuild |
-| `EVADER_FORCE_BUILD=1` | Rebuild even when images already exist |
 | `evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
 | `evadersim sweep` | Closed-path track grid, looping rover models, then worlds, then paths; `evader analyze` per case, then `evader score` once (`--overnight` runs every rover model and world) |
 | `evadersim stop` / `down` | Stop containers; then `evader analyze` on the last run |
-| `evadersim build, sim, rqt` | Comma-separated verbs run in order; the chain stops at the first failure. `log`, `rqt` and `attach` must come last |
+| `evadersim build && evadersim sim && evadersim rqt` | Chain commands with `&&`; the shell stops at the first failure |
+| `evadersim notebook {start,stop,export}` | Start/stop Jupyter notebooks or export them via `nbconvert` (default HTML) |
+
+```mermaid
+flowchart LR
+    sim["evadersim sim\n(interactive)"] --> stack["Compose sim stack\n(gz + copter + rover + companion)"]
+    val["evadersim validate\n(smoke | track | all)"] --> runner["run_test() + RC driver"]
+    sweep["evadersim sweep\n(case table + --shuffle)"] --> runner
+    runner --> stack
+    runner --> analyze["evader analyze"]
+    sweep --> score["evader score"]
+```
 
 Analysis, scoring and pruning without the sim are evader-py's `evader` command ([`../evader-py/README.md`](../evader-py/README.md#the-evader-command)).
 
@@ -50,9 +60,12 @@ See [`../documentation/compose.md`](../documentation/compose.md).
 | Flag | Default |
 | :--- | :--- |
 | `--rover-north`, `--rover-east`, `--rover-heading` | 3 m north, 0 east, heading 0 |
-| `--world FILE` | `assets/worlds/air_ground.sdf` |
+| `--rover-model NAME` / `--heavy` | `evadersim_rover` (`--heavy` sets `evadersim_rover_heavy`) |
+| `--world FILE` / `--off-road` | `assets/worlds/air_ground.sdf` (`--off-road` sets `offroad_drive.sdf`) |
 | `--rc FILE` | none; track only |
 | `--battery-low-fraction F` | `1.0` in tests |
+| `--alt METERS` | config default (`follow.height_m` on guidance nodes) |
+| `--lighting {cave,normal,ultra-bright}` | world SDF default (applied via `gz-controls` in all sim modes) |
 
 `--world` and `--rc` files must be under `sim/`. World file stem must match SDF `<world name>`.
 
