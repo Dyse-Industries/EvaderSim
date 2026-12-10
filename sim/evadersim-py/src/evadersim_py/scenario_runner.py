@@ -31,6 +31,7 @@ from evadersim_py.ros_flight import (
     link,
     set_battery,
     wait_disarm,
+    wait_flag,
 )
 
 log = logging.getLogger(__name__)
@@ -118,6 +119,8 @@ def _run_follow(
             run["stopped_at"] = "arm_wait"
             return
         ensure_ugv_armed(node, flight)
+        run["step"] = "lock_wait"
+        wait_flag(lambda: flight.lock.acquired or flight.done, 60.0)
         sticks = Sticks()
         try:
             run["step"] = "drive"

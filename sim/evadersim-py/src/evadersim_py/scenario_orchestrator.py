@@ -287,9 +287,20 @@ def run_test(sim_dir: Path, scenario: Scenario) -> int:
     write_env_manifest(sim_dir)
 
     sys.stdout.write(
-        f"=== {env['TEST']}  world {env['WORLD_NAME']}  "
-        f"rover {env['ROVER_NORTH']} N {env['ROVER_EAST']} E heading {env['ROVER_HEADING']} "
-        f"model {env['ROVER_MODEL']} ===\n"
+        json.dumps(
+            {
+                "test": env["TEST"],
+                "world": env["WORLD_NAME"],
+                "rover": {
+                    "north": env["ROVER_NORTH"],
+                    "east": env["ROVER_EAST"],
+                    "heading": env["ROVER_HEADING"],
+                    "model": env["ROVER_MODEL"],
+                },
+            },
+            indent=2,
+        )
+        + "\n"
     )
     if env.get("SWEEP_SHAPE"):
         sys.stdout.write(

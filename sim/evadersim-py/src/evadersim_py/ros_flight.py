@@ -259,7 +259,7 @@ def ensure_ugv_armed(node: Any, flight: Flight, timeout_s: float = 30.0) -> bool
     return False
 
 
-def arm_start(flight: Flight, timeout_s: float = 60.0) -> bool:
+def arm_start(flight: Flight, timeout_s: float = 120.0) -> bool:
     """Wait until the quad is connected and armed."""
     return wait_flag(lambda: flight.connected and flight.armed, timeout_s)
 

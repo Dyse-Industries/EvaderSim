@@ -762,18 +762,21 @@ class UavGoalServer(Node):
         except Preempted as exc:
             preempted = True
             result.success, result.message = False, str(exc)
-            goal.abort()  # EXECUTING -> CANCELED is not a legal rcl_action transition
+            if rclpy.ok():
+                goal.abort()  # EXECUTING -> CANCELED is not a legal rcl_action transition
         except Released as exc:
             result.success, result.message = False, str(exc)
-            goal.abort()
+            if rclpy.ok():
+                goal.abort()
         except BatteryLow as exc:
             self._finish_battery(goal, result, exc, flying, fb_type)
         except (Aborted, ValueError) as exc:
             result.success, result.message = False, str(exc)
-            if flying:
+            if flying and rclpy.ok():
                 landed = self._land(goal, fb_type)
                 result.message += "; landed" if landed else "; land timeout"
-            goal.canceled() if goal.is_cancel_requested else goal.abort()
+            if rclpy.ok():
+                goal.canceled() if goal.is_cancel_requested else goal.abort()
         finally:
             with self.lock:
                 self.following = False
@@ -781,10 +784,12 @@ class UavGoalServer(Node):
                 if self._active_goal is goal:
                     self._active_goal = None
                     self.busy = False
-            if not preempted and not hovering_after_done:
-                self._bring_down()
-            self._sync_rover_arm()
-        self.get_logger().info(result.message)
+            if rclpy.ok():
+                if not preempted and not hovering_after_done:
+                    self._bring_down()
+                self._sync_rover_arm()
+        if rclpy.ok():
+            self.get_logger().info(result.message)
         return result
 
     def _on_land_srv(self, _req: Trigger.Request, res: Trigger.Response) -> Trigger.Response:

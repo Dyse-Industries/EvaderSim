@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import socket
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -109,25 +110,27 @@ def rover_state(tru: str) -> tuple[float, float, float, float, float] | None:
 
 
 class Sticks:
-    """Send rover ``RC_CHANNELS_OVERRIDE`` packets over UDP to SITL."""
+    """Send rover RC frames to the SITL RC port."""
 
     def __init__(self, host: str = "127.0.0.1", port: int = SIM_RC_PORT) -> None:
-        """Open a UDP MAVLink connection to SITL."""
-        from pymavlink import mavutil
-
-        self.mav = mavutil.mavlink_connection(f"udpout:{host}:{port}", source_system=255)
+        """Open a UDP socket to the SITL RC port."""
+        self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._addr = (host, port)
 
     def send(self, steer: float, throttle: float) -> None:
-        """Send normalized ``steer`` / ``throttle`` in ``[-1, 1]``."""
+        """Send normalized ``steer`` / ``throttle`` in ``[-1, 1]`` on channels 1 and 3."""
         ch = [PWM_UNSET] * CHANNEL_COUNT
         ch[0] = axis_to_pwm(max(-1.0, min(1.0, steer)))
         ch[2] = axis_to_pwm(max(-1.0, min(1.0, throttle)))
-        pkt = rc_packet(ch)
-        self.mav.mav.rc_channels_override_send(1, 1, *pkt)
+        self._udp.sendto(rc_packet(ch), self._addr)
 
     def stop(self) -> None:
         """Send neutral sticks."""
         self.send(0.0, 0.0)
+
+    def close(self) -> None:
+        """Close the UDP socket."""
+        self._udp.close()
 
 
 def _compute_sticks(
