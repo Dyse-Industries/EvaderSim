@@ -47,7 +47,7 @@ Nodes import `estimation` and `guidance`. Everything under `host` stays off the 
 
 ## Install
 
-Python 3.11 or newer. From the repository root:
+Python 2 or newer. From the repository root:
 
 ```bash
 python3 -m venv .venv

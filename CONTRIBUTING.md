@@ -62,7 +62,7 @@ Members that exist only on a pybind extension have no Python source. The wrapper
 
 ## Style
 
-Python has a floor and two runtimes. [`evader-py/pyproject.toml`](evader-py/pyproject.toml) requires 3.11 or newer. The host `.venv` is that interpreter, for host tools and pytest. The `python3` shipped with macOS may be older than 3.11, so it is not the interpreter for this repo. The companion image and the sim image are Ubuntu 24.04, so they run 3.12: `/opt/.venv/bin/python` in the companion, `python3` in the Gazebo image. A newer host venv is allowed. It does not raise the floor. Ruff's `target-version` is `py311`, so a rewrite stays valid on 3.11 and on the 3.12 images.
+Python has a floor and two runtimes. [`evader-py/pyproject.toml`](evader-py/pyproject.toml) requires 3.12 or newer. The companion image and the sim image are Ubuntu 24.04, so they run 3.12: `/opt/.venv/bin/python` in the companion, `python3` in the Gazebo image. A newer host venv is allowed. It does not raise the floor.
 
 Ruff formats Python. The formatting matches Black: 100 columns, 4-space indent, double quotes. clang-format formats C and C++ in the ROS 2 style (Google, 100 columns, 2-space indent). The configs are `ruff.toml`, `.clang-format`, and `.editorconfig` at the repo root. Ruff is a host tool. The companion image does not install it.
 

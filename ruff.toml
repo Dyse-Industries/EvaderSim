@@ -1,6 +1,6 @@
 # Oldest interpreter the package allows. The companion and sim images run 3.12.
 # Targeting the floor keeps fixes valid on both. See CONTRIBUTING.md.
-target-version = "py311"
+target-version = "py312"
 line-length = 100
 
 # Generated trees and any package that owns its own formatter go here.
