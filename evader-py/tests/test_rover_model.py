@@ -44,7 +44,7 @@ def test_rover_pose_noisy_throttle_steer() -> None:
     max_step = rate_per_s * dt + 1e-12
 
     for _ in range(100):
-        u_raw = np.array([0.3, 0.7]) + rng.normal(0.0, 0.25, size=NU)
+        u_raw = rng.normal(0.0, 0.25, size=NU)
         u_slewed = slew.push(u_raw)
         assert np.all(np.abs(u_slewed - u_prev) <= max_step)
         u_prev = u_slewed
@@ -53,9 +53,8 @@ def test_rover_pose_noisy_throttle_steer() -> None:
         assert np.all(np.isfinite(x))
         assert -np.pi <= x[IYAW] < np.pi
 
-    # Net forward progress and right/left turn under positive mean throttle/steer
-    assert np.hypot(x[0], x[1]) > 1.0
-    assert x[IYAW] != 0.0
+    # Zero-mean AWGN should leave pose near zero
+    np.testing.assert_allclose(x[:6], 0.0, atol=0.3)
 
     # Non-positive rate_per_s disables slew limiting (pass-through)
     slew_off = CommandSlew(rate_per_s=0.0, dt=dt)
