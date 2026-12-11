@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 import yaml
+from scipy.integrate import solve_ivp
 
 G = 9.80665
 
@@ -97,14 +98,20 @@ class Rover:
         return dx
 
     def step(self, x: np.ndarray, u: np.ndarray, dt: float) -> np.ndarray:
-        """Propagate state forward by dt using RK4."""
+        """Propagate state forward by dt. The command is held constant over the step."""
         u_c = self.clip_input(u)
-        k1 = self.dynamics(x, u_c)
-        k2 = self.dynamics(x + 0.5 * dt * k1, u_c)
-        k3 = self.dynamics(x + 0.5 * dt * k2, u_c)
-        k4 = self.dynamics(x + dt * k3, u_c)
-
-        x_next = x + (dt / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+        sol = solve_ivp(
+            fun=lambda _t, y: self.dynamics(y, u_c),
+            t_span=(0.0, float(dt)),
+            y0=np.asarray(x, dtype=float),
+            method="RK45",
+            rtol=1e-8,
+            atol=1e-10,
+            t_eval=(float(dt),),
+        )
+        if not sol.success:
+            raise RuntimeError(sol.message)
+        x_next = sol.y[:, -1].copy()
         x_next[IROLL] = wrap_pi(x_next[IROLL])
         x_next[IPITCH] = wrap_pi(x_next[IPITCH])
         x_next[IYAW] = wrap_pi(x_next[IYAW])
