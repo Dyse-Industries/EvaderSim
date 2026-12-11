@@ -1,7 +1,7 @@
 # One stack, project name sim. Run from sim/. evadersim is the short form.
 #   evadersim sim                          browser session at http://localhost:8090/
 #   evadersim validate <smoke|track|all> [--rover-north N] [--rover-east E] [--rover-heading H]
-#                                    [--world FILE] [--rc FILE] [--battery-low-fraction F]
+#                                    [--world FILE] [--rc FILE]
 #   evadersim attach                       shell in the running companion
 #   evadersim rqt                          rqt on the companion image (XQuartz)
 #   evadersim sweep                        closed-path track grid, then evader score
@@ -34,7 +34,6 @@ x-env: &env
   ROVER_MODEL: ${ROVER_MODEL:-evadersim_rover}
   QUAD_MODEL: ${QUAD_MODEL:-evadersim_quad}
   RC_FILE: ${RC_FILE:-}
-  BATTERY_LOW_FRACTION: ${BATTERY_LOW_FRACTION:-1.0}
   FOLLOW_DURATION_S: ${FOLLOW_DURATION_S:-3600.0}
   # Closed path for evadersim sweep. Empty = default single-leg track.
   SWEEP_SHAPE: ${SWEEP_SHAPE:-}
@@ -180,7 +179,6 @@ services:
     environment:
       ROS_DOMAIN_ID: "11"
       FOLLOW_DURATION_S: ${FOLLOW_DURATION_S:-3600.0}
-      BATTERY_LOW_FRACTION: ${BATTERY_LOW_FRACTION:-1.0}
       RECORD: ${RECORD:-true}
     depends_on:
       copter:
@@ -210,10 +208,10 @@ services:
       record:=$${RECORD:-true} rover_model:=${ROVER_MODEL:-evadersim_rover} quad_model:=${QUAD_MODEL:-evadersim_quad}
       $${alt:+quad_alt_m:=$$alt}
       fpv_reliable:=$$([ '${TEST:-sim}' = sim ] && echo true || echo false)
-      bag_stamp:=$$s bag_label:=${TEST:-sim}_${CASE:-session} > >(tee /log/companion.log) 2>&1"
+      bag_stamp:=$$s > >(tee /log/companion.log) 2>&1"
 
   # --- truth and estimate records ----------------------------------------------------------
-  # Every run: truth_<STAMP>.jsonl in $RUN pairs with the bag companion/<STAMP>_<run>_<case>, never
+  # Every run: truth_<STAMP>.jsonl in $RUN pairs with the bag companion/<STAMP>, never
   # inside the companion's folder. truth.jsonl links to the latest one for the evaluators.
   truth:
     <<: *gazebo

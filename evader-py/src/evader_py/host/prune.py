@@ -1,6 +1,6 @@
 """Find bags that cannot pass the analyze topic gate, and runs written by old manifest code.
 
-A bag directory under ``**/companion/<stamp>_*/`` is corrupt when it has no
+A bag directory under ``**/companion/<stamp>/`` is corrupt when it has no
 ``.mcap`` / ``.mcap.zstd`` payload, its metadata is unreadable, or its metadata
 omits any ``CONSISTENCY_TOPICS`` entry. Open bags (no ``metadata.yaml``) count
 only with ``include_open``, so a live recorder is not deleted. A corrupt bag

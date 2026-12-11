@@ -139,14 +139,14 @@ class UavGoalServer(Node):
             BatteryState,
             f"{ns}/battery",
             lambda m: self._on_battery("uav", m),
-            10,
+            qos_profile_sensor_data,
             callback_group=cb,
         )
         self.create_subscription(
             BatteryState,
             "/ugv/mavros/battery",
             lambda m: self._on_battery("ugv", m),
-            10,
+            qos_profile_sensor_data,
             callback_group=cb,
         )
         self.phase_pub = Ros2FlightPhasePub(self, "/uav/flight_phase")

@@ -1,6 +1,6 @@
 """Find the bag and truth file of one sim run folder.
 
-A run folder is ``<run>/companion/<stamp>_*/`` (a rosbag2 directory, closed when it
+A run folder is ``<run>/companion/<stamp>/`` (a rosbag2 directory, closed when it
 has ``metadata.yaml``) with ``<run>/truth_<stamp>.jsonl`` beside ``companion/``.
 ``<run>/truth.jsonl`` is the fallback truth file.
 """
@@ -44,7 +44,7 @@ def find_run_inputs(run_dir: Path, stamp: str | None = None) -> tuple[RunInputs 
     companion = run_dir / "companion"
     closed = _closed_bag_dirs(companion)
     if stamp:
-        closed = [d for d in closed if d.name.startswith(f"{stamp}_")]
+        closed = [d for d in closed if d.name == stamp]
     if not closed:
         which = f" for stamp {stamp}" if stamp else ""
         return None, f"no closed bag (metadata.yaml){which} under {companion}"

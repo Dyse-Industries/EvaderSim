@@ -57,7 +57,6 @@ class Scenario:
     rover_model: str
     steps: tuple[Step, ...]
     record: bool
-    battery_low_fraction: str
     quad_alt_m: str
     lighting: str
 
@@ -128,7 +127,6 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
         "ROVER_MODEL": scenario.rover_model,
         "RC_FILE": rc,
         "RECORD": "true" if scenario.record else "false",
-        "BATTERY_LOW_FRACTION": scenario.battery_low_fraction or "1.0",
         "FOLLOW_DURATION_S": os.environ.get("FOLLOW_DURATION_S", "3600.0"),
     }
     os.environ.update(env)
@@ -167,7 +165,6 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
         rover_model=scenario.rover_model,
         steps=scenario.steps,
         record=scenario.record,
-        battery_low_fraction=env["BATTERY_LOW_FRACTION"],
         quad_alt_m=scenario.quad_alt_m,
         lighting=scenario.lighting,
     )
@@ -417,7 +414,6 @@ def build_sweep_scenarios(ns: argparse.Namespace) -> list[Scenario]:
                 rover_model=rm,
                 steps=(Step("follow"), Step("drive_path", step_params)),
                 record=True,
-                battery_low_fraction="1.0",
                 quad_alt_m=alt,
                 lighting=lt,
             )

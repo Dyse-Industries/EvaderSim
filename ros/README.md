@@ -9,7 +9,7 @@ Each package under `src/` has its own short guide:
 | Path | Contents |
 | :--- | :--- |
 | `src/evader_interfaces/` | Messages `BeaconObservation`, `TrackStatus`, `ModelParam` (defined, not published yet); actions `HoverAt`, `FollowCar` |
-| `src/evader_companion/` | `launch/companion.launch.py`, `launch/rqt.launch.py`, `perspectives/evadersim.perspective`, `config/{sim,field}.yaml`, `config/mavros/`, `config/mavlink-router/`, `config/mounts/sim.yaml` (field mounts unmeasured) |
+| `src/evader_companion/` | `launch/companion.launch.py`, `launch/rqt.launch.py`, `launch/play.launch.py`, `perspectives/evadersim.perspective`, `config/{sim,field}.yaml`, `config/mavros/`, `config/mavlink-router/`, `config/mounts/sim.yaml` (field mounts unmeasured) |
 | `src/evader_perception/` | `beacon_detector`: IR beacon blobs and pose from the bore IR camera; `beacon.py` is the solver |
 | `src/evader_estimation/` | `ugv_estimator`: the car filter on `/ugv/odom`, and `/ugv/track_status` |
 | `src/evader_guidance/` | `uav_goal_server`: MAVROS server for `HoverAt` / `FollowCar`. `uav_mission`: sole FollowCar client (auto-start + operator services). `uav_setpoint_controller`: sole setpoint publisher |

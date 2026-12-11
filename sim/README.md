@@ -14,6 +14,7 @@ Run commands from this `sim/` directory.
 | `evadersim validate all` | `smoke` then `track`, each on a fresh stack |
 | `EVADER_SKIP_BUILD=1` | Skip companion/harness image rebuild |
 | `evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
+| `evadersim play BAG` | Replay that MCAP in a one-off companion container (ROS domain 12). `--replace slot:package/executable` swaps a node. |
 | `evadersim sweep` | Closed-path track grid, looping rover models, then worlds, then paths; `evader analyze` per case, then `evader score` once (`--overnight` runs every rover model and world) |
 | `evadersim stop` / `down` | Stop containers; then `evader analyze` on the last run |
 | `evadersim build && evadersim sim && evadersim rqt` | Chain commands with `&&`; the shell stops at the first failure |
@@ -39,7 +40,6 @@ See [`../documentation/compose.md`](../documentation/compose.md).
 
 - Procedures are hard-coded: `smoke` and `track`.
 - Canonical entrypoint: `python3 -m evadersim_py.smoke_track_runner`.
-- Track sets `battery_low_fraction` to `1.0` by default.
 - Track waits for FCU ready, starts FollowCar, and drives when `/uav/rover_arm_command`
   is `ARM` (goal server arms the rover from track lock). Quad arming stays on the goal server.
 - No scoring in the runner. `run.json` is the pass/fail record.

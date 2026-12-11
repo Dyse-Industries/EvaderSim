@@ -6,6 +6,7 @@ Companion assembly: launch, sim/field config, and the rqt perspective. No algori
 | :--- | :--- |
 | `launch/companion.launch.py` | Starts mavlink-router, both mavros instances, the camera mount, field nodes (respawn on crash), and companion health. Argument `config:=sim` or `config:=field`. |
 | `launch/rqt.launch.py` | Opens the saved rqt layout (`perspectives/evadersim.perspective`). Needs a display. |
+| `launch/play.launch.py` | Plays one MCAP with `/clock` and starts the named companion nodes. `replace:=slot:package/executable` swaps one node; the slot keeps its remaps and parameter files. |
 | `config/sim.yaml`, `config/field.yaml` | Parameters every node takes. Sim sets `use_sim_time`. |
 | `config/mavros/` | Plugin lists for `/uav/mavros` and `/ugv/mavros` |
 | `config/mavlink-router/` | Upstreams. Sim is SITL TCP. Field is the Pi UART; the car link is not filled in. |
@@ -16,5 +17,20 @@ Companion assembly: launch, sim/field config, and the rqt perspective. No algori
 ros2 launch evader_companion companion.launch.py config:=sim
 ros2 launch evader_companion rqt.launch.py
 ```
+
+## Bag replay
+
+`play.launch.py` uses the node builders in `companion.launch.py`. It starts no mavlink router, no mavros, and no operator bridge. `config:=sim` keeps `use_sim_time`.
+
+    ros2 launch evader_companion play.launch.py bag:=<mcap> \
+      nodes:=beacon_detector,ugv_estimator \
+      replace:=ugv_estimator:my_pkg/my_estimator \
+      params:=overlay.yaml
+
+The default `nodes` are `beacon_detector`, `ugv_estimator`, and `setpoint_controller`. A slot left out is supplied by the bag. Playback omits topics the live nodes publish, including their TF, so the substitute is the only publisher and must use that slot's topic names. `params` is a YAML overlay on each live node. `rover_model` and `quad_model` pass through as in `companion.launch.py`. A mounted edit of the same executable needs no `replace`.
+
+`beacon_detector` and `setpoint_controller` start unconfigured. The goal server and the mission client call mavros services, which a bag does not carry, so they stay out of the default set. The launch configures and activates the lifecycle nodes it starts.
+
+The launch plays the bag and does not record. Nodes do not see truth.
 
 Node behavior is [`ros/ARCHITECTURE.md`](../../ARCHITECTURE.md). Image build is [`../../README.md`](../../README.md).

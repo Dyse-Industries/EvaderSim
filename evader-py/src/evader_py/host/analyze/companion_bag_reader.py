@@ -53,16 +53,13 @@ _KIND_TOPIC = {
 
 
 def session_stamp(stem: str) -> str:
-    """The session stamp in a bag name, with ``.zstd``, ``.mcap``, ``_0`` and ``_sim_session`` removed."""
+    """The session stamp in a bag name, with ``.zstd``, ``.mcap`` and ``_0`` removed."""
     name = stem
     for ext in (".zstd", ".mcap"):
         if name.endswith(ext):
             name = name[: -len(ext)]
     if name.endswith("_0"):
         name = name[:-2]
-    suffix = "_sim_session"
-    if name.endswith(suffix):
-        name = name[: -len(suffix)]
     return name
 
 

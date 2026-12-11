@@ -25,11 +25,9 @@ from evadersim_py.ros_flight import (
     LAND_LIMIT_S,
     Flight,
     arm_start,
-    battery_param,
     close_node,
     ensure_ugv_armed,
     link,
-    set_battery,
     wait_disarm,
     wait_flag,
 )
@@ -109,7 +107,6 @@ def _run_follow(
     executor.add_node(node)
     threading.Thread(target=executor.spin, daemon=True).start()
     try:
-        set_battery(node, battery_param())
         run["step"] = "follow_start"
         if not flight.start():
             run["stopped_at"] = "follow_start"

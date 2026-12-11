@@ -43,7 +43,7 @@ def test_evadersim_cli_on_path_from_any_dir(tmp_path: Path) -> None:
         text=True,
         check=False,
     )
-    if proc.returncode != 0 or "usage: evadersim <verb> [args]" not in proc.stdout:
+    if proc.returncode != 0 or "usage: evadersim [-h]" not in proc.stdout:
         _warn_or_fail(
             f"evadersim --help from {tmp_path} failed "
             f"(rc={proc.returncode}, stdout={proc.stdout!r}, stderr={proc.stderr!r})"

@@ -16,7 +16,7 @@ The companion is the software that runs on the quad's Raspberry Pi 5. In the sim
 
 ## Launch
 
-`companion.launch.py config:=sim|field`. Every node takes `config/<sim|field>.yaml`. Sim sets `use_sim_time`; field uses the system clock. At INFO, nodes log wiring and lifecycle edges (ready, configure/activate, first I/O, link up/down) plus events and errors. DEBUG adds throttled rates and idle reasons (`--ros-args --log-level debug`). Algorithm health stays on topics and the rqt plots, not in the log.
+`companion.launch.py config:=sim|field`. `play.launch.py` plays a recorded MCAP into the same node builders; see `src/evader_companion/README.md`. Every node takes `config/<sim|field>.yaml`. Sim sets `use_sim_time`; field uses the system clock. At INFO, nodes log wiring and lifecycle edges (ready, configure/activate, first I/O, link up/down) plus events and errors. DEBUG adds throttled rates and idle reasons (`--ros-args --log-level debug`). Algorithm health stays on topics and the rqt plots, not in the log.
 
 | Started | Namespace / name | Package |
 | :--- | :--- | :--- |
@@ -73,7 +73,7 @@ In: `/uav/bore_ir/image_raw`, `/uav/bore_ir/camera_info`. Out: `/uav/beacon/obse
 - Publishes `/ugv/track_status` at 10 Hz: ACQUIRING before the first start; LOCKED while an association is newer than `locked_hold_s` (1.5 s in sim); COASTING while the estimate is held on RC predict without a fresh association; LOST after `lost_after_s` without an associated frame.
 - Pixel updates prefer detector `led_ids` when the solve labeled the blobs; otherwise they fall back to nearest-centroid pairing inside `gate_px`.
 - Height above the beacon on that status is the quad height minus the pose-fix height, from the PnP range alone, and only when the frame has a valid pose. Baro fusion is not in the node. Height variance is `-1`.
-- Builds the car process (`evader_py.estimation.car_dynamics.Model`, kinematic, RK2, `example_parameters()`). `process_dt_s` has no default; sim sets the bore IR frame period, 1/30 s.
+- Builds the car process (`evader_py.estimation.car_dynamics.Model`, kinematic, RK2, `ExampleParameters`). `process_dt_s` has no default; sim sets the bore IR frame period, 1/30 s.
 - Reads the car's RC sticks from `/ugv/mavros/rc/in`, gets RC_CHANNELS at 20 Hz from the car's `SR1_RC_CHAN` (`sim/assets/params/ugv.parm`), and converts steering and throttle as ArduRover Manual does (`evader_py.estimation.rc_mapping`). Until the first message the command is `(0, 0)`. The channel numbers and RC calibration are parameters with no default; `sim.yaml` carries the sim car's, and the field values are unmeasured.
 - Does not publish `/ugv/model_param`. The filter contract is [`../documentation/estimation/evader-ekf-design.md`](../documentation/estimation/evader-ekf-design.md).
 
@@ -97,7 +97,7 @@ On goal accept it waits for CONNECT (UAV mavros connected and a local pose), the
 
 It publishes `/uav/flight_phase` (`FlightPhase`, latched). `goto` and `hold` carry the hover pose. `follow` asks for the follow law. `idle` is the phase during connect, arm, takeoff, and land.
 
-It subscribes to `/ugv/track_status` and to `/uav/mavros/battery` and `/ugv/mavros/battery`. A lost track is recorded on the action feedback and the goal continues. A finite battery percentage below `battery_low_fraction` publishes `idle`, lands if the quad is already flying, and ends the goal. `sim.yaml` / `field.yaml` set a bring-up fraction (1.0); no fraction is measured. A missing or negative percentage is not low.
+It subscribes to `/ugv/track_status` and to `/uav/mavros/battery` and `/ugv/mavros/battery`. A lost track is recorded on the action feedback and the goal continues. A finite battery percentage below `battery_low_fraction` publishes `idle`, lands if the quad is already flying, and ends the goal. `sim.yaml` / `field.yaml` set it to 0.2 (MAVROS `BatteryState.percentage`, 0..1); no fraction is measured. A missing or negative percentage is not low.
 
 It publishes latched `/uav/rover_arm_command` (`RoverArmCommand`: `RELEASE`, `DISARM`, `ARM`). During `FollowCar` FOLLOW it forces `ARM` while the track is LOCKED or COASTING and `DISARM` otherwise (ACQUIRING/LOST). Outside FOLLOW it forces `DISARM`, then `RELEASE` when idle. A lost track does not end the goal; it only disarms the rover. The operator bridge applies the command through `/ugv/mavros/cmd/arming` and idles outbound car RC on `DISARM`, so stick/controller forward cannot drive through a forced disarm.
 

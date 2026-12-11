@@ -17,9 +17,9 @@ from evader_py.host.prune import collect_corrupt, collect_stale
 
 
 def _bag(run: Path, stamp: str, *, closed: bool = True) -> Path:
-    bag_dir = run / "companion" / f"{stamp}_sim_session"
+    bag_dir = run / "companion" / f"{stamp}"
     bag_dir.mkdir(parents=True)
-    (bag_dir / f"{stamp}_sim_session_0.mcap").write_bytes(b"")
+    (bag_dir / f"{stamp}_0.mcap").write_bytes(b"")
     if closed:
         (bag_dir / "metadata.yaml").write_text("rosbag2_bagfile_information: {}\n")
     return bag_dir

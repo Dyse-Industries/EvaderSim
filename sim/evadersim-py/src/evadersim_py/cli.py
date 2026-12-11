@@ -161,7 +161,6 @@ def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Sce
         rover_model="evadersim_rover_heavy" if ns.heavy else (ns.rover_model or "evadersim_rover"),
         steps=steps,
         record=name != "smoke",
-        battery_low_fraction=ns.battery_low_fraction or "1.0",
         quad_alt_m="" if ns.alt is None else str(ns.alt),
         lighting=ns.lighting or "",
     )
@@ -212,17 +211,7 @@ def _cmd_rqt(sim_dir: Path, _ns: argparse.Namespace) -> None:
             else "more than one Gazebo container is running."
         )
         raise SystemExit(1)
-    if (
-        subprocess.run(
-            ["docker", "image", "inspect", "evader-companion:dev"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        ).returncode
-        != 0
-    ):
-        _err("image evader-companion:dev is missing. Build it with: evadersim build companion")
-        raise SystemExit(1)
+    _require_companion_image()
     if (
         shutil.which("xhost") is None
         or subprocess.run(["xhost", "+localhost"], check=False).returncode != 0
@@ -261,6 +250,82 @@ def _cmd_rqt(sim_dir: Path, _ns: argparse.Namespace) -> None:
             "rqt.launch.py",
         ]
     )
+
+
+_PLAY_DOMAIN = "12"
+# Host 8765 is the live sim's foxglove_bridge, so the replay's bridge goes on 8766.
+_PLAY_PORT = "127.0.0.1:8766:8765"
+_PLAY_PACKAGES = ("evader_perception", "evader_estimation", "evader_guidance")
+
+
+def _replace_token(raw: str) -> str:
+    slot, _, target = raw.partition(":")
+    pkg, _, exe = target.partition("/")
+    if not (slot and pkg and exe) or ":" in target:
+        raise argparse.ArgumentTypeError(f"replace must be slot:package/executable, got {raw!r}")
+    return raw
+
+
+def _require_companion_image() -> None:
+    inspect = ["docker", "image", "inspect", "evader-companion:dev"]
+    if subprocess.run(inspect, capture_output=True, check=False).returncode != 0:
+        _err("image evader-companion:dev is missing. Build it with: evadersim build companion")
+        raise SystemExit(1)
+
+
+def _cmd_play(sim_dir: Path, ns: argparse.Namespace) -> None:
+    """Replay one bag through the companion nodes in a one-off container on ROS domain 12."""
+    _require_companion_image()
+    bag = _resolve_relpath(sim_dir, ns.bag, "bag")[1]
+    if bag.is_file():
+        bag = bag.parent
+    if not (bag / "metadata.yaml").is_file():
+        _err(f"bag directory has no metadata.yaml: {bag}")
+        raise SystemExit(2)
+    repo = sim_dir.parent
+    src = repo / "ros" / "src"
+    share = "/opt/evader/share"
+    site = "/opt/evader/lib/python3.12/site-packages"
+    # The compose companion's source mounts, so a host edit is what plays.
+    mounts = [
+        f"{src}/evader_companion/launch:{share}/evader_companion/launch:ro",
+        f"{src}/evader_companion/config/sim.yaml:{share}/evader_companion/config/sim.yaml:ro",
+        f"{src}/evader_description/models:{share}/evader_description/models:ro",
+        f"{repo}/evader-py:/opt/evader-py",
+        *(f"{src}/{pkg}/{pkg}:{site}/{pkg}:ro" for pkg in _PLAY_PACKAGES),
+        f"{src}/evader_estimation/scripts/foxglove_debug:/opt/evader/lib/evader_estimation/foxglove_debug:ro",
+    ]
+    launch = ["bag:=/bag", "config:=sim"]
+    if ns.params:
+        params = (repo / ns.params).resolve()
+        if not params.is_file() or not params.is_relative_to(repo.resolve()):
+            _err(f"params file must be an existing file under {repo}: {ns.params}")
+            raise SystemExit(2)
+        mounts.append(f"{params}:/replay/params.yaml:ro")
+        launch.append("params:=/replay/params.yaml")
+    for arg in ("nodes", "rover_model", "quad_model"):
+        if getattr(ns, arg):
+            launch.append(f"{arg}:={getattr(ns, arg)}")
+    if ns.replace:
+        launch.append("replace:=" + ",".join(ns.replace))
+    # rosbag2 unzips a .mcap.zstd beside itself, so play a copy and never write the source run.
+    # The copy sits under sim/ because Docker Desktop shares it (not the macOS temp folder).
+    out_dir = sim_dir / "results" / "play" / datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    bag_copy = out_dir / "input"
+    sys.stdout.write(f"play: copying {bag}\n")
+    out_dir.mkdir(parents=True)
+    try:
+        shutil.copytree(bag, bag_copy)
+        argv = ["docker", "run", "--rm", "--name", "evadersim-play", "-p", _PLAY_PORT]
+        argv += ["-e", f"ROS_DOMAIN_ID={_PLAY_DOMAIN}", "-e", "FASTDDS_BUILTIN_TRANSPORTS=UDPv4"]
+        for mount in [*mounts, f"{bag_copy}:/bag"]:
+            argv += ["-v", mount]
+        argv += ["evader-companion:dev", "ros2", "launch", "evader_companion", "play.launch.py"]
+        sys.stdout.write(f"play: {bag}\n")
+        status = subprocess.run([*argv, *launch], check=False).returncode
+    finally:
+        shutil.rmtree(out_dir, ignore_errors=True)
+    raise SystemExit(status)
 
 
 def _cmd_attach(_sim_dir: Path, ns: argparse.Namespace) -> None:
@@ -383,15 +448,9 @@ def _add_start_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--rover-east", default="0", help="Initial rover east position (m).")
     p.add_argument("--rover-heading", default="0", help="Initial rover heading (deg).")
     p.add_argument("--rc", default=None, metavar="FILE", help="Stick trace file under sim/.")
-    p.add_argument(
-        "--battery-low-fraction",
-        default="",
-        metavar="F",
-        help="Battery low fraction (default: 1.0).",
-    )
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     """Build the ``evadersim`` argument parser."""
     parser = argparse.ArgumentParser(
         prog="evadersim", description="Drive the Gazebo SITL simulation stack."
@@ -450,6 +509,25 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("rqt", help="Open the rqt viewer on the Mac through XQuartz.").set_defaults(
         func=_cmd_rqt
     )
+
+    p = sub.add_parser("play", help="Replay a MCAP bag in a one-off companion container.")
+    p.add_argument("bag", help="Bag directory under sim/ (the folder that contains metadata.yaml).")
+    p.add_argument(
+        "--nodes",
+        default=None,
+        help="Comma-separated slots to start. Default is the launch file's.",
+    )
+    p.add_argument(
+        "--replace", action="append", type=_replace_token, default=[], metavar="SLOT:PKG/EXE"
+    )
+    p.add_argument(
+        "--params",
+        default=None,
+        help="YAML overlay under the repository, appended to each live node.",
+    )
+    p.add_argument("--rover-model", default=None)
+    p.add_argument("--quad-model", default=None)
+    p.set_defaults(func=_cmd_play)
 
     nb = sub.add_parser("notebook", help="Start, stop, or export Jupyter notebooks.")
     nb_sub = nb.add_subparsers(dest="action", required=True)

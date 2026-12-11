@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import os
 import threading
 import time
 from collections.abc import Callable
@@ -109,35 +108,6 @@ class LockHold:
                 "lock_losses": self.losses,
                 "locked_frac": frac,
             }
-
-
-def battery_param() -> float:
-    """Read ``BATTERY_LOW_FRACTION`` from env (default 1.0)."""
-    return float(os.environ.get("BATTERY_LOW_FRACTION", "1.0"))
-
-
-def set_battery(node: Any, fraction: float) -> None:
-    """Set ``battery_low_fraction`` on ``/uav/goal_server``."""
-    from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
-    from rcl_interfaces.srv import SetParameters
-
-    cli = node.create_client(SetParameters, "/uav/goal_server/set_parameters")
-    if not cli.wait_for_service(timeout_sec=5.0):
-        return
-    req = SetParameters.Request(
-        parameters=[
-            Parameter(
-                name="battery_low_fraction",
-                value=ParameterValue(
-                    type=ParameterType.PARAMETER_DOUBLE, double_value=float(fraction)
-                ),
-            )
-        ]
-    )
-    fut = cli.call_async(req)
-    end = time.monotonic() + 5.0
-    while not fut.done() and time.monotonic() < end:
-        time.sleep(0.05)
 
 
 class Flight:

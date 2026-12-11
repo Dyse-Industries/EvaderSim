@@ -40,6 +40,7 @@ def _make_sim_dir(tmp_path: Path) -> Path:
         ["sweep", "--help"],
         ["attach", "--help"],
         ["rqt", "--help"],
+        ["play", "--help"],
         ["notebook", "--help"],
         ["stop", "--help"],
         ["down", "--help"],
@@ -142,6 +143,36 @@ def test_log_follows_named_services(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     exec_mock.assert_called_once_with(
         ["docker", "compose", "-p", "sim", "logs", "-f", "gz", "companion"]
     )
+
+
+def test_play_builds_one_off_companion_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Play runs a one-off companion on domain 12 with the bag at /bag; bad --replace exits 2."""
+    (tmp_path / "sim").mkdir()
+    sim_dir = _make_sim_dir(tmp_path / "sim")
+    bag = sim_dir / "results" / "track" / "case" / "companion" / "2026-12-10_10-00-00_track"
+    bag.mkdir(parents=True)
+    (bag / "metadata.yaml").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setenv("EVADERSIM_SIM_DIR", str(sim_dir))
+    with (
+        mock.patch.object(cli.subprocess, "run") as run_mock,
+        pytest.raises(SystemExit) as exc,
+    ):
+        run_mock.return_value.returncode = 0
+        cli.main(["play", str(bag.relative_to(sim_dir))])
+    assert exc.value.code == 0
+    argv = run_mock.call_args_list[-1].args[0]
+    assert argv[:3] == ["docker", "run", "--rm"]
+    assert "ROS_DOMAIN_ID=12" in argv
+    assert "bag:=/bag" in argv
+    assert not any(a.startswith("container:") for a in argv)
+    assert "bag_dir:=/log" not in argv
+    assert not any(a.startswith("record:=") for a in argv)
+    assert "--name" in argv and "evadersim-play" in argv
+    assert not any((sim_dir / "results" / "play").iterdir())
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["play", str(bag.relative_to(sim_dir)), "--replace", "ugv_estimator:pkg"])
+    assert exc.value.code == 2
 
 
 def test_stop_and_down_alias(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

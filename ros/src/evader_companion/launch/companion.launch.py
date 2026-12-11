@@ -171,7 +171,7 @@ def recorder(context: LaunchContext) -> list:
         return [LogInfo(msg=["companion: bag recording disabled (record:=false)"])]
     cfg = context.launch_configurations
     stamp = cfg["bag_stamp"] or time.strftime("%Y-%m-%d_%H-%M-%S")
-    out = str(Path(cfg["bag_dir"]) / f"{stamp}_{cfg['bag_label']}")
+    out = str(Path(cfg["bag_dir"]) / stamp)
     cmd = [
         "ros2",
         "bag",
@@ -202,6 +202,52 @@ def field_node(**kwargs: object) -> Node:
     kwargs.setdefault("respawn", True)
     kwargs.setdefault("respawn_delay", 2.0)
     return Node(**kwargs)
+
+
+SLOTS = {
+    "beacon_detector": {
+        "package": "evader_perception",
+        "executable": "beacon_detector",
+        "namespace": "uav",
+        "remappings": [
+            ("image_raw", "/uav/bore_ir/image_raw"),
+            ("camera_info", "/uav/bore_ir/camera_info"),
+            ("observation", "/uav/beacon/observation"),
+        ],
+    },
+    "ugv_estimator": {
+        "package": "evader_estimation",
+        "executable": "ugv_estimator",
+        "namespace": "ugv",
+        "remappings": [],
+    },
+    "setpoint_controller": {
+        "package": "evader_guidance",
+        "executable": "uav_setpoint_controller",
+        "namespace": "uav",
+        "remappings": [],
+    },
+}
+
+
+def slot_node(
+    slot: str,
+    parameters: list,
+    package: str | None = None,
+    executable: str | None = None,
+    **kwargs: object,
+) -> Node:
+    """One companion node by slot. package/executable swap the program; name, namespace, remaps stay."""
+    s = SLOTS[slot]
+    return field_node(
+        package=package or s["package"],
+        executable=executable or s["executable"],
+        name=slot,
+        namespace=s["namespace"],
+        parameters=parameters,
+        remappings=s["remappings"],
+        **kwargs,
+    )
 
 
 def generate_launch_description() -> LaunchDescription:
@@ -268,25 +314,8 @@ def generate_launch_description() -> LaunchDescription:
         if rover:
             node_params.append({"rover_model": rover})
         return [
-            field_node(
-                package="evader_perception",
-                executable="beacon_detector",
-                name="beacon_detector",
-                namespace="uav",
-                parameters=node_params,
-                remappings=[
-                    ("image_raw", "/uav/bore_ir/image_raw"),
-                    ("camera_info", "/uav/bore_ir/camera_info"),
-                    ("observation", "/uav/beacon/observation"),
-                ],
-            ),
-            field_node(
-                package="evader_estimation",
-                executable="ugv_estimator",
-                name="ugv_estimator",
-                namespace="ugv",
-                parameters=node_params,
-            ),
+            slot_node("beacon_detector", node_params),
+            slot_node("ugv_estimator", node_params),
         ]
 
     def debug_view(context: LaunchContext) -> list:
@@ -348,13 +377,7 @@ def generate_launch_description() -> LaunchDescription:
                 raise ValueError(f"quad_alt_m must be positive, got {alt_raw!r}")
             alt_override.append({"follow.height_m": alt_val})
         return [
-            field_node(
-                package="evader_guidance",
-                executable="uav_setpoint_controller",
-                name="setpoint_controller",
-                namespace="uav",
-                parameters=[params, *alt_override],
-            ),
+            slot_node("setpoint_controller", [params, *alt_override]),
             field_node(
                 package="evader_guidance",
                 executable="uav_goal_server",
@@ -400,11 +423,6 @@ def generate_launch_description() -> LaunchDescription:
                 "bag_stamp",
                 default_value="",
                 description="Date and time in the bag name; empty uses the time at launch",
-            ),
-            DeclareLaunchArgument(
-                "bag_label",
-                default_value="companion",
-                description="Run and case in the bag name, e.g. track_air_ground__n3_e0_h0",
             ),
             DeclareLaunchArgument(
                 "rover_model",

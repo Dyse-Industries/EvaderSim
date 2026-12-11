@@ -27,7 +27,6 @@ def test_prepare_scenario_derives_case_and_writes_json(
         rover_model="evadersim_rover",
         steps=(Step("follow"), Step("drive_leg")),
         record=True,
-        battery_low_fraction="1.0",
         quad_alt_m="",
         lighting="",
     )
@@ -50,7 +49,6 @@ def test_prepare_scenario_derives_case_and_writes_json(
             Step("drive_path", {"shape": "asterisk", "size_m": 8.0, "speed_mps": 1.5, "seed": 2}),
         ),
         record=True,
-        battery_low_fraction="0.8",
         quad_alt_m="14.0",
         lighting="cave",
     )
