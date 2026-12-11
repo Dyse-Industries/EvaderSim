@@ -13,8 +13,8 @@ from evader_py.estimation.defaults import (
     HEAVY_LED_LAYOUT_BODY,
     HEAVY_ROVER_MODEL,
     SIM_LED_LAYOUT_BODY,
-    example_parameters,
-    heavy_parameters,
+    ExampleParameters,
+    HeavyParameters,
 )
 from evader_py.estimation.rover_config import (
     FROM_PARAMETER,
@@ -31,8 +31,8 @@ def test_heavy_model_resolves_heavy_layout_height_and_car() -> None:
     assert rover.model == HEAVY_ROVER_MODEL
     np.testing.assert_array_equal(rover.led_layout_body, HEAVY_LED_LAYOUT_BODY)
     assert rover.beacon_height_m == pytest.approx(0.14)
-    assert rover.parameters.mass == pytest.approx(heavy_parameters().mass)
-    assert rover.parameters.mass > example_parameters().mass
+    assert rover.parameters.mass == pytest.approx(HeavyParameters().mass)
+    assert rover.parameters.mass > ExampleParameters().mass
     assert rover.layout_source == FROM_REGISTRY
     assert rover.beacon_height_source == FROM_REGISTRY
 
@@ -42,7 +42,7 @@ def test_nominal_model_resolves_nominal_values() -> None:
     rover = resolve_rover(DEFAULT_ROVER_MODEL)
     np.testing.assert_array_equal(rover.led_layout_body, SIM_LED_LAYOUT_BODY)
     assert rover.beacon_height_m == pytest.approx(0.13)
-    assert rover.parameters.mass == pytest.approx(example_parameters().mass)
+    assert rover.parameters.mass == pytest.approx(ExampleParameters().mass)
 
 
 @pytest.mark.parametrize("model", [None, "", "  "])
@@ -92,8 +92,8 @@ def test_record_round_trips_the_car_and_layout() -> None:
     assert record["beacon_height_m"] == pytest.approx(0.14)
     params, dt_s = car_from_descriptor(record["car"])
     assert dt_s == pytest.approx(0.05)
-    assert params.mass == pytest.approx(heavy_parameters().mass)
-    assert params.lf == pytest.approx(heavy_parameters().lf)
+    assert params.mass == pytest.approx(HeavyParameters().mass)
+    assert params.lf == pytest.approx(HeavyParameters().lf)
 
 
 def test_detector_record_has_no_car() -> None:

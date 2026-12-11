@@ -10,14 +10,14 @@ import json
 import os
 import shutil
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model, Parameters, State, load_car
-from evader_py.estimation.defaults import bore_camera, example_parameters
+from evader_py.estimation.defaults import BoreCamera, ExampleParameters
 from evader_py.estimation.ekf import Estimate, apply, pixel_innovation, predict, with_calibration
 from evader_py.estimation.ekf_measurement import pixel_measurement, predict_pixels
 from evader_py.geom.pinhole_frames import CameraGeometry, load_beacon, load_camera, rodrigues
@@ -145,12 +145,10 @@ def _load_replay_models(
         geometry, _ = load_camera(cam_path)
     else:
         intr = _legacy_params()["camera_intrinsics"]
-        geometry = replace(
-            bore_camera(),
+        geometry = BoreCamera(
             f_px=float(intr["fx"]),
             cx=float(intr["cx"]),
             cy=float(intr["cy"]),
-            dist=None,
         )
         assumptions.append("legacy_camera_from_params_json")
 
@@ -165,7 +163,7 @@ def _load_replay_models(
     if car_path.is_file():
         car_params, _, _ = load_car(car_path)
     else:
-        car_params = example_parameters()
+        car_params = ExampleParameters()
         assumptions.append("legacy_car_from_example_parameters")
 
     return geometry, layout_m, car_params, assumptions

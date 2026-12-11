@@ -11,7 +11,7 @@ The car state that enters the projection is ``X``, ``Y``, and ``phi``.
 Velocity, steer, and throttle do not move this frame's pixels.
 
 The pixel covariance is the centroid variance on each image coordinate.
-The pose measurement has one 6×6 covariance, owned by the filter.
+The pose measurement has one 6x6 covariance, owned by the filter.
 """
 
 from __future__ import annotations
@@ -91,11 +91,6 @@ def bearing_sigma(range_m: float, f_px: float, sigma_c_px: float, n: int) -> flo
     return (range_m / f_px) * sigma_c_px / math.sqrt(n)
 
 
-def pose_redundancy(n_points: int) -> int:
-    """Redundancy of a 6-dof pose from ``n_points`` image points."""
-    return 2 * n_points - 6
-
-
 def camera_in_map(
     body_position_m: np.ndarray,
     rotation_map_from_body: np.ndarray,
@@ -114,12 +109,12 @@ def predict_pixels(
     camera_position_m: np.ndarray,
     rotation_map_from_optical: np.ndarray,
     geometry: CameraGeometry,
-    cg_height_m: float,
+    beacon_height_m: float,
 ) -> Prediction:
     """Predicted centroids. A LED behind the camera is marked and left out of the image test."""
     points_body = np.asarray(points_body, dtype=float).reshape(-1, 3)
     optical = _points_optical(
-        state, points_body, camera_position_m, rotation_map_from_optical, cg_height_m
+        state, points_body, camera_position_m, rotation_map_from_optical, beacon_height_m
     )
     in_front = optical[:, 2] > 0.0
     pixels = np.full((len(points_body), 2), np.nan)
@@ -135,12 +130,12 @@ def pixel_jacobian(
     camera_position_m: np.ndarray,
     rotation_map_from_optical: np.ndarray,
     geometry: CameraGeometry,
-    cg_height_m: float,
+    beacon_height_m: float,
 ) -> np.ndarray:
     """Jacobian of every LED, shape (N, 2, n). Rows for LEDs behind the camera are zero."""
     points_body = np.asarray(points_body, dtype=float).reshape(-1, 3)
     pose = _pose_jacobian(
-        state, points_body, camera_position_m, rotation_map_from_optical, geometry, cg_height_m
+        state, points_body, camera_position_m, rotation_map_from_optical, geometry, beacon_height_m
     )
     jacobian = np.zeros((len(points_body), 2, len(state.names)))
     for name, column in _pose_columns(state).items():
@@ -154,7 +149,7 @@ def pixel_measurement(
     camera_position_m: np.ndarray | None,
     rotation_map_from_optical: np.ndarray | None,
     geometry: CameraGeometry,
-    cg_height_m: float,
+    beacon_height_m: float,
     sigma_c_px: float,
     shared_sigma_px: tuple[float, float] = (0.0, 0.0),
 ) -> PixelUpdate | NoMeasurement:
@@ -163,7 +158,7 @@ def pixel_measurement(
     The covariance is ``sigma_c_px²`` on each image coordinate, independent, plus
     ``shared_sigma_px`` (u, v): one whole-frame shift common to every LED (camera-pose
     error, see ``camera_pose_sigma``).
-    A LED the detector did not report is not removed here. ``correct_pixels``
+    A LED the detector did not report is not removed here. ``ekf.pixel_innovation``
     drops every predicted LED that does not associate with a centroid.
     """
     if camera_position_m is None or rotation_map_from_optical is None:
@@ -171,13 +166,13 @@ def pixel_measurement(
     if not np.isfinite(sigma_c_px) or sigma_c_px <= 0.0:
         raise ValueError("sigma_c_px has to be a positive finite centroid std, in pixels")
     prediction = predict_pixels(
-        state, points_body, camera_position_m, rotation_map_from_optical, geometry, cg_height_m
+        state, points_body, camera_position_m, rotation_map_from_optical, geometry, beacon_height_m
     )
     index = np.flatnonzero(prediction.in_image)
     if index.size == 0:
         return NoMeasurement.NO_ASSOCIATION
     full = pixel_jacobian(
-        state, points_body, camera_position_m, rotation_map_from_optical, geometry, cg_height_m
+        state, points_body, camera_position_m, rotation_map_from_optical, geometry, beacon_height_m
     )
     rows = full[index].reshape(-1, full.shape[-1])
     covariance = (float(sigma_c_px) ** 2) * np.eye(2 * int(index.size))
@@ -273,11 +268,11 @@ def beacon_pose(
     state: State,
     camera_position_m: np.ndarray,
     rotation_map_from_optical: np.ndarray,
-    cg_height_m: float,
+    beacon_height_m: float,
 ) -> np.ndarray:
     """Beacon origin in the optical frame: translation, then a Rodrigues vector. Shape (6,)."""
     rotation, translation = _body_in_optical(
-        state, camera_position_m, rotation_map_from_optical, cg_height_m
+        state, camera_position_m, rotation_map_from_optical, beacon_height_m
     )
     return np.concatenate([translation, rodrigues_inverse(rotation)])
 
@@ -286,95 +281,27 @@ def pose_jacobian(
     state: State,
     camera_position_m: np.ndarray,
     rotation_map_from_optical: np.ndarray,
-    cg_height_m: float,
+    beacon_height_m: float,
     eps: float = 1e-6,
 ) -> np.ndarray:
     """Central-difference Jacobian of ``beacon_pose``, shape (6, n)."""
 
     def call(point: np.ndarray) -> np.ndarray:
         return beacon_pose(
-            State(state.names, point), camera_position_m, rotation_map_from_optical, cg_height_m
+            State(state.names, point), camera_position_m, rotation_map_from_optical, beacon_height_m
         )
 
     return numerical_jacobian(call, state.values, eps)
 
 
-def pose_correction(
-    n_points: int,
-    reprojection_rms_px: Sequence[float],
-    separation_px: float | None,
-) -> int | None:
-    """Index of the accepted candidate, or None.
-
-    Fewer than four points has redundancy ``2N - 6`` of zero, so there is
-    no pose correction. ``separation_px`` is the caller's bound between the
-    best reprojection RMS and the next one. None leaves the bound unset and
-    accepts nothing.
-    """
-    if n_points < 4 or separation_px is None:
-        return None
-    rms = np.asarray(tuple(reprojection_rms_px), dtype=float)
-    if rms.size == 0 or not np.isfinite(rms).all():
-        return None
-    if not np.isfinite(separation_px) or separation_px < 0.0:
-        raise ValueError("separation_px has to be finite and non-negative")
-    order = np.argsort(rms)
-    best = int(order[0])
-    if rms.size == 1 or float(rms[order[1]] - rms[best]) > separation_px:
-        return best
-    return None
-
-
-def pose_covariance(update: PixelUpdate, columns: Sequence[str] = ("X", "Y", "phi")) -> np.ndarray:
-    """Covariance of ``columns`` from this frame's pixels alone.
-
-    This is the inverse of Hᵀ R⁻¹ H for those columns. It is this frame's
-    information, not a filter covariance.
-    """
-    index = [update.names.index(name) for name in columns]
-    block = update.jacobian[:, index]
-    solved = np.linalg.solve(update.covariance, block)
-    return np.linalg.inv(block.T @ solved)
-
-
-def fov_on_plane(
-    camera_position_m: np.ndarray,
-    rotation_map_from_optical: np.ndarray,
-    geometry: CameraGeometry,
-    plane_z_m: float,
-) -> np.ndarray:
-    """Four ground corners of the pinhole field, in map metres, shape (4, 3).
-
-    The rays pass through the image corners. Distortion is not applied.
-    """
-    corners = (
-        (0.0, 0.0),
-        (float(geometry.width), 0.0),
-        (float(geometry.width), float(geometry.height)),
-        (0.0, float(geometry.height)),
-    )
-    return np.vstack(
-        [
-            _ray_on_plane(u, v, camera_position_m, rotation_map_from_optical, geometry, plane_z_m)
-            for u, v in corners
-        ]
-    )
-
-
-def _height(state: State, cg_height_m: float) -> float:
-    if "cg_height" in state.names:
-        return state.get("cg_height")
-    return float(cg_height_m)
-
-
-def _origin(state: State, cg_height_m: float) -> tuple[np.ndarray, float]:
+def _origin(state: State, beacon_height_m: float) -> tuple[np.ndarray, float]:
     try:
         east = state.get("X")
         north = state.get("Y")
         phi = state.get("phi")
     except KeyError as exc:
         raise KeyError("the state names have to include X, Y, and phi") from exc
-    return np.array([east, north, _height(state, cg_height_m)]), phi
+    return np.array([east, north, beacon_height_m]), phi
 
 
 def _points_optical(
@@ -417,8 +344,6 @@ def _inside(pixels: np.ndarray, geometry: CameraGeometry) -> np.ndarray:
 
 def _pose_columns(state: State) -> dict:
     columns = {"X": 0, "Y": 1, "phi": 3}
-    if "cg_height" in state.names:
-        columns["cg_height"] = 2
     return columns
 
 
@@ -503,22 +428,3 @@ def _distortion_jacobian(x: float, y: float, coeff: np.ndarray) -> np.ndarray:
             ],
         ]
     )
-
-
-def _ray_on_plane(
-    u: float,
-    v: float,
-    camera_position: np.ndarray,
-    rotation: np.ndarray,
-    geometry: CameraGeometry,
-    plane_z: float,
-) -> np.ndarray:
-    direction = np.asarray(rotation, dtype=float).reshape(3, 3) @ np.array(
-        [(u - geometry.cx) / geometry.f_px, (v - geometry.cy) / geometry.f_px, 1.0]
-    )
-    if abs(direction[2]) < 1e-12:
-        raise ValueError("the corner ray is parallel to the plane")
-    scale = (plane_z - float(camera_position[2])) / direction[2]
-    if scale <= 0.0:
-        raise ValueError("the corner ray does not meet the plane in front of the camera")
-    return np.asarray(camera_position, dtype=float).reshape(3) + scale * direction

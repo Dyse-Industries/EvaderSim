@@ -1,6 +1,6 @@
 # IR Camera & LED Beacon Sensor Model
 
-Physical model of the 4-LED 850 nm roof beacon and downward/forward pinhole IR cameras (`evader_py.geom.pinhole_frames`, `evader_py.estimation.defaults`). Upstream optical sizing and range/bearing error bounds live in [`../perception/camera-localization-sizing.md`](../perception/camera-localization-sizing.md).
+Physical model of the 4-LED 850 nm roof beacon and downward/forward pinhole IR cameras (`evader_py.geom.pinhole_frames`, `evader_py.estimation.defaults`).
 
 ## Sensor Geometry
 
@@ -40,5 +40,5 @@ For camera geometry, the current pre-run CLI only emits the nominal simulation m
 
 ## Notebooks
 
-- **Analysis demos** (`analysis/notebooks/beacon.ipynb`, `analysis/notebooks/camera.ipynb`): Follow the four-section `runs/<run_id>/` and `groups/<group_id>/` skeleton via `evader-py` (`beacon.ipynb`: 4-LED shared-edge dual-triangle roof layout, `SIM_LED_LAYOUT_BODY` projection, `inter_led_err_px` / `all_4_visible_frac` checks, and pooled percentile/z-score placement; `camera.ipynb`: `(du, dv)` quiver/scatter with `stamp_lag_s` slider, tilt-stratified `p50_px`/`p95_px` residuals, distortion-path check, and `verdicts/camera.json`).
+- **Analysis notebook** (`analysis/notebooks/perception.ipynb`): Prints one run's `camera`, `beacon`, and `detector` stats files, the `/uav/beacon_detector` config block, the bag's topic counts, and the declared bore and forward IR camera tables.
 - **Sizing & tuning** (`analysis/tuning/`): Manual implementation of the fitting/sizing pipeline before automation—`led_positions_body_m` / `led_triangles` / `beacon_height_m` (**Model + Bench** optical sizing verified against `inter_led_err_px` and `all_4_visible_frac` on **Bag**), `sigma_led_m` (**Bench** caliper/CAD tolerance), `noise.sigma_c_px` (**Bench + Bag** residual std decomposing per-LED shape noise from common-mode frame shift), and `stamp_lag_s` (**Bag** cross-correlation of `/uav/beacon/observation` against `/uav/mavros/local_position/odom` / TF during quad lean). Field intrinsics `K`, 5-parameter OpenCV distortion, and `config/mounts/field.yaml` extrinsics remain external calibration inputs.

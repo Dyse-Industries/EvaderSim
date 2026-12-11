@@ -31,7 +31,7 @@ import numpy as np
 
 from evader_py.estimation import ekf
 from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model, State
-from evader_py.estimation.defaults import bore_camera, rover_platform
+from evader_py.estimation.defaults import BoreCamera, rover_platform
 from evader_py.estimation.ekf_measurement import predict_pixels
 from evader_py.host.plant import quad as quad_model
 from evader_py.host.scenario.filter_scenario_runner import PROFILES
@@ -133,7 +133,7 @@ def _frame(  # noqa: PLR0913
     rng: np.random.Generator,
 ) -> tuple[np.ndarray, list[int] | None, list[int], int | None]:
     """Centroids, the detector's LED ids (None when unlabeled), true sources, outlier index."""
-    geometry = bore_camera()
+    geometry = BoreCamera()
     pred = predict_pixels(truth, layout, camera[0], camera[1], geometry, height)
     visible = [int(i) for i in np.flatnonzero(pred.in_image)]
     partial = len(visible) == len(layout) and rng.random() < setup.partial_probability
@@ -191,7 +191,7 @@ def run(setup: Setup, seed: int) -> list[Row]:
     profile = PROFILES[setup.profile]
     truth = process.initial()
     estimate = start_estimate(process, truth, setup, rng)
-    geometry = bore_camera()
+    geometry = BoreCamera()
     shifts = {}
     rows = []
     for k in range(round(setup.duration_s / setup.dt)):

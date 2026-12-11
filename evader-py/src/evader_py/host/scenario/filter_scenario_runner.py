@@ -37,8 +37,8 @@ import numpy as np
 from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model, State
 from evader_py.estimation.defaults import (
     SIM_LED_LAYOUT_BODY,
-    bore_camera,
-    example_parameters,
+    BoreCamera,
+    ExampleParameters,
 )
 from evader_py.estimation.ekf import (
     Estimate,
@@ -194,7 +194,7 @@ class FilterUnderTest:
         self.layout = layout
         self.cg_height_m = cg_height_m
         self.gate_px = gate_px
-        self.geometry = bore_camera()
+        self.geometry = BoreCamera()
         estimate = with_calibration(Estimate(process.names, mean, covariance))
         if centroid_std_px is not None:
             values = estimate.mean.copy()
@@ -237,7 +237,7 @@ class FilterUnderTest:
 
 def build_process(config: Config) -> Model:
     """Kinematic model on the example parameters, stepped at ``config.dt``."""
-    return Model(example_parameters(), config.dt, KINEMATIC, RK2)
+    return Model(ExampleParameters(), config.dt, KINEMATIC, RK2)
 
 
 class ScriptedUser:
@@ -313,7 +313,7 @@ def _frame(
     spike_shift: np.ndarray | None = None,
 ) -> tuple[np.ndarray, list[int]]:
     """Centroids the detector would report, and the LED each came from (-1 for a false one)."""
-    geometry = bore_camera()
+    geometry = BoreCamera()
     pred = predict_pixels(truth, layout, camera[0], camera[1], geometry, config.cg_height_m)
     in_image = list(np.flatnonzero(pred.in_image))
     if (

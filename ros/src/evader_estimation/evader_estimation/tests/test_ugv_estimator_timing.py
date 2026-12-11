@@ -30,6 +30,7 @@ if "evader_msg_io" not in sys.modules:
     sys.modules["evader_msg_io"] = _io_mod
 
 from evader_estimation.ugv_estimator import UgvEstimator
+from evader_py.estimation.track import RoverTrack, TrackConfig
 
 
 @dataclass
@@ -55,29 +56,32 @@ def _make_estimator(start_ns: int = 1_000_000_000) -> tuple[UgvEstimator, _FakeC
     clock = _FakeClock(start_ns)
     node.get_clock = lambda: clock  # type: ignore[method-assign]
     node.get_logger = lambda: MagicMock()  # type: ignore[method-assign]
-    node.dt_ns = 33_333_333  # ~30 Hz
-    node.lost_after_ns = 5_000_000_000
-    node.locked_hold_ns = 1_500_000_000
-    node.t_ns = start_ns
-    node.last_fix = Time(nanoseconds=start_ns)
     node.command = np.zeros(2)
-    node.process = SimpleNamespace(n=5)
     node.geometry = object()
     node.layout = object()
     node.beacon_height = 0.2
-    node.gate_px = 50.0
-    node.cam_pose_sigma = ((0.0, 0.0), (0.0, 0.0))
     node.height = 3.0
-    node.estimate = _FakeEstimate(
+    node.track = RoverTrack(
+        SimpleNamespace(dt=1 / 30, n=5),  # ~30 Hz
+        TrackConfig(
+            layout_body=node.layout,
+            beacon_height_m=node.beacon_height,
+            gate_px=50.0,
+            cam_sigma_px=4.1,
+            initial_std=(0.05, 0.05, 0.02, 0.5),
+            lost_after_s=5.0,
+            locked_hold_s=1.5,
+        ),
+    )
+    node.track.t_ns = start_ns
+    node.track.last_fix_ns = start_ns
+    node.track.estimate = _FakeEstimate(
         mean=np.array([1.0, 2.0, 0.0, 0.5, 2.0]),
         covariance=np.eye(5) * 0.01,
     )
     node.published: list[tuple[int, float]] = []
-    node.publish = lambda stamp, est=None: node.published.append(  # type: ignore[method-assign]
-        (
-            Time.from_msg(stamp).nanoseconds,
-            float((node.estimate if est is None else est).mean[0]),
-        )
+    node.publish = lambda stamp, est: node.published.append(  # type: ignore[method-assign]
+        (Time.from_msg(stamp).nanoseconds, float(est.mean[0]))
     )
     node.publish_reprojection = MagicMock()  # type: ignore[method-assign]
     return node, clock
@@ -102,11 +106,13 @@ def _identity_tf() -> TransformStamped:
 def test_coast_timer_does_not_advance_filter_time_past_delayed_frames() -> None:
     """Delayed camera frames (1 period behind clock) must still be applied."""
     node, clock = _make_estimator(start_ns=1_000_000_000)
-    dt = node.dt_ns
+    dt = node.track.dt_ns
     cam_tf = _identity_tf()
     uav_tf = _identity_tf()
 
-    def fake_predict(est: _FakeEstimate, _cmd: np.ndarray, _proc: object) -> _FakeEstimate:
+    def fake_predict(
+        est: _FakeEstimate, _cmd: np.ndarray, _proc: object, **_kwargs: object
+    ) -> _FakeEstimate:
         mean = est.mean.copy()
         mean[0] += 0.01  # deterministic motion per step
         return _FakeEstimate(mean=mean, covariance=est.covariance.copy())
@@ -127,15 +133,15 @@ def test_coast_timer_does_not_advance_filter_time_past_delayed_frames() -> None:
             clock.now_ns = 1_000_000_000 + (k + 1) * dt
             node.on_predict_timer()
             # Filter's committed t_ns must not have moved to wall clock
-            assert node.t_ns == 1_000_000_000 + (k - 1) * dt
+            assert node.track.t_ns == 1_000_000_000 + (k - 1) * dt
 
             # Camera frame arrives with capture stamp 1 period behind wall clock
             frame_stamp_ns = clock.now_ns - dt
             node.on_frame(
                 _make_obs(frame_stamp_ns), Time(nanoseconds=frame_stamp_ns), cam_tf, uav_tf
             )
-            assert node.t_ns == frame_stamp_ns
-            applied_stamps.append(node.last_fix.nanoseconds)
+            assert node.track.t_ns == frame_stamp_ns
+            applied_stamps.append(node.track.last_fix_ns)
 
     assert apply_mock.call_count == 5
     assert applied_stamps[-1] > 1_000_000_000

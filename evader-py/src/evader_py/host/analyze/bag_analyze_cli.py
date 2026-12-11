@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import logging
 import math
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +27,7 @@ from evader_py.estimation.car_dynamics import (
     car_from_descriptor,
 )
 from evader_py.estimation.defaults import (
-    bore_camera,
+    BoreCamera,
     rover_platform,
 )
 from evader_py.estimation.ekf import (
@@ -67,15 +66,13 @@ def build_descriptors_from_replay(
     cam_geom = camera
     if cam_geom is None and "camera_intrinsics" in params:
         intr = params["camera_intrinsics"]
-        cam_geom = replace(
-            bore_camera(),
+        cam_geom = BoreCamera(
             f_px=float(intr["fx"]),
             cx=float(intr["cx"]),
             cy=float(intr["cy"]),
-            dist=None,
         )
     if cam_geom is None:
-        cam_geom = bore_camera()
+        cam_geom = BoreCamera()
     fg = (
         FollowGains(
             kp=0.5,

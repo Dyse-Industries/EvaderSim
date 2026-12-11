@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +12,7 @@ import numpy as np
 import pytest
 
 from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model, Parameters, car_descriptor
-from evader_py.estimation.defaults import SIM_LED_LAYOUT_BODY, bore_camera, example_parameters
+from evader_py.estimation.defaults import SIM_LED_LAYOUT_BODY, BoreCamera, ExampleParameters
 from evader_py.estimation.ekf import PROCESS_NOISE_STD
 from evader_py.geom.pinhole_frames import CameraGeometry
 from evader_py.host.analyze.bag_analyze_cli import build_descriptors_from_replay
@@ -31,11 +30,11 @@ def _make_synthetic_series(
     n_steps: int = 15, dt_s: float = 0.05
 ) -> dict[str, list[dict[str, Any]]]:
     """Generate a turning-and-accelerating ground truth sequence under a nadir camera."""
-    model = Model(example_parameters(), dt_s, KINEMATIC, RK2)
+    model = Model(ExampleParameters(), dt_s, KINEMATIC, RK2)
     cmd = (0.35, 0.45)
     st = model.initial(preload=cmd, X=0.0, Y=0.0, phi=0.0, v=1.0)
     cam_pos = [0.0, 0.0, 12.0]
-    cam_rot = bore_camera().rotation_body_from_optical.reshape(9).tolist()
+    cam_rot = BoreCamera().rotation_body_from_optical.reshape(9).tolist()
 
     inputs: list[dict[str, Any]] = []
     observations: list[dict[str, Any]] = []
@@ -100,7 +99,7 @@ def _write_structured_replay(
         "steering_reversed_when_reversing": True,
         "led_positions_body_m": SIM_LED_LAYOUT_BODY.tolist(),
     }
-    cam = bore_camera() if camera is None else camera
+    cam = BoreCamera() if camera is None else camera
     descs = build_descriptors_from_replay(params, camera=cam)
     descs["car"] = car_descriptor(car_params, dt_s=0.05)
 
@@ -136,9 +135,9 @@ def _write_structured_replay(
 def test_two_group_isolation_and_car_param_sensitivity(tmp_path: Path) -> None:
     """P2->P4 isolates group_id groups and reflects recorded car.json parameter changes."""
     series = _make_synthetic_series()
-    car_a = example_parameters()
+    car_a = ExampleParameters()
     # Dramatically altered steer_gain & motor_gain so any code ignoring models/car.json fails.
-    car_b = replace(car_a, motor_gain=car_a.motor_gain * 4.0, steer_gain=car_a.steer_gain * 10.0)
+    car_b = ExampleParameters(motor_gain=car_a.motor_gain * 4.0, steer_gain=car_a.steer_gain * 10.0)
 
     run_a = _write_structured_replay(tmp_path / "runs" / "run_a", "run_a", series, car_params=car_a)
     run_b = _write_structured_replay(tmp_path / "runs" / "run_b", "run_b", series, car_params=car_b)
@@ -178,8 +177,8 @@ def test_two_group_isolation_and_car_param_sensitivity(tmp_path: Path) -> None:
     rmse_b = verdict_b["scored_draws"][0]["mean_position_rmse_m"]
     assert rmse_b > 1.1 * rmse_a, f"expected car.json change to affect replay: {rmse_a} vs {rmse_b}"
 
-    # Also verify camera.json distortion is honored by simulate (not discarded via bore_camera()).
-    cam_dist = replace(bore_camera(), dist=np.array([-0.35, 0.12, 0.0, 0.0, 0.0]))
+    # Also verify camera.json distortion is honored by simulate (not discarded via BoreCamera()).
+    cam_dist = BoreCamera(dist=np.array([-0.35, 0.12, 0.0, 0.0, 0.0]))
     cam_root = tmp_path / "cam"
     run_cam = _write_structured_replay(
         cam_root / "runs" / "run_cam", "run_cam", series, car_params=car_a, camera=cam_dist

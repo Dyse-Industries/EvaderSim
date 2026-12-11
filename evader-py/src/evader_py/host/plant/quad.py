@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from evader_py.estimation.defaults import bore_camera
+from evader_py.estimation.defaults import BoreCamera
 from evader_py.estimation.ekf_measurement import camera_in_map
 from evader_py.geom.pinhole_frames import rodrigues
 
@@ -125,7 +125,7 @@ class Plant:
 
 def camera(pose: Pose) -> tuple[np.ndarray, np.ndarray]:
     """Bore camera center and map-from-optical rotation on a body pose."""
-    return camera_in_map(pose.position, pose.rotation, bore_camera())
+    return camera_in_map(pose.position, pose.rotation, BoreCamera())
 
 
 def tilt_rad(pose: Pose) -> float:

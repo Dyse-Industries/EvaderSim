@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
-
 import numpy as np
 import pytest
 
 from evader_py.estimation import ekf
 from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model
-from evader_py.estimation.defaults import SIM_LED_LAYOUT_BODY, bore_camera, example_parameters
+from evader_py.estimation.defaults import SIM_LED_LAYOUT_BODY, BoreCamera, ExampleParameters
 from evader_py.estimation.reprojection import (
     UNIDENTIFIED_BGR,
     draw_bore_semantic,
@@ -23,7 +21,7 @@ CAM_ROT = np.array([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]])  # loo
 
 
 def _estimate() -> ekf.Estimate:
-    process = Model(example_parameters(), 1 / 30, KINEMATIC, RK2)
+    process = Model(ExampleParameters(), 1 / 30, KINEMATIC, RK2)
     state = process.initial(preload=(0.0, 0.0), X=0.0, Y=3.0, phi=1.5708)
     std = np.zeros(process.n)
     for name, s in zip(("X", "Y", "phi", "v"), (0.05, 0.05, 0.02, 0.5), strict=True):
@@ -32,7 +30,7 @@ def _estimate() -> ekf.Estimate:
 
 
 def _geometry():  # noqa: ANN202
-    return replace(bore_camera(), dist=None)
+    return BoreCamera()
 
 
 def _frame(offset_px: float):  # noqa: ANN202

@@ -12,9 +12,10 @@ The state origin is the center of gravity. Map X and map Y are the ground
 plane, and heading is measured from X toward Y. In the estimator's ENU map,
 X is east and Y is north.
 
-No parameter has a default value. ``example_parameters`` in
-``evader_py.estimation.defaults`` is the one coefficient set: sim-model values replace
-the round numbers wherever the sim model has them. On the kinematic chassis,
+Base defaults are zero or empty, and ``Parameters()`` fails its checks.
+``ExampleParameters`` in ``evader_py.estimation.defaults`` is the coefficient set:
+sim-model values replace the round numbers wherever the sim model has them.
+On the kinematic chassis,
 an omitted longitudinal acceleration is the dynamic force law divided by mass.
 """
 
@@ -199,29 +200,29 @@ class Parameters:
     Nothing here is marked measured.
     """
 
-    mass: float
-    yaw_inertia: float
-    lf: float
-    lr: float
-    cornering_front: float
-    cornering_rear: float
-    motor_gain: float
-    motor_speed_gain: float
-    rolling_resistance: float
-    drag: float
-    steer_gain: float
-    steer_offset: float
-    steer_time_constant: float
-    steer_delay: float
-    throttle_gain: float
-    throttle_offset: float
-    throttle_deadzone: float
-    throttle_slew: float
-    throttle_time_constant: float
-    throttle_delay: float
-    tire: str
-    status: str
-    source: str
+    mass: float = 0.0
+    yaw_inertia: float = 0.0
+    lf: float = 0.0
+    lr: float = 0.0
+    cornering_front: float = 0.0
+    cornering_rear: float = 0.0
+    motor_gain: float = 0.0
+    motor_speed_gain: float = 0.0
+    rolling_resistance: float = 0.0
+    drag: float = 0.0
+    steer_gain: float = 0.0
+    steer_offset: float = 0.0
+    steer_time_constant: float = 0.0
+    steer_delay: float = 0.0
+    throttle_gain: float = 0.0
+    throttle_offset: float = 0.0
+    throttle_deadzone: float = 0.0
+    throttle_slew: float = 0.0
+    throttle_time_constant: float = 0.0
+    throttle_delay: float = 0.0
+    tire: str = ""
+    status: str = ""
+    source: str = ""
     pacejka_front: tuple[float, float, float] | None = None
     pacejka_rear: tuple[float, float, float] | None = None
     provenance: tuple[tuple[str, str, str], ...] = ()

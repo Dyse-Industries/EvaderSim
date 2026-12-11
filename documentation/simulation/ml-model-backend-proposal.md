@@ -20,7 +20,7 @@ Keep `evader-py` core dependencies minimal (`numpy`, `opencv-python-headless`) a
 
 ## Planned Documentation Updates
 
-1. `documentation/pipelines.md` (`Model Contract Template`): Document the optional `Pre: Fit` ML path (training inputs, checkpointing, exported artifact path in `models/<name>.json`, and `host.manifest` hashing).
+1. `documentation/model-learning.md`: Document the optional ML `fit` path (training inputs, checkpointing, exported artifact path in `models/<name>.json`, and manifest hashing).
 2. Per-model design docs using ML/autodiff: Add a **Training & Export Spec** section covering dataset & provenance, training (loss, optimizer, stopping/checkpoint criteria, seed policy), export format & runtime target, and acceptance/negative-control gate.
 
 ## Exploratory Sub-Note: Distilled SITL Surrogate

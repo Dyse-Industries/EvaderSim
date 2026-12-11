@@ -6,12 +6,12 @@ import numpy as np
 
 from evader_py.estimation import ekf
 from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model, State
-from evader_py.estimation.defaults import example_parameters
+from evader_py.estimation.defaults import ExampleParameters
 from evader_py.estimation.ekf_measurement import beacon_pose
 
 
 def _estimate() -> tuple[ekf.Estimate, np.ndarray, np.ndarray, float]:
-    process = Model(example_parameters(), 0.0333333333, KINEMATIC, RK2)
+    process = Model(ExampleParameters(), 0.0333333333, KINEMATIC, RK2)
     state = process.initial(preload=(0.0, 0.0), X=0.0, Y=3.0, phi=1.5708)
     std = np.zeros(process.n)
     for name, scale in zip(("X", "Y", "phi", "v"), (0.05, 0.05, 0.02, 0.5), strict=True):

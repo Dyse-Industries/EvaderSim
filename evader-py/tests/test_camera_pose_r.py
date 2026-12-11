@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import math
-from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from evader_py.estimation import ekf
 from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model
-from evader_py.estimation.defaults import SIM_LED_LAYOUT_BODY, bore_camera, example_parameters
+from evader_py.estimation.defaults import SIM_LED_LAYOUT_BODY, BoreCamera, ExampleParameters
 from evader_py.estimation.ekf_measurement import camera_pose_sigma
 from evader_py.host.analyze import bag_analyze_cli as cli
 from evader_py.host.analyze.bag_filter_replay import _camera_pose_sigma
@@ -26,12 +25,12 @@ def _tilted(angle: float) -> np.ndarray:
 
 
 def _draft(**kwargs: tuple[float, float]) -> ekf.PixelUpdate:
-    process = Model(example_parameters(), 1 / 30, KINEMATIC, RK2)
+    process = Model(ExampleParameters(), 1 / 30, KINEMATIC, RK2)
     state = process.initial(preload=(0.0, 0.0), X=0.0, Y=3.0, phi=1.5708)
     estimate = ekf.with_calibration(
         ekf.Estimate(state.names, state.values, np.eye(process.n) * 1e-4)
     )
-    geometry = replace(bore_camera(), dist=None)
+    geometry = BoreCamera()
     return ekf.pixel_draft(estimate, SIM_LED_LAYOUT_BODY, CAM_POS, DOWN, geometry, HEIGHT, **kwargs)
 
 

@@ -27,5 +27,5 @@ flowchart LR
 
 ## Notebooks
 
-- **Analysis demo** (`analysis/notebooks/rc_mapping.ipynb`): Follows the four-section `runs/<run_id>/` and `groups/<group_id>/` skeleton via `evader-py` (raw `/ugv/mavros/rc/in` to normalized `(steer, throttle)` replay with speed/reverse transitions, `sat_frac` / `dz_frac` / `rate_hz` and deadzone clipping checks, and group-level anomaly placement).
+- **Analysis notebook** (`analysis/notebooks/car.ipynb`): Prints one run's `rc_mapping` stats file (channel map, PWM limits, steer/throttle and deadzone metrics) and the `/ugv/ugv_estimator` RC config block.
 - **Sizing & tuning** (`analysis/tuning/`): RC trim, deadzone, and endpoint calibration studies.

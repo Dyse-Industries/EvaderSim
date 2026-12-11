@@ -19,8 +19,8 @@ from evader_py.estimation.defaults import (
     HEAVY_LED_LAYOUT_BODY,
     HEAVY_ROVER_MODEL,
     SIM_LED_LAYOUT_BODY,
-    example_parameters,
-    heavy_parameters,
+    ExampleParameters,
+    HeavyParameters,
     rover_platform,
 )
 from evader_py.geom.pinhole_frames import beacon_descriptor
@@ -181,8 +181,8 @@ def test_platform_descriptors_differ() -> None:
     assert not np.allclose(nom.led_layout_body, heavy.led_layout_body)
     assert not np.allclose(SIM_LED_LAYOUT_BODY, HEAVY_LED_LAYOUT_BODY)
 
-    p_nom = example_parameters()
-    p_heavy = heavy_parameters()
+    p_nom = ExampleParameters()
+    p_heavy = HeavyParameters()
     assert p_heavy.mass > p_nom.mass
     assert p_heavy.lf > p_nom.lf
     assert p_heavy.motor_gain < p_nom.motor_gain
@@ -212,7 +212,7 @@ def test_active_rover_model_splits_env_group_identity() -> None:
     # Same descriptors + different env rover identity → different group_id
     # even when SDF files are absent (hashes null); rover_model alone enters the hash.
     shared = {
-        "car": car_descriptor(example_parameters(), dt_s=0.05),
+        "car": car_descriptor(ExampleParameters(), dt_s=0.05),
         "beacon": beacon_descriptor(0.13, SIM_LED_LAYOUT_BODY),
     }
     cid_a = build_run_manifest("a", shared, env_sw=env_nom)["group_id"]

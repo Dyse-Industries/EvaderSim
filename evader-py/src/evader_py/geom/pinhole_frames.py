@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -31,18 +31,18 @@ class CameraGeometry:
     coefficient vector, or None when no calibration is loaded.
     """
 
-    name: str
-    width: int
-    height: int
-    theta_h_rad: float
-    f_px: float
-    cx: float
-    cy: float
-    dist: np.ndarray | None
-    position_body_m: np.ndarray
-    rotation_body_from_optical: np.ndarray
-    source: str
-    status: str = "placeholder"
+    name: str = ""
+    width: int = 0
+    height: int = 0
+    theta_h_rad: float = 0.0
+    f_px: float = 0.0
+    cx: float = 0.0
+    cy: float = 0.0
+    dist: np.ndarray | None = None
+    position_body_m: np.ndarray = field(default_factory=lambda: np.zeros(3))
+    rotation_body_from_optical: np.ndarray = field(default_factory=lambda: np.zeros((3, 3)))
+    source: str = ""
+    status: str = ""
 
     def matrix(self) -> np.ndarray:
         """The 3×3 pinhole matrix from the focal length and the principal point."""
@@ -335,6 +335,7 @@ def camera_from_descriptor(desc: dict) -> CameraGeometry:
         rotation_body_from_optical=rot,
         source=str(p.get("source", "descriptor")),
         dist=None if np.allclose(dist_vals, 0.0) else dist_vals,
+        status="placeholder",
     )
 
 

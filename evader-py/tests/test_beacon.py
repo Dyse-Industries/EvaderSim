@@ -9,12 +9,12 @@ from evader_py.estimation import beacon_detector as beacon
 from evader_py.estimation.defaults import (
     SIM_LED_LAYOUT_BODY,
     SIM_LED_TRIANGLES,
-    bore_camera,
+    BoreCamera,
 )
 
 
 def _K_dist() -> tuple[np.ndarray, np.ndarray]:
-    geom = bore_camera()
+    geom = BoreCamera()
     return geom.matrix(), np.zeros(5)
 
 
@@ -53,7 +53,7 @@ def _render_leds(points_uv: np.ndarray, width: int, height: int, sigma: float = 
 
 def test_detect_leds_recovers_centroids() -> None:
     """Detect leds recovers centroids."""
-    geom = bore_camera()
+    geom = BoreCamera()
     seeds = np.array([[320.4, 200.6], [400.1, 210.3], [360.0, 280.8], [300.2, 250.0]])
     img = _render_leds(seeds, geom.width, geom.height)
     pts = beacon.detect_leds(img, threshold=200, min_area=1, max_area=400)
@@ -96,7 +96,7 @@ def test_solve_beacon_rejects_blank() -> None:
 
 def test_full_pipeline_render_detect_solve() -> None:
     """Full pipeline render detect solve."""
-    geom = bore_camera()
+    geom = BoreCamera()
     K, dist = _K_dist()
     R = np.diag([1.0, -1.0, -1.0])
     t = np.array([0.1, 0.3, 12.0])

@@ -10,7 +10,7 @@ Depends on the physical sensor models:
 
 Using the sensor observation equation \(y = h(x, e, f) + v\) from `ir-camera-beacon-model.md` and camera pose \(T_{\mathrm{cam}}^{\mathrm{world}}\) from `quad-pose-sensors.md`:
 
-- **Pixel \(R\):** Diagonal \(\sigma_c^2 I_{2m}\) over the \(m\) associated LEDs, with \(\sigma_c\) = `cam_sigma_px` (8 px in sim.yaml: it also absorbs the quad camera-pose error, see `analysis/notebooks/estimator.ipynb` section 6). Unmatched predicted LEDs are omitted.
+- **Pixel \(R\):** \(\sigma_c^2 I_{2m}\) over the \(m\) associated LEDs, with \(\sigma_c\) = `cam_sigma_px` (4 px in sim.yaml), plus one whole-frame shift shared by every LED for the quad camera-pose error: `cam_pose_sigma_px` + `cam_pose_sigma_per_rad_px` × quad tilt per (u, v) (`ekf_measurement.camera_pose_sigma`). Unmatched predicted LEDs are omitted.
 - **Update:** Joseph form, \(P^+ = (I-KH)P(I-KH)^\top + KRK^\top\).
 - **Pose \(R_{\mathrm{pose}}\):** 6×6 diagonal AWGN on translation and Rodrigues vector (unused as recurring update).
 
@@ -50,5 +50,5 @@ pixel_measurement(car_pose, centroids_px, led_ids, camera_pose, sensor_model, ga
 
 ## Notebooks
 
-- **Analysis demo** (`analysis/notebooks/estimator.ipynb`): Evaluates shared camera-pose `R` vs. baseline diagonal `R` and split 2-DOF common-mode ($\chi^2(2)$) vs. 6-DOF differential LED ($\chi^2(6)$) NIS residuals.
+- **Analysis notebook** (`analysis/notebooks/estimator.ipynb`): Prints one run's `estimator` stats file and NIS/NEES fractions. It does not split common-mode from differential NIS.
 - **Sizing & tuning** (`analysis/tuning/`): Shared camera-pose `R` (`(sigma_cu_px, sigma_cv_px)`, `sigma_led_px`, optional tilt-scale slope) fit from **Bag** frame-averaged centroid shift std vs. per-LED shape std (`truth.jsonl` projected through recorded camera pose), stratified by quad tilt after `stamp_lag_s` correction.

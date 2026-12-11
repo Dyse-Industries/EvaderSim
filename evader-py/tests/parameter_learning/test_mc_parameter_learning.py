@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from evader_py.estimation.car_dynamics import car_descriptor
-from evader_py.estimation.defaults import SIM_LED_LAYOUT_BODY, bore_camera, example_parameters
+from evader_py.estimation.defaults import SIM_LED_LAYOUT_BODY, BoreCamera, ExampleParameters
 from evader_py.geom.pinhole_frames import beacon_descriptor, camera_descriptor
 from evader_py.host.descriptors import write_descriptors_dir
 from evader_py.host.grade import grade_mc
@@ -110,9 +110,9 @@ def _dist_entry(samples: tuple[float, ...]) -> dict[str, Any]:
 
 def _build_replay_dir(spec: ScenarioSpec, replay_dir: Path) -> None:
     """Generate a synthetic structured replay directory purely from ``spec``."""
-    cam = bore_camera()
+    cam = BoreCamera()
     descriptors = {
-        "car": car_descriptor(example_parameters(), dt_s=spec.dt_s),
+        "car": car_descriptor(ExampleParameters(), dt_s=spec.dt_s),
         "camera": camera_descriptor(cam),
         "beacon": beacon_descriptor(BEACON_HEIGHT_M, SIM_LED_LAYOUT_BODY),
     }

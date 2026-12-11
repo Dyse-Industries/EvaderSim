@@ -109,7 +109,7 @@ To change the saved layout, rearrange the views, then use **Perspectives**, then
 evadersim stop
 ```
 
-Logs from the session stay in `sim/results/sim/session/`. The companion also writes an MCAP bag there, and the harness writes `truth_<stamp>.jsonl` beside it. For post-run replay, see [`pipelines.md`](pipelines.md). Interactive model notebooks are in [`../analysis/README.md`](../analysis/README.md).
+Logs from the session stay in `sim/results/sim/session/`. The companion also writes an MCAP bag there, and the harness writes `truth_<stamp>.jsonl` beside it. For post-run model analysis and replay, see [`model-learning.md`](model-learning.md). Interactive model notebooks are in [`../analysis/README.md`](../analysis/README.md).
 
 ## Automated tests
 

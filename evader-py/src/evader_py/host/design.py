@@ -8,7 +8,6 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +15,8 @@ from evader_py.estimation.beacon_detector import detector_descriptor, quat_xyzw
 from evader_py.estimation.car_dynamics import car_descriptor
 from evader_py.estimation.defaults import (
     SIM_LED_LAYOUT_BODY,
-    bore_camera,
-    example_parameters,
+    BoreCamera,
+    ExampleParameters,
 )
 from evader_py.estimation.ekf import (
     _POSE_STD,
@@ -59,13 +58,12 @@ def _declare_camera(cfg: Mapping[str, Any]) -> dict[str, Any]:
             desc["params"].setdefault("fps", 30.0)
         return desc
 
-    cam = bore_camera()
-    if "width_px" in cfg or "height_px" in cfg:
-        cam = replace(
-            cam,
-            width=int(cfg.get("width_px", cam.width)),
-            height=int(cfg.get("height_px", cam.height)),
-        )
+    overrides = {}
+    if "width_px" in cfg:
+        overrides["width"] = int(cfg["width_px"])
+    if "height_px" in cfg:
+        overrides["height"] = int(cfg["height_px"])
+    cam = BoreCamera(**overrides)
     desc = camera_descriptor(cam)
     desc["params"]["fps"] = float(cfg.get("fps", 30.0))
     return desc
@@ -107,7 +105,7 @@ def _declare_beacon(cfg: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _declare_car(cfg: Mapping[str, Any]) -> dict[str, Any]:
-    params = example_parameters()
+    params = ExampleParameters()
     dt_s = float(cfg.get("process_dt_s", 1.0 / 30.0))
     return car_descriptor(params, dt_s=dt_s)
 

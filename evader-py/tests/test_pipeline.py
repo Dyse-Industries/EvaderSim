@@ -5,14 +5,13 @@ from __future__ import annotations
 import json
 import threading
 import time
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from evader_py.estimation.car_dynamics import load_car
-from evader_py.estimation.defaults import bore_camera
+from evader_py.estimation.defaults import BoreCamera
 from evader_py.estimation.rc_mapping import load_rc_mapping
 from evader_py.geom.pinhole_frames import load_beacon, load_camera, save_camera
 from evader_py.host.design import run_design
@@ -125,8 +124,7 @@ def test_design_cli_end_to_end(tmp_path: Path) -> None:
 
 def test_design_preserves_supplied_camera_descriptor(tmp_path: Path) -> None:
     """Supplied camera.json via specs.camera.descriptor_file is preserved and emitted to mounts."""
-    supplied = replace(
-        bore_camera(),
+    supplied = BoreCamera(
         f_px=987.5,
         dist=np.array([-0.12, 0.03, 0.001, -0.002, 0.0]),
         position_body_m=np.array([0.02, -0.01, -0.06]),

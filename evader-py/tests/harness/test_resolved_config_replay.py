@@ -13,7 +13,7 @@ from evader_py.estimation.defaults import (
     HEAVY_LED_LAYOUT_BODY,
     HEAVY_ROVER_MODEL,
     SIM_LED_LAYOUT_BODY,
-    heavy_parameters,
+    HeavyParameters,
 )
 from evader_py.estimation.rover_config import resolve_rover, resolved_config_record
 from evader_py.geom.pinhole_frames import beacon_from_descriptor
@@ -65,7 +65,7 @@ def test_record_wins_over_env_rover_model() -> None:
     height, layout = beacon_from_descriptor(desc["beacon"])
     assert height == pytest.approx(0.14)
     np.testing.assert_allclose(layout, HEAVY_LED_LAYOUT_BODY)
-    assert desc["car"]["params"]["mass_kg"] == pytest.approx(heavy_parameters().mass)
+    assert desc["car"]["params"]["mass_kg"] == pytest.approx(HeavyParameters().mass)
 
 
 def test_overlay_beacon_height_still_wins() -> None:

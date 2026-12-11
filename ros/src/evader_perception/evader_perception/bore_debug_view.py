@@ -20,7 +20,6 @@ Both are generated data: the bag leaves them out, and replay can draw them again
 from __future__ import annotations
 
 import collections
-from dataclasses import replace
 
 import numpy as np
 import rclpy
@@ -37,7 +36,7 @@ from tf2_ros import Buffer, TransformException, TransformListener
 from evader_interfaces.msg import BeaconObservation, RoverReprojection, TrackStatus
 from evader_perception.beacon_detector import installed_description, optional_parameter
 from evader_py.estimation.beacon_detector import quat_to_matrix
-from evader_py.estimation.defaults import SIM_LED_RADIUS_M, bore_camera
+from evader_py.estimation.defaults import SIM_LED_RADIUS_M, BoreCamera
 from evader_py.estimation.ir_reproduction import LedSpotModel, render_ir
 from evader_py.estimation.reprojection import FrameReprojection, draw_bore_semantic
 from evader_py.estimation.rover_config import resolve_rover
@@ -140,8 +139,7 @@ class BoreDebugView(Node):
     def on_info(self, msg: CameraInfo) -> None:
         """Intrinsics, distortion and image size for the reproduction."""
         k = msg.k
-        self.geometry = replace(
-            bore_camera(),
+        self.geometry = BoreCamera(
             width=int(msg.width),
             height=int(msg.height),
             f_px=float(k[0]),

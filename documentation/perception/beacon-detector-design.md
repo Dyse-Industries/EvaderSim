@@ -77,5 +77,5 @@ on_ir_frame(img, K, dist):
 
 ## Notebooks
 
-- **Analysis demo** (`analysis/notebooks/detector.ipynb`): Follows the four-section `runs/<run_id>/` and `groups/<group_id>/` skeleton via `evader-py` (frame-by-frame `detect_leds` blobs and `solve_beacon` P3P reprojection, `pose_pos_rmse_m` / `valid_pose_recall` / `wrong_pose_rate` checks with interactive `SolveLimits` sweeps, and pooled `verdicts/detector.json`).
+- **Analysis notebook** (`analysis/notebooks/perception.ipynb`): Prints one run's `detector` stats file (`min_matched`, centroid and pose noise, residual metrics) next to the camera and beacon files.
 - **Sizing & tuning** (`analysis/tuning/`): Manual implementation of detector parameter fitting before automation—`threshold`, `min_area`, and `max_area` (**Bench + Synthetic IR Frames + Bag** recall vs. `false_blob_rate` and `dropout_rate` across altitudes/lighting), and `SolveLimits` (`match_gate_px`, `max_rms_px`, `min_matched`) (**Sim + Bag Replay** trading off `valid_pose_recall`, `mean_matched_leds`, `rms_p50_px`/`rms_p95_px`, and `wrong_pose_rate`).

@@ -94,13 +94,13 @@ pytest -m p4 --harness-root=sim/results/analysis                # single-stage c
 
 ## Using the model and filter from Python
 
-`example_parameters()` is the one coefficient set. Where the sim model sets a value, that value replaces the round number: mass, yaw inertia, and the axle distances are the sim placeholders, and every other coefficient stays a round number. Build a `Model` with an explicit sample time, chassis (`kinematic` or `dynamic`), and integrator (`euler` or `rk2`). A command is `(steer_command, throttle_command)` in the units of the parameter gains. When `longitudinal_accel` is omitted, the kinematic step computes it from the achieved throttle with the dynamic force law divided by mass. A passed value overrides. Pure delay is a shift register: the command that has finished the delay is the one the lags see on that step.
+`ExampleParameters` is the one coefficient set. Where the sim model sets a value, that value replaces the round number: mass, yaw inertia, and the axle distances are the sim placeholders, and every other coefficient stays a round number. Build a `Model` with an explicit sample time, chassis (`kinematic` or `dynamic`), and integrator (`euler` or `rk2`). A command is `(steer_command, throttle_command)` in the units of the parameter gains. When `longitudinal_accel` is omitted, the kinematic step computes it from the achieved throttle with the dynamic force law divided by mass. A passed value overrides. Pure delay is a shift register: the command that has finished the delay is the one the lags see on that step.
 
 ```python
 from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model
-from evader_py.estimation.defaults import example_parameters
+from evader_py.estimation.defaults import ExampleParameters
 
-process = Model(example_parameters(), 0.05, KINEMATIC, RK2)
+process = Model(ExampleParameters(), 0.05, KINEMATIC, RK2)
 state = process.initial(X=1.0, Y=-0.2, phi=0.3, v=2.0)
 state = process.step(state, (0.2, 0.5), longitudinal_accel=0.0)
 ```

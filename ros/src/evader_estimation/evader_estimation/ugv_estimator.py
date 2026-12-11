@@ -18,6 +18,9 @@ odometry so the estimate coasts when detections are sparse. /ugv/track_status re
 LOCKED after a recent association, COASTING while predicting without one, and LOST after
 lost_after_s without an associated frame (then the next pose fix reseeds).
 
+The track lifecycle (start, predict to the frame stamp, pixel update, LOCKED / COASTING / LOST)
+is evader_py.estimation.track.RoverTrack; this node feeds it and publishes what it holds.
+
 Predict adds PROCESS_NOISE_STD (evader_py.estimation.ekf), a guess, so the published covariance is
 the filter's as it stands, not a measured uncertainty. Height comes from the PnP range alone (baro
 fusion is deferred) and goes on /ugv/track_status only.
@@ -29,16 +32,15 @@ Manual mode converts them (evader_py.estimation.rc_mapping). The RC_CHANNELS rat
 SR1_RC_CHAN parameter (ugv.parm). Until the first message the command is (0, 0).
 """
 
-import collections
-import dataclasses
 import math
+from collections import deque
 from pathlib import Path
 
 import numpy as np
 import rclpy
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from builtin_interfaces.msg import Time as TimeMsg
-from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
 from geometry_msgs.msg import Point, TransformStamped
 from mavros_msgs.msg import RCIn
 from rclpy.duration import Duration
@@ -52,12 +54,13 @@ from sensor_msgs.msg import CameraInfo
 from std_msgs.msg import Header, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
+from evader_estimation.input_diagnostics import RateTracker, write_diagnostic
 from evader_interfaces.msg import BeaconObservation, RoverReprojection, TrackStatus
 from evader_msg_io import Ros2OdomPub, Ros2TrackStatusPub, YawOdom
 from evader_py.estimation import ekf
 from evader_py.estimation.beacon_detector import quat_to_matrix
 from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model
-from evader_py.estimation.defaults import bore_camera
+from evader_py.estimation.defaults import BoreCamera
 from evader_py.estimation.rc_mapping import RcChannel, manual_command
 from evader_py.estimation.reprojection import FrameReprojection, frame_reprojection
 from evader_py.estimation.rover_config import (
@@ -67,8 +70,21 @@ from evader_py.estimation.rover_config import (
     resolve_rover,
     resolved_config_record,
 )
+from evader_py.estimation.track import (
+    POSE_NAMES,
+    RoverTrack,
+    TrackConfig,
+    TrackState,
+    pose_fix,
+)
 
-POSE_NAMES = ("X", "Y", "phi", "v")
+# TrackStatus message constant of each track state.
+STATUS_OF = {
+    TrackState.ACQUIRING: TrackStatus.ACQUIRING,
+    TrackState.LOCKED: TrackStatus.LOCKED,
+    TrackState.COASTING: TrackStatus.COASTING,
+    TrackState.LOST: TrackStatus.LOST,
+}
 
 
 def optional_parameter(node: Node, name: str) -> object | None:
@@ -101,12 +117,40 @@ def installed_description(model: str | None) -> str | None:
     return path.read_text() if path.is_file() else None
 
 
+def _rate_text(rate_hz: float) -> str:
+    """Rate for a diagnostic value. Infinite when two arrivals share a stamp."""
+    return "inf" if math.isinf(rate_hz) else f"{rate_hz:.1f}"
+
+
+def _age_text(age_s: float | None) -> str:
+    """Age for a diagnostic value. A dash before the first arrival."""
+    return "-" if age_s is None else f"{age_s:.2f}"
+
+
+def _diag_level(
+    rate_hz: float,
+    age_s: float | None,
+    min_hz: float,
+    stall_s: float,
+    *,
+    error_on_stall: bool,
+) -> tuple[int, str]:
+    """STALE before the first arrival, ERROR or WARN after a stall, WARN when slow."""
+    if age_s is None:
+        return DiagnosticStatus.STALE, "unavailable"
+    if age_s > stall_s:
+        level = DiagnosticStatus.ERROR if error_on_stall else DiagnosticStatus.WARN
+        return level, f"stalled {age_s:.2f} s"
+    if rate_hz < min_hz:
+        return DiagnosticStatus.WARN, f"slow {rate_hz:.1f} Hz"
+    return DiagnosticStatus.OK, "ok"
+
+
 class UgvEstimator(Node):
     """ROS node that estimates the car pose in the map frame."""
 
-    def __init__(self) -> None:  # noqa: PLR0915
-        """Declare the filter parameters and the beacon, camera, and RC interfaces."""
-        super().__init__("ugv_estimator")
+    def _declare_parameters(self) -> None:
+        """Declare the filter parameters."""
         self.declare_parameter("map_frame", "map")
         self.declare_parameter("uav_frame", "uav/base_link")
         self.declare_parameter("car_frame", "ugv/base_link")
@@ -151,14 +195,17 @@ class UgvEstimator(Node):
         self.declare_parameter("cam_pose_sigma_per_rad_px", Parameter.Type.DOUBLE_ARRAY)
         # Start std of X, Y (m), phi (rad), v (m/s). Guesses; the other states start exact.
         self.declare_parameter("initial_std", [0.05, 0.05, 0.02, 0.5])
+
+    def __init__(self) -> None:
+        """Declare the filter parameters and the beacon, camera, and RC interfaces."""
+        super().__init__("ugv_estimator")
+        self._declare_parameters()
         p = lambda n: self.get_parameter(n).value  # noqa: E731
         self.steer_ch, self.throttle_ch = p("steer_channel"), p("throttle_channel")
         self.steer_rc, self.throttle_rc = RcChannel(*p("steer_rc")), RcChannel(*p("throttle_rc"))
         self.reverse_steer = p("steering_reversed_when_reversing")
         self.map, self.uav, self.car = p("map_frame"), p("uav_frame"), p("car_frame")
         self.tf_wait_ns = int(p("tf_wait_s") * 1e9)
-        self.lost_after_ns = int(p("lost_after_s") * 1e9)
-        self.locked_hold_ns = int(p("locked_hold_s") * 1e9)
         rover = resolve_rover(
             p("rover_model"),
             description=installed_description(p("rover_model")),
@@ -167,18 +214,27 @@ class UgvEstimator(Node):
         )
         self.beacon_height = rover.beacon_height_m
         self.layout = rover.led_layout_body
-        self.gate_px = p("gate_px")
-        self.cam_sigma_px = float(p("cam_sigma_px"))
-        if not math.isfinite(self.cam_sigma_px) or self.cam_sigma_px <= 0.0:
-            raise ValueError("cam_sigma_px must be a positive finite centroid std, in pixels")
-        self.cam_pose_sigma = (
+        cam_pose_sigma = (
             _pair(optional_parameter(self, "cam_pose_sigma_px"), "cam_pose_sigma_px"),
             _pair(
                 optional_parameter(self, "cam_pose_sigma_per_rad_px"), "cam_pose_sigma_per_rad_px"
             ),
         )
-        self.initial_std = np.array(p("initial_std"), dtype=np.float64)
         self.process = Model(rover.parameters, p("process_dt_s"), KINEMATIC, RK2)
+        self.track = RoverTrack(
+            self.process,
+            TrackConfig(
+                layout_body=self.layout,
+                beacon_height_m=self.beacon_height,
+                gate_px=float(p("gate_px")),
+                cam_sigma_px=float(p("cam_sigma_px")),
+                initial_std=tuple(float(v) for v in p("initial_std")),
+                lost_after_s=float(p("lost_after_s")),
+                locked_hold_s=float(p("locked_hold_s")),
+                camera_pose_sigma_px=cam_pose_sigma[0],
+                camera_pose_sigma_per_rad_px=cam_pose_sigma[1],
+            ),
+        )
         # Latched once, so every bag records the car, layout and beacon height this filter ran.
         latched = QoSProfile(
             depth=1,
@@ -190,7 +246,6 @@ class UgvEstimator(Node):
             rover, node=self.get_fully_qualified_name(), process_dt_s=self.process.dt
         )
         self.config_pub.publish(String(data=encode_record(record)))
-        self.dt_ns = round(self.process.dt * 1e9)
         self.tf = Buffer(cache_time=Duration(seconds=10.0))
         self.listener = TransformListener(self.tf, self, spin_thread=True)
         self.odom = Ros2OdomPub(
@@ -201,80 +256,67 @@ class UgvEstimator(Node):
         self.create_subscription(BeaconObservation, "/uav/beacon/observation", self.on_obs, 10)
         self.create_subscription(CameraInfo, p("camera_info_topic"), self.on_info, 10)
         self.create_subscription(RCIn, "/ugv/mavros/rc/in", self.on_rc, 10)
-        self.command = (0.0, 0.0)  # (steer, throttle) for predict; held between RC messages
-        self.create_timer(1.0 / p("pair_rate_hz"), self.pair)
-        self.create_timer(self.process.dt, self.on_predict_timer)
-        self.create_timer(1.0 / p("status_rate_hz"), self.publish_status)
-        self.geometry = None  # bore camera intrinsics, from CameraInfo
-        self.estimate = None  # ekf.Estimate, None until a pose fix starts the filter
-        self.t_ns = 0  # filter time, ns of sim time
-        self.waiting = collections.deque(maxlen=64)
-        self.last_fix = None  # rclpy Time of the last start or associated frame
-        self.height = math.nan  # UAV height above the beacon plane at the last pose fix
-        self._last_diag_ns = 0
         self.diag_pub = self.create_publisher(DiagnosticArray, "/diagnostics", 10)
-        self.unpaired = 0
-        self._tf_ready = False  # True after the first successful map -> uav lookup
-        self._tf_wait_logged = False
-        self._first_rc = False
-        self._first_obs = False
-        self.get_logger().info(
-            f"process_dt_s={p('process_dt_s')} lost_after_s={p('lost_after_s')} "
-            f"locked_hold_s={p('locked_hold_s')} gate_px={p('gate_px')} "
-            f"cam_sigma_px={self.cam_sigma_px:g} cam_pose_sigma_px={self.cam_pose_sigma[0]} "
-            f"+ {self.cam_pose_sigma[1]}/rad tilt "
-            f"rover_model={rover.model} beacon_height_m={self.beacon_height} "
-            f"(from {rover.beacon_height_source}) led_layout_m from {rover.layout_source}"
-        )
+        self.command_rate = RateTracker()
+        self.obs_rate = RateTracker()
+        self.track_rate = RateTracker()
+        self.tf_rate = RateTracker()
+        self._tf_miss = ""
+        self._camera_frame = ""
+        self.command_min_hz = 10.0  # half of SR1_RC_CHAN 20
+        self.frame_min_hz = 0.5 / self.process.dt
+        self.status_hz = float(p("status_rate_hz"))
+        self.create_timer(self.process.dt, self.on_predict_timer)
+        self.create_timer(1.0 / self.status_hz, self.publish_status)
+        self.create_timer(1.0, self.publish_diagnostics)
+        self.rover_command = (0.0, 0.0)  # (steer, throttle) for predict; held between RC messages
+        self.bore_cam_geometry = None  # bore camera intrinsics, from CameraInfo
+        self.height = math.nan  # UAV height above the beacon plane at the last pose fix
+        self.waiting: deque[BeaconObservation] = deque(maxlen=64)
+        self.create_timer(1.0 / p("pair_rate_hz"), self.pair)
 
     def on_rc(self, msg: RCIn) -> None:
         """Store the manual steer and throttle command from the car's RC input."""
         n = max(self.steer_ch, self.throttle_ch)
         if len(msg.channels) < n:
             return
-        self.command = manual_command(
+        self.rover_command = manual_command(
             msg.channels[self.steer_ch - 1],
             msg.channels[self.throttle_ch - 1],
             self.steer_rc,
             self.throttle_rc,
             self.reverse_steer,
         )
-        if not self._first_rc:
-            self._first_rc = True
-            self.get_logger().info("first RC input")
+        self.command_rate.tick(self.get_clock().now().nanoseconds)
 
     def on_info(self, msg: CameraInfo) -> None:
-        """Record the bore camera intrinsics from the first camera info message."""
+        """Record the bore camera intrinsics from the first camera info message.
+
+        This callback only does anything once, then skips... it should be a one-shot callback.
+        """
         k = msg.k
-        if self.geometry is not None:
+        if self.bore_cam_geometry is not None:
             return
-        if abs(k[0] - k[4]) > 1e-6 * k[0]:
-            self.get_logger().error(
-                f"camera fx {k[0]} != fy {k[4]}; the filter's camera has one focal length"
-            )
+
         # Only the intrinsics are used: the camera pose comes from TF. Distortion comes from the
         # filter state (ekf.geometry_for), which starts at zero.
-        self.geometry = dataclasses.replace(
-            bore_camera(),
-            width=msg.width,
-            height=msg.height,
-            f_px=k[0],
-            cx=k[2],
-            cy=k[5],
-            dist=None,
+        self.bore_cam_geometry = BoreCamera(
+            width=int(msg.width),
+            height=int(msg.height),
+            f_px=float(k[0]),
+            cx=float(k[2]),
+            cy=float(k[5]),
             source=f"CameraInfo {msg.header.frame_id}",
         )
-        self.get_logger().info(f"camera_info {msg.width}x{msg.height} f_px={k[0]:.1f}")
 
     def on_obs(self, obs: BeaconObservation) -> None:
-        """Queue one beacon observation for pairing with the UAV pose."""
-        if not self._first_obs:
-            self._first_obs = True
-            self.get_logger().info("first beacon observation")
+        """Hold the frame until its camera pose and quad pose are in TF."""
+        self._camera_frame = obs.header.frame_id
+        self.obs_rate.tick(self.get_clock().now().nanoseconds)
         self.waiting.append(obs)
 
     def pair(self) -> None:
-        """Run the filter on every waiting frame whose UAV pose has arrived; drop stale ones."""
+        """Look up waiting frames. Drop a frame that is still unpaired after tf_wait_s."""
         now_ns = self.get_clock().now().nanoseconds
         while self.waiting:
             obs = self.waiting[0]
@@ -284,102 +326,154 @@ class UgvEstimator(Node):
                 uav = self.tf.lookup_transform(self.map, self.uav, stamp)
             except TransformException as e:
                 if now_ns - stamp.nanoseconds <= self.tf_wait_ns:
-                    return  # pose not there yet; try again next tick
+                    return
+                self._tf_miss = str(e)
                 self.waiting.popleft()
-                self.unpaired += 1
-                if not self._tf_ready:
-                    if not self._tf_wait_logged:
-                        self._tf_wait_logged = True
-                        self.get_logger().info(f"waiting for UAV TF {self.map} -> {self.uav}")
-                    continue
-                self.get_logger().warn(
-                    f"no UAV pose at the frame stamp ({self.unpaired} so far): {e}",
-                    throttle_duration_sec=5.0,
-                )
-                self.get_logger().debug(
-                    f"unpaired={self.unpaired} waiting={len(self.waiting)}",
-                    throttle_duration_sec=5.0,
-                )
                 continue
-            if not self._tf_ready:
-                self._tf_ready = True
-                self.get_logger().info(f"first TF {self.map} -> {self.uav}")
+            self._tf_miss = ""
+            self.tf_rate.tick(now_ns)
             self.waiting.popleft()
             self.on_frame(obs, stamp, cam, uav)
 
     def on_predict_timer(self) -> None:
         """Coast on the held RC command between beacon frames and publish odometry."""
-        if self.estimate is None:
-            return
         now = self.get_clock().now()
-        if self._lose_if_stale(now.nanoseconds):
-            return
-        predicted = self._predict_to(now.nanoseconds)
-        if predicted is None:
-            return
-        est, _ = predicted
-        self.publish(now.to_msg(), est)
+        self.track.check_lost(now.nanoseconds)
+        estimate = self.track.predicted(now.nanoseconds, self.rover_command)
+        if estimate is not None:
+            self.publish(now.to_msg(), estimate)
 
     def on_frame(
         self, obs: BeaconObservation, stamp: Time, cam: TransformStamped, uav: TransformStamped
     ) -> None:
-        """Predict to the frame stamp on RC, then update from beacon centroids."""
+        """Run one paired beacon frame through the track and publish the result."""
+        if self.bore_cam_geometry is None:
+            return
+
         r, t = cam.transform.rotation, cam.transform.translation
         R_mc = quat_to_matrix(r.x, r.y, r.z, r.w)  # optical -> map
         t_mc = np.array([t.x, t.y, t.z])  # optical center in the map
-        fix = self.pose_fix(obs, R_mc, t_mc) if obs.pose_valid else None
-        if fix is not None:
-            self.height = float(uav.transform.translation.z - fix[2])
-        t_ns = stamp.nanoseconds
-        if self._lose_if_stale(t_ns):
-            pass
-        if self.estimate is None:
-            if fix is None or self.geometry is None:
-                return
-            self.start(fix, t_ns)
-            self.last_fix = stamp
-            self.get_logger().info(
-                f"filter started from a pose fix at x={fix[0]:.2f} y={fix[1]:.2f} yaw={fix[3]:.2f}"
+        fix = None
+        if obs.pose_valid:
+            o = obs.pose.pose
+            fix = pose_fix(
+                (o.position.x, o.position.y, o.position.z),
+                (o.orientation.x, o.orientation.y, o.orientation.z, o.orientation.w),
+                R_mc,
+                t_mc,
             )
-            self.publish(obs.header.stamp)
-            return  # start frame is not also pixel-updated (same centroids)
-        if self._advance_to(t_ns) < 0:
-            return  # older than the filter; frames arrive in stamp order, so this is a repeat
-        if self.geometry is None:
-            self.publish(obs.header.stamp)
-            return
-        draft = ekf.pixel_draft(
-            self.estimate,
-            self.layout,
+            t_map = R_mc @ np.array([o.position.x, o.position.y, o.position.z])
+            self.height = float(-t_map[2])
+
+        result = self.track.frame(
+            stamp.nanoseconds,
+            self.rover_command,
+            fix,
+            np.array([[c.x, c.y] for c in obs.centroids_px], dtype=float).reshape(-1, 2),
+            list(obs.led_ids),
             t_mc,
             R_mc,
-            self.geometry,
-            self.beacon_height,
-            *self.cam_pose_sigma,
+            self.bore_cam_geometry,
         )
-        innov = None
-        if len(obs.centroids_px):
-            centroids = np.array([[c.x, c.y] for c in obs.centroids_px], dtype=float)
-            led_ids = [int(i) for i in obs.led_ids] if len(obs.led_ids) else None
-            innov = ekf.pixel_innovation(
-                self.estimate, centroids, draft, self.gate_px, led_ids=led_ids
+
+        if result is None:
+            return
+        if result.lost:  # older than the filter; frames arrive in stamp order, so this is a repeat
+            self._log_lost()
+
+        if self.track.estimate is not None:
+            self.publish(obs.header.stamp, self.track.estimate)
+            self.publish_reprojection(
+                obs.header,
+                frame_reprojection(
+                    self.track.estimate,
+                    result.draft,
+                    result.innovation,
+                    self.layout,
+                    t_mc,
+                    R_mc,
+                    self.bore_cam_geometry,
+                    self.beacon_height,
+                ),
             )
-            if innov is not None:
-                self.estimate = ekf.apply(self.estimate, innov)
-                self.last_fix = stamp
-        self.publish(obs.header.stamp)
-        self.publish_reprojection(
-            obs.header,
-            frame_reprojection(
-                self.estimate,
-                draft,
-                innov,
-                self.layout,
-                t_mc,
-                R_mc,
-                self.geometry,
-                fix[2] if fix is not None else self.beacon_height,
-            ),
+
+    def publish_diagnostics(self) -> None:
+        """Publish command, observation, TF, and track-status rates."""
+        now = self.get_clock().now()
+        stamp = now.to_msg()
+        now_ns = now.nanoseconds
+        self._write_stream(
+            stamp,
+            now_ns,
+            "command",
+            self.command_rate,
+            min_hz=self.command_min_hz,
+            stall_s=1.0,
+            error_on_stall=True,
+            topic="/ugv/mavros/rc/in",
+        )
+        self._write_stream(
+            stamp,
+            now_ns,
+            "obs",
+            self.obs_rate,
+            min_hz=self.frame_min_hz,
+            stall_s=1.0,
+            error_on_stall=False,
+            topic="/uav/beacon/observation",
+        )
+        self._write_stream(
+            stamp,
+            now_ns,
+            "tf",
+            self.tf_rate,
+            min_hz=self.frame_min_hz,
+            stall_s=0.5,
+            error_on_stall=True,
+            miss=self._tf_miss,
+            camera_frame=self._camera_frame,
+            uav_frame=self.uav,
+        )
+        self._write_stream(
+            stamp,
+            now_ns,
+            "track",
+            self.track_rate,
+            min_hz=0.5 * self.status_hz,
+            stall_s=1.0,
+            error_on_stall=True,
+            topic="/ugv/track_status",
+            state=self.track.state(now_ns).name,
+        )
+
+    def _write_stream(
+        self,
+        stamp: TimeMsg,
+        now_ns: int,
+        name: str,
+        tracker: RateTracker,
+        *,
+        min_hz: float,
+        stall_s: float,
+        error_on_stall: bool,
+        miss: str = "",
+        **values: object,
+    ) -> None:
+        """Publish one stream from its tracker."""
+        rate = tracker.rate_hz(now_ns)
+        age = tracker.age_s(now_ns)
+        level, message = _diag_level(rate, age, min_hz, stall_s, error_on_stall=error_on_stall)
+        if miss and level != DiagnosticStatus.OK:
+            message = f"{message}; {miss}"
+        write_diagnostic(
+            self.diag_pub,
+            stamp,
+            name,
+            level,
+            message,
+            rate_hz=_rate_text(rate),
+            age_s=_age_text(age),
+            **values,
         )
 
     def publish_reprojection(self, header: Header, frame: FrameReprojection) -> None:
@@ -397,68 +491,8 @@ class UgvEstimator(Node):
         msg.rms_residual_px = frame.rms_residual_px
         self.reprojection_pub.publish(msg)
 
-    def _lose_if_stale(self, t_ns: int) -> bool:
-        """Clear the estimate after lost_after_s without an association. True when cleared."""
-        if self.estimate is None or self.last_fix is None:
-            return False
-        if t_ns - self.last_fix.nanoseconds <= self.lost_after_ns:
-            return False
-        self.estimate = None
-        self.get_logger().warn(
-            "track lost: no associated frame within lost_after_s; restarting from the next pose fix"
-        )
-        return True
-
-    def _predict_to(self, t_ns: int) -> tuple[ekf.Estimate, int] | None:
-        """Predict on the held RC command up to ``t_ns`` without mutating filter state."""
-        if self.estimate is None:
-            return None
-        steps = round((t_ns - self.t_ns) / self.dt_ns)
-        if steps < 0:
-            return None
-        est = self.estimate
-        for _ in range(steps):
-            est = ekf.predict(est, self.command, self.process)
-        return est, steps
-
-    def _advance_to(self, t_ns: int) -> int:
-        """Predict on the held RC command up to ``t_ns``. Returns steps, or -1 if stale."""
-        if self.estimate is None:
-            return 0
-        predicted = self._predict_to(t_ns)
-        if predicted is None:
-            return -1
-        self.estimate, steps = predicted
-        self.t_ns = t_ns
-        return steps
-
-    @staticmethod
-    def pose_fix(
-        obs: BeaconObservation, R_mc: np.ndarray, t_mc: np.ndarray
-    ) -> tuple[float, float, float, float]:
-        """Detector pose in the map: (x, y, z, yaw), yaw ENU from east toward north."""
-        o = obs.pose.pose
-        R_cb = quat_to_matrix(o.orientation.x, o.orientation.y, o.orientation.z, o.orientation.w)
-        p_map = R_mc @ np.array([o.position.x, o.position.y, o.position.z]) + t_mc
-        x_axis = R_mc @ R_cb[:, 0]
-        return float(p_map[0]), float(p_map[1]), float(p_map[2]), math.atan2(x_axis[1], x_axis[0])
-
-    def start(self, fix: tuple[float, float, float, float], t_ns: int) -> None:
-        """Start the filter from a detector pose fix."""
-        x, y, _, yaw = fix
-        state = self.process.initial(preload=self.command, X=x, Y=y, phi=yaw)
-        std = np.zeros(self.process.n)
-        for name, s in zip(POSE_NAMES, self.initial_std, strict=False):
-            std[self.process.names.index(name)] = s
-        estimate = ekf.with_calibration(ekf.Estimate(state.names, state.values, np.diag(std**2)))
-        mean = estimate.mean.copy()
-        mean[estimate.index("cam_sigma_px")] = self.cam_sigma_px
-        self.estimate = ekf.Estimate(estimate.names, mean, estimate.covariance)
-        self.t_ns = t_ns
-
-    def publish(self, stamp: TimeMsg, estimate: ekf.Estimate | None = None) -> None:
+    def publish(self, stamp: TimeMsg, e: ekf.Estimate) -> None:
         """Publish the car odometry and the map-to-car transform."""
-        e = self.estimate if estimate is None else estimate
         i = [e.index(n) for n in POSE_NAMES]
         X, Y, phi, v = (float(a) for a in e.mean[i])
         P = e.covariance[np.ix_(i, i)]
@@ -479,21 +513,14 @@ class UgvEstimator(Node):
     def publish_status(self) -> None:
         """Publish ACQUIRING / LOCKED / COASTING / LOST and the height above the beacon."""
         now = self.get_clock().now()
-        if self.estimate is not None:
-            self._lose_if_stale(now.nanoseconds)
+        self.track_rate.tick(now.nanoseconds)
+        self.track.check_lost(now.nanoseconds)
+        track_state = self.track.state(now.nanoseconds)
+        state = STATUS_OF[track_state]
+        last_fix_ns = self.track.last_fix_ns
         age_msg = None
-        if self.estimate is None:
-            state = TrackStatus.ACQUIRING if self.last_fix is None else TrackStatus.LOST
-            if self.last_fix is not None:
-                age_msg = (now - self.last_fix).to_msg()
-        else:
-            age = now - self.last_fix
-            age_msg = age.to_msg()
-            state = (
-                TrackStatus.LOCKED
-                if age.nanoseconds <= self.locked_hold_ns
-                else TrackStatus.COASTING
-            )
+        if last_fix_ns is not None:
+            age_msg = Duration(nanoseconds=now.nanoseconds - last_fix_ns).to_msg()
         self.status.publish(
             now.to_msg(),
             state=state,
@@ -501,36 +528,6 @@ class UgvEstimator(Node):
             height_above_beacon_m=self.height,
             height_variance_m2=-1.0,  # unmeasured
         )
-        if now.nanoseconds - self._last_diag_ns >= 1_000_000_000:
-            self._last_diag_ns = now.nanoseconds
-            state_names = {
-                TrackStatus.ACQUIRING: "ACQUIRING",
-                TrackStatus.LOCKED: "LOCKED",
-                TrackStatus.COASTING: "COASTING",
-                TrackStatus.LOST: "LOST",
-            }
-            if self.geometry is None:
-                level, msg = DiagnosticStatus.WARN, "waiting for camera_info"
-            elif state == TrackStatus.LOCKED:
-                level, msg = DiagnosticStatus.OK, "LOCKED"
-            elif state == TrackStatus.LOST:
-                level, msg = DiagnosticStatus.ERROR, "LOST"
-            else:
-                level, msg = DiagnosticStatus.WARN, state_names.get(state, str(state))
-            diag = DiagnosticStatus(
-                level=level,
-                name="ugv_estimator: track_status",
-                message=msg,
-                hardware_id="ugv",
-                values=[
-                    KeyValue(key="state", value=state_names.get(state, str(state))),
-                    KeyValue(
-                        key="camera_info", value="ok" if self.geometry is not None else "missing"
-                    ),
-                    KeyValue(key="height_above_beacon_m", value=f"{self.height:.2f}"),
-                ],
-            )
-            self.diag_pub.publish(DiagnosticArray(header=Header(stamp=now.to_msg()), status=[diag]))
 
 
 def main() -> None:

@@ -3,18 +3,17 @@
 from __future__ import annotations
 
 import math
-from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from evader_py.estimation import ekf
-from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model, Parameters, longitudinal_force
-from evader_py.estimation.defaults import example_parameters
+from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model, longitudinal_force
+from evader_py.estimation.defaults import ExampleParameters
 
 
-def _resisting() -> Parameters:
-    return replace(example_parameters(), motor_speed_gain=2.0, rolling_resistance=4.7, drag=3.1)
+def _resisting() -> ExampleParameters:
+    return ExampleParameters(motor_speed_gain=2.0, rolling_resistance=4.7, drag=3.1)
 
 
 def test_resistance_opposes_motion_in_both_directions_and_is_zero_at_rest() -> None:
@@ -30,13 +29,13 @@ def test_resistance_opposes_motion_in_both_directions_and_is_zero_at_rest() -> N
 
 def test_motor_speed_term_opposes_speed_in_reverse() -> None:
     """Reverse throttle while reversing is weakened by speed, not amplified (back-EMF sign)."""
-    p = replace(_resisting(), rolling_resistance=0.0, drag=0.0)
+    p = ExampleParameters(motor_speed_gain=2.0)
     assert longitudinal_force(-3.0, -1.0, p) > longitudinal_force(-0.5, -1.0, p)
     assert longitudinal_force(3.0, 1.0, p) < longitudinal_force(0.5, 1.0, p)
 
 
 def _coast(seconds: float) -> list[float]:
-    process = Model(example_parameters(), 1 / 30, KINEMATIC, RK2)
+    process = Model(ExampleParameters(), 1 / 30, KINEMATIC, RK2)
     state = process.initial()
     std = np.zeros(process.n)
     std[[process.names.index(n) for n in ("X", "Y", "phi", "v")]] = (0.05, 0.05, 0.02, 0.05)
@@ -59,7 +58,7 @@ def test_speed_disturbance_grows_position_std_on_a_stopped_coast() -> None:
 
 def test_speed_disturbance_mean_decays_and_moves_along_heading() -> None:
     """A disturbance moves X along the heading and decays with its time constant."""
-    process = Model(example_parameters(), 1 / 30, KINEMATIC, RK2)
+    process = Model(ExampleParameters(), 1 / 30, KINEMATIC, RK2)
     state = process.initial()
     estimate = ekf.with_calibration(
         ekf.Estimate(state.names, state.values, np.eye(process.n) * 1e-6)

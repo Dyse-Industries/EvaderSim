@@ -57,11 +57,11 @@ on_beacon_observation(obs, stamp):
 ## Verification & Tests
 
 - **Ideal host (`evader scenario`, 20 seeds):** NEES and NIS per DOF inside 95% band on ≥90% of counted steps; 0/20 wrong-LED-pair seeds.
-- **SITL & P1–P4 replay:** `ugv_estimator` runs under `companion.launch.py config:=sim`; offline bag replay and pooling follow [`../pipelines.md`](../pipelines.md).
+- **SITL & bag replay:** `ugv_estimator` runs under `companion.launch.py config:=sim`; offline bag analysis, replay, and fitting follow [`../model-learning.md`](../model-learning.md).
 
 ## Open Risks
 
-- `PROCESS_NOISE_STD`, `sigma_c = 0.3 px`, and `example_parameters()` are unmeasured bring-up values.
+- `PROCESS_NOISE_STD`, `sigma_c = 0.3 px`, and `ExampleParameters` are unmeasured bring-up values.
 - Rodrigues wrap near 180° nadir viewing on `correct_pose`.
 - Calibration states (`with_calibration`, `/ugv/model_param`) are not wired into the node.
 
@@ -72,7 +72,7 @@ on_beacon_observation(obs, stamp):
 
 ## Notebooks
 
-- **Analysis demo** (`analysis/notebooks/estimator.ipynb`): Follows the four-section `runs/<run_id>/` and `groups/<group_id>/` skeleton via `evader-py` (bag replay or `evader scenario` ideal-model run with provenance banner, `/ugv/odom` vs. truth shaded by `/ugv/track_status`, `1σ`/`2σ` envelopes, NEES/NIS against `χ²(2)`/`χ²(6)` with gate-conditioned `γ(τ, m)` toggle, candidate comparison, and `grade/verdict.json`).
+- **Analysis notebook** (`analysis/notebooks/estimator.ipynb`): Prints one run's `estimator` stats file (Q, R, gate, track thresholds, NEES/NIS fractions, innovation variance fit) and `stats/mission.json`.
 - **Sizing & tuning** (`analysis/tuning/`): Manual implementation of filter tuning before automation:
   - `PROCESS_NOISE_STD` (**Model + Bag Replay** across 20-seed `evader scenario` and 3–5 s / 30 s coast bags until NEES/DOF is inside 95% $\chi^2$ on $\ge 90\%$ of steps) and `initial_std` (**Model + Bag** matched to `detector.json` `noise.pose_std`).
   - Gating (`gate_px` and frame NIS $\chi^2_{0.999}(2m)$ / split 2-DOF + 6-DOF) and reseed rule `N` (`30`–`60` consecutive rejections + pose stability) (**Model + Bag Replay** against 15–30 px spike tests, $\gamma(\tau, m)$ contraction bounds, `0/20` wrong-LED-pair seeds, and nominal tilted bags).

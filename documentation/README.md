@@ -1,6 +1,6 @@
 # Documentation
 
-Start the sim first: [`quickstart.md`](quickstart.md). What the three pipelines compute, and which numbers are verdicts, is [`pipelines.md`](pipelines.md).
+Start the sim first: [`quickstart.md`](quickstart.md). How each model extracts bag data, replays flight code, and fits parameters is [`model-learning.md`](model-learning.md).
 
 ## Overview
 
@@ -9,7 +9,7 @@ Start the sim first: [`quickstart.md`](quickstart.md). What the three pipelines 
 | [`quickstart.md`](quickstart.md) | Docker build, browser driving session, rqt, and smoke/track tests |
 | [`roadmap.md`](roadmap.md) | High-level project priorities: ConOps scenario gymnasium, operator training UI, fitting, and autonomy |
 | [`system.md`](system.md) | The stack that runs and component boundaries |
-| [`pipelines.md`](pipelines.md) | Scored sim, bag replay, and the host runner |
+| [`model-learning.md`](model-learning.md) | Model-by-model bag analysis, replay, automated fitting, and host runner |
 | [`compose.md`](compose.md) | Docker Compose files, profiles, services, images, ports and raw commands |
 
 ## Design & research

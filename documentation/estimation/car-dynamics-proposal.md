@@ -62,7 +62,7 @@ step(state, (steer_cmd, throttle_cmd), dt):
 
 ## Notebooks
 
-- **Analysis demo** (`analysis/notebooks/car.ipynb`): Follows the four-section `runs/<run_id>/` and `groups/<group_id>/` skeleton via `evader-py` (open-loop `rk2_kinematic` / `rk2_dynamic` rollout fan over `truth.jsonl`, `pos_rmse_m` / `heading_rmse_rad` / `final_drift_m` and 1-step residuals vs. speed and throttle sign, and P3 MC rollout fan ranked in `verdicts/car.json`).
+- **Analysis notebook** (`analysis/notebooks/car.ipynb`): Prints one run's `car` stats file (coefficients, speed and turn-rate metrics, kinematic step residual) and the declared example and heavy rover tables.
 - **Sizing & tuning** (`analysis/tuning/`): Manual implementation of car dynamics fitting before automation (`l_f`, `l_r`, `m`, `I_z`, `mot_slewrate`, `atc_accel_max`, `atc_decel_max`, and `rc_mapping.json` remain `Pre: Declare` inputs from chassis specs and ArduRover `.parm`):
   - `tau_steer`, `tau_throttle`, `delay_steps`, `steer_gain`, `throttle_gain`, `esc_deadzone` (**Bench + Bag** step/chirp RC logs, fit separately for `Manual` vs. `Guided`).
   - `C_m1`, `C_m2`, `C_r`, `C_d` (**Bag** multi-window open-loop rollout fits over straight-line accel and coast-down logs, validated across 2–3+ diverse bags).

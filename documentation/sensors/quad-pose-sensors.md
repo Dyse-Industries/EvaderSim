@@ -39,5 +39,5 @@ reported_pose(p_true, R_true):
 
 ## Notebooks
 
-- **Analysis demo** (`analysis/notebooks/quad.ipynb`): Follows the four-section `runs/<run_id>/` and `groups/<group_id>/` skeleton via `evader-py` (MAVROS/TF `p_rep`, `R_rep` vs. `truth.jsonl`, `bias_att_run` / `pos_rmse_m` / `att_rmse_rad`, attitude-vs-reprojection lag cross-correlation, and pooled `models/quad.json` / `run_placement.json`).
+- **Analysis notebook** (`analysis/notebooks/quad.ipynb`): Prints one run's `quad` stats file (`tau_s`, drag, tilt cap, navigation noise, tilt and height metrics) and the bag's topic counts.
 - **Sizing & tuning** (`analysis/tuning/`): Manual implementation of sensor noise fitting before automation—`noise.att_noise_std_rad` and `noise.pos_noise_std_m` (**Bench** static IMU/EKF3 logs in `Pre: Fit`, pooled with **Bag** flight residuals in `Post: P2 Pool`), and per-run `bias_att_run` on $SO(3)$ (**Bag** in `P1 Analyze`).

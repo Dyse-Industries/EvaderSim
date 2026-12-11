@@ -21,7 +21,7 @@ import logging
 import math
 from pathlib import Path
 
-from evader_py.estimation.defaults import bore_camera
+from evader_py.estimation.defaults import BoreCamera
 
 log = logging.getLogger(__name__)
 
@@ -92,7 +92,7 @@ def _load(folder: str) -> dict:
         summary = json.load(f)
     with (root / "run.json").open() as f:
         manifest = json.load(f)
-    g = bore_camera()
+    g = BoreCamera()
     quad_user = next(c["detail"] for c in manifest["control_intervals"] if c["vehicle"] == "quad")
     recorded = manifest.get("camera_px")
     camera = recorded or {"w": g.width, "h": g.height, "f": g.f_px, "cx": g.cx, "cy": g.cy}

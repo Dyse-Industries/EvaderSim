@@ -32,7 +32,6 @@ from evader_py.estimation.ekf_measurement import (
 from evader_py.estimation.ekf_measurement import (
     _body_in_optical as beacon_rotation,
 )
-from evader_py.geom.param_provenance import Record
 from evader_py.geom.pinhole_frames import (
     CameraGeometry,
     numerical_jacobian,
@@ -44,8 +43,6 @@ from evader_py.geom.pinhole_frames import (
 # ea2b92459a12e04c rectangle group (det residual mean ~4.1 px; prior sizing-note
 # 0.3 was detector-only and left NEES far too low).
 BRINGUP_SIGMA_C_PX = 4.1
-SIGMA_SOURCE = "group centroid residual std, ea2b92459a12e04c rectangle follow bags; was camera-localization-sizing.md 0.3"
-GUESS_SOURCE = "bring-up scale; tune on field and sim runs; not a measurement"
 
 # Initial standard deviation of a calibration name. Not added on a predict.
 _PRIOR_STD = {
@@ -77,13 +74,6 @@ PROCESS_NOISE_STD = {
     "phi": 0.1,  # rad/√s
     "v": 0.2,  # (m/s)/√s
 }
-
-# Camera-pose term of the pixel R, (u, v) px: base + per-radian of quad tilt. Fitted on the
-# 11:37, 13:10 and 13:19 sim bags of 2026-12-08 (u 5.5-6.7 + 20-31 tilt, v 3.4-4.8 + 7-15 tilt):
-# the quad's reported attitude is ~1 degree off and worse under lean, which shifts every LED
-# alike. With the true quad pose the shift is gone (3.4 / 0.2 px). Sim values, not the field's.
-CAMERA_POSE_SIGMA_PX = (6.0, 4.0)
-CAMERA_POSE_SIGMA_PER_RAD_PX = (25.0, 11.0)
 
 # Speed disturbance: a first-order Gauss-Markov speed along the heading that the car model
 # does not know about (creep at zero throttle, slope, trim). Filter only; the plant never has it.
@@ -301,20 +291,6 @@ def apply(estimate: Estimate, innov: Innovation) -> Estimate:
     return Estimate(estimate.names, corrected, posterior)
 
 
-def update(
-    estimate: Estimate,
-    measurement: np.ndarray,
-    predicted: np.ndarray,
-    measurement_noise: np.ndarray,
-    measurement_jacobian: np.ndarray,
-) -> Estimate:
-    """Measurement update. ``measurement_noise`` is ``R``, not ``H P Hᵀ + R``."""
-    return apply(
-        estimate,
-        innovation(estimate, measurement, predicted, measurement_noise, measurement_jacobian),
-    )
-
-
 def pixel_draft(
     estimate: Estimate,
     points_body: np.ndarray,
@@ -387,22 +363,6 @@ def pixel_innovation(
         draft.jacobian[index],
         pairs,
     )
-
-
-def correct_pixels(
-    estimate: Estimate,
-    centroids_px: np.ndarray,
-    draft: PixelUpdate | NoMeasurement,
-    gate_px: float,
-    led_ids: Sequence[int] | None = None,
-) -> Estimate:
-    """Update on associated centroids (by ``led_ids`` when given, else ``gate_px``).
-
-    A predicted LED with no centroid, and a centroid with no LED, are omitted.
-    ``NoMeasurement``, or a frame in which nothing associates, leaves the estimate.
-    """
-    innov = pixel_innovation(estimate, centroids_px, draft, gate_px, led_ids=led_ids)
-    return estimate if innov is None else apply(estimate, innov)
 
 
 # Chi-square 95% quantile for 6 residual degrees of freedom (pose translation + rotation).
@@ -494,15 +454,6 @@ def pose_innovation(
         noise,
         jacobian,
     )
-
-
-def review_records(estimate: Estimate, fixed: Sequence[Record] = ()) -> tuple[Record, ...]:
-    """State means, then the fixed inputs the caller supplies."""
-    rows = [
-        Record(name, f"{value:g}", "", "state", "", "filter mean")
-        for name, value in zip(estimate.names, estimate.mean, strict=False)
-    ]
-    return tuple(rows) + tuple(fixed)
 
 
 def _aligned(estimate: Estimate, process: Model) -> None:

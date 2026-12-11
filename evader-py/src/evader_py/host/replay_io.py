@@ -68,3 +68,78 @@ def list_valid_replays(runs_root: Path) -> list[Path]:
     if not runs_root.is_dir():
         return []
     return sorted(path for path in runs_root.iterdir() if is_valid_replay(path))
+
+
+RUNS_ROOT = Path("sim/results/analysis/runs")
+
+
+def describe_runs(runs_root: Path = RUNS_ROOT) -> str:
+    """One line per valid run, oldest first: stamp, then scenario name."""
+    return "\n".join(
+        f"{path.name}  {replay_id(path).removeprefix(path.name + '_')}"
+        for path in list_valid_replays(runs_root)
+    )
+
+
+def pick_run(stamp: str | None = None, runs_root: Path = RUNS_ROOT) -> Path:
+    """``runs_root / stamp``, or the newest valid run when ``stamp`` is None."""
+    if stamp:
+        return runs_root / stamp
+    runs = list_valid_replays(runs_root)
+    if not runs:
+        raise FileNotFoundError(f"no valid runs under {runs_root}")
+    return runs[-1]
+
+
+def bag_dir(replay_dir: Path) -> Path:
+    """Bag folder that ``source.json`` names, relative to the repo root.
+
+    The sim containers mount ``sim/results`` at ``/sim/results``.
+    """
+    path = json.loads((replay_dir / "source.json").read_text())["path"]
+    return Path(path.removeprefix("/"))
+
+
+def describe_stats(replay_dir: Path, *names: str) -> str:
+    """``stats/models/<name>.json`` per name (``mission`` is ``stats/mission.json``).
+
+    One ``key  value`` line per leaf; nested keys are joined with dots.
+    """
+    sections = []
+    for name in names:
+        rel = "stats/mission.json" if name == "mission" else f"stats/models/{name}.json"
+        rows = _leaves(json.loads((replay_dir / rel).read_text()))
+        width = max(len(key) for key, _ in rows)
+        sections.append("\n".join([rel, *(f"  {key:<{width}}  {value}" for key, value in rows)]))
+    return "\n\n".join(sections)
+
+
+def _leaves(node: Any, prefix: str = "") -> list[tuple[str, str]]:
+    if isinstance(node, dict):
+        items = node.items()
+    elif isinstance(node, list) and node:
+        items = enumerate(node)
+    else:
+        text = f"{round(node, 9) + 0.0:.6g}" if isinstance(node, float) else str(node)
+        return [(prefix, text)]
+    return [row for key, child in items for row in _leaves(child, f"{prefix}.{key}".lstrip("."))]
+
+
+def describe_bag(bag: Path) -> str:
+    """Duration, then message count per topic, from the bag's ``metadata.yaml``."""
+    import yaml
+
+    info = yaml.safe_load((bag / "metadata.yaml").read_text())["rosbag2_bagfile_information"]
+    topics = sorted(
+        (entry["topic_metadata"]["name"], entry["message_count"])
+        for entry in info["topics_with_message_count"]
+    )
+    seconds = info["duration"]["nanoseconds"] / 1e9
+    head = f"{bag.name}: {seconds:.1f} s, {info['message_count']} messages"
+    return "\n".join([head, *(f"{count:>8}  {name}" for name, count in topics)])
+
+
+def describe_config(path: Path, *nodes: str) -> str:
+    """The blocks of a ROS parameter file for ``nodes``, with their comments."""
+    blocks = path.read_text().split("\n\n")
+    return "\n\n".join(b for b in blocks if any(f"\n{n}:\n" in f"\n{b}\n" for n in nodes))

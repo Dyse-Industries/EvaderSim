@@ -166,5 +166,5 @@ With default airborne `HOVER` (§1) and rover `RELEASE` (§3) in place:
 
 ## Notebooks
 
-- **Analysis demo** (`analysis/notebooks/follow.ipynb`): Follows the four-section `runs/<run_id>/` and `groups/<group_id>/` skeleton via `evader-py` (top-down UAV-vs-UGV replay with `/ugv/track_status` and camera FOV footprint, target-in-FOV retention and `COASTING` → `LOCKED` vs. `LOST` checks, and pooled `stats/mission.json` / `grade/verdict.json`).
+- **Analysis notebook** (`analysis/notebooks/follow.ipynb`): Prints one run's `follow` stats file and `stats/mission.json`, and the goal server and setpoint controller config blocks.
 - **Sizing & tuning** (`analysis/tuning/`): Viewing-follow gain, standoff distance, and re-acquisition timeout tuning.

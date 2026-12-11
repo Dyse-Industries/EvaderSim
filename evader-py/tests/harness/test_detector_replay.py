@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -23,7 +22,7 @@ from evader_py.estimation.car_dynamics import State
 from evader_py.estimation.defaults import (
     SIM_LED_LAYOUT_BODY,
     SIM_LED_TRIANGLES,
-    bore_camera,
+    BoreCamera,
 )
 from evader_py.estimation.ekf_measurement import beacon_pose, predict_pixels
 from evader_py.geom.pinhole_frames import CameraGeometry, load_beacon, load_camera
@@ -83,9 +82,7 @@ def _replay_folders(root: Path) -> list[Path]:
 
 def _geometry(params: dict) -> CameraGeometry:
     intr = params["camera_intrinsics"]
-    base = bore_camera()
-    return replace(
-        base,
+    return BoreCamera(
         f_px=float(intr["fx"]),
         cx=float(intr["cx"]),
         cy=float(intr["cy"]),
@@ -200,7 +197,7 @@ def _score_folder(folder: Path) -> dict[str, float]:
 @pytest.mark.p1
 def test_detector_blank_image_is_negative_control() -> None:
     """Blank IR must not invent a beacon pose."""
-    geom = bore_camera()
+    geom = BoreCamera()
     img = np.zeros((geom.height, geom.width), np.uint8)
     pts, sol = _detect(img, geom.matrix(), np.zeros(5))
     assert pts.shape == (0, 2)

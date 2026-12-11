@@ -9,10 +9,10 @@ truth because bags omit raw RGB and the oracle LED CoM is projected offline.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
 
 import numpy as np
 
+from evader_py.estimation.beacon_detector import quat_to_matrix
 from evader_py.estimation.car_dynamics import (
     KINEMATIC,
     RK2,
@@ -23,8 +23,8 @@ from evader_py.estimation.car_dynamics import (
 )
 from evader_py.estimation.defaults import (
     SIM_LED_LAYOUT_BODY,
+    BoreCamera,
     RoverPlatform,
-    bore_camera,
     rover_platform,
 )
 from evader_py.estimation.ekf import (
@@ -32,20 +32,15 @@ from evader_py.estimation.ekf import (
     PROCESS_NOISE_STD,
     Estimate,
     Innovation,
-    apply,
-    pixel_draft,
-    pixel_innovation,
-    predict,
-    with_calibration,
 )
 from evader_py.estimation.ekf_measurement import NoMeasurement, camera_in_map, predict_pixels
 from evader_py.estimation.rc_mapping import RcChannel, manual_command
+from evader_py.estimation.track import POSE_NAMES, RoverTrack, TrackConfig, pose_fix
 from evader_py.geom.pinhole_frames import CameraGeometry, body_rotation, make_camera, optical_mount
 from evader_py.guidance import viewing_follow as follow
 from evader_py.guidance.fpv_zoom_center import ZoomCenter, image_rate_from_rel_enu
 from evader_py.host.stats import consistency, tracking
 
-POSE_NAMES = ("X", "Y", "phi", "v")
 NEES_NAMES = ("X", "Y", "phi")
 
 
@@ -365,7 +360,7 @@ def _fpv_geometry() -> CameraGeometry:
         math.pi / 3.0,
         np.array([0.0, 0.0, -0.05]),
         optical_mount(0.0, math.pi / 2.0, 0.0),
-        "FPV bore RGB 640×360, 60° HFOV; same downcam mount as bore_camera()",
+        "FPV bore RGB 640×360, 60° HFOV; same downcam mount as BoreCamera()",
     )
 
 
@@ -446,10 +441,25 @@ def _truth_image_rate(truth: dict, index: int, fx: float, fy: float) -> tuple[fl
 def _filter_rows(
     data: dict, params: dict, geometry: CameraGeometry, process: Model
 ) -> tuple[list[dict], int, int]:
-    lost_ns = round(float(params["lost_after_s"]) * 1e9)
     platform = _platform_from_params(params)
-    layout = np.asarray(params.get("led_positions_body_m", platform.led_layout_body), float)
-    run = _Run(None, 0, None, 0)
+    base, per_rad = _camera_pose_sigma(params)
+    track = RoverTrack(
+        process,
+        TrackConfig(
+            layout_body=np.asarray(
+                params.get("led_positions_body_m", platform.led_layout_body), float
+            ),
+            beacon_height_m=float(params["beacon_height_m"]),
+            gate_px=float(params["gate_px"]),
+            cam_sigma_px=_cam_sigma(params),
+            initial_std=tuple(float(v) for v in params["initial_std"]),
+            lost_after_s=float(params["lost_after_s"]),
+            locked_hold_s=float(params.get("locked_hold_s", 1.5)),
+            camera_pose_sigma_px=base,
+            camera_pose_sigma_per_rad_px=per_rad,
+            process_noise_std=_process_noise(params),
+        ),
+    )
     rows: list[dict] = []
     skipped = 0
     for obs in data["obs"]:
@@ -457,114 +467,36 @@ def _filter_rows(
         if cam is None:
             skipped += 1
             continue
-        rotation, translation, base = cam
+        rotation, translation, base_position = cam
         command = _command_at(data, params, obs["t_ns"])
-        started = _advance(run, obs, rotation, translation, command, process, params, lost_ns)
-        if run.estimate is None:
-            continue
-        draft = pixel_draft(
-            run.estimate,
-            layout,
+        fix = (
+            pose_fix(obs["pose_xyz"], obs["pose_quat"], rotation, translation)
+            if obs["pose_valid"]
+            else None
+        )
+        result = track.frame(
+            obs["t_ns"],
+            command,
+            fix,
+            np.asarray(obs["centroids"], float).reshape(-1, 2),
+            obs.get("led_ids"),
             translation,
             rotation,
             geometry,
-            float(params["beacon_height_m"]),
-            *_camera_pose_sigma(params),
         )
-        innov = _update(run.estimate, obs, draft, float(params["gate_px"]), started)
-        if innov is not None:
-            run.estimate = apply(run.estimate, innov)
-            run.last_fix = obs["t_ns"]
+        if result is None or track.estimate is None:
+            continue
         rows.append(
             _filter_row(
-                run.estimate, obs, started, innov, draft, (rotation, translation, base, command)
+                track.estimate,
+                obs,
+                result.started,
+                result.innovation,
+                result.draft,
+                (rotation, translation, base_position, command),
             )
         )
-    return rows, skipped, run.losses
-
-
-@dataclass
-class _Run:
-    """Bookkeeping the filter carries from one observation to the next."""
-
-    estimate: Estimate | None
-    t_ns: int
-    last_fix: int | None
-    losses: int
-
-
-def _advance(
-    run: _Run,
-    obs: dict,
-    rotation: np.ndarray,
-    translation: np.ndarray,
-    command: tuple[float, float],
-    process: Model,
-    params: dict,
-    lost_ns: int,
-) -> bool:
-    """Predict up to this frame, or start from the detector fix. True when this frame starts a lock."""
-    if (
-        run.estimate is not None
-        and run.last_fix is not None
-        and obs["t_ns"] - run.last_fix > lost_ns
-    ):
-        run.estimate = None
-        run.losses += 1
-    if run.estimate is None:
-        return _start(run, obs, rotation, translation, command, process, params)
-    steps = round((obs["t_ns"] - run.t_ns) / round(process.dt * 1e9))
-    if steps < 0:
-        run.estimate = None
-        return False
-    process_noise = _process_noise(params)
-    for _ in range(steps):
-        run.estimate = predict(run.estimate, command, process, process_noise_std=process_noise)
-    run.t_ns = obs["t_ns"]
-    return False
-
-
-def _start(
-    run: _Run,
-    obs: dict,
-    rotation: np.ndarray,
-    translation: np.ndarray,
-    command: tuple[float, float],
-    process: Model,
-    params: dict,
-) -> bool:
-    """Start a lock from the detector pose. False when this frame has no pose fix."""
-    fix = _detector_fix(obs, rotation, translation) if obs["pose_valid"] else None
-    if fix is None:
-        run.estimate = None
-        return False
-    x, y, _, yaw = fix
-    state = process.initial(preload=command, X=x, Y=y, phi=yaw)
-    std = np.zeros(process.n)
-    for name, scale in zip(POSE_NAMES, params["initial_std"], strict=True):
-        std[process.names.index(name)] = scale
-    estimate = with_calibration(Estimate(state.names, state.values, np.diag(std**2)))
-    mean = estimate.mean.copy()
-    mean[estimate.index("cam_sigma_px")] = _cam_sigma(params)  # the node's start() does the same
-    run.estimate = Estimate(estimate.names, mean, estimate.covariance)
-    run.t_ns = obs["t_ns"]
-    run.last_fix = obs["t_ns"]
-    return True
-
-
-def _update(
-    estimate: Estimate, obs: dict, draft: object, gate_px: float, started: bool
-) -> Innovation | None:
-    if started or not obs["centroids"]:
-        return None
-    led_ids = obs.get("led_ids")
-    return pixel_innovation(
-        estimate,
-        np.asarray(obs["centroids"], float),
-        draft,
-        gate_px,
-        led_ids=led_ids if led_ids else None,
-    )
+    return rows, skipped, track.losses
 
 
 def _filter_row(
@@ -732,16 +664,13 @@ def _position_stats(error: np.ndarray) -> dict:
 
 def _geometry(camera: dict | None) -> CameraGeometry:
     if camera is None:
-        nominal = bore_camera()
-        return replace(nominal, source="bore_camera(); the bag has no CameraInfo")
-    return replace(
-        bore_camera(),
+        return BoreCamera(source="BoreCamera(); the bag has no CameraInfo")
+    return BoreCamera(
         width=int(camera["width"]),
         height=int(camera["height"]),
         f_px=float(camera["fx"]),
         cx=float(camera["cx"]),
         cy=float(camera["cy"]),
-        dist=None,
         source=f"CameraInfo {camera['frame_id']}",
     )
 
@@ -763,10 +692,10 @@ def _camera_at(
     if base_pose is None:
         return None
     translation = np.array(base_pose[0], float)
-    rotation = _quat_matrix(*_quat_at(data["tf"], t_ns))
+    rotation = quat_to_matrix(*_quat_at(data["tf"], t_ns))
     base = translation.copy()
     for hop in reversed(chain):
-        hop_r = _quat_matrix(*hop["quat"])
+        hop_r = quat_to_matrix(*hop["quat"])
         translation = rotation @ np.array(hop["xyz"], float) + translation
         rotation = rotation @ hop_r
     return rotation, translation, base
@@ -819,30 +748,6 @@ def _command_at(data: dict, params: dict, t_ns: int) -> tuple[float, float]:
         steer,
         throttle,
         bool(params["steering_reversed_when_reversing"]),
-    )
-
-
-def _detector_fix(
-    obs: dict, rotation: np.ndarray, translation: np.ndarray
-) -> tuple[float, float, float, float] | None:
-    body = _quat_matrix(*obs["pose_quat"])
-    point = rotation @ np.array(obs["pose_xyz"], float) + translation
-    axis = rotation @ body[:, 0]
-    return (
-        float(point[0]),
-        float(point[1]),
-        float(point[2]),
-        math.atan2(float(axis[1]), float(axis[0])),
-    )
-
-
-def _quat_matrix(x: float, y: float, z: float, w: float) -> np.ndarray:
-    return np.array(
-        [
-            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
-        ]
     )
 
 

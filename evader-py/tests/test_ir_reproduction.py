@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import math
-from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from evader_py.estimation.beacon_detector import detect_leds
 from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model
-from evader_py.estimation.defaults import SIM_LED_LAYOUT_BODY, bore_camera, example_parameters
+from evader_py.estimation.defaults import SIM_LED_LAYOUT_BODY, BoreCamera, ExampleParameters
 from evader_py.estimation.ekf_measurement import predict_pixels
 from evader_py.estimation.ir_reproduction import (
     LedSpotModel,
@@ -25,7 +24,7 @@ DOWN = np.array([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]])  # optica
 
 
 def _geometry():  # noqa: ANN202
-    return replace(bore_camera(), dist=None)
+    return BoreCamera()
 
 
 def _camera(altitude_m: float) -> np.ndarray:
@@ -50,7 +49,7 @@ def test_reproduction_has_the_raw_frame_shape_and_background() -> None:
 
 def test_led_centroids_match_the_estimator_pixel_prediction() -> None:
     """Disk centroids sit on the estimator's predicted pixels, LED for LED."""
-    process = Model(example_parameters(), 1 / 30, KINEMATIC, RK2)
+    process = Model(ExampleParameters(), 1 / 30, KINEMATIC, RK2)
     state = process.initial(preload=(0.0, 0.0), X=POSE[0], Y=POSE[1], phi=POSE[2])
     prediction = predict_pixels(
         state, SIM_LED_LAYOUT_BODY, _camera(20.0), DOWN, _geometry(), HEIGHT

@@ -24,7 +24,7 @@ step(state, (v_cmd_enu, yaw_rate_cmd), dt):
 ```
 
 - **Two poses:** The filter and guidance read only `ReportedPose`; `PlantState` is truth-only.
-- **Camera pose:** Bore camera mounts directly on `R_plant` / `R_rep` via `bore_camera()`.
+- **Camera pose:** Bore camera mounts directly on `R_plant` / `R_rep` via `BoreCamera()`.
 - **Omitted:** Wind, vibration, timestamp error, ground effect, takeoff.
 
 ## Provisional SITL Lean Envelope
@@ -49,5 +49,5 @@ Measured on Gazebo / ArduCopter (`2026-12-04_19-27-34`, not field-validated):
 
 ## Notebooks
 
-- **Analysis demo** (`analysis/notebooks/quad.ipynb`): Follows the four-section `runs/<run_id>/` and `groups/<group_id>/` skeleton via `evader-py` (MAVROS/TF `p_rep`, `R_rep` vs. `truth.jsonl` alongside pursuit lean, `bias_att_run` / `pos_rmse_m` / `att_rmse_rad` checks with attitude-vs-reprojection lag cross-correlation, and pooled `models/quad.json` / `run_placement.json`).
+- **Analysis notebook** (`analysis/notebooks/quad.ipynb`): Prints one run's `quad` stats file (`tau_s`, drag, tilt cap, navigation noise, tilt and height metrics) and the bag's topic counts.
 - **Sizing & tuning** (`analysis/tuning/`): Thrust/torque constant calibration and lean-envelope sizing.

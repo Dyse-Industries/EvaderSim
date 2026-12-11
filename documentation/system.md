@@ -2,7 +2,7 @@
 
 The running system is one companion ROS 2 graph inside the SITL container stack. A quad (ArduCopter) flies over a 1/8 scale car (ArduRover) with no GPS. The quad's bore IR camera sees a 4-LED infrared beacon on the car's roof, and the companion turns each frame into the car's pose in the map frame. The same companion image runs on the Raspberry Pi 5; sim and field differ only by `config:=sim` or `config:=field`. Evasion and traversal planning are off-board too: they will run on the quad's companion, never on the rover.
 
-To run a procedure, follow [`quickstart.md`](quickstart.md). What a result means is [`pipelines.md`](pipelines.md). The rqt layout is [`../ros/src/evader_companion/perspectives/evadersim.perspective`](../ros/src/evader_companion/perspectives/evadersim.perspective).
+To run a procedure, follow [`quickstart.md`](quickstart.md). What a result means is [`model-learning.md`](model-learning.md). The rqt layout is [`../ros/src/evader_companion/perspectives/evadersim.perspective`](../ros/src/evader_companion/perspectives/evadersim.perspective).
 
 ## The stack that runs
 
@@ -53,6 +53,6 @@ flowchart LR
 - **The car estimate.** `beacon_detector` solves the beacon pose in the camera optical frame. `ugv_estimator` runs `evader_py.estimation.ekf`: it starts from that pose in the map, predicts on the car's RC command, and updates from associated LED centroids. `/ugv/odom` is the filter mean. See [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md).
 - **The quad.** `uav_mission` is the sole `FollowCar` client (auto-start, operator UI, tests). `uav_goal_server` is the MAVROS server: one goal at a time, GUIDED, arm, takeoff, and land. `uav_setpoint_controller` is the only publisher of position and velocity setpoints, and only while the goal has activated it. A lost track does not end the goal. A low battery on either vehicle does. Taking the sticks moves an armed Guided quad to Loiter without landing; operator cancel-and-land cancels the goal so the server lands.
 - **The algorithms** the nodes call live in `evader-py` and are imported, not copied. See [`../evader-py/README.md`](../evader-py/README.md).
-- **The boundary.** The companion does not see ground truth. The rule is [`pipelines.md`](pipelines.md).
+- **The boundary.** The companion does not see ground truth. The rule is [`model-learning.md`](model-learning.md).
 
 The index is [`README.md`](README.md). Open items are [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md#open-items).

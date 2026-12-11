@@ -2,7 +2,7 @@
 
 ## Baseline
 
-The companion stack (`beacon_detector`, `ugv_estimator`, `uav_goal_server`, `uav_setpoint_controller`, `uav_mission`, `evader_operator`) closes the loop on `FollowCar` in SITL using a 4-LED IR beacon, kinematic car prediction with pixel-centroid EKF updates, and bring-up gains/covariances ([`system.md`](system.md), [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md#open-items)). Host tooling (`evadersim` and `evader`) runs smoke/track checks, closed-path sweeps, bag replay, parameter pooling, Monte Carlo sampling, and grading ([`pipelines.md`](pipelines.md)).
+The companion stack (`beacon_detector`, `ugv_estimator`, `uav_goal_server`, `uav_setpoint_controller`, `uav_mission`, `evader_operator`) closes the loop on `FollowCar` in SITL using a 4-LED IR beacon, kinematic car prediction with pixel-centroid EKF updates, and bring-up gains/covariances ([`system.md`](system.md), [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md#open-items)). Host tooling (`evadersim` and `evader`) runs smoke/track checks, closed-path sweeps, per-model bag analysis, flight-code replay, and automated parameter fitting ([`model-learning.md`](model-learning.md)).
 
 The future projects below are ordered by priority and dependency.
 
@@ -61,7 +61,7 @@ Expand the early training slice in [`evader_operator`](../ros/src/evader_operato
 
 ## 3. Parameter Fitting, Outdoor IR Model & High-Speed Estimation
 
-Push beacon detection, state estimation, and quad following from slow bring-up speeds to full dynamic and outdoor envelopes using [`pipelines.md`](pipelines.md) (`evader design`, `analyze`, `score`).
+Push beacon detection, state estimation, and quad following from slow bring-up speeds to full dynamic and outdoor envelopes using [`model-learning.md`](model-learning.md).
 
 - **Outdoor 850 nm IR camera & sun/smear sensor model:** Simulate narrowband 850 nm IR image formation with solar background, specular glint, exposure/saturation clipping, shot/read noise, and motion smear under software rendering ([`ir-camera-beacon-model.md`](sensors/ir-camera-beacon-model.md), `perception/research/ir-beacon-sun-sensor-model.json`). Clean-sim passes do not accept the outdoor IR design. *Open architecture choice:* C++ Gazebo sensor/render plugin vs. Python image-degradation node.
 - **System identification (`Pre: Declare → Fit → Synthesize`):** Replace placeholder car and sensor parameters with fitted descriptors (`models/*.json`)—dynamic single-track tire/mass/inertia parameters and steering/throttle delay + lag ([`car-dynamics-proposal.md`](estimation/car-dynamics-proposal.md)), RC PWM-to-command calibration, camera extrinsics, and empirically calibrated process/measurement noise covariances.

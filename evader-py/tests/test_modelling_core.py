@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -20,8 +19,8 @@ from evader_py.estimation.car_dynamics import (
 )
 from evader_py.estimation.defaults import (
     SIM_LED_LAYOUT_BODY,
-    bore_camera,
-    example_parameters,
+    BoreCamera,
+    ExampleParameters,
 )
 from evader_py.estimation.ekf import _POSE_STD, PROCESS_NOISE_STD, load_estimator, save_estimator
 from evader_py.estimation.rc_mapping import load_rc_mapping, save_rc_mapping
@@ -119,18 +118,18 @@ def test_descriptor_hashes_weights_verification(tmp_path: Path) -> None:
 def test_per_model_io_strict_validation(tmp_path: Path) -> None:
     """Typed model consumers round-trip cleanly and raise on missing required fields."""
     car_path = tmp_path / "car.json"
-    save_car(example_parameters(), car_path, dt_s=0.05)
+    save_car(ExampleParameters(), car_path, dt_s=0.05)
     params, dt_s, desc = load_car(car_path)
     assert dt_s == pytest.approx(0.05)
-    assert params.mass == pytest.approx(example_parameters().mass)
+    assert params.mass == pytest.approx(ExampleParameters().mass)
     assert desc["name"] == "car"
 
-    broken_car = car_descriptor(example_parameters())
+    broken_car = car_descriptor(ExampleParameters())
     del broken_car["params"]["mass_kg"]
     with pytest.raises(KeyError):
         car_from_descriptor(broken_car)
 
-    broken_cam = camera_descriptor(bore_camera())
+    broken_cam = camera_descriptor(BoreCamera())
     del broken_cam["params"]["mount"]["offset_body_m"]
     with pytest.raises(KeyError):
         camera_from_descriptor(broken_cam)
@@ -140,14 +139,13 @@ def test_all_models_roundtrip_standard_json_without_dummy_noise(tmp_path: Path) 
     """Every supported model configuration serializes as strict RFC 8259 JSON and round-trips."""
     # 1. Car: unlimited throttle_slew (inf -> null -> inf) and Pacejka tire with finite slew
     car_inf_path = tmp_path / "car_inf.json"
-    car_inf_desc = save_car(example_parameters(), car_inf_path, dt_s=0.05)
+    car_inf_desc = save_car(ExampleParameters(), car_inf_path, dt_s=0.05)
     assert "noise" not in car_inf_desc
     assert json.dumps(car_inf_desc, allow_nan=False)
     car_inf, dt_inf, _ = load_car(car_inf_path)
     assert math.isinf(car_inf.throttle_slew) and dt_inf == pytest.approx(0.05)
 
-    pacejka_params = replace(
-        example_parameters(),
+    pacejka_params = ExampleParameters(
         tire=PACEJKA,
         throttle_slew=2.5,
         pacejka_front=(10.0, 1.9, 15.0),
@@ -165,13 +163,13 @@ def test_all_models_roundtrip_standard_json_without_dummy_noise(tmp_path: Path) 
 
     # 2. Camera: undistorted + distorted
     cam_path = tmp_path / "camera.json"
-    cam_desc = save_camera(bore_camera(), cam_path)
+    cam_desc = save_camera(BoreCamera(), cam_path)
     assert "noise" not in cam_desc
     assert json.dumps(cam_desc, allow_nan=False)
     cam_rt, _ = load_camera(cam_path)
-    assert cam_rt.dist is None and cam_rt.width == bore_camera().width
+    assert cam_rt.dist is None and cam_rt.width == BoreCamera().width
 
-    cam_dist = replace(bore_camera(), dist=np.array([-0.12, 0.03, 0.001, -0.002, 0.0]))
+    cam_dist = BoreCamera(dist=np.array([-0.12, 0.03, 0.001, -0.002, 0.0]))
     cam_dist_path = tmp_path / "camera_dist.json"
     save_camera(cam_dist, cam_dist_path)
     cam_dist_rt, _ = load_camera(cam_dist_path)
