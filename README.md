@@ -14,7 +14,7 @@ A quadcopter (ArduCopter) flies above a 1/8 scale RC car (ArduRover) and tracks 
 | [`documentation/quickstart.md`](documentation/quickstart.md) | Build containers, run the sim, drive the car, open rqt, and run smoke/track tests |
 | [`documentation/roadmap.md`](documentation/roadmap.md) | High-level project roadmap: ConOps scenario gymnasium, operator training UI, fitting, and autonomy |
 | [`documentation/system.md`](documentation/system.md) | The stack that runs, component boundaries, and architecture diagram |
-| [`documentation/pipelines.md`](documentation/pipelines.md) | Data flow across sim tests, bag replay, and the host scenario runner |
+| [`documentation/model-learning.md`](documentation/model-learning.md) | Model-by-model bag analysis, flight-code replay, and automated parameter fitting |
 | [`documentation/README.md`](documentation/README.md) | Design docs for estimation, perception, simulation, ADRs, and conops |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Editor devcontainer setup, Python/C++ style rules, and pre-commit |
 
@@ -26,7 +26,7 @@ A quadcopter (ArduCopter) flies above a 1/8 scale RC car (ArduRover) and tracks 
 | `ros/` | Companion ROS 2 workspace: beacon detector, car estimator, quad controller, goal server, and operator console. See [`ros/README.md`](ros/README.md) and [`ros/ARCHITECTURE.md`](ros/ARCHITECTURE.md). |
 | `evader-py/` | Pure-Python algorithms the ROS nodes import, plus host replay and verification CLI. See [`evader-py/README.md`](evader-py/README.md). |
 | `analysis/` | Interactive GNC/algorithm notebooks. See [`analysis/README.md`](analysis/README.md). |
-| `documentation/` | System overview, quickstart, pipelines, ADRs, conops, and design documents. See [`documentation/README.md`](documentation/README.md). |
+| `documentation/` | System overview, quickstart, model learning, ADRs, conops, and design documents. See [`documentation/README.md`](documentation/README.md). |
 
 ## About the system
 
@@ -43,3 +43,5 @@ Each topic moves through research, then design, then implementation, with review
 ## Safety
 
 Two vehicles operate together. Every test needs a pilot who can take manual control of the drone, a separate manual control of the car, and a check of the local drone regulations for the test site. The operational concepts are [`documentation/conops/traversal.md`](documentation/conops/traversal.md) and [`documentation/conops/closed-area-evasion.md`](documentation/conops/closed-area-evasion.md). Field failsafes are not specified yet.
+
+![sim](flower-power.png)
