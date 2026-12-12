@@ -14,15 +14,14 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from evadersim_py.scenario_orchestrator import (
+from evader_py.goals import SWEEP_SHAPES, SWEEP_SIZES, SWEEP_SPEEDS, GoalBuilder
+from evader_py.scenario import (
     LIGHTING_PRESETS,
     SWEEP_ROVER_MODELS,
-    SWEEP_SHAPES,
-    SWEEP_SIZES,
-    SWEEP_SPEEDS,
     SWEEP_WORLDS,
     Scenario,
-    Step,
+)
+from evadersim_py.scenario_orchestrator import (
     analyze_last_run,
     build_sweep_scenarios,
     prepare_scenario,
@@ -124,7 +123,7 @@ def _docker_ps(*filters: str) -> list[tuple[str, str]]:
 
 def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Scenario:
     world_arg = "assets/worlds/offroad_drive.sdf" if ns.off_road and ns.world is None else ns.world
-    world_file, world_name = (
+    _world_file, world_name = (
         _resolve_world(sim_dir, world_arg)
         if world_arg is not None
         else ("/sim/assets/worlds/air_ground.sdf", "air_ground")
@@ -139,30 +138,30 @@ def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Sce
         _err(f"{name} does not drive; an RC file is only for track")
         raise SystemExit(2)
 
+    pose = {
+        "n": float(ns.rover_north),
+        "e": float(ns.rover_east),
+        "yaw_deg": float(ns.rover_heading),
+    }
     if name == "smoke":
-        steps: tuple[Step, ...] = (Step("link"),)
+        goals: tuple[dict[str, object], ...] = GoalBuilder.smoke()
+    elif name == "launch":
+        goals = GoalBuilder.launch_land(z_m=float(ns.alt) if ns.alt is not None else 2.0)
     elif name == "sim":
-        steps = ()  # The operator starts the follow from the operator page.
+        goals = ()  # The operator starts the follow from the operator page.
     elif rc_file:
-        steps = (Step("follow"), Step("drive_rc", {"rc_file": rc_file}))
+        goals = GoalBuilder.drive_rc(rc_file)
     else:
-        steps = (Step("follow"), Step("drive_leg"))
+        goals = GoalBuilder.guidance("rectangle", "small", "nominal", pose=pose, seed=0)
 
     return Scenario(
         name=name,
-        case="session" if name == "sim" else "",
-        world_file=world_file,
-        world_name=world_name,
-        pose={
-            "n": float(ns.rover_north),
-            "e": float(ns.rover_east),
-            "yaw_deg": float(ns.rover_heading),
-        },
-        rover_model="evadersim_rover_heavy" if ns.heavy else (ns.rover_model or "evadersim_rover"),
-        steps=steps,
-        record=name != "smoke",
-        quad_alt_m="" if ns.alt is None else str(ns.alt),
+        world=world_name,
+        pose=pose,
+        rover="evadersim_rover_heavy" if ns.heavy else (ns.rover_model or "evadersim_rover"),
+        quad_alt_setpoint_track=0.0 if ns.alt is None else float(ns.alt),
         lighting=ns.lighting or "",
+        goals=goals,
     )
 
 
@@ -188,7 +187,7 @@ def _cmd_status(sim_dir: Path, ns: argparse.Namespace) -> None:
 
 def _cmd_validate(sim_dir: Path, ns: argparse.Namespace) -> None:
     for name in ("smoke", "track") if ns.procedure == "all" else (ns.procedure,):
-        status = run_test(sim_dir, _scenario_from_args(sim_dir, ns, name))
+        status = run_test(sim_dir, _scenario_from_args(sim_dir, ns, name), extract=False)
         if status != 0:
             raise SystemExit(status)
     raise SystemExit(0)

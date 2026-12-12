@@ -9,20 +9,19 @@ import os
 import random
 import subprocess
 import sys
-from dataclasses import asdict, dataclass, field
 from itertools import product
 from pathlib import Path
 from typing import Any
 
+from evader_py.goals import GoalBuilder
+from evader_py.scenario import (
+    SWEEP_ROVER_MODELS,
+    SWEEP_WORLDS,
+    Scenario,
+)
+
 # The analysis root as the analysis container sees it (sim/ is mounted at /sim).
 ANALYSIS_ROOT = "/sim/results/analysis"
-
-LIGHTING_PRESETS = ("cave", "normal", "ultra-bright")
-SWEEP_ROVER_MODELS = ("evadersim_rover", "evadersim_rover_heavy")
-SWEEP_WORLDS = ("air_ground", "offroad_drive")
-SWEEP_SHAPES = ("rectangle", "triangle", "asterisk")
-SWEEP_SIZES = {"small": 4.0, "medium": 8.0, "large": 12.0}
-SWEEP_SPEEDS = {"slow": 0.8, "nominal": 1.5, "fast": 2.4}
 
 _COMPOSE_RUN = (
     "docker",
@@ -37,32 +36,19 @@ _COMPOSE_RUN = (
 )
 
 
-@dataclass(frozen=True)
-class Step:
-    """One procedure step inside a SITL scenario."""
-
-    kind: str
-    params: dict[str, Any] = field(default_factory=dict)
+DEFAULT_WORLDS_DIR = "/sim/assets/worlds"
 
 
-@dataclass(frozen=True)
-class Scenario:
-    """Complete specification for a single SITL simulation run."""
+def _world_file(world: str) -> str:
+    if not world:
+        return ""
+    if "/" in world or world.endswith(".sdf"):
+        return world
+    return f"{DEFAULT_WORLDS_DIR}/{world}.sdf"
 
-    name: str  # results bucket: sim, smoke, launch, track
-    case: str
-    world_file: str
-    world_name: str
-    pose: dict[str, float]
-    rover_model: str
-    steps: tuple[Step, ...]
-    record: bool
-    quad_alt_m: str
-    lighting: str
 
-    def to_dict(self) -> dict[str, Any]:
-        """Serialize to a JSON-friendly dictionary."""
-        return asdict(self)
+def _world_name(world: str) -> str:
+    return Path(world).stem if world else ""
 
 
 def save_last_run(sim_dir: Path) -> None:
@@ -99,40 +85,43 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
 
     rc = ""
     path_params: dict[str, Any] = {}
-    for step in scenario.steps:
-        if step.kind == "drive_rc":
-            rc = str(step.params.get("rc_file", ""))
-        elif step.kind == "drive_path":
-            path_params = dict(step.params)
+    for goal in scenario.goals:
+        if goal["name"] == "drive_rc":
+            rc = str(goal.get("content", {}).get("rc_file", ""))
+        elif goal["name"] == "drive_path":
+            path_params = dict(goal.get("content", {}))
 
     if rc and scenario.name not in ("sim", "track"):
         raise ValueError(f"{scenario.name} does not drive; an RC file is only for track")
 
+    world_name = _world_name(scenario.world)
+    world_file = _world_file(scenario.world)
     rc_tag = f"__{Path(Path(rc).name).stem}" if rc else ""
-    rover_tag = "" if scenario.rover_model == "evadersim_rover" else f"__{scenario.rover_model}"
-    resolved_case = scenario.case or (
-        f"{scenario.world_name}__n{north}_e{east}_h{heading}{rc_tag}{rover_tag}"
+    rover_tag = "" if scenario.rover == "evadersim_rover" else f"__{scenario.rover}"
+    resolved_case = os.environ.get("CASE") or (
+        f"{world_name}__n{north}_e{east}_h{heading}{rc_tag}{rover_tag}"
     )
     stamp = os.environ.get("STAMP") or datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
 
     env = {
-        "TEST": scenario.name,
+        "TEST": scenario.name or "track",
         "CASE": resolved_case,
         "STAMP": stamp,
-        "WORLD_FILE": scenario.world_file,
-        "WORLD_NAME": scenario.world_name,
+        "WORLD_FILE": world_file,
+        "WORLD_NAME": world_name,
         "ROVER_NORTH": north,
         "ROVER_EAST": east,
         "ROVER_HEADING": heading,
-        "ROVER_MODEL": scenario.rover_model,
+        "ROVER_MODEL": scenario.rover,
         "RC_FILE": rc,
-        "RECORD": "true" if scenario.record else "false",
+        "RECORD": "true",
         "FOLLOW_DURATION_S": os.environ.get("FOLLOW_DURATION_S", "3600.0"),
     }
     os.environ.update(env)
 
+    alt_str = str(scenario.quad_alt_setpoint_track) if scenario.quad_alt_setpoint_track else ""
     for env_key, value in (
-        ("QUAD_ALT_M", scenario.quad_alt_m),
+        ("QUAD_ALT_M", alt_str),
         ("WORLD_LIGHTING", scenario.lighting),
     ):
         if value:
@@ -141,7 +130,7 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
         else:
             os.environ.pop(env_key, None)
 
-    if path_params:
+    if path_params and "shape" in path_params:
         sweep_env = {
             "SWEEP_SHAPE": str(path_params["shape"]),
             "SWEEP_SIZE_M": str(path_params["size_m"]),
@@ -154,22 +143,10 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
         for key in ("SWEEP_SHAPE", "SWEEP_SIZE_M", "SWEEP_SPEED_MPS", "SWEEP_SEED"):
             os.environ.pop(key, None)
 
-    run_dir = sim_dir / "results" / scenario.name / resolved_case
+    run_dir = sim_dir / "results" / (scenario.name or "track") / resolved_case
     (run_dir / "companion").mkdir(parents=True, exist_ok=True)
-    resolved = Scenario(
-        name=scenario.name,
-        case=resolved_case,
-        world_file=scenario.world_file,
-        world_name=scenario.world_name,
-        pose=dict(scenario.pose),
-        rover_model=scenario.rover_model,
-        steps=scenario.steps,
-        record=scenario.record,
-        quad_alt_m=scenario.quad_alt_m,
-        lighting=scenario.lighting,
-    )
     (run_dir / "scenario.json").write_text(
-        json.dumps(resolved.to_dict(), indent=2) + "\n", encoding="utf-8"
+        json.dumps(scenario.to_json(), indent=2) + "\n", encoding="utf-8"
     )
     save_last_run(sim_dir)
     return env
@@ -278,7 +255,22 @@ def procedure_status(sim_dir: Path, test: str | None = None, case: str | None = 
     return 0 if data.get("step") == "done" else 3
 
 
-def run_test(sim_dir: Path, scenario: Scenario) -> int:
+def extract_run_bags(sim_dir: Path, test: str, case: str) -> None:
+    """Extract any closed companion bags for ``test/case`` into ``results/replay``."""
+    companion_dir = sim_dir / "results" / test / case / "companion"
+    if not companion_dir.is_dir():
+        return
+    try:
+        from evadersim_py.extract import BagExtractor
+
+        extractor = BagExtractor(sim_dir / "results" / "replay")
+        for meta_file in sorted(companion_dir.glob("*/metadata.yaml")):
+            extractor.extract(meta_file.parent)
+    except Exception as exc:
+        sys.stderr.write(f"extract: skipped ({exc})\n")
+
+
+def run_test(sim_dir: Path, scenario: Scenario, *, extract: bool = True) -> int:
     """Build (unless skipped), run one compose test scenario, tear down, then ``evader analyze``."""
     env = prepare_scenario(sim_dir, scenario)
     write_env_manifest(sim_dir)
@@ -351,6 +343,8 @@ def run_test(sim_dir: Path, scenario: Scenario) -> int:
         )
     if interrupted:
         raise KeyboardInterrupt
+    if extract and env["TEST"] != "smoke":
+        extract_run_bags(sim_dir, env["TEST"], env["CASE"])
     status = procedure_status(sim_dir, env["TEST"], env["CASE"])
     if up.returncode != 0:
         sys.stderr.write(f"test: compose exited {up.returncode}\n")
@@ -396,26 +390,16 @@ def build_sweep_scenarios(ns: argparse.Namespace) -> list[Scenario]:
             case += f"_alt{alt.replace('.', 'p')}"
         if lt:
             case += f"_{lt.replace('-', '_')}"
-        step_params = {
-            "shape": sh,
-            "size_m": SWEEP_SIZES[sz],
-            "size_label": sz,
-            "speed_mps": SWEEP_SPEEDS[sp],
-            "speed_label": sp,
-            "seed": sd,
-        }
+        pose = {"n": 3.0, "e": 0.0, "yaw_deg": 0.0}
         scenarios.append(
             Scenario(
                 name="track",
-                case=case,
-                world_file=f"/sim/assets/worlds/{w}.sdf",
-                world_name=w,
-                pose={"n": 3.0, "e": 0.0, "yaw_deg": 0.0},
-                rover_model=rm,
-                steps=(Step("follow"), Step("drive_path", step_params)),
-                record=True,
-                quad_alt_m=alt,
+                world=w,
+                pose=pose,
+                rover=rm,
+                quad_alt_setpoint_track=float(alt) if alt else 0.0,
                 lighting=lt,
+                goals=GoalBuilder.guidance(sh, sz, sp, pose=pose, seed=sd),
             )
         )
     if ns.shuffle:
@@ -435,8 +419,8 @@ def run_sweep(
 
     log = logging.getLogger(__name__)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    rovers = list(dict.fromkeys(s.rover_model for s in scenarios))
-    worlds = list(dict.fromkeys(s.world_name for s in scenarios))
+    rovers = list(dict.fromkeys(s.rover for s in scenarios))
+    worlds = list(dict.fromkeys(_world_name(s.world) for s in scenarios))
     n = len(scenarios)
     status_path = sim_dir / "results" / "sweep.status"
     status_path.parent.mkdir(parents=True, exist_ok=True)
@@ -454,8 +438,7 @@ def run_sweep(
     ).rstrip(":")
     failed: list[tuple[str, int]] = []
     for i, sc in enumerate(scenarios, start=1):
-        p = sc.steps[1].params
-        label = f"{sc.rover_model.removeprefix('evadersim_')}/{sc.world_name}/{p['shape']}/{p['size_label']}/{p['speed_label']} s{p['seed']}"
+        label = sc.case_name()
         os.environ.pop("STAMP", None)
         append(f"{i}/{n} running {label} ({n - i} left)")
         log.info("sweep [%d/%d] %s  (%d left)", i, n, label, n - i)
@@ -464,7 +447,7 @@ def run_sweep(
             continue
         code = run_test(sim_dir, sc)
         if code != 0:
-            failed.append((sc.case, code))
+            failed.append((sc.case_name(), code))
             append(f"{i}/{n} failed {label} status_code={code}")
         else:
             append(f"{i}/{n} ok {label}")

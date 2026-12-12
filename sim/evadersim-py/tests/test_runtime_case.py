@@ -8,26 +8,26 @@ from pathlib import Path
 
 import pytest
 
-from evadersim_py.scenario_orchestrator import Scenario, Step, prepare_scenario, procedure_status
+from evader_py.scenario import Scenario
+from evadersim_py.scenario_orchestrator import prepare_scenario, procedure_status
 
 
 def test_prepare_scenario_derives_case_and_writes_json(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """CASE names follow pose/model defaults, and scenario.json records the full spec."""
-    for key in ("STAMP", "QUAD_ALT_M", "WORLD_LIGHTING", "SWEEP_SHAPE"):
+    for key in ("STAMP", "CASE", "QUAD_ALT_M", "WORLD_LIGHTING", "SWEEP_SHAPE"):
         monkeypatch.delenv(key, raising=False)
 
     base = Scenario(
         name="track",
-        case="",
-        world_file="/sim/assets/worlds/air_ground.sdf",
-        world_name="air_ground",
+        world="air_ground",
         pose={"n": 5.0, "e": 2.0, "yaw_deg": 90.0},
-        rover_model="evadersim_rover",
-        steps=(Step("follow"), Step("drive_leg")),
-        record=True,
-        quad_alt_m="",
+        rover="evadersim_rover",
+        goals=(
+            {"name": "follow", "timestamp": 0.0, "content": {}},
+            {"name": "drive_leg", "timestamp": 0.0, "content": {}},
+        ),
         lighting="",
     )
     env = prepare_scenario(tmp_path, base)
@@ -39,19 +39,21 @@ def test_prepare_scenario_derives_case_and_writes_json(
 
     heavy = Scenario(
         name="track",
-        case="",
-        world_file="/sim/assets/worlds/offroad_drive.sdf",
-        world_name="offroad_drive",
+        world="offroad_drive",
         pose={"n": 4.0, "e": -1.5, "yaw_deg": 45.0},
-        rover_model="evadersim_rover_heavy",
-        steps=(
-            Step("follow"),
-            Step("drive_path", {"shape": "asterisk", "size_m": 8.0, "speed_mps": 1.5, "seed": 2}),
+        rover="evadersim_rover_heavy",
+        goals=(
+            {"name": "follow", "timestamp": 0.0, "content": {}},
+            {
+                "name": "drive_path",
+                "timestamp": 0.0,
+                "content": {"shape": "asterisk", "size_m": 8.0, "speed_mps": 1.5, "seed": 2},
+            },
         ),
-        record=True,
-        quad_alt_m="14.0",
+        quad_alt_setpoint_track=14.0,
         lighting="cave",
     )
+    monkeypatch.delenv("CASE", raising=False)
     heavy_env = prepare_scenario(tmp_path, heavy)
     assert heavy_env["CASE"] == "offroad_drive__n4_e-1.5_h45__evadersim_rover_heavy"
     assert heavy_env["QUAD_ALT_M"] == "14.0"
@@ -65,8 +67,8 @@ def test_prepare_scenario_derives_case_and_writes_json(
     )
     assert saved["name"] == "track"
     assert saved["lighting"] == "cave"
-    assert saved["quad_alt_m"] == "14.0"
-    assert [s["kind"] for s in saved["steps"]] == ["follow", "drive_path"]
+    assert saved["quad_alt_setpoint_track"] == 14.0
+    assert [g["name"] for g in saved["goals"]] == ["follow", "drive_path"]
 
 
 def test_procedure_status_reads_run_json(tmp_path: Path) -> None:

@@ -11,13 +11,13 @@ import time
 from pathlib import Path
 from typing import Any
 
+from evader_py.scenario import Scenario
 from evadersim_py.gz.startup import boot
 from evadersim_py.mock_operator import (
     Sticks,
     apply_drive,
     load_rc,
     path_length_m,
-    path_waypoints,
     rover_state,
     wait_sim,
 )
@@ -151,9 +151,9 @@ def main() -> int:
     scenario_path = run_dir / "scenario.json"
     if not scenario_path.is_file():
         raise SystemExit(f"missing {scenario_path}")
-    scenario = json.loads(scenario_path.read_text(encoding="utf-8"))
-    pose = scenario["pose"]
-    world = scenario["world_name"]
+    scenario = Scenario.from_json(json.loads(scenario_path.read_text(encoding="utf-8")))
+    pose = scenario.pose
+    world = Path(scenario.world).stem if scenario.world else ""
 
     drive_cfg: dict[str, Any] = {
         "distance_m": 4.0,
@@ -163,23 +163,19 @@ def main() -> int:
     }
     rc_path = ""
     rows: list[dict[str, float]] | None = None
-    for step in scenario.get("steps", ()):
-        kind, params = step["kind"], step.get("params", {})
+    for goal in sorted(scenario.goals, key=lambda g: g["timestamp"]):
+        kind, params = goal["name"], goal.get("content", {})
         if kind == "drive_rc":
             rc_path = str(params["rc_file"])
             rows = load_rc(Path(rc_path))
         elif kind == "drive_path":
-            shape = str(params["shape"])
-            size_m, speed_mps, seed = (
-                float(params["size_m"]),
-                float(params["speed_mps"]),
-                int(params.get("seed", 0)),
-            )
-            wps = path_waypoints(shape, size_m, pose, seed)
+            trajectory = params["trajectory"]
+            wps = [(float(pt[0]), float(pt[1])) for pt in trajectory]
+            speed_mps = float(trajectory[0][2]) if trajectory else 1.5
             drive_cfg.update(
                 waypoints=wps,
                 speed_mps=speed_mps,
-                stop_at_waypoints=shape in STOP_AND_GO_SHAPES,
+                stop_at_waypoints=False,
                 duration_s=max(
                     240.0,
                     path_length_m(wps, pose) / max(speed_mps, 0.1)
@@ -192,14 +188,14 @@ def main() -> int:
     if ports is None:
         return _finish(run_dir, {"step": "boot_failed", "stopped_at": "boot", "spawn": pose})
     try:
-        if scenario["name"] == "smoke":
+        if scenario.name == "smoke":
             link(run_dir / "run.json")
             return 0
         tru = str(run_dir / "truth.jsonl")
         run: dict[str, Any] = {"step": "start", "spawn": pose}
         t0 = time.monotonic()
         try:
-            _run_follow(scenario, drive_cfg, tru, run, rows, rc_path)
+            _run_follow(scenario.to_json(), drive_cfg, tru, run, rows, rc_path)
         except Exception as exc:
             run["error"] = repr(exc)
             log.exception("follow failed")

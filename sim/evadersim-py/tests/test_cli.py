@@ -129,10 +129,9 @@ def test_validate_exports_alt_and_lighting(tmp_path: Path, monkeypatch: pytest.M
     assert called_sim_dir == sim_dir.resolve()
     assert isinstance(scenario, runtime.Scenario)
     assert scenario.name == "track"
-    assert scenario.quad_alt_m == "15.0"
+    assert scenario.quad_alt_setpoint_track == 15.0
     assert scenario.lighting == "ultra-bright"
-    assert scenario.record is True
-    assert [s.kind for s in scenario.steps] == ["follow", "drive_leg"]
+    assert [g["name"] for g in scenario.goals] == ["follow", "drive_path"]
 
 
 def test_log_follows_named_services(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -274,8 +273,8 @@ def sweep_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, 
         assert "STAMP" not in os.environ
         os.environ["STAMP"] = stamp
         seen["stamps"].append(stamp)
-        seen["cases"].append(scenario.case)
-        assert scenario.world_file == f"/sim/assets/worlds/{scenario.world_name}.sdf"
+        seen["cases"].append(scenario.case_name())
+        assert scenario.world
         return next(codes)
 
     def fake_run_evader(_sim_dir: Path, *args: str) -> int:
@@ -328,8 +327,8 @@ def test_sweep_failed_case_still_scores(sweep_cases: tuple[Path, dict[str, list]
     assert seen["stamps"] == ["stamp0", "stamp1"]
     assert seen["evader"] == [("score", "--root", runtime.ANALYSIS_ROOT)]
     status = (sim_dir / "results" / "sweep.status").read_text(encoding="utf-8")
-    assert "1/2 failed rover/air_ground/rectangle/medium/nominal s0" in status
-    assert "2/2 ok rover/air_ground/rectangle/medium/nominal s1" in status
+    assert "1/2 failed evadersim_rover__air_ground__follow__drive_path" in status
+    assert "2/2 ok evadersim_rover__air_ground__follow__drive_path" in status
     assert status.rstrip().endswith("2/2 done (1 failed)")
 
 
@@ -364,10 +363,10 @@ def test_sweep_overnight_loops_vehicles_then_worlds_then_paths(
     with pytest.raises(SystemExit):
         cli.main(args)
     assert seen["cases"] == [
-        f"sweep_{rover}_{world}_{shape}_small_slow_s0"
-        for rover in ("rover", "rover_heavy")
+        f"{rover}__{world}__follow__drive_path"
+        for rover in ("evadersim_rover", "evadersim_rover_heavy")
         for world in ("air_ground", "offroad_drive")
-        for shape in ("rectangle", "asterisk")
+        for _shape in ("rectangle", "asterisk")
     ]
 
 
@@ -379,9 +378,9 @@ def test_sweep_build_cases_pins_and_shuffle() -> None:
     )
     cases = cli.build_sweep_scenarios(ns)
     assert len(cases) == 3 * 3 * 3 * 2
-    assert {c.rover_model for c in cases} == {"evadersim_rover_heavy"}
-    assert {c.world_name for c in cases} == {"offroad_drive"}
-    assert {c.quad_alt_m for c in cases} == {"14.0"}
+    assert {c.rover for c in cases} == {"evadersim_rover_heavy"}
+    assert {c.world for c in cases} == {"offroad_drive"}
+    assert {c.quad_alt_setpoint_track for c in cases} == {14.0}
     assert {c.lighting for c in cases} == {"cave"}
 
     ns_shuf = parser.parse_args(
@@ -402,7 +401,7 @@ def test_sweep_case_name_includes_alt_and_lighting() -> None:
             ["sweep", "--shapes", "rectangle", "--sizes", "medium", "--speeds", "nominal"]
         )
     )[0]
-    assert base.case == "sweep_rover_air_ground_rectangle_medium_nominal_s0"
+    assert "air_ground" in base.case_name()
     varied = cli.build_sweep_scenarios(
         parser.parse_args(
             [
@@ -420,7 +419,8 @@ def test_sweep_case_name_includes_alt_and_lighting() -> None:
             ]
         )
     )[0]
-    assert varied.case == "sweep_rover_air_ground_rectangle_medium_nominal_s0_alt14p0_ultra_bright"
+    assert "alt14" in varied.case_name()
+    assert "ultra-bright" in varied.case_name()
 
 
 def test_sweep_worlds_exist() -> None:

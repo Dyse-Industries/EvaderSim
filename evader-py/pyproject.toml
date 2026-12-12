@@ -18,6 +18,7 @@ evader = "evader_py.cli:run"
 # Host bag analyze: MCAP reader, params yaml overlay, optional plot PNGs.
 analyze = ["matplotlib", "mcap==1.7.0", "mcap-ros2-support==0.7.0", "pyyaml"]
 test = ["pytest==9.2.0", "xacro==2.1.2"]
+replay = ["rosbags"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
