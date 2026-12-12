@@ -1,0 +1,137 @@
+"""Pure geometry and measurement models for beacon, camera, and detector."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, fields
+from typing import Any
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+
+@dataclass(frozen=True)
+class BeaconParams:
+    """Active IR LED constellation in the rover's beacon frame (N x 3, meters)."""
+
+    leds_beacon_m: tuple[tuple[float, float, float], ...] = (
+        (0.15, 0.0, 0.0),
+        (-0.15, 0.10, 0.0),
+        (-0.15, -0.10, 0.0),
+    )
+
+    @property
+    def points(self) -> np.ndarray:
+        """Return LED positions as an (N, 3) float array."""
+        return np.asarray(self.leds_beacon_m, dtype=float)
+
+
+@dataclass(frozen=True)
+class CameraParams:
+    """Pinhole camera intrinsics (covers both BoreCamera and ForwardIrCamera)."""
+
+    width_px: int = 640
+    height_px: int = 480
+    fx: float = 554.0
+    fy: float = 554.0
+    cx: float = 320.0
+    cy: float = 240.0
+    min_depth_m: float = 0.2
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> CameraParams:
+        """Load known fields from a dict, ignoring extra keys."""
+        valid = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in valid})
+
+
+@dataclass(frozen=True)
+class DetectorParams:
+    """Empirical detector noise and dropout characteristics."""
+
+    pixel_std_px: float = 1.5
+    dropout_prob: float = 0.02
+    max_range_m: float = 25.0
+
+
+class CameraModel:
+    """Pure pinhole projection and analytical Jacobians (OpenCV optical frame: +z forward, +x right, +y down)."""
+
+    def __init__(self, params: CameraParams) -> None:
+        self.params = params
+
+    def project(
+        self, pts_world: np.ndarray, R_wc: np.ndarray, t_wc: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Project (N, 3) world points -> (uv (N,2), visible (N,), pts_cam (N,3))."""
+        p = self.params
+        pts_cam = (pts_world - t_wc) @ R_wc
+        z = pts_cam[:, 2]
+        valid_z = z > p.min_depth_m
+        z_safe = np.where(valid_z, z, 1.0)
+
+        u = p.fx * (pts_cam[:, 0] / z_safe) + p.cx
+        v = p.fy * (pts_cam[:, 1] / z_safe) + p.cy
+        uv = np.column_stack([u, v])
+
+        visible = valid_z & (u >= 0.0) & (u < p.width_px) & (v >= 0.0) & (v < p.height_px)
+        return uv, visible, pts_cam
+
+    def project_jacobian_cam(self, pt_cam: np.ndarray) -> np.ndarray:
+        """Analytical 2x3 Jacobian d(u, v) / d(X_c, Y_c, Z_c)."""
+        p = self.params
+        x, y, z = pt_cam
+        inv_z = 1.0 / z
+        inv_z2 = inv_z * inv_z
+        return np.array(
+            [
+                [p.fx * inv_z, 0.0, -p.fx * x * inv_z2],
+                [0.0, p.fy * inv_z, -p.fy * y * inv_z2],
+            ],
+            dtype=float,
+        )
+
+
+class PerceptionModel:
+    """Couples Beacon + Camera + Detector for both quick-sims and EKF measurement updates."""
+
+    def __init__(
+        self,
+        beacon: BeaconParams,
+        camera: CameraParams,
+        detector: DetectorParams | None = None,
+    ) -> None:
+        self.beacon = beacon
+        self.camera = CameraModel(camera)
+        self.detector = detector or DetectorParams()
+
+    def leds_world(self, rover_pos: np.ndarray, rover_rpy: np.ndarray) -> np.ndarray:
+        """Transform beacon LEDs from rover body frame to world frame."""
+        R_wr = Rotation.from_euler("xyz", rover_rpy).as_matrix()
+        return self.beacon.points @ R_wr.T + rover_pos
+
+    def observe_pixels(
+        self,
+        rover_pos: np.ndarray,
+        rover_rpy: np.ndarray,
+        R_wc: np.ndarray,
+        t_wc: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Deterministic pixel locations and visibility mask for all beacon LEDs."""
+        pts_w = self.leds_world(rover_pos, rover_rpy)
+        uv, visible, pts_cam = self.camera.project(pts_w, R_wc, t_wc)
+        in_range = np.linalg.norm(pts_cam, axis=1) <= self.detector.max_range_m
+        return uv, visible & in_range
+
+    def simulate_pixels(
+        self,
+        rover_pos: np.ndarray,
+        rover_rpy: np.ndarray,
+        R_wc: np.ndarray,
+        t_wc: np.ndarray,
+        rng: np.random.Generator,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Noisy pixel detections with per-LED dropout for quick-sims."""
+        uv, visible = self.observe_pixels(rover_pos, rover_rpy, R_wc, t_wc)
+        keep = visible & (rng.random(len(visible)) >= self.detector.dropout_prob)
+        noisy_uv = uv + rng.normal(0.0, self.detector.pixel_std_px, size=uv.shape)
+        return noisy_uv, keep
