@@ -1,7 +1,7 @@
 # Parallel SITL validation, then one closed-path sweep per rover model.
 # Each job has its own runner, so the compose project name "sim" does not collide.
 # Sweeps record run status and skip scoring.
-name: Sim workflow
+name: sim-validation
 
 on:
   pull_request:
@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: sim-workflow-${{ github.ref }}
+  group: sim-validation-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

@@ -57,6 +57,7 @@ class CameraModel:
     """Pure pinhole projection and analytical Jacobians (OpenCV optical frame: +z forward, +x right, +y down)."""
 
     def __init__(self, params: CameraParams) -> None:
+        """Initialize the camera model with the given parameters."""
         self.params = params
 
     def project(
@@ -100,6 +101,7 @@ class PerceptionModel:
         camera: CameraParams,
         detector: DetectorParams | None = None,
     ) -> None:
+        """Initialize the perception model with the given parameters."""
         self.beacon = beacon
         self.camera = CameraModel(camera)
         self.detector = detector or DetectorParams()
