@@ -26,7 +26,13 @@ def test_save_and_load_roundtrip(tmp_path: Path) -> None:
     store = ReplayStore(tmp_path)
     signals = _synthetic_signals()
     ts = datetime(2026, 12, 11, 14, 30, 5, tzinfo=UTC)
-    tags = Scenario(name="case_a", rover="rover", world="offroad", lighting="day", goals=("g1",))
+    tags = Scenario(
+        name="case_a",
+        rover="rover",
+        world="offroad",
+        lighting="day",
+        goals=({"name": "g1", "timestamp": 0.0, "content": {}},),
+    )
     meta = RunMeta(name="synth", recorded_at=ts, time_source="sim", tags=tags)
     h5_path = store.save(signals, meta)
 

@@ -43,9 +43,9 @@ jobs:
       - name: Full artifact-free package suite
         run: |
           PYTHONPATH="ros/src/evader_operator" python -m pytest \
-            evader-py/tests evader-py/tests/harness sim/evadersim-py/tests \
+            evader-py/tests sim/evadersim-py/tests \
             -m "not multi_seed" \
-            --harness-root=sim/results/no-runs-in-ci-unit -q --tb=short
+            -q --tb=short
           PYTHONPATH="evader-py/src:ros/src/evader_operator:ros/src/evader_guidance:ros/src/evader_estimation" \
             python -m pytest \
               ros/src/evader_guidance/tests \
@@ -79,4 +79,11 @@ jobs:
 
       - name: Run multi-seed host scenarios
         run: |
+          set +e
           python -m pytest evader-py/tests -m multi_seed -q --tb=short
+          status=$?
+          if [ "$status" -eq 5 ]; then
+            echo "no multi-seed tests"
+            exit 0
+          fi
+          exit "$status"

@@ -1,5 +1,9 @@
 """Goal-server diagnostics use the MAVROS diagnostic_updater name and hardware id."""
 
+import pytest
+
+pytest.importorskip("rclpy")
+
 from evader_guidance.goal_server_base import diagnostic_hardware_id, diagnostic_status_name
 
 

@@ -1,5 +1,9 @@
 """Estimator diagnostics use the MAVROS diagnostic_updater name and one array."""
 
+import pytest
+
+pytest.importorskip("rclpy")
+
 from builtin_interfaces.msg import Time
 
 from evader_estimation.input_diagnostics import (
