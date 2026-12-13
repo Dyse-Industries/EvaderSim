@@ -73,9 +73,9 @@ class ReplayStore:
             links.append(link_path)
         return links
 
-    def save(self, signals: dict[str, np.ndarray], meta: RunMeta) -> Path:
-        """Write unaligned (t, *values) timeseries arrays to canonical HDF5 and create tag symlinks."""
-        path = self.canonical_path(meta.recorded_at)
+    def write(self, path: Path, signals: dict[str, np.ndarray], meta: RunMeta) -> Path:
+        """Write one replay file at ``path`` and create tag symlinks."""
+        path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         with h5py.File(path, "w") as f:
             meta.write(f.attrs)
@@ -85,6 +85,10 @@ class ReplayStore:
                 )
         self.link_run(path, meta.tags)
         return path
+
+    def save(self, signals: dict[str, np.ndarray], meta: RunMeta) -> Path:
+        """Write unaligned (t, *values) timeseries arrays to canonical HDF5 and create tag symlinks."""
+        return self.write(self.canonical_path(meta.recorded_at), signals, meta)
 
     @staticmethod
     def load(h5_path: str | Path) -> tuple[dict[str, np.ndarray], RunMeta]:

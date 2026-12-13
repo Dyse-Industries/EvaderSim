@@ -1,7 +1,12 @@
-"""Row builders for the bag extractor. No bag is required."""
+"""Row builders and the run-directory scan. No bag reader is required."""
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
+from evader_py.scenario import Scenario
 from evadersim_py.extract import signal_row
 
 
@@ -47,3 +52,61 @@ def test_odom_and_drive_rows() -> None:
 def test_unknown_topic_is_skipped() -> None:
     """Topics outside the stored set produce no row."""
     assert signal_row("/uav/bore_ir/image", SimpleNamespace(), 0) is None
+
+
+def test_scan_writes_h5_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A closed bag is written once. A run with no bag, or a bag under companion/, is not."""
+    import evadersim_py.extract as extract
+
+    runs = tmp_path / "runs"
+    run_id = "abc123"
+    bag = runs / run_id / run_id
+    bag.mkdir(parents=True)
+    (bag / "metadata.yaml").write_text("rosbag2_bagfile_information:\n", encoding="utf-8")
+    scenario = Scenario(name="track", rover="evadersim_rover", world="air_ground", lighting="cave")
+    payload = json.dumps(scenario.to_json())
+    (runs / run_id / "scenario.json").write_text(payload, encoding="utf-8")
+
+    bare = runs / "bare"
+    bare.mkdir()
+    (bare / "scenario.json").write_text(payload, encoding="utf-8")
+
+    nested = runs / "old" / "companion" / "old"
+    nested.mkdir(parents=True)
+    (nested / "metadata.yaml").write_text("rosbag2_bagfile_information:\n", encoding="utf-8")
+    (runs / "old" / "scenario.json").write_text(payload, encoding="utf-8")
+
+    calls: list[Path] = []
+
+    def _read(bag_path: Path) -> dict[str, list[list[float]]]:
+        calls.append(bag_path)
+        return {"ugv_odom": [[0.0, 1.0]]}
+
+    def _meta(sc: Scenario, rid: str) -> SimpleNamespace:
+        return SimpleNamespace(tags=sc, name=sc.name, run_id=rid)
+
+    class _Store:
+        def __init__(self, root: Path) -> None:
+            self.root = root
+            self.writes: list[tuple[Path, tuple[str, ...]]] = []
+
+        def write(
+            self, path: Path, signals: dict[str, list[list[float]]], meta: SimpleNamespace
+        ) -> Path:
+            self.writes.append((path, meta.tags.labels()))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"h5")
+            return path
+
+    monkeypatch.setattr(extract, "read_signals", _read)
+    monkeypatch.setattr(extract, "_sim_meta", _meta)
+    store = _Store(tmp_path / "replay")
+    written = extract.scan_runs(runs, store)
+    assert written == [store.root / "runs" / f"{run_id}.h5"]
+    assert store.writes == [(written[0], ("track", "evadersim_rover", "air_ground", "cave"))]
+    assert calls == [bag]
+    assert not any(path.is_symlink() for path in (runs / run_id).rglob("*"))
+
+    assert extract.scan_runs(runs, store) == []
+    assert calls == [bag]
+    assert len(store.writes) == 1

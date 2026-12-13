@@ -15,7 +15,8 @@ Run commands from this `sim/` directory.
 | `EVADER_SKIP_BUILD=1` | Skip the image rebuild before a procedure |
 | `evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
 | `evadersim play BAG` | Replay that MCAP in a one-off companion container (ROS domain 12). `--replace slot:package/executable` swaps a node. |
-| `evadersim sweep` | Closed-path track grid: world, altitude pair, lighting, rover, then paths; `evader analyze` per case, then `evader score` once (`--overnight` runs every rover model and world) |
+| `evadersim sweep` | Closed-path track grid. Each run is a new `results/runs/<id>/`. The scan writes `results/replay/runs/<id>.h5` for each closed bag, then `evader score` runs once (`--no-score` skips the score; `--overnight` runs every rover model and world) |
+| `evadersim extract` | Scan `results/runs` again and write a replay file for each closed bag that does not have one yet |
 | `evadersim stop` / `down` | Stop containers; then `evader analyze` on the last run |
 | `evadersim build && evadersim sim && evadersim rqt` | Chain commands with `&&`; the shell stops at the first failure |
 | `evadersim notebook {start,stop,export}` | Start/stop Jupyter notebooks or export them via `nbconvert` (default HTML) |
@@ -94,7 +95,7 @@ Node behavior is [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md). A run passe
 ## Runner contract
 
 - One scenario per run. Missions are hard-coded goal tuples in `evader_py.goals` (`smoke`, `guidance`, `launch_land`, `latch`).
-- Entrypoint: `python3 -m evadersim_py.scenario_runner`. Reads `$RUN/scenario.json`, writes `$RUN/run.json`.
+- Entrypoint: `python3 -m evadersim_py.scenario_runner`. Reads `results/runs/<EVADER_ORCHESTRATOR_RUN_ID>/scenario.json` and writes `run.json` in that directory.
 - The runner sends goals (`HoverAt`, `FollowCar`, `land`, `DriveTrajectory`) at their timestamps and drives the simulated operator. Arming, mode, takeoff and landing stay on the goal servers.
 - No scoring in the runner. `run.json` is the pass/fail record.
 - Launch, latch, and track record `rtf` from `truth.jsonl` sim span over the procedure wall clock.
@@ -120,16 +121,16 @@ Node behavior is [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md). A run passe
 
 | Run | Behavior | Output |
 | :--- | :--- | :--- |
-| `smoke` | Clock, both MAVROS links, GUIDED, and arm | `results/smoke/<case>/run.json` |
-| `launch` | Send one `HoverAt`. The quad server launches and the goal ends in a hold | `results/launch/<case>/run.json` |
-| `latch` | Hold each vehicle's operator latch and check that it blocks only that vehicle | `results/latch/<case>/run.json` |
-| `track` | Send `FollowCar` and `DriveTrajectory`, drive the path, then cancel the follow | `results/track/<case>/run.json` |
+| `smoke` | Clock, both MAVROS links, GUIDED, and arm | `results/runs/<id>/run.json` |
+| `launch` | Send one `HoverAt`. The quad server launches and the goal ends in a hold | `results/runs/<id>/run.json` |
+| `latch` | Hold each vehicle's operator latch and check that it blocks only that vehicle | `results/runs/<id>/run.json` |
+| `track` | Send `FollowCar` and `DriveTrajectory`, drive the path, then cancel the follow | `results/runs/<id>/run.json` |
 
 The test container always exits `0`. The host reads `run.json` and prints the verdict. Stops and the cases each procedure is there to catch are below.
 
 ## Validation edge cases
 
-`evadersim validate` runs one of `smoke`, `launch`, `latch`, or `track`. `all` runs them in that order, each on a fresh stack, and stops at the first failure. Bags stay in the run directory. `evadersim stop` analyzes `results/.last_run`, which is the procedure just prepared. Sweep extraction skips smoke.
+`evadersim validate` runs one of `smoke`, `launch`, `latch`, or `track`. `all` runs them in that order, each on a fresh stack, and stops at the first failure. Bags stay in the run directory. Validate does not scan. `evadersim stop` analyzes `results/.last_run`, which is the run just prepared. A sweep scans `results/runs` once after the grid.
 
 Goals run in timestamp order. Equal timestamps keep the order in `scenario.json`, which is why latch and track are unambiguous at timestamp 0. A missing or negative timestamp is 0. A `link` goal in that loop is a no-op. Smoke does not enter the loop.
 
@@ -139,7 +140,7 @@ Waits use the sim clock. A clock that does not advance for 30 s of wall time end
 
 Launch, latch, and track also stop at `boot` when the Gazebo world, rover plugin port 9012, or either MAVLink TCP port does not come up, and at `health` when `/companion/health` is not ok within 180 s. An unrecognized goal name stops at `unknown_goal:<name>`. An exception is stored in `error` and the run fails. These three procedures record `rtf`, `sim_span_s`, and `wall_span_s` from `truth.jsonl` over the procedure wall clock. A short or non-positive span stores `rtf_error` and leaves the result unchanged. `MIN_EXPECTED_RTF` sets `rtf_fail` when `rtf` is below that floor, including when `stage` is `done`.
 
-A procedure that omits altitude, lighting, or a sweep path clears `QUAD_ALT_M`, `QUAD_ALT_COAST_M`, `WORLD_LIGHTING`, and the `SWEEP_*` variables, so the next procedure in the same process does not inherit them. An exported `CASE` is reused. Otherwise each procedure gets its own case name. The follow law uses the track altitude. The coast altitude is stored on the quad goal server and the setpoint controller.
+A procedure that omits altitude, lighting, or a sweep path clears `QUAD_ALT_M`, `QUAD_ALT_COAST_M`, `WORLD_LIGHTING`, and the `SWEEP_*` variables, so the next procedure in the same process does not inherit them. Each prepare writes a new directory `results/runs/<id>/` and sets `STAMP` to that id, so the bag directory and `truth_<id>.jsonl` share it. The follow law uses the track altitude. The coast altitude is stored on the quad goal server and the setpoint controller.
 
 ### smoke
 

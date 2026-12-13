@@ -49,7 +49,7 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser("analyze", help="replay one bag into runs/<stamp>/")
     p.add_argument("--root", type=Path, help="analysis root (writes runs/<stamp>/)")
     src = p.add_mutually_exclusive_group(required=True)
-    src.add_argument("--run", type=Path, help="sim run folder (companion/ and truth_<stamp>.jsonl)")
+    src.add_argument("--run", type=Path, help="sim run folder (closed bag and truth_<stamp>.jsonl)")
     src.add_argument("--bag", type=Path, help="one bag file")
     p.add_argument("--stamp", help="with --run: the session stamp (default: newest closed bag)")
     p.add_argument("--truth", type=Path, help="with --bag: truth jsonl")

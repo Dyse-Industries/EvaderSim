@@ -57,7 +57,7 @@ Host-side plants. The companion filter still steps `estimation.car_dynamics`.
 
 ## Install
 
-Python 2 or newer. From the repository root:
+Python 3.12 or newer. From the repository root:
 
 ```bash
 python3 -m venv .venv

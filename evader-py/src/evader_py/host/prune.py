@@ -1,6 +1,6 @@
 """Find bags that cannot pass the analyze topic gate, and runs written by old manifest code.
 
-A bag directory under ``**/companion/<stamp>/`` is corrupt when it has no
+A bag directory under ``runs/<id>/<id>/`` or ``**/companion/<stamp>/`` is corrupt when it has no
 ``.mcap`` / ``.mcap.zstd`` payload, its metadata is unreadable, or its metadata
 omits any ``CONSISTENCY_TOPICS`` entry. Open bags (no ``metadata.yaml``) count
 only with ``include_open``, so a live recorder is not deleted. A corrupt bag
@@ -56,19 +56,44 @@ def collect_corrupt(results: Path, *, include_open: bool) -> list[tuple[Path, st
     """``(path, reason)`` for each corrupt bag directory and its stamp truth file."""
     found: list[tuple[Path, str]] = []
     seen: set[Path] = set()
-    for bag_dir in sorted(results.glob("**/companion/*")):
-        if not bag_dir.is_dir():
-            continue
+    for bag_dir in _bag_dirs(results):
         reason = _corrupt_reason(bag_dir, include_open=include_open)
         if reason is None:
             continue
         found.append((bag_dir, reason))
-        stamp = _leading_stamp(bag_dir.name)
-        truth = bag_dir.parent.parent / f"truth_{stamp}.jsonl"
-        if stamp and truth.is_file() and truth not in seen:
-            seen.add(truth)
-            found.append((truth, f"truth for corrupt bag ({reason})"))
+        _attach_truth(bag_dir, reason, found, seen)
     return found
+
+
+def _bag_dirs(results: Path) -> list[Path]:
+    """Closed-bag candidates: a direct child of ``runs/<id>/``, and legacy ``companion/<stamp>/``."""
+    found: list[Path] = []
+    runs = results / "runs"
+    if runs.is_dir():
+        for run_dir in sorted(p for p in runs.iterdir() if p.is_dir()):
+            for child in run_dir.iterdir():
+                if not child.is_dir():
+                    continue
+                if child.name == run_dir.name or (child / "metadata.yaml").is_file():
+                    found.append(child)
+    found.extend(bag for bag in results.glob("**/companion/*") if bag.is_dir())
+    return found
+
+
+def _attach_truth(
+    bag_dir: Path, reason: str, found: list[tuple[Path, str]], seen: set[Path]
+) -> None:
+    names = [bag_dir.name]
+    leading = _leading_stamp(bag_dir.name)
+    if leading and leading not in names:
+        names.insert(0, leading)
+    for name in names:
+        for base in (bag_dir.parent, bag_dir.parent.parent):
+            truth = base / f"truth_{name}.jsonl"
+            if truth.is_file() and truth not in seen:
+                seen.add(truth)
+                found.append((truth, f"truth for corrupt bag ({reason})"))
+                return
 
 
 def _leading_stamp(name: str) -> str:

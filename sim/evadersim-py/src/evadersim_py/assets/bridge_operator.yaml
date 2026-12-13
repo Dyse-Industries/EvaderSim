@@ -1,4 +1,5 @@
-# ros_gz_bridge configuration for clock-bridge in the operator session (TEST=sim).
+# ros_gz_bridge configuration for clock-bridge in the operator session
+# (EVADER_ORCHESTRATOR_PROC_ID=sim).
 # Same as bridge.yaml except the bore RGB feed is reliable: the operator flies from the
 # FPV built on it, and best-effort over UDPv4 drops a whole frame when one fragment is lost.
 # Tests (spectating) use bridge.yaml.

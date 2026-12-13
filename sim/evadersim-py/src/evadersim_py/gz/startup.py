@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from evadersim_py.paths import CONTAINER_RESULTS, RUN_ID, run_directory
+
 log = logging.getLogger(__name__)
 
 DESCRIPTION_MODELS = Path(
@@ -26,6 +28,15 @@ SPAWN_CLEARANCE_M = 0.02
 # The quad stands on its legs: leg bottoms are 0.195 m below base_link (quad.urdf.xacro).
 QUAD_SPAWN_Z_M = 0.195
 QUAD_NAME = "quad"
+
+
+def world_from_env() -> tuple[str, str]:
+    """``WORLD_NAME`` and ``WORLD_FILE``. Compose sets both."""
+    name = os.environ.get("WORLD_NAME", "").strip()
+    path = os.environ.get("WORLD_FILE", "").strip()
+    if not name or not path:
+        raise SystemExit("WORLD_NAME and WORLD_FILE are required")
+    return name, path
 
 
 def gz_world_up(world: str) -> bool:
@@ -158,8 +169,9 @@ def spawn(vehicle: str) -> str:
         "yaw": float(os.environ.get(f"{spec.env}_HEADING", "0")),
     }
     z = spec.z_m if spec.z_m is not None else spawn_height(model)
+    world_name, _world_file = world_from_env()
     return create(
-        os.environ.get("WORLD_NAME", "air_ground"),
+        world_name,
         entity_request(model, spec.gz_name, pose["e"], pose["n"], z, pose["yaw"]),
     )
 
@@ -232,8 +244,11 @@ def _cmd_wait(a: argparse.Namespace) -> int:
             return gz_world_up(a.world) and udp_port_bound(9002) and udp_port_bound(9012)
         if a.kind == "stack":
             # stack.ready is written only after both serial-0 links are held.
-            run = Path(os.environ.get("RUN", ""))
-            return bool(run) and (run / "stack.ready").is_file() and gz_world_up(a.world)
+            try:
+                run = run_directory(CONTAINER_RESULTS, os.environ.get(RUN_ID, "").strip())
+            except ValueError:
+                return False
+            return (run / "stack.ready").is_file() and gz_world_up(a.world)
         if a.kind == "tcp":
             return tcp_up(a.host, a.port)
         return a.port is not None and udp_port_bound(a.port)
@@ -256,8 +271,6 @@ def _cmd_spawn(a: argparse.Namespace) -> int:
 def _cmd_serve(a: argparse.Namespace) -> int:
     import signal
 
-    run_dir = Path(os.environ.get("RUN", "/sim/results/sim/session"))
-    run_dir.mkdir(parents=True, exist_ok=True)
     proc = subprocess.Popen(["gz", "sim", "-s", "-r", "-v1", "--headless-rendering", a.world_file])
 
     def _forward(signum: int, _frame: Any) -> None:
@@ -306,19 +319,19 @@ def main(argv: list[str] | None = None) -> int:
     w = sub.add_parser("wait")
     w.set_defaults(func=_cmd_wait)
     w.add_argument("kind", choices=["gz", "gz-ready", "stack", "tcp", "udp"])
-    w.add_argument("--world", default=os.environ.get("WORLD_NAME", "air_ground"))
+    w.add_argument("--world", default=os.environ.get("WORLD_NAME", ""))
     w.add_argument("--host", default="127.0.0.1")
     w.add_argument("--port", type=int)
     w.add_argument("--timeout", type=float, default=300)
 
     s = sub.add_parser("serve")
     s.set_defaults(func=_cmd_serve)
-    s.add_argument("--world", default=os.environ.get("WORLD_NAME", "air_ground"))
+    s.add_argument("--world", default=os.environ.get("WORLD_NAME", ""))
     s.add_argument("--world-file", default=os.environ.get("WORLD_FILE", ""))
 
     h = sub.add_parser("hold-serial0")
     h.set_defaults(func=_cmd_hold_serial0)
-    h.add_argument("--world", default=os.environ.get("WORLD_NAME", "air_ground"))
+    h.add_argument("--world", default=os.environ.get("WORLD_NAME", ""))
     h.add_argument("--quad", default="tcp:127.0.0.1:5760")
     h.add_argument("--rover", default="tcp:127.0.0.1:5770")
 
@@ -327,7 +340,11 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(func=_cmd_spawn)
 
     args = ap.parse_args(argv)
-
+    name, path = world_from_env()
+    if hasattr(args, "world") and not str(args.world).strip():
+        args.world = name
+    if hasattr(args, "world_file") and not str(args.world_file).strip():
+        args.world_file = path
     return args.func(args)
 
 

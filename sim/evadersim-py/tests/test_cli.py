@@ -35,6 +35,7 @@ def _make_sim_dir(tmp_path: Path) -> Path:
         ["sim", "--help"],
         ["log", "--help"],
         ["validate", "--help"],
+        ["extract", "--help"],
         ["sweep", "--help"],
         ["attach", "--help"],
         ["rqt", "--help"],

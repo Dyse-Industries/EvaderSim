@@ -104,7 +104,7 @@ def test_bad_speed_skips_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(orch.subprocess, "run", boom)
     monkeypatch.setattr(orch.subprocess, "Popen", boom)
-    for key in ("CASE", "STAMP", "TEST"):
+    for key in ("CASE", "STAMP", "TEST", "RUN", "EVADER_ORCHESTRATOR_RUN_ID"):
         monkeypatch.delenv(key, raising=False)
     scenario = Scenario(
         name="track",
@@ -115,8 +115,8 @@ def test_bad_speed_skips_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
             {"name": "drive_path", "timestamp": 0.0, "content": {"trajectory": [[7.0, 0.0, 0.0]]}},
         ),
     )
-    assert run_test(tmp_path, scenario, extract=False) == 3
-    runs = list((tmp_path / "results" / "track").glob("*/run.json"))
+    assert run_test(tmp_path, scenario) == 3
+    runs = list((tmp_path / "results" / "runs").glob("*/run.json"))
     assert len(runs) == 1
     run = json.loads(runs[0].read_text(encoding="utf-8"))
     assert run["stopped_at"] == "drive_admissibility"

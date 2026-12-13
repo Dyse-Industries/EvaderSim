@@ -35,7 +35,11 @@ def gz_bridge(context: LaunchContext) -> list:
     """ros_gz_bridge for sim. An operator session uses the operator bridge file."""
     if context.launch_configurations["config"] != "sim":
         return []
-    name = "bridge_operator.yaml" if os.environ.get("TEST", "sim") == "sim" else "bridge.yaml"
+    name = (
+        "bridge_operator.yaml"
+        if os.environ.get("EVADER_ORCHESTRATOR_PROC_ID", "sim") == "sim"
+        else "bridge.yaml"
+    )
     cfg = f"/opt/evadersim/assets/{name}"
     env = {
         "GZ_PARTITION": os.environ.get("GZ_PARTITION", "evader"),

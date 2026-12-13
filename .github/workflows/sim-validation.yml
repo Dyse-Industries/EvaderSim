@@ -98,8 +98,8 @@ jobs:
         with:
           name: validate-${{ matrix.procedure }}-${{ github.run_id }}
           path: |
-            sim/results/${{ matrix.procedure }}/**/run.json
-            sim/results/${{ matrix.procedure }}/**/*.log
+            sim/results/runs/**/run.json
+            sim/results/runs/**/*.log
           if-no-files-found: warn
           retention-days: 14
 
@@ -157,6 +157,6 @@ jobs:
           name: sweep-${{ matrix.rover }}-${{ github.run_id }}
           path: |
             sim/results/sweep.status
-            sim/results/track/**/run.json
+            sim/results/runs/**/run.json
           if-no-files-found: warn
           retention-days: 14

@@ -1,6 +1,7 @@
-"""ROS 2 bag extraction into canonical HDF5 replay files.
+"""ROS 2 bag extraction into HDF5 replay files.
 
-This is the only module in evader_py.replay that imports rosbags.
+A sim run with ``scenario.json`` is written to ``<store>/runs/<id>.h5``. A bag
+with no scenario stays on the date path. Reading a bag imports rosbags.
 """
 
 from __future__ import annotations
@@ -137,9 +138,9 @@ class BagExtractor:
 
     @staticmethod
     def scenario_for(bag: Path) -> Scenario | None:
-        """The scenario.json next to this bag, or None for a field bag."""
-        path = bag.parent.parent / "scenario.json"
-        if bag.parent.name == "companion" and path.is_file():
+        """The scenario.json in the run directory that holds this bag, or None."""
+        path = bag.parent / "scenario.json"
+        if path.is_file():
             return Scenario.from_json(json.loads(path.read_text(encoding="utf-8")))
         return None
 
@@ -161,11 +162,75 @@ class BagExtractor:
     def extract(self, bag_path: str | Path, *, force: bool = False) -> Path | None:
         """Extract a ROS 2 bag into the store and create tag symlinks.
 
-        Returns the canonical .h5 path, or None if skipped because it already exists.
+        A sim bag is ``<store>/runs/<id>.h5``. A field bag stays on the date path.
+        Returns None when that file already exists and ``force`` is false.
         """
         bag = Path(bag_path)
-        meta = self.meta_from_bag(bag, self.scenario_for(bag))
-        out_path = self.store.canonical_path(meta.recorded_at)
+        tags = self.scenario_for(bag)
+        meta = self.meta_from_bag(bag, tags)
+        if tags is None:
+            out_path = self.store.canonical_path(meta.recorded_at)
+            if out_path.exists() and not force:
+                return None
+            return self.store.save(read_signals(bag), meta)
+        out_path = replay_path(self.store.root, bag.parent.name)
         if out_path.exists() and not force:
             return None
-        return self.store.save(read_signals(bag), meta)
+        return self.store.write(out_path, read_signals(bag), meta)
+
+
+def replay_path(store_root: Path, run_id: str) -> Path:
+    """HDF5 path for one sim run. Existence of this file is the scan cache."""
+    return Path(store_root) / "runs" / f"{run_id}.h5"
+
+
+def _sim_meta(scenario: Scenario, run_id: str) -> RunMeta:
+    run_meta = _replay_types()[1]
+    return run_meta(
+        name=scenario.name or run_id,
+        recorded_at=datetime.now(UTC),
+        time_source="sim",
+        tags=scenario,
+    )
+
+
+def closed_bag(run_dir: Path) -> Path | None:
+    """A closed rosbag2 directory that is a child of the run. Prefer the one named as the run."""
+    if not run_dir.is_dir():
+        return None
+    preferred = run_dir / run_dir.name
+    if (preferred / "metadata.yaml").is_file():
+        return preferred
+    for child in sorted(path for path in run_dir.iterdir() if path.is_dir()):
+        if (child / "metadata.yaml").is_file():
+            return child
+    return None
+
+
+def scan_runs(runs_dir: Path, store: ReplayStore) -> list[Path]:
+    """Write ``<store>/runs/<id>.h5`` for each run that has a scenario and a closed bag.
+
+    An existing file is left as it is. A run with no closed bag is left raw.
+    """
+    written: list[Path] = []
+    if not runs_dir.is_dir():
+        return written
+    for run_dir in sorted(path for path in runs_dir.iterdir() if path.is_dir()):
+        if not (run_dir / "scenario.json").is_file():
+            continue
+        out = replay_path(store.root, run_dir.name)
+        if out.exists():
+            continue
+        bag = closed_bag(run_dir)
+        if bag is None:
+            continue
+        try:
+            scenario = Scenario.from_json(
+                json.loads((run_dir / "scenario.json").read_text(encoding="utf-8"))
+            )
+            store.write(out, read_signals(bag), _sim_meta(scenario, run_dir.name))
+        except Exception as exc:
+            log.warning("scan %s: %s", run_dir.name, exc)
+            continue
+        written.append(out)
+    return written

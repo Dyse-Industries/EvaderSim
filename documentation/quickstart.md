@@ -22,7 +22,7 @@ After you edit the companion code, `evadersim build companion` rebuilds just the
 evadersim sim && evadersim log
 ```
 
-This starts Gazebo, both autopilots, the companion and the browser controller in the background. `evadersim log` follows container output; each service also writes one to `results/sim/session/`.
+This starts Gazebo, both autopilots, the companion and the browser controller in the background. `evadersim log` follows container output; each service also writes a log under `results/runs/<id>/`.
 
 Wait until `serial0-hold` logs that the quad is connected, about a minute after start-up on the Mac. The companion does not take off on its own. **Follow rover**, **Hover**, and **Cancel and land** are buttons on the page, and they do not require **Take control**.
 
@@ -103,7 +103,7 @@ To change the saved layout, rearrange the views, then use **Perspectives**, then
 evadersim stop
 ```
 
-Logs from the session stay in `sim/results/sim/session/`. The companion also writes an MCAP bag there, and the harness writes `truth_<stamp>.jsonl` beside it. Model notebooks are in [`../analysis/README.md`](../analysis/README.md). Bags without the sim are the `evader` command in [`../evader-py/README.md`](../evader-py/README.md#the-evader-command).
+Logs from the session stay in `sim/results/runs/<id>/`. The companion writes the bag as a child of that directory, and the harness writes `truth_<id>.jsonl` beside it. Model notebooks are in [`../analysis/README.md`](../analysis/README.md). Bags without the sim are the `evader` command in [`../evader-py/README.md`](../evader-py/README.md#the-evader-command).
 
 ## Automated tests
 

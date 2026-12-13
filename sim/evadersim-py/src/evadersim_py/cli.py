@@ -208,10 +208,21 @@ def _cmd_status(sim_dir: Path, ns: argparse.Namespace) -> None:
 def _cmd_validate(sim_dir: Path, ns: argparse.Namespace) -> None:
     names = _VALIDATE_PROCEDURES if ns.procedure == "all" else (ns.procedure,)
     for name in names:
-        status = run_test(sim_dir, _scenario_from_args(sim_dir, ns, name), extract=False)
+        status = run_test(sim_dir, _scenario_from_args(sim_dir, ns, name))
         if status != 0:
             raise SystemExit(status)
     raise SystemExit(0)
+
+
+def _cmd_extract(sim_dir: Path, _ns: argparse.Namespace) -> None:
+    from evader_py.replay.store import ReplayStore
+    from evadersim_py.extract import scan_runs
+
+    written = scan_runs(sim_dir / "results" / "runs", ReplayStore(sim_dir / "results" / "replay"))
+    for path in written:
+        sys.stdout.write(f"{path}\n")
+    if not written:
+        sys.stdout.write("extract: 0 run(s)\n")
 
 
 def _cmd_sweep(sim_dir: Path, ns: argparse.Namespace) -> None:
@@ -497,6 +508,12 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     _add_start_flags(p)
     p.set_defaults(func=_cmd_validate)
 
+    p = sub.add_parser(
+        "extract",
+        help="Scan results/runs and write results/replay/runs/<id>.h5 for each closed bag.",
+    )
+    p.set_defaults(func=_cmd_extract)
+
     p = sub.add_parser("sweep", help="Run the closed-path track grid.")
     _add_pin_flags(p)
     p.add_argument("--shapes", nargs="+", default=list(SWEEP_SHAPES), choices=SWEEP_SHAPES)
@@ -577,7 +594,6 @@ def main(argv: Sequence[str] | None = None) -> None:
     os.environ.setdefault("USERNAME", getpass.getuser())
     os.environ.setdefault("USER_UID", str(os.getuid()))
     os.environ.setdefault("USER_GID", str(os.getgid()))
-    os.environ.setdefault("STAMP", datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S"))
     _require_docker(ns.command)
     try:
         ns.func(sim_dir, ns)

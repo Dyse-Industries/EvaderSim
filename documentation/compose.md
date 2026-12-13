@@ -31,7 +31,7 @@ Each image has `evader-py`, `evadersim-py`, and the ROS Python packages installe
 
 ## What evadersim runs
 
-`evadersim` sets `USERNAME`, `USER_UID`, `USER_GID`, and `STAMP`, prepares `sim/results/$TEST/$CASE/`, then calls compose. Project name `sim`. A second project name collides on port 8090.
+`evadersim` sets `USERNAME`, `USER_UID`, and `USER_GID`, prepares `sim/results/runs/<id>/`, then calls compose. Project name `sim`. A second project name collides on port 8090.
 
 ```bash
 evadersim build sim companion   # evader:gazebo and evader:ros

@@ -11,8 +11,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from evadersim_py.gz.startup import boot, gz_world_up, spawn, wait_for
-from evadersim_py.paths import CONTAINER_ASSETS
+from evadersim_py.gz.startup import boot, gz_world_up, spawn, wait_for, world_from_env
+from evadersim_py.paths import CONTAINER_ASSETS, require_run_directory
 
 log = logging.getLogger(__name__)
 
@@ -140,10 +140,8 @@ def main(argv: list[str] | None = None) -> int:
     """Start the sim stack and hold both serial-0 links until a child exits."""
     del argv
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
-    os.environ.setdefault("GZ_PARTITION", "evader")
-    world_name = os.environ.get("WORLD_NAME", "air_ground")
-    world_file = os.environ.get("WORLD_FILE", f"{CONTAINER_ASSETS}/worlds/{world_name}.sdf")
-    run = Path(os.environ.get("RUN", "/sim/results/sim/session"))
+    world_name, world_file = world_from_env()
+    run = require_run_directory()
     run.mkdir(parents=True, exist_ok=True)
     ready = run / "stack.ready"
     ready.unlink(missing_ok=True)

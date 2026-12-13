@@ -7,10 +7,9 @@ name: sim
 
 x-runtime: &runtime
   PYTHONUNBUFFERED: "1"
-  TEST: ${TEST:-sim}
-  CASE: ${CASE:-session}
+  EVADER_ORCHESTRATOR_PROC_ID: ${EVADER_ORCHESTRATOR_PROC_ID:-sim}
   STAMP: ${STAMP:-}
-  RUN: /sim/results/${TEST:-sim}/${CASE:-session}
+  EVADER_ORCHESTRATOR_RUN_ID: ${EVADER_ORCHESTRATOR_RUN_ID:-}
   WORLD_FILE: ${WORLD_FILE:-/opt/evadersim/assets/worlds/air_ground.sdf}
   WORLD_NAME: ${WORLD_NAME:-air_ground}
   WORLD_LIGHTING: ${WORLD_LIGHTING:-}

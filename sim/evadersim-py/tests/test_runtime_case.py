@@ -53,7 +53,7 @@ def test_sim_presets_export_env_and_default_clears_them(
     """Heavy, off-road, alt, and lighting land in the scenario; a default run clears them."""
     sim_dir = _make_sim_dir(tmp_path)
     for key in (
-        "CASE",
+        "EVADER_ORCHESTRATOR_RUN_ID",
         "QUAD_ALT_M",
         "QUAD_ALT_COAST_M",
         "WORLD_LIGHTING",
@@ -74,7 +74,9 @@ def test_sim_presets_export_env_and_default_clears_them(
     assert env["QUAD_ALT_COAST_M"] == "14.0"
     assert env["WORLD_LIGHTING"] == "cave"
     saved = json.loads(
-        (sim_dir / "results" / "sim" / env["CASE"] / "scenario.json").read_text(encoding="utf-8")
+        (
+            sim_dir / "results" / "runs" / env["EVADER_ORCHESTRATOR_RUN_ID"] / "scenario.json"
+        ).read_text(encoding="utf-8")
     )
     assert saved["rover"] == "evadersim_rover_heavy"
     assert saved["world"] == "offroad_drive"
@@ -82,7 +84,7 @@ def test_sim_presets_export_env_and_default_clears_them(
     assert saved["quad_alt_setpoint_track"] == 14.0
     assert saved["quad_alt_setpoint_coast"] == 14.0
 
-    monkeypatch.delenv("CASE", raising=False)
+    monkeypatch.delenv("EVADER_ORCHESTRATOR_RUN_ID", raising=False)
     pair = cli._scenario_from_args(sim_dir, parser.parse_args(["sim", "--alt", "14", "18"]), "sim")
     pair_env = prepare_scenario(sim_dir, pair)
     assert pair.quad_alt_setpoint_track == 14.0
@@ -90,7 +92,7 @@ def test_sim_presets_export_env_and_default_clears_them(
     assert pair_env["QUAD_ALT_M"] == "14.0"
     assert pair_env["QUAD_ALT_COAST_M"] == "18.0"
 
-    monkeypatch.delenv("CASE", raising=False)
+    monkeypatch.delenv("EVADER_ORCHESTRATOR_RUN_ID", raising=False)
     prepare_scenario(sim_dir, cli._scenario_from_args(sim_dir, parser.parse_args(["sim"]), "sim"))
     assert "QUAD_ALT_M" not in os.environ
     assert "QUAD_ALT_COAST_M" not in os.environ
@@ -207,13 +209,16 @@ def test_sweep_dry_run_writes_status_for_every_case(
     assert status.rstrip().endswith("8/8 done")
 
 
-def test_prepare_scenario_derives_case_and_writes_json(
+def test_prepare_scenario_writes_a_run_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CASE names follow rover, world, lighting, altitude, and goals."""
+    """Each prepare writes scenario.json under results/runs/<id> and records the sweep path."""
     for key in (
         "STAMP",
         "CASE",
+        "TEST",
+        "RUN",
+        "EVADER_ORCHESTRATOR_RUN_ID",
         "QUAD_ALT_M",
         "QUAD_ALT_COAST_M",
         "WORLD_LIGHTING",
@@ -235,8 +240,13 @@ def test_prepare_scenario_derives_case_and_writes_json(
     env = prepare_scenario(tmp_path, base)
     assert env["ROVER_NORTH"] == "5"
     assert env["ROVER_MODEL"] == "evadersim_rover"
-    assert env["CASE"] == "evadersim_rover__air_ground__follow__drive_leg"
+    assert env["EVADER_ORCHESTRATOR_PROC_ID"] == "track"
+    assert env["STAMP"] == env["EVADER_ORCHESTRATOR_RUN_ID"]
+    assert "CASE" not in env and "TEST" not in env and "RUN" not in env
     assert os.environ["ROVER_NORTH"] == "5"
+    run_dir = tmp_path / "results" / "runs" / env["EVADER_ORCHESTRATOR_RUN_ID"]
+    assert (run_dir / "scenario.json").is_file()
+    assert not (run_dir / "companion").exists()
     assert (tmp_path / "results" / ".last_run").is_file()
 
     heavy = Scenario(
@@ -255,25 +265,30 @@ def test_prepare_scenario_derives_case_and_writes_json(
         quad_alt_setpoint_track=14.0,
         lighting="cave",
     )
-    monkeypatch.delenv("CASE", raising=False)
     heavy_env = prepare_scenario(tmp_path, heavy)
-    assert heavy_env["CASE"] == (
-        "evadersim_rover_heavy__offroad_drive__cave__alt14__follow__asterisk"
-    )
+    assert heavy_env["EVADER_ORCHESTRATOR_RUN_ID"] != env["EVADER_ORCHESTRATOR_RUN_ID"]
     assert heavy_env["QUAD_ALT_M"] == "14.0"
     assert "QUAD_ALT_COAST_M" not in heavy_env
     assert heavy_env["WORLD_LIGHTING"] == "cave"
     assert heavy_env["SWEEP_SHAPE"] == "asterisk"
+    assert heavy_env["BAG_DIR"] == f"/sim/results/runs/{heavy_env['EVADER_ORCHESTRATOR_RUN_ID']}"
 
     saved = json.loads(
-        (tmp_path / "results" / "track" / heavy_env["CASE"] / "scenario.json").read_text(
-            encoding="utf-8"
-        )
+        (
+            tmp_path
+            / "results"
+            / "runs"
+            / heavy_env["EVADER_ORCHESTRATOR_RUN_ID"]
+            / "scenario.json"
+        ).read_text(encoding="utf-8")
     )
     assert saved["name"] == "track"
     assert saved["lighting"] == "cave"
     assert saved["quad_alt_setpoint_track"] == 14.0
     assert [g["name"] for g in saved["goals"]] == ["follow", "drive_path"]
+    assert not (
+        tmp_path / "results" / "runs" / heavy_env["EVADER_ORCHESTRATOR_RUN_ID"] / "companion"
+    ).exists()
 
 
 def test_format_verdict_is_the_line_after_compose() -> None:
@@ -315,25 +330,58 @@ def test_format_verdict_is_the_line_after_compose() -> None:
 
 def test_procedure_status_reads_run_json(tmp_path: Path) -> None:
     """Host status comes from run.json status_code, not the container exit."""
-    run_dir = tmp_path / "results" / "track" / "case"
+    run_dir = tmp_path / "results" / "runs" / "case"
     run_dir.mkdir(parents=True)
-    assert procedure_status(tmp_path, "track", "case") == 3
+    assert procedure_status(tmp_path, "case") == 3
 
     (run_dir / "run.json").write_text(
         json.dumps({"stage": "done", "status_code": 0}) + "\n", encoding="utf-8"
     )
-    assert procedure_status(tmp_path, "track", "case") == 0
+    assert procedure_status(tmp_path, "case") == 0
 
     (run_dir / "run.json").write_text(
         json.dumps({"stage": "aborted", "stopped_at": "aborted", "status_code": 3}) + "\n",
         encoding="utf-8",
     )
-    assert procedure_status(tmp_path, "track", "case") == 3
+    assert procedure_status(tmp_path, "case") == 3
 
     (run_dir / "run.json").write_text(
         json.dumps({"stage": "done", "rtf_fail": True}) + "\n", encoding="utf-8"
     )
-    assert procedure_status(tmp_path, "track", "case") == 3
+    assert procedure_status(tmp_path, "case") == 3
 
     (run_dir / "run.json").write_text(json.dumps({"step": "done"}) + "\n", encoding="utf-8")
-    assert procedure_status(tmp_path, "track", "case") == 0
+    assert procedure_status(tmp_path, "case") == 0
+
+
+def test_each_scenario_gets_a_new_run_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two prepares are two directories, and the process env names the second one."""
+    for key in ("EVADER_ORCHESTRATOR_RUN_ID", "CASE", "TEST", "RUN", "STAMP"):
+        monkeypatch.delenv(key, raising=False)
+    first = Scenario(name="track", world="air_ground", rover="evadersim_rover")
+    second = Scenario(name="launch", world="air_ground", rover="evadersim_rover")
+    env1 = prepare_scenario(tmp_path, first)
+    env2 = prepare_scenario(tmp_path, second)
+    id1 = env1["EVADER_ORCHESTRATOR_RUN_ID"]
+    id2 = env2["EVADER_ORCHESTRATOR_RUN_ID"]
+    assert id1 != id2
+    assert os.environ["EVADER_ORCHESTRATOR_RUN_ID"] == id2
+    assert "RUN" not in env1 and "RUN" not in env2
+    for env in (env1, env2):
+        run_dir = tmp_path / "results" / "runs" / env["EVADER_ORCHESTRATOR_RUN_ID"]
+        assert (run_dir / "scenario.json").is_file()
+        assert not (run_dir / "companion").exists()
+        assert env["BAG_DIR"] == f"/sim/results/runs/{env['EVADER_ORCHESTRATOR_RUN_ID']}"
+        assert env["STAMP"] == env["EVADER_ORCHESTRATOR_RUN_ID"]
+
+
+def test_runner_refuses_a_missing_run_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runner exits before creating a results directory when the run id is unset."""
+    from evadersim_py.scenario_runner import main
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("EVADER_ORCHESTRATOR_RUN_ID", raising=False)
+    with pytest.raises(SystemExit):
+        main()
+    assert not (tmp_path / "results" / "track").exists()
+    assert not (tmp_path / "results" / "sim" / "session").exists()

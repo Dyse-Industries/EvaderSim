@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import argparse
-import datetime
 import json
 import os
 import random
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +17,7 @@ from evader_py.scenario import (
     SWEEP_WORLDS,
     Scenario,
 )
-from evadersim_py.paths import CONTAINER_ASSETS
+from evadersim_py.paths import CONTAINER_ASSETS, PROC_ID, RUN_ID, run_directory
 
 # Results as the analysis container sees them (sim/results is mounted at /sim/results).
 ANALYSIS_ROOT = "/sim/results/analysis"
@@ -51,13 +51,12 @@ def _world_name(world: str) -> str:
 
 
 def save_last_run(sim_dir: Path) -> None:
-    """Write ``results/.last_run`` from ``TEST`` / ``CASE`` / ``STAMP``."""
-    test = os.environ.get("TEST", "sim")
-    case = os.environ.get("CASE", "session")
-    stamp = os.environ["STAMP"]
-    (sim_dir / "results" / test / case).mkdir(parents=True, exist_ok=True)
+    """Write ``results/.last_run`` from the run id. ``STAMP`` is that same id."""
+    run_id = os.environ[RUN_ID]
+    proc = os.environ.get(PROC_ID, "")
     (sim_dir / "results" / ".last_run").write_text(
-        f"TEST={test}\nCASE={case}\nSTAMP={stamp}\n", encoding="utf-8"
+        f"{RUN_ID}={run_id}\n{PROC_ID}={proc}\nSTAMP={run_id}\n",
+        encoding="utf-8",
     )
 
 
@@ -89,13 +88,15 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
 
     world_name = _world_name(scenario.world)
     world_file = _world_file(scenario.world)
-    resolved_case = os.environ.get("CASE") or scenario.case_name()
-    stamp = os.environ.get("STAMP") or datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    run_id = uuid.uuid4().hex
+    proc = scenario.name or "track"
+    for key in ("CASE", "TEST", "RUN", "STAMP"):
+        os.environ.pop(key, None)
 
     env = {
-        "TEST": scenario.name or "track",
-        "CASE": resolved_case,
-        "STAMP": stamp,
+        RUN_ID: run_id,
+        PROC_ID: proc,
+        "STAMP": run_id,
         "WORLD_FILE": world_file,
         "WORLD_NAME": world_name,
         "ROVER_NORTH": north,
@@ -104,8 +105,8 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
         "ROVER_MODEL": scenario.rover,
         "RECORD": "true",
         "FOLLOW_DURATION_S": os.environ.get("FOLLOW_DURATION_S", "3600.0"),
-        "FPV_RELIABLE": "true" if (scenario.name or "track") == "sim" else "false",
-        "BAG_DIR": f"/sim/results/{scenario.name or 'track'}/{resolved_case}/companion",
+        "FPV_RELIABLE": "true" if proc == "sim" else "false",
+        "BAG_DIR": f"/sim/results/runs/{run_id}",
     }
     os.environ.update(env)
 
@@ -135,8 +136,8 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
         for key in ("SWEEP_SHAPE", "SWEEP_SIZE_M", "SWEEP_SPEED_MPS", "SWEEP_SEED"):
             os.environ.pop(key, None)
 
-    run_dir = sim_dir / "results" / (scenario.name or "track") / resolved_case
-    (run_dir / "companion").mkdir(parents=True, exist_ok=True)
+    run_dir = run_directory(sim_dir / "results", run_id)
+    run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "scenario.json").write_text(
         json.dumps(scenario.to_json(), indent=2) + "\n", encoding="utf-8"
     )
@@ -147,7 +148,7 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
 def write_env_manifest(sim_dir: Path) -> None:
     """Record env/sw identity beside the run (best-effort)."""
     repo_root = sim_dir.parent
-    out_path = sim_dir / "results" / os.environ["TEST"] / os.environ["CASE"] / "env_manifest.json"
+    out_path = run_directory(sim_dir / "results", os.environ[RUN_ID]) / "env_manifest.json"
     try:
         from evader_py.host.manifest import collect_env_sw
 
@@ -200,16 +201,19 @@ def analyze_last_run(sim_dir: Path) -> int:
     if not load_last_run(sim_dir):
         sys.stderr.write("analysis: no results/.last_run; skipped\n")
         return 0
-    run = f"/sim/results/{os.environ['TEST']}/{os.environ['CASE']}"
+    run_id = os.environ.get(RUN_ID, "")
+    if not run_id:
+        sys.stderr.write(f"analysis: results/.last_run has no {RUN_ID}; skipped\n")
+        return 0
     status = run_evader(
         sim_dir,
         "analyze",
         "--root",
         ANALYSIS_ROOT,
         "--run",
-        run,
+        f"/sim/results/runs/{run_id}",
         "--stamp",
-        os.environ["STAMP"],
+        run_id,
         "--params",
         "/opt/sim.yaml",
     )
@@ -220,15 +224,13 @@ def analyze_last_run(sim_dir: Path) -> int:
     return 0
 
 
-def procedure_status(sim_dir: Path, test: str | None = None, case: str | None = None) -> int:
-    """Logical status from ``run.json`` (``status_code``), or 3 when missing."""
-    run_path = (
-        sim_dir
-        / "results"
-        / (test or os.environ.get("TEST", ""))
-        / (case or os.environ.get("CASE", ""))
-        / "run.json"
-    )
+def procedure_status(sim_dir: Path, run_id: str | None = None) -> int:
+    """Logical status from ``results/runs/<id>/run.json``, or 3 when missing."""
+    rid = run_id if run_id is not None else os.environ.get(RUN_ID, "")
+    try:
+        run_path = run_directory(sim_dir / "results", rid) / "run.json"
+    except ValueError:
+        return 3
     if not run_path.is_file():
         return 3
     try:
@@ -305,23 +307,23 @@ def _load_run(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def extract_run_bags(sim_dir: Path, test: str, case: str) -> None:
-    """Extract any closed companion bags for ``test/case`` into ``results/replay``."""
-    companion_dir = sim_dir / "results" / test / case / "companion"
-    if not companion_dir.is_dir():
-        return
+def scan_finished_runs(sim_dir: Path) -> None:
+    """Write one replay file per closed bag under ``results/runs``. A failure is logged."""
     try:
-        from evadersim_py.extract import BagExtractor
+        from evader_py.replay.store import ReplayStore
+        from evadersim_py.extract import scan_runs
 
-        extractor = BagExtractor(sim_dir / "results" / "replay")
-        for meta_file in sorted(companion_dir.glob("*/metadata.yaml")):
-            extractor.extract(meta_file.parent)
+        written = scan_runs(
+            sim_dir / "results" / "runs", ReplayStore(sim_dir / "results" / "replay")
+        )
     except Exception as exc:
         sys.stderr.write(f"extract: skipped ({exc})\n")
+        return
+    sys.stdout.write(f"extract: {len(written)} run(s)\n")
 
 
 def _drive_check_dir(sim_dir: Path, env: dict[str, str]) -> Path:
-    return sim_dir / "results" / env["TEST"] / env["CASE"]
+    return run_directory(sim_dir / "results", env[RUN_ID])
 
 
 def refuse_inadmissible_drive(sim_dir: Path, scenario: Scenario, env: dict[str, str]) -> int | None:
@@ -351,16 +353,16 @@ def refuse_inadmissible_drive(sim_dir: Path, scenario: Scenario, env: dict[str, 
     run_path = run_dir / "run.json"
     run_path.write_text(json.dumps(run, indent=2) + "\n", encoding="utf-8")
     rel = run_path.relative_to(sim_dir)
-    sys.stdout.write("\n" + format_verdict(env["TEST"], 3, run, str(rel)))
+    sys.stdout.write("\n" + format_verdict(env[PROC_ID], 3, run, str(rel)))
     sys.stdout.flush()
     return 3
 
 
-def run_test(sim_dir: Path, scenario: Scenario, *, extract: bool = True) -> int:
+def run_test(sim_dir: Path, scenario: Scenario) -> int:
     """Build (unless skipped), run one compose test scenario, and return ``run.json`` status.
 
     An inadmissible ``drive_path`` is failed here, before compose starts.
-    Analysis runs from ``evadersim stop``.
+    Analysis runs from ``evadersim stop``. Replay files are written by a scan, not here.
     """
     env = prepare_scenario(sim_dir, scenario)
     refused = refuse_inadmissible_drive(sim_dir, scenario, env)
@@ -371,7 +373,8 @@ def run_test(sim_dir: Path, scenario: Scenario, *, extract: bool = True) -> int:
     sys.stdout.write(
         json.dumps(
             {
-                "test": env["TEST"],
+                "test": env[PROC_ID],
+                "run_id": env[RUN_ID],
                 "world": env["WORLD_NAME"],
                 "rover": {
                     "north": env["ROVER_NORTH"],
@@ -387,9 +390,10 @@ def run_test(sim_dir: Path, scenario: Scenario, *, extract: bool = True) -> int:
     if env.get("SWEEP_SHAPE"):
         sys.stdout.write(
             f"    path: shape={env['SWEEP_SHAPE']} size_m={env['SWEEP_SIZE_M']} "
-            f"speed_mps={env['SWEEP_SPEED_MPS']} seed={env['SWEEP_SEED']} case={env['CASE']}\n"
+            f"speed_mps={env['SWEEP_SPEED_MPS']} seed={env['SWEEP_SEED']} "
+            f"case={scenario.case_name()}\n"
         )
-    sys.stdout.write(f"    logs: sim/results/{env['TEST']}/{env['CASE']}/\n")
+    sys.stdout.write(f"    logs: sim/results/runs/{env[RUN_ID]}/\n")
 
     if os.environ.get("EVADER_SKIP_BUILD", "0") not in ("1", "true"):
         for svc in ("sim", "companion", "test"):
@@ -436,18 +440,16 @@ def run_test(sim_dir: Path, scenario: Scenario, *, extract: bool = True) -> int:
         )
     if interrupted:
         raise KeyboardInterrupt
-    if extract and env["TEST"] != "smoke":
-        extract_run_bags(sim_dir, env["TEST"], env["CASE"])
-    status = procedure_status(sim_dir, env["TEST"], env["CASE"])
+    status = procedure_status(sim_dir, env[RUN_ID])
     compose_code = int(up.returncode or 0)
     if compose_code != 0:
         status = status or compose_code
-    run_path = sim_dir / "results" / env["TEST"] / env["CASE"] / "run.json"
+    run_path = run_directory(sim_dir / "results", env[RUN_ID]) / "run.json"
     rel = run_path.relative_to(sim_dir)
     sys.stdout.write(
         "\n"
         + format_verdict(
-            env["TEST"],
+            env[PROC_ID],
             status,
             _load_run(run_path),
             str(rel),
@@ -535,7 +537,6 @@ def run_sweep(
     failed: list[tuple[str, int]] = []
     for i, sc in enumerate(scenarios, start=1):
         label = sc.case_name()
-        os.environ.pop("STAMP", None)
         append(f"{i}/{n} running {label} ({n - i} left)")
         log.info("sweep [%d/%d] %s  (%d left)", i, n, label, n - i)
         if dry_run:
@@ -553,6 +554,8 @@ def run_sweep(
         else:
             append(f"{i}/{n} ok {label}")
 
+    if not dry_run:
+        scan_finished_runs(sim_dir)
     case_status = 1 if failed else 0
     summary = f"{len(failed)} failed" if failed else "all passed"
     if dry_run:

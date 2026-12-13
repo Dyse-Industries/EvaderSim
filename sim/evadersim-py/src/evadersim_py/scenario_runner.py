@@ -11,8 +11,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from evader_py.scenario import Scenario
+from evader_py.scenario import SWEEP_SIZES, SWEEP_SPEEDS, Scenario
 from evadersim_py.mock_operator import path_length_m, rover_state
+from evadersim_py.paths import require_run_directory
 from evadersim_py.ros_flight import (
     GOAL_WAIT_S,
     Flight,
@@ -327,10 +328,9 @@ def _drive(
 
 
 def main() -> int:
-    """Run the scenario from ``$RUN/scenario.json`` and write ``$RUN/run.json``."""
+    """Run the scenario from ``$EVADER_ORCHESTRATOR_RUN_ID`` and write ``run.json`` there."""
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
-    run_dir = Path(os.environ.get("RUN", f"results/{os.environ.get('TEST', 'track')}"))
-    run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = require_run_directory()
     scenario_path = run_dir / "scenario.json"
     if not scenario_path.is_file():
         raise SystemExit(f"missing {scenario_path}")
@@ -338,8 +338,8 @@ def main() -> int:
     pose = scenario.pose
 
     drive_cfg: dict[str, Any] = {
-        "distance_m": 4.0,
-        "speed_mps": 1.5,
+        "distance_m": SWEEP_SIZES["small"],
+        "speed_mps": SWEEP_SPEEDS["nominal"],
         "stop_s": 1.0,
         "duration_s": 240.0,
     }
@@ -348,7 +348,7 @@ def main() -> int:
         if kind == "drive_path":
             trajectory = params["trajectory"]
             wps = [(float(pt[0]), float(pt[1])) for pt in trajectory]
-            speed_mps = float(trajectory[0][2]) if trajectory else 1.5
+            speed_mps = float(trajectory[0][2]) if trajectory else SWEEP_SPEEDS["nominal"]
             drive_cfg.update(
                 trajectory=trajectory,
                 waypoints=wps,

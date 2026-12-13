@@ -44,10 +44,16 @@ def _sim_runs(results_dir: Path, tail: int) -> list[str]:
     lines: list[str] = []
     for run_dir in candidates[:tail]:
         companion_dir = run_dir / "companion"
-        log_file = companion_dir / "companion.log"
-        bag_count = (
-            sum(1 for p in companion_dir.iterdir() if p.is_dir()) if companion_dir.is_dir() else 0
+        log_file = run_dir / "companion.log"
+        if not log_file.is_file():
+            log_file = companion_dir / "companion.log"
+        bag_count = sum(
+            1 for p in run_dir.iterdir() if p.is_dir() and (p / "metadata.yaml").is_file()
         )
+        if companion_dir.is_dir():
+            bag_count += sum(
+                1 for p in companion_dir.iterdir() if p.is_dir() and (p / "metadata.yaml").is_file()
+            )
         lines.append(
             f"{run_dir.relative_to(results_dir)}  [{_iso_mtime(run_dir)}]  "
             f"truth={(run_dir / 'truth.jsonl').exists()}  log={log_file.is_file()}  bags={bag_count}"

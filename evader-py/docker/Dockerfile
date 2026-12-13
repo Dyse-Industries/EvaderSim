@@ -19,8 +19,8 @@ COPY ros/src/evader_estimation /tmp/evader_estimation
 COPY ros/src/evader_perception /tmp/evader_perception
 COPY ros/src/evader_operator /tmp/evader_operator
 COPY ros/src/evader_interfaces /tmp/evader_interfaces
-RUN python3 -m venv /opt/venv \
- && /opt/venv/bin/pip install --no-cache-dir \
+RUN python3 -m venv /opt/.venv \
+ && /opt/.venv/bin/pip install --no-cache-dir \
       "/tmp/evader-py[analyze]" \
       /tmp/evadersim-py \
       /tmp/evader_guidance \
@@ -31,12 +31,12 @@ RUN python3 -m venv /opt/venv \
  && rm -rf /tmp/evader-py /tmp/evadersim-py /tmp/evader_guidance /tmp/evader_estimation \
       /tmp/evader_perception /tmp/evader_operator /tmp/evader_interfaces
 
-ENV VIRTUAL_ENV=/opt/venv \
-    PATH="/opt/venv/bin:${PATH}" \
+ENV VIRTUAL_ENV=/opt/.venv \
+    PATH="/opt/.venv/bin:${PATH}" \
     PYTHONUNBUFFERED=1
 
 ENTRYPOINT ["evader"]
 
 FROM analysis AS notebook
-RUN /opt/venv/bin/pip install --no-cache-dir "notebook==7.6.6" "ipykernel==7.4.0"
+RUN /opt/.venv/bin/pip install --no-cache-dir "notebook==7.6.6" "ipykernel==7.4.0"
 ENTRYPOINT []

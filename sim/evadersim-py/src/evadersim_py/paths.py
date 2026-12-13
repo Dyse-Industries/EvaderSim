@@ -1,10 +1,42 @@
-"""Installed sim assets and the path the Gazebo and ROS images use."""
+"""Installed sim assets and the directory of one raw run."""
 
+from __future__ import annotations
+
+import logging
+import os
 from pathlib import Path
 
+log = logging.getLogger(__name__)
+
 CONTAINER_ASSETS = "/opt/evadersim/assets"
+CONTAINER_RESULTS = Path("/sim/results")
+RUN_ID = "EVADER_ORCHESTRATOR_RUN_ID"
+PROC_ID = "EVADER_ORCHESTRATOR_PROC_ID"
 
 
 def assets_dir() -> Path:
     """Directory of worlds, models, and SITL params shipped with this package."""
     return Path(__file__).resolve().parent / "assets"
+
+
+def run_directory(results_root: Path, run_id: str) -> Path:
+    """``<results_root>/runs/<run_id>``. The id is one directory name."""
+    if (
+        not run_id
+        or run_id in {".", ".."}
+        or "/" in run_id
+        or "\\" in run_id
+        or run_id.startswith(".")
+    ):
+        raise ValueError(f"run id is not a single directory name: {run_id!r}")
+    return Path(results_root) / "runs" / run_id
+
+
+def require_run_directory(results_root: Path | None = None) -> Path:
+    """Run directory for ``EVADER_ORCHESTRATOR_RUN_ID``. Logs and exits when the id is unusable."""
+    root = CONTAINER_RESULTS if results_root is None else results_root
+    try:
+        return run_directory(root, os.environ.get(RUN_ID, "").strip())
+    except ValueError as exc:
+        log.error("%s", exc)
+        raise SystemExit(1) from exc
