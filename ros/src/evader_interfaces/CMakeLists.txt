@@ -10,14 +10,15 @@ find_package(std_msgs REQUIRED)
 find_package(action_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
+  "msg/RoverDriveCommand.msg"
   "msg/BeaconObservation.msg"
   "msg/TrackStatus.msg"
   "msg/ModelParam.msg"
   "msg/FlightPhase.msg"
-  "msg/RoverArmCommand.msg"
   "msg/RoverReprojection.msg"
   "action/HoverAt.action"
   "action/FollowCar.action"
+  "action/DriveTrajectory.action"
   DEPENDENCIES action_msgs builtin_interfaces geometry_msgs std_msgs
 )
 

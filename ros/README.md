@@ -8,11 +8,13 @@ Each package under `src/` has its own short guide:
 
 | Path | Contents |
 | :--- | :--- |
-| `src/evader_interfaces/` | Messages `BeaconObservation`, `TrackStatus`, `ModelParam` (defined, not published yet); actions `HoverAt`, `FollowCar` |
+| `src/evader_interfaces/` | Messages `BeaconObservation`, `TrackStatus`, `FlightPhase`, `ModelParam`, `RoverReprojection`, `RoverDriveCommand`; actions `HoverAt`, `FollowCar`, `DriveTrajectory`. `ModelParam` is published on `/companion/run_stats` |
 | `src/evader_companion/` | `launch/companion.launch.py`, `launch/rqt.launch.py`, `launch/play.launch.py`, `perspectives/evadersim.perspective`, `config/{sim,field}.yaml`, `config/mavros/`, `config/mavlink-router/`, `config/mounts/sim.yaml` (field mounts unmeasured) |
-| `src/evader_perception/` | `beacon_detector`: IR beacon blobs and pose from the bore IR camera; `beacon.py` is the solver |
+| `src/evader_description/` | Rover and quad URDFs. See [`src/evader_description/README.md`](src/evader_description/README.md) |
+| `src/evader_perception/` | `beacon_detector` and `bore_debug_view`. The solver is `evader_py.estimation.beacon_detector` |
 | `src/evader_estimation/` | `ugv_estimator`: the car filter on `/ugv/odom`, and `/ugv/track_status` |
-| `src/evader_guidance/` | `uav_goal_server`: MAVROS server for `HoverAt` / `FollowCar`. `uav_mission`: sole FollowCar client (auto-start + operator services). `uav_setpoint_controller`: sole setpoint publisher |
+| `src/evader_guidance/` | `uav_goal_server` and `ugv_goal_server`: one goal at a time per vehicle. `uav_setpoint_controller`: sole setpoint publisher |
+| `src/evader_operator/` | Operator console, control latches, and the car RC mux. See [`src/evader_operator/README.md`](src/evader_operator/README.md) |
 | `docker/Dockerfile` | `companion` target: ROS 2 Jazzy base, mavros, mavlink-router (pinned), the built workspace in `/opt/evader`, and `evader-py` in `/opt/.venv` with its pinned NumPy and OpenCV |
 | `compose.yaml` | `companion` and `dev`; see [`../documentation/compose.md`](../documentation/compose.md) |
 

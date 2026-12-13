@@ -83,24 +83,14 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
     east = f"{float(scenario.pose.get('e', 0.0)):g}"
     heading = f"{float(scenario.pose.get('yaw_deg', 0.0)):g}"
 
-    rc = ""
     path_params: dict[str, Any] = {}
     for goal in scenario.goals:
-        if goal["name"] == "drive_rc":
-            rc = str(goal.get("content", {}).get("rc_file", ""))
-        elif goal["name"] == "drive_path":
+        if goal["name"] == "drive_path":
             path_params = dict(goal.get("content", {}))
-
-    if rc and scenario.name not in ("sim", "track"):
-        raise ValueError(f"{scenario.name} does not drive; an RC file is only for track")
 
     world_name = _world_name(scenario.world)
     world_file = _world_file(scenario.world)
-    rc_tag = f"__{Path(Path(rc).name).stem}" if rc else ""
-    rover_tag = "" if scenario.rover == "evadersim_rover" else f"__{scenario.rover}"
-    resolved_case = os.environ.get("CASE") or (
-        f"{world_name}__n{north}_e{east}_h{heading}{rc_tag}{rover_tag}"
-    )
+    resolved_case = os.environ.get("CASE") or scenario.case_name()
     stamp = os.environ.get("STAMP") or datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
 
     env = {
@@ -113,7 +103,6 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
         "ROVER_EAST": east,
         "ROVER_HEADING": heading,
         "ROVER_MODEL": scenario.rover,
-        "RC_FILE": rc,
         "RECORD": "true",
         "FOLLOW_DURATION_S": os.environ.get("FOLLOW_DURATION_S", "3600.0"),
     }
@@ -271,7 +260,10 @@ def extract_run_bags(sim_dir: Path, test: str, case: str) -> None:
 
 
 def run_test(sim_dir: Path, scenario: Scenario, *, extract: bool = True) -> int:
-    """Build (unless skipped), run one compose test scenario, tear down, then ``evader analyze``."""
+    """Build (unless skipped), run one compose test scenario, and return ``run.json`` status.
+
+    Analysis runs from ``evadersim stop``.
+    """
     env = prepare_scenario(sim_dir, scenario)
     write_env_manifest(sim_dir)
 
@@ -353,7 +345,7 @@ def run_test(sim_dir: Path, scenario: Scenario, *, extract: bool = True) -> int:
         run_path = sim_dir / "results" / env["TEST"] / env["CASE"] / "run.json"
         rel = run_path.relative_to(sim_dir) if run_path.is_file() else run_path
         sys.stderr.write(f"test: procedure warning status_code={status} (see {rel})\n")
-    return analyze_last_run(sim_dir) or status
+    return status
 
 
 def build_sweep_scenarios(ns: argparse.Namespace) -> list[Scenario]:

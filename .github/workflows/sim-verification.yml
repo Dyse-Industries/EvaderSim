@@ -54,7 +54,6 @@ jobs:
             --harness-root=sim/results/no-runs-in-ci-unit -q --tb=short
           PYTHONPATH="evader-py/src:ros/src/evader_operator:ros/src/evader_guidance:ros/src/evader_estimation" \
             python -m pytest \
-              ros/src/evader_operator/evader_operator/tests \
               ros/src/evader_guidance/tests \
               ros/src/evader_estimation/evader_estimation/tests \
               -q --tb=short

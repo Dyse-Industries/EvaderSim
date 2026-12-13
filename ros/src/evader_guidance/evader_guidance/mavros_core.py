@@ -1,0 +1,313 @@
+"""Shared MAVROS connection, mode, arming, and battery monitor.
+
+One client per vehicle namespace (``/uav/mavros`` or ``/ugv/mavros``). The quad
+subclass adds the local pose and takeoff/land commands. Arm and disarm fail
+immediately when that vehicle's MAVROS link is down, so a missing car radio
+does not block the caller.
+"""
+
+from __future__ import annotations
+
+import math
+import threading
+from collections.abc import Callable
+from typing import Any
+
+import rclpy
+from geometry_msgs.msg import PoseStamped
+from mavros_msgs.msg import State
+from mavros_msgs.srv import CommandBool, CommandTOL, MessageInterval, SetMode
+from rclpy.duration import Duration
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import BatteryState
+
+LOCAL_POSITION_NED = 32
+ATTITUDE_QUATERNION = 31
+
+
+def battery_is_low(percentage: float, fraction: float) -> bool:
+    """True when a finite, non-negative percentage is under the limit.
+
+    A missing or negative percentage is unknown, not low.
+    """
+    return math.isfinite(percentage) and percentage >= 0.0 and percentage < fraction
+
+
+class VehicleMavrosClient:
+    """State, mode, arming, and battery for one MAVROS namespace."""
+
+    def __init__(
+        self,
+        node: Node,
+        namespace: str,
+        arm_timeout_s: float,
+        mode_timeout_s: float,
+        battery_low_fraction: float | None,
+        *,
+        callback_group: object | None = None,
+    ) -> None:
+        """Subscribe to state and battery and create the arm and mode clients."""
+        self.node = node
+        self.namespace = namespace
+        self.arm_timeout_s = float(arm_timeout_s)
+        self.mode_timeout_s = float(mode_timeout_s)
+        self._fraction = battery_low_fraction
+        self._lock = threading.Lock()
+        self._connected: bool | None = None
+        self._armed = False
+        self._mode = ""
+        self._percentage: float | None = None
+        self._inflight: dict[object, Any] = {}
+        self._arm_cli = node.create_client(
+            CommandBool, f"{namespace}/cmd/arming", callback_group=callback_group
+        )
+        self._mode_cli = node.create_client(
+            SetMode, f"{namespace}/set_mode", callback_group=callback_group
+        )
+        node.create_subscription(
+            State, f"{namespace}/state", self._on_state, 10, callback_group=callback_group
+        )
+        node.create_subscription(
+            BatteryState,
+            f"{namespace}/battery",
+            self._on_battery,
+            qos_profile_sensor_data,
+            callback_group=callback_group,
+        )
+
+    def set_battery_fraction(self, fraction: float | None) -> None:
+        """Store the low-battery limit. ``None`` disables the check."""
+        with self._lock:
+            self._fraction = fraction
+
+    def is_connected(self) -> bool:
+        """True after a state message with ``connected`` set."""
+        with self._lock:
+            return bool(self._connected)
+
+    def is_armed(self) -> bool:
+        """Latest armed flag. False until the first state message."""
+        with self._lock:
+            return self._armed
+
+    def mode(self) -> str:
+        """Latest custom mode string. Empty until the first state message."""
+        with self._lock:
+            return self._mode
+
+    def is_battery_low(self) -> bool:
+        """True when the last percentage is finite, non-negative, and under the limit."""
+        with self._lock:
+            fraction, pct = self._fraction, self._percentage
+        if fraction is None or pct is None:
+            return False
+        return battery_is_low(pct, fraction)
+
+    def command_mode(self, target_mode: str) -> None:
+        """Send one mode request and return. No-op when the link is down or one is in flight."""
+        if not self.is_connected():
+            return
+        self._submit(self._mode_cli, SetMode.Request(custom_mode=target_mode))
+
+    def command_arm(self, value: bool) -> None:
+        """Send one arming request and return. No-op when the link is down or one is in flight."""
+        if not self.is_connected():
+            return
+        self._submit(self._arm_cli, CommandBool.Request(value=value))
+
+    def set_mode(self, target_mode: str) -> bool:
+        """Command a mode and confirm it on ``state``. False when the link is down."""
+        return self._retry(
+            lambda: self.mode() == target_mode,
+            lambda: self._call(self._mode_cli, SetMode.Request(custom_mode=target_mode)),
+            self.mode_timeout_s,
+            f"set_mode {target_mode}",
+        )
+
+    def arm(self) -> bool:
+        """Arm and confirm ``state.armed``. False when the link is down."""
+        return self._set_armed(True)
+
+    def disarm(self) -> bool:
+        """Disarm and confirm it. False when the link is down."""
+        return self._set_armed(False)
+
+    def _set_armed(self, value: bool) -> bool:
+        action = "arm" if value else "disarm"
+        gap = 2.0 if value else 0.5
+        return self._retry(
+            lambda: self.is_armed() == value,
+            lambda: self._call(self._arm_cli, CommandBool.Request(value=value)),
+            self.arm_timeout_s,
+            action,
+            gap_s=gap,
+        )
+
+    def _on_state(self, msg: State) -> None:
+        connected = bool(msg.connected)
+        with self._lock:
+            prev = self._connected
+            self._connected = connected
+            self._armed = bool(msg.armed)
+            self._mode = str(msg.mode)
+        if prev is None or connected != prev:
+            word = "connected" if connected else "disconnected"
+            self.node.get_logger().info(f"{self.namespace} {word}")
+
+    def _on_battery(self, msg: BatteryState) -> None:
+        with self._lock:
+            self._percentage = float(msg.percentage)
+
+    def _refuse_if_down(self, action: str) -> bool:
+        """True when ``action`` must stop because this vehicle's link is down."""
+        if self.is_connected():
+            return False
+        self.node.get_logger().warning(f"{self.namespace} disconnected; {action} refused")
+        return True
+
+    def _retry(
+        self,
+        done: Callable[[], bool],
+        attempt: Callable[[], object],
+        timeout_s: float,
+        action: str,
+        gap_s: float = 0.5,
+    ) -> bool:
+        """Repeat ``attempt`` until ``done`` or the node-clock deadline. The wait sleeps."""
+        deadline = self._now() + timeout_s
+        next_call = 0.0
+        while rclpy.ok() and self._now() < deadline:
+            if self._refuse_if_down(action):
+                return False
+            if done():
+                return True
+            if self._now() >= next_call:
+                attempt()
+                next_call = self._now() + gap_s
+            self._sleep(0.2)
+        return bool(done())
+
+    def _wait(self, pred: Callable[[], bool], timeout_s: float) -> bool:
+        deadline = self._now() + timeout_s
+        while rclpy.ok() and self._now() < deadline:
+            if pred():
+                return True
+            self._sleep(0.1)
+        return bool(pred())
+
+    def _now(self) -> float:
+        return self.node.get_clock().now().nanoseconds * 1e-9
+
+    def _sleep(self, seconds: float) -> None:
+        """Block on the node clock. The thread is descheduled for the wait."""
+        self.node.get_clock().sleep_for(Duration(seconds=max(0.0, seconds)))
+
+    def _call(self, cli: Any, request: Any, timeout_s: float = 5.0) -> Any:
+        """One service call. A timeout drops the pending request and returns None."""
+        if not cli.wait_for_service(timeout_sec=min(timeout_s, 2.0)):
+            return None
+        try:
+            return cli.call(request, timeout_sec=timeout_s)
+        except Exception:
+            return None
+
+    def _submit(self, cli: object, request: object) -> None:
+        """Start one service call and return while it is in flight.
+
+        The goal loop confirms mode and arming on the state subscription.
+        """
+        with self._lock:
+            pending = self._inflight.get(cli)
+            if pending is not None and not pending.done():
+                return
+        if not cli.service_is_ready():
+            return
+        future = cli.call_async(request)
+        with self._lock:
+            self._inflight[cli] = future
+
+
+class UavMavrosClient(VehicleMavrosClient):
+    """Quad client: local pose, message rates, takeoff, and land."""
+
+    def __init__(
+        self,
+        node: Node,
+        namespace: str,
+        arm_timeout_s: float,
+        mode_timeout_s: float,
+        battery_low_fraction: float | None,
+        *,
+        callback_group: object | None = None,
+    ) -> None:
+        """Add the local-position subscription and the takeoff and rate clients."""
+        super().__init__(
+            node,
+            namespace,
+            arm_timeout_s,
+            mode_timeout_s,
+            battery_low_fraction,
+            callback_group=callback_group,
+        )
+        self._pose: PoseStamped | None = None
+        self._rates_set = False
+        self._tol_cli = node.create_client(
+            CommandTOL, f"{namespace}/cmd/takeoff", callback_group=callback_group
+        )
+        self._interval_cli = node.create_client(
+            MessageInterval, f"{namespace}/set_message_interval", callback_group=callback_group
+        )
+        node.create_subscription(
+            PoseStamped,
+            f"{namespace}/local_position/pose",
+            self._on_pose,
+            qos_profile_sensor_data,
+            callback_group=callback_group,
+        )
+
+    def pose(self) -> PoseStamped | None:
+        """Latest local pose, or None before the first sample."""
+        with self._lock:
+            return self._pose
+
+    def pose_ready(self) -> bool:
+        """True once a local pose has arrived."""
+        return self.pose() is not None
+
+    def wait_connected(self, timeout_s: float) -> bool:
+        """Block until MAVROS reports the FCU link, or the timeout."""
+        return self._wait(self.is_connected, timeout_s)
+
+    def wait_pose_ready(self, timeout_s: float) -> bool:
+        """Block until a local pose arrives, or the timeout."""
+        return self._wait(self.pose_ready, timeout_s)
+
+    def request_pose_rates(self, hz: float) -> bool:
+        """Ask MAVROS for local position and attitude at ``hz``. Once is enough."""
+        if self._rates_set:
+            return True
+        ok = True
+        for message_id in (LOCAL_POSITION_NED, ATTITUDE_QUATERNION):
+            resp = self._call(
+                self._interval_cli,
+                MessageInterval.Request(message_id=message_id, message_rate=float(hz)),
+            )
+            ok = ok and bool(resp and resp.success)
+        self._rates_set = ok
+        return ok
+
+    def takeoff(self, height_m: float) -> bool:
+        """Send a takeoff command. False when the link is down or the command is rejected."""
+        if self._refuse_if_down("takeoff"):
+            return False
+        resp = self._call(self._tol_cli, CommandTOL.Request(altitude=float(height_m)))
+        return bool(resp and resp.success)
+
+    def land(self) -> bool:
+        """Command LAND and confirm the mode. False when the link is down."""
+        return self.set_mode("LAND")
+
+    def _on_pose(self, msg: PoseStamped) -> None:
+        with self._lock:
+            self._pose = msg

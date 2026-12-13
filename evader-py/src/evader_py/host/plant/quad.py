@@ -1,11 +1,11 @@
 #!/usr/bin/env python
 """Quad plant: ENU velocity and yaw-rate command to a body pose and a camera pose.
 
-Design: ``documentation/simulation/quad-plant-design.md``. First-order velocity
-and yaw-rate tracking with one time constant, thrust along acceleration plus
-drag plus gravity, tilt capped. Two poses: the plant pose is a label; the
-reported pose adds navigation error and is the only pose a user or the filter
-reads. Coefficients are ``example``. No ROS.
+First-order velocity and yaw-rate tracking with one time constant, thrust along
+acceleration plus drag plus gravity, tilt capped. Two poses: the plant pose is
+a label; the reported pose adds navigation error and is the only pose a user
+or the filter reads. Coefficients are ``example``. No ROS. The step is in
+``analysis/notebooks/quad.ipynb``.
 """
 
 from __future__ import annotations

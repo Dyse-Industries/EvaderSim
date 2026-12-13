@@ -289,12 +289,19 @@ def generate_launch_description() -> LaunchDescription:
             ]
         else:
             bridge_args += ["--car-rc-backend", "radio", "--car-rc-device", ""]
+        op_params = {
+            "follow_car.duration_s": float(context.launch_configurations["follow_duration_s"]),
+        }
+        alt_raw = context.launch_configurations["quad_alt_m"].strip()
+        if alt_raw:
+            op_params["follow.height_m"] = float(alt_raw)
         return [
             field_node(
                 package="evader_operator",
                 executable="operator_bridge",
                 name="operator_bridge",
                 arguments=bridge_args,
+                parameters=[op_params],
             ),
             field_node(
                 package="evader_operator",
@@ -365,9 +372,9 @@ def generate_launch_description() -> LaunchDescription:
         return out
 
     def guidance_nodes(context: LaunchContext) -> list:
-        """UAV setpoint controller, goal server, and mission client.
+        """UAV setpoint controller and the quad and car goal servers.
 
-        A non-empty quad_alt_m argument overrides follow.height_m on all three nodes.
+        A non-empty quad_alt_m argument overrides follow.height_m on the quad nodes.
         """
         alt_raw = context.launch_configurations["quad_alt_m"].strip()
         alt_override: list = []
@@ -384,23 +391,15 @@ def generate_launch_description() -> LaunchDescription:
                 name="goal_server",
                 namespace="uav",
                 parameters=[params, *alt_override],
-                # emergency_shutdown waits up to 45 s for the land and disarm.
+                # shutdown_land waits for disarm while the process is still up.
                 sigterm_timeout="50",
             ),
             field_node(
                 package="evader_guidance",
-                executable="uav_mission",
-                name="mission",
-                namespace="uav",
-                parameters=[
-                    params,
-                    {
-                        "follow_car.duration_s": float(
-                            context.launch_configurations["follow_duration_s"]
-                        ),
-                    },
-                    *alt_override,
-                ],
+                executable="ugv_goal_server",
+                name="goal_server",
+                namespace="ugv",
+                parameters=[params],
             ),
         ]
 

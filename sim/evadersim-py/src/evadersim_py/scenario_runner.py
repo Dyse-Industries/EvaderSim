@@ -13,30 +13,24 @@ from typing import Any
 
 from evader_py.scenario import Scenario
 from evadersim_py.gz.startup import boot
-from evadersim_py.mock_operator import (
-    Sticks,
-    apply_drive,
-    load_rc,
-    path_length_m,
-    rover_state,
-    wait_sim,
-)
+from evadersim_py.mock_operator import path_length_m, rover_state
 from evadersim_py.ros_flight import (
-    LAND_LIMIT_S,
+    GOAL_WAIT_S,
     Flight,
     arm_start,
+    clock_is_running,
+    clock_s,
     close_node,
-    ensure_ugv_armed,
+    create_sim_node,
+    enu_drive,
     link,
-    wait_disarm,
-    wait_flag,
+    wait_clock,
+    wait_companion_health,
 )
 
 log = logging.getLogger(__name__)
 
 ROVER_ARM_BEFORE_DRIVE_S = 120.0
-POST_PATH_HOLD_S = 20.0
-STOP_AND_GO_SHAPES = frozenset({"asterisk"})
 
 
 def rtf_from_truth(tru: str, t_wall_start: float, t_wall_end: float) -> dict[str, float]:
@@ -88,59 +82,183 @@ def _finish(run_dir: Path, run: dict[str, Any]) -> int:
     return 0
 
 
-def _run_follow(
-    scenario: dict[str, Any],
+def ordered_goals(goals: Any) -> list[dict[str, Any]]:
+    """Scenario goals in timestamp order. Equal timestamps keep their listed order."""
+    return sorted(goals, key=lambda goal: float(goal.get("timestamp") or 0.0))
+
+
+def _wait_until(node: Any, origin_s: float, timestamp_s: float) -> bool:
+    """Block until the node clock reaches ``origin_s + timestamp_s``.
+
+    False means the clock stopped before the timestamp.
+    """
+    target = origin_s + max(0.0, timestamp_s)
+    remain = target - clock_s(node)
+    if remain <= 0.0:
+        return True
+    return wait_clock(node, lambda: clock_s(node) >= target, remain)
+
+
+def _finish_follow(node: Any, flight: Flight, run: dict[str, Any], *, ok: bool) -> None:
+    """Cancel the follow goal and record the lock. ``ok`` is the goal loop's result."""
+    flight.cancel_goals()
+    if not wait_clock(node, lambda: flight.done, GOAL_WAIT_S):
+        run.setdefault("stopped_at", "release")
+    run.update(flight.lock.snapshot())
+    if not flight.lock.ok:
+        run["lock_fail"] = True
+    if ok and "stopped_at" not in run and not run.get("lock_fail"):
+        run["step"] = "done"
+
+
+def _run_goals(
+    scenario: Scenario,
     drive_cfg: dict[str, Any],
     tru: str,
     run: dict[str, Any],
-    rows: list[dict[str, float]] | None,
-    rc_path: str,
 ) -> None:
+    """Execute every scenario goal in timestamp order.
+
+    Follow stays active while a later drive runs. The executor spins on a
+    background thread so goal responses resolve during the waits.
+    """
     import rclpy
     from rclpy.executors import MultiThreadedExecutor
 
     rclpy.init()
-    node = rclpy.create_node("scenario_runner")
-    duration_s = float(drive_cfg.get("duration_s", 240.0))
-    flight = Flight(node, duration_s=duration_s)
+    node = create_sim_node("scenario_runner")
+    flight = Flight(node, duration_s=float(drive_cfg.get("duration_s", 240.0)))
     executor = MultiThreadedExecutor()
     executor.add_node(node)
     threading.Thread(target=executor.spin, daemon=True).start()
+    follow_started = False
     try:
-        run["step"] = "follow_start"
-        if not flight.start():
-            run["stopped_at"] = "follow_start"
+        if not clock_is_running(node):
+            run["stopped_at"] = "clock"
             return
-        run["step"] = "arm_wait"
-        if not arm_start(flight):
-            run["stopped_at"] = "arm_wait"
+        if not wait_companion_health(node):
+            run["stopped_at"] = "health"
             return
-        ensure_ugv_armed(node, flight)
-        run["step"] = "lock_wait"
-        wait_flag(lambda: flight.lock.acquired or flight.done, 60.0)
-        sticks = Sticks()
-        try:
-            run["step"] = "drive"
-            st0 = rover_state(tru)
-            run["drive_start_sim"] = st0[0] if st0 else None
-            apply_drive(
-                drive_cfg, scenario["pose"], tru, lambda: flight.done, sticks, run, rows, rc_path
-            )
-            st1 = rover_state(tru)
-            run["drive_end_sim"] = st1[0] if st1 else None
-            wait_sim(tru, POST_PATH_HOLD_S, lambda: flight.done)
-        finally:
-            sticks.stop()
-        run["step"] = "land"
-        flight.cancel_and_land()
-        run["disarmed"] = wait_disarm(flight, LAND_LIMIT_S)
-        run.update(flight.lock.snapshot())
-        if not flight.lock.ok:
-            run["lock_fail"] = True
-        run["step"] = "done"
+        origin = clock_s(node)
+        failed = False
+        for goal in ordered_goals(scenario.goals):
+            if not _wait_until(node, origin, float(goal.get("timestamp") or 0.0)):
+                run["stopped_at"] = "clock"
+                failed = True
+                break
+            name = str(goal.get("name") or "")
+            content = goal.get("content") or {}
+            if name == "link":
+                continue
+            if name == "hover_at":
+                failed = not _hover(node, flight, content, run)
+            elif name == "follow":
+                failed = not _follow(flight, run)
+                follow_started = follow_started or flight.goal_active or flight.done
+            elif name == "drive_path":
+                if follow_started and flight.done:
+                    continue
+                failed = not _drive(node, flight, scenario.pose, content, drive_cfg, tru, run)
+            else:
+                run["step"] = f"unknown_goal:{name}"
+                run["stopped_at"] = run["step"]
+                failed = True
+            if failed:
+                break
+        if follow_started:
+            _finish_follow(node, flight, run, ok=not failed)
+        elif not failed and "stopped_at" not in run:
+            run["step"] = "done"
     finally:
         close_node(executor, node)
         rclpy.try_shutdown()
+
+
+def _hover(node: Any, flight: Flight, content: dict[str, Any], run: dict[str, Any]) -> bool:
+    """Send HoverAt and wait for it on the node clock. A timeout cancels the goal."""
+    if not wait_clock(node, lambda: flight.connected and flight.uav_pose is not None, 60.0):
+        run["step"] = "uav_not_ready"
+        return False
+    if not flight.start_hover_at(
+        z_m=float(content.get("z", 2.0)),
+        hold_s=float(content.get("hold_s", 0.0)),
+    ):
+        run["step"] = "hover_at_rejected"
+        return False
+    run["step"] = "hover_at"
+    if not wait_clock(node, lambda: flight.done, 120.0):
+        flight.cancel_goals()
+        run["stopped_at"] = "hover_at"
+        return False
+    return True
+
+
+def _follow(flight: Flight, run: dict[str, Any]) -> bool:
+    """Start FollowCar, then wait until the quad is armed and the lock window has elapsed."""
+    run["step"] = "follow_start"
+    if not flight.start():
+        run["stopped_at"] = "follow_start"
+        return False
+    run["step"] = "arm_wait"
+    if not arm_start(flight):
+        run["stopped_at"] = "arm_wait"
+        return False
+    run["step"] = "lock_wait"
+    wait_clock(flight.node, lambda: flight.lock.acquired or flight.done, 60.0)
+    if flight.done:
+        run["stopped_at"] = "follow_ended"
+    return True
+
+
+def _drive(
+    node: Any,
+    flight: Flight,
+    pose: dict[str, float],
+    content: dict[str, Any],
+    drive_cfg: dict[str, Any],
+    tru: str,
+    run: dict[str, Any],
+) -> bool:
+    """Send DriveTrajectory and record whether the result succeeded."""
+    trajectory = (
+        content.get("trajectory") or drive_cfg.get("trajectory") or drive_cfg.get("waypoints") or []
+    )
+    speed_mps = (
+        float(trajectory[0][2])
+        if trajectory and len(trajectory[0]) > 2
+        else float(drive_cfg.get("speed_mps", 1.5))
+    )
+    x, y, v, course = enu_drive(
+        pose,
+        trajectory,
+        speed_mps,
+        float(content.get("distance_m", drive_cfg.get("distance_m", 4.0))),
+    )
+    run["step"] = "drive"
+    st0 = rover_state(tru)
+    run["drive_start_sim"] = st0[0] if st0 else None
+    if not flight.start_drive(x, y, v, course):
+        run["stopped_at"] = "drive_start"
+        return False
+    wait_s = float(drive_cfg.get("duration_s", 240.0))
+    if content.get("trajectory"):
+        wps = [(float(pt[0]), float(pt[1])) for pt in trajectory]
+        wait_s = max(
+            240.0,
+            path_length_m(wps, pose) / max(speed_mps, 0.1) + ROVER_ARM_BEFORE_DRIVE_S + 90.0,
+        )
+    wait_clock(node, lambda: flight.drive_done or flight.done, wait_s)
+    st1 = rover_state(tru)
+    run["drive_end_sim"] = st1[0] if st1 else None
+    if flight.drive_status is not None:
+        run["drive_status"] = flight.drive_status
+    if flight.drive_done and not flight.drive_succeeded():
+        run["stopped_at"] = "drive"
+        return False
+    if not flight.drive_done and not flight.done:
+        run["stopped_at"] = "drive"
+        return False
+    return True
 
 
 def main() -> int:
@@ -161,18 +279,14 @@ def main() -> int:
         "stop_s": 1.0,
         "duration_s": 240.0,
     }
-    rc_path = ""
-    rows: list[dict[str, float]] | None = None
     for goal in sorted(scenario.goals, key=lambda g: g["timestamp"]):
         kind, params = goal["name"], goal.get("content", {})
-        if kind == "drive_rc":
-            rc_path = str(params["rc_file"])
-            rows = load_rc(Path(rc_path))
-        elif kind == "drive_path":
+        if kind == "drive_path":
             trajectory = params["trajectory"]
             wps = [(float(pt[0]), float(pt[1])) for pt in trajectory]
             speed_mps = float(trajectory[0][2]) if trajectory else 1.5
             drive_cfg.update(
+                trajectory=trajectory,
                 waypoints=wps,
                 speed_mps=speed_mps,
                 stop_at_waypoints=False,
@@ -195,7 +309,7 @@ def main() -> int:
         run: dict[str, Any] = {"step": "start", "spawn": pose}
         t0 = time.monotonic()
         try:
-            _run_follow(scenario.to_json(), drive_cfg, tru, run, rows, rc_path)
+            _run_goals(scenario, drive_cfg, tru, run)
         except Exception as exc:
             run["error"] = repr(exc)
             log.exception("follow failed")

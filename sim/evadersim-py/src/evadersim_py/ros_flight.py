@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ GOAL_WAIT_S = 180.0
 LAND_LIMIT_S = 240.0
 TAKEOFF_Z_M = 1.5
 TAKEOFF_CLIMB_S = 30.0
+CLOCK_START_S = 30.0
 TRACK_ACQUIRING = 0
 TRACK_LOCKED = 1
 TRACK_COASTING = 2
@@ -41,13 +43,65 @@ def stamp_s(stamp: Any) -> float:
 
 
 def wait_flag(pred: Callable[[], bool], limit_s: float) -> bool:
-    """Poll ``pred`` at 10 Hz until True or ``limit_s`` elapses."""
+    """Poll ``pred`` at 10 Hz until True or ``limit_s`` of wall time elapses."""
     end = time.monotonic() + limit_s
     while time.monotonic() < end:
         if pred():
             return True
         time.sleep(0.1)
     return False
+
+
+def clock_s(node: Any) -> float:
+    """Node clock in seconds. Sim time when ``use_sim_time`` is set."""
+    return float(node.get_clock().now().nanoseconds) * 1e-9
+
+
+def wait_clock(node: Any, pred: Callable[[], bool], limit_s: float) -> bool:
+    """Poll ``pred`` until it is true or ``limit_s`` elapses on the node clock.
+
+    The sleep only yields the thread. The deadline is the node clock, so a
+    real-time factor other than 1 still waits the requested simulation time.
+    A clock that does not advance for ``CLOCK_START_S`` of wall time ends the
+    wait, so a missing ``/clock`` cannot block the runner.
+    """
+    start = clock_s(node)
+    last = start
+    moved_at = time.monotonic()
+    while clock_s(node) - start < limit_s:
+        if pred():
+            return True
+        now = clock_s(node)
+        wall = time.monotonic()
+        if now > last:
+            last = now
+            moved_at = wall
+        elif wall - moved_at >= CLOCK_START_S:
+            return False
+        time.sleep(0.05)
+    return bool(pred())
+
+
+def clock_is_running(node: Any, wall_s: float = CLOCK_START_S) -> bool:
+    """True once the node clock moves. Sim time stays put until ``/clock`` arrives."""
+    start = clock_s(node)
+    end = time.monotonic() + wall_s
+    while time.monotonic() < end:
+        if clock_s(node) > start:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def create_sim_node(name: str) -> Any:
+    """A node whose clock follows ``/clock``."""
+    import rclpy
+    from rclpy.parameter import Parameter
+
+    return rclpy.create_node(
+        name,
+        parameter_overrides=[Parameter("use_sim_time", Parameter.Type.BOOL, True)],
+    )
 
 
 def close_node(executor: Any, node: Any) -> None:
@@ -116,11 +170,11 @@ class Flight:
     def __init__(self, node: Any, duration_s: float = 240.0) -> None:
         """Initialize FollowCar action client and MAVROS/track subscriptions."""
         from action_msgs.msg import GoalStatus
+        from geometry_msgs.msg import PoseStamped
         from mavros_msgs.msg import ExtendedState, State
         from rclpy.action import ActionClient
-        from std_srvs.srv import Trigger
 
-        from evader_interfaces.action import FollowCar
+        from evader_interfaces.action import DriveTrajectory, FollowCar, HoverAt
         from evader_interfaces.msg import TrackStatus
 
         self.node = node
@@ -136,12 +190,26 @@ class Flight:
         self.lock = LockHold()
         self._GoalStatus = GoalStatus
         self._FollowCar = FollowCar
+        self._HoverAt = HoverAt
+        self._DriveTrajectory = DriveTrajectory
+        self._PoseStamped = PoseStamped
+        self.uav_pose: Any = None
         self._goal_handle: Any = None
 
+        self._drive_handle: Any = None
+        self.drive_done = False
+        self.drive_status: int | None = None
+        self._drive_client = ActionClient(
+            node, DriveTrajectory, "/ugv/goal_server/drive_trajectory"
+        )
+
         self._client = ActionClient(node, FollowCar, "/uav/goal_server/follow_car")
-        self._cancel_cli = node.create_client(Trigger, "/uav/mission/cancel_and_land")
+        self._hover_client = ActionClient(node, HoverAt, "/uav/goal_server/hover_at")
         node.create_subscription(State, "/uav/mavros/state", self._on_uav_state, 10)
         node.create_subscription(ExtendedState, "/uav/mavros/extended_state", self._on_ext, 10)
+        node.create_subscription(
+            PoseStamped, "/uav/mavros/local_position/pose", self._on_uav_pose, 10
+        )
         node.create_subscription(State, "/ugv/mavros/state", self._on_ugv_state, 10)
         node.create_subscription(TrackStatus, "/ugv/track_status", self._on_track, 10)
 
@@ -152,6 +220,9 @@ class Flight:
 
     def _on_ext(self, msg: Any) -> None:
         self.landed_state = int(msg.landed_state)
+
+    def _on_uav_pose(self, msg: Any) -> None:
+        self.uav_pose = msg
 
     def _on_ugv_state(self, msg: Any) -> None:
         self.rover_armed = bool(msg.armed)
@@ -164,10 +235,7 @@ class Flight:
         if not self._client.wait_for_server(timeout_sec=timeout_s):
             return False
         fut = self._client.send_goal_async(self._FollowCar.Goal(duration_s=self.duration_s))
-        end = time.monotonic() + timeout_s
-        while not fut.done() and time.monotonic() < end:
-            time.sleep(0.05)
-        if not fut.done():
+        if not wait_clock(self.node, fut.done, timeout_s):
             return False
         gh = fut.result()
         if gh is None or not gh.accepted:
@@ -186,17 +254,81 @@ class Flight:
         self.done = True
         self.goal_active = False
 
-    def cancel_and_land(self, timeout_s: float = 10.0) -> bool:
-        """Request ``/uav/mission/cancel_and_land``."""
-        from std_srvs.srv import Trigger
-
-        if not self._cancel_cli.wait_for_service(timeout_sec=timeout_s):
+    def start_hover_at(self, z_m: float, hold_s: float = 0.0, timeout_s: float = 30.0) -> bool:
+        """Send ``HoverAt`` goal at the quad's current x/y and target z_m."""
+        if self.uav_pose is None or not self._hover_client.wait_for_server(timeout_sec=timeout_s):
             return False
-        fut = self._cancel_cli.call_async(Trigger.Request())
-        end = time.monotonic() + timeout_s
-        while not fut.done() and time.monotonic() < end:
-            time.sleep(0.05)
-        return bool(fut.done() and fut.result() is not None and fut.result().success)
+        target = self._PoseStamped()
+        source = self.uav_pose
+        target.header.frame_id = source.header.frame_id
+        target.header.stamp.sec = int(source.header.stamp.sec)
+        target.header.stamp.nanosec = int(source.header.stamp.nanosec)
+        target.pose.position.x = float(source.pose.position.x)
+        target.pose.position.y = float(source.pose.position.y)
+        target.pose.position.z = float(z_m)
+        orientation = source.pose.orientation
+        target.pose.orientation.x = float(orientation.x)
+        target.pose.orientation.y = float(orientation.y)
+        target.pose.orientation.z = float(orientation.z)
+        target.pose.orientation.w = float(orientation.w)
+        goal = self._HoverAt.Goal(target=target, hold_s=float(hold_s))
+        fut = self._hover_client.send_goal_async(goal)
+        if not wait_clock(self.node, fut.done, timeout_s):
+            return False
+        gh = fut.result()
+        if gh is None or not gh.accepted:
+            return False
+        self._goal_handle = gh
+        self.goal_active = True
+        self.done = False
+        res_fut = gh.get_result_async()
+        res_fut.add_done_callback(self._on_result)
+        return True
+
+    def start_drive(
+        self,
+        x: Sequence[float],
+        y: Sequence[float],
+        v: Sequence[float],
+        initial_course_rad: float,
+        timeout_s: float = 30.0,
+    ) -> bool:
+        """Send ``DriveTrajectory``. The goal server arms the car."""
+        if not self._drive_client.wait_for_server(timeout_sec=timeout_s):
+            return False
+        goal = self._DriveTrajectory.Goal()
+        goal.x = [float(value) for value in x]
+        goal.y = [float(value) for value in y]
+        goal.v = [float(value) for value in v]
+        goal.initial_course_rad = float(initial_course_rad)
+        fut = self._drive_client.send_goal_async(goal)
+        if not wait_clock(self.node, fut.done, timeout_s):
+            return False
+        gh = fut.result()
+        if gh is None or not gh.accepted:
+            return False
+        self._drive_handle = gh
+        self.drive_done = False
+        gh.get_result_async().add_done_callback(self._on_drive_result)
+        return True
+
+    def _on_drive_result(self, fut: Any) -> None:
+        try:
+            self.drive_status = int(fut.result().status)
+        except Exception:
+            self.drive_status = None
+        self.drive_done = True
+
+    def drive_succeeded(self) -> bool:
+        """True when the drive result is ``STATUS_SUCCEEDED``."""
+        return self.drive_status == int(self._GoalStatus.STATUS_SUCCEEDED)
+
+    def cancel_goals(self) -> None:
+        """Cancel the active follow, hover, and drive goals. The servers keep the vehicles."""
+        if self._goal_handle is not None and self.goal_active:
+            self._goal_handle.cancel_goal_async()
+        if self._drive_handle is not None and not self.drive_done:
+            self._drive_handle.cancel_goal_async()
 
 
 def _mavros_call(cli: Any, req: Any, timeout_s: float = 10.0) -> Any:
@@ -209,45 +341,90 @@ def _mavros_call(cli: Any, req: Any, timeout_s: float = 10.0) -> Any:
     return fut.result() if fut.done() else None
 
 
-def ensure_ugv_armed(node: Any, flight: Flight, timeout_s: float = 30.0) -> bool:
-    """Ensure ``/ugv/mavros`` is armed."""
-    from mavros_msgs.srv import CommandBool
-
-    if flight.rover_armed:
-        return True
-    cli = node.create_client(CommandBool, "/ugv/mavros/cmd/arming")
-    end = time.monotonic() + timeout_s
-    while time.monotonic() < end:
-        res = _mavros_call(cli, CommandBool.Request(value=True), timeout_s=5.0)
-        if (
-            res is not None
-            and getattr(res, "success", False)
-            and wait_flag(lambda: flight.rover_armed, 5.0)
-        ):
-            return True
-        time.sleep(0.5)
-    return False
-
-
 def arm_start(flight: Flight, timeout_s: float = 120.0) -> bool:
     """Wait until the quad is connected and armed."""
-    return wait_flag(lambda: flight.connected and flight.armed, timeout_s)
+    return wait_clock(flight.node, lambda: flight.connected and flight.armed, timeout_s)
 
 
 def wait_disarm(flight: Flight, limit_s: float = LAND_LIMIT_S) -> bool:
     """Wait until the quad disarms."""
-    return wait_flag(lambda: not flight.armed, limit_s)
+    return wait_clock(flight.node, lambda: not flight.armed, limit_s)
+
+
+def enu_drive(
+    pose: dict[str, float],
+    trajectory: Sequence[Sequence[float]],
+    speed_mps: float,
+    distance_m: float = 4.0,
+) -> tuple[list[float], list[float], list[float], float]:
+    """Map north/east samples to a DriveTrajectory in ENU.
+
+    ``trajectory`` rows are ``(north, east)`` or ``(north, east, speed)``. The
+    spawn point is prepended. ``x`` is east and ``y`` is north. The course is
+    ENU (0 along +x) from the spawn NED yaw. An empty trajectory is one
+    ``distance_m`` leg along the spawn heading.
+    """
+    n0 = float(pose.get("n", 0.0))
+    e0 = float(pose.get("e", 0.0))
+    yaw = math.radians(float(pose.get("yaw_deg", 0.0)))
+    north = [n0]
+    east = [e0]
+    speeds = [float(speed_mps)]
+    for pt in trajectory:
+        north.append(float(pt[0]))
+        east.append(float(pt[1]))
+        speeds.append(float(pt[2]) if len(pt) > 2 else float(speed_mps))
+    if len(north) < 2:
+        north.append(n0 + float(distance_m) * math.cos(yaw))
+        east.append(e0 + float(distance_m) * math.sin(yaw))
+        speeds.append(float(speed_mps))
+    return east, north, speeds, math.pi / 2.0 - yaw
+
+
+def wait_companion_health(
+    node: Any,
+    timeout_s: float = 180.0,
+    spin: Callable[[], None] | None = None,
+) -> bool:
+    """Wait until ``/companion/health`` reports level ok."""
+    import json
+
+    from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
+    from std_msgs.msg import String
+
+    state = {"level": ""}
+
+    def on_health(msg: Any) -> None:
+        try:
+            state["level"] = str(json.loads(msg.data).get("level", ""))
+        except (json.JSONDecodeError, TypeError, AttributeError):
+            state["level"] = ""
+
+    qos = QoSProfile(
+        history=HistoryPolicy.KEEP_LAST,
+        depth=1,
+        reliability=ReliabilityPolicy.RELIABLE,
+        durability=DurabilityPolicy.TRANSIENT_LOCAL,
+    )
+    node.create_subscription(String, "/companion/health", on_health, qos)
+
+    def ready() -> bool:
+        if spin is not None:
+            spin()
+        return state["level"] == "ok"
+
+    return wait_clock(node, ready, timeout_s)
 
 
 def link(run_json: Path, timeout_s: float = 120.0) -> dict[str, Any]:
-    """Smoke check: wait for both MAVROS FCU links, arm/disarm GUIDED, and write ``run.json``."""
+    """Smoke check: wait for companion health, then both MAVROS links, and write ``run.json``."""
     import rclpy
     from mavros_msgs.msg import State
     from mavros_msgs.srv import CommandBool, SetMode
     from rclpy.executors import MultiThreadedExecutor
 
     rclpy.init()
-    node = rclpy.create_node("smoke_link")
+    node = create_sim_node("smoke_link")
     state: dict[str, Any] = {"uav": None, "ugv": None}
     node.create_subscription(State, "/uav/mavros/state", lambda m: state.__setitem__("uav", m), 10)
     node.create_subscription(State, "/ugv/mavros/state", lambda m: state.__setitem__("ugv", m), 10)
@@ -255,9 +432,19 @@ def link(run_json: Path, timeout_s: float = 120.0) -> dict[str, Any]:
     executor.add_node(node)
     spin = threading.Thread(target=executor.spin, daemon=True)
     spin.start()
-    run: dict[str, Any] = {"step": "link"}
+    run: dict[str, Any] = {"step": "health"}
     try:
-        if not wait_flag(
+        if not clock_is_running(node):
+            run["stopped_at"] = "clock"
+            _write_json(run_json, run)
+            return run
+        if not wait_companion_health(node, timeout_s):
+            run["stopped_at"] = "health"
+            _write_json(run_json, run)
+            return run
+        run["step"] = "link"
+        if not wait_clock(
+            node,
             lambda: (
                 state["uav"] is not None
                 and state["uav"].connected
@@ -273,12 +460,12 @@ def link(run_json: Path, timeout_s: float = 120.0) -> dict[str, Any]:
         arm_cli = node.create_client(CommandBool, "/uav/mavros/cmd/arming")
         _mavros_call(mode_cli, SetMode.Request(custom_mode="GUIDED"))
         _mavros_call(arm_cli, CommandBool.Request(value=True))
-        if not wait_flag(lambda: state["uav"] is not None and state["uav"].armed, 30.0):
+        if not wait_clock(node, lambda: state["uav"] is not None and state["uav"].armed, 30.0):
             run["stopped_at"] = "arm"
             _write_json(run_json, run)
             return run
         _mavros_call(arm_cli, CommandBool.Request(value=False))
-        wait_flag(lambda: state["uav"] is not None and not state["uav"].armed, 15.0)
+        wait_clock(node, lambda: state["uav"] is not None and not state["uav"].armed, 15.0)
         run["step"] = "done"
         run["status_code"] = 0
         _write_json(run_json, run)

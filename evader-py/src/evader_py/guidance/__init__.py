@@ -1,1 +1,1 @@
-"""Guidance laws and zoom helpers."""
+"""Guidance laws: viewing follow and open-loop rover playback."""

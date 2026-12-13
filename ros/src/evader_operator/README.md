@@ -6,22 +6,19 @@ Runs on the companion (`config:=sim` or `config:=field`) at http://0.0.0.0:8090/
 
 | Piece | Role |
 | :--- | :--- |
-| `operator_bridge.py` (`operator_bridge`) | HTTP/WebSocket page; quad RC via MAVROS override; car RC via `CarRcRadio` |
-| `mission_link.py` | Follow car / cancel-and-land via `/uav/mission` services |
-| `car_radio.py` | Car radio backends: `udp` (SITL 5511 in sim) or `radio` (field device stub) |
+| `operator_bridge.py` (`operator_bridge`) | Car controller session, 20 ms radio clock, and the page on port 8090. A lost controller pauses the sim world |
+| `car_radio.py` | The car frame (operator sticks, `/ugv/drive_ff`, or neutral) and the backend that sends it (`udp` or `radio`) |
+| `mission_link.py` | Follow, hover, and cancel on `/uav/goal_server` |
 | `mjpeg_camera_feeds.py` | ROS `sensor_msgs/Image` → MJPEG |
-| `fpv_bore_mux.py` (`fpv`) | Attitude-derotate then LED-centered bore/mux FPV on `/uav/fpv/*` ([design](../../../documentation/simulation/fpv-design.md)) |
-| `fpv_led_zoom.py` | LED CoM crop + ZoomCenter EMA / lead for FPV centering |
-| `fpv_overlay.py` | HUD glyphs on FPV RGB |
-| `mavros_link.py` | Arm/mode/battery and RC override through MAVROS |
+| `fpv.py` (`fpv`) | Attitude-derotate, LED-centered crop, and forward/down mux on `/uav/fpv/*`. Homography: [`perception.ipynb`](../../../analysis/notebooks/perception.ipynb) |
 | `gz_client.py` | Sim-only pause/play/step client → `evadersim_py.gz_controls` |
 | `maps/` | Per-vehicle channel maps |
 
-The page can start FollowCar or cancel-and-land without taking car control (`POST /mission`). Stick takeover still moves an armed Guided quad to Loiter without landing.
-Quad sticks use `/uav/mavros/rc/override`. Car sticks go to the quad-mounted RC radio; in sim launch remaps that to UDP `127.0.0.1:5511`.
+The page opens the car session. **Follow rover**, **Hover**, and **Cancel** call `/uav/goal_server` without holding a latch. Cancel does not land. Quad stick control is not on this console until the quad goal server offers an interface for it.
+
+Car sticks go to the quad-mounted RC radio; in sim launch remaps that to UDP `127.0.0.1:5511`. An active `/ugv/drive_ff` trajectory is sent on that radio while the car session is clear.
 
 ```bash
 ros2 run evader_operator operator_bridge --gz-controls --car-rc-backend udp
 ros2 run evader_operator fpv
-python3 -m unittest discover -s ros/src/evader_operator/evader_operator/tests -t ros/src/evader_operator
 ```

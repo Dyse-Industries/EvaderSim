@@ -11,7 +11,7 @@ REQUIRED_NODES: tuple[tuple[str, str], ...] = (
     ("ugv_estimator", "/ugv"),
     ("setpoint_controller", "/uav"),
     ("goal_server", "/uav"),
-    ("mission", "/uav"),
+    ("goal_server", "/ugv"),
     ("run_stats", "/companion"),
     ("operator_bridge", "/"),
     ("fpv", "/"),
@@ -19,14 +19,9 @@ REQUIRED_NODES: tuple[tuple[str, str], ...] = (
     ("mavros", "/ugv"),
 )
 
-
-@dataclass(frozen=True)
-class HeartbeatSpec:
-    """A topic that must keep publishing once the owning node is up."""
-
-    topic: str
-    max_age_s: float
-    owner: tuple[str, str]  # (name, namespace)
+# Topics that publish for the life of the stack, and the minimum rate in Hz.
+# Goal-driven topics stay on the goal servers' /diagnostics status.
+REQUIRED_RATES: tuple[tuple[str, float], ...] = (("/ugv/track_status", 1.0),)
 
 
 @dataclass
@@ -70,48 +65,33 @@ def fq_name(name: str, namespace: str) -> str:
 
 def evaluate(
     present: set[str],
-    ages_s: dict[str, float | None],
+    rates_hz: dict[str, float | None],
     *,
     grace_remaining_s: float,
-    heartbeats: tuple[HeartbeatSpec, ...] | list[HeartbeatSpec],
-    required: tuple[tuple[str, str], ...] = REQUIRED_NODES,
 ) -> HealthSnapshot:
-    """Build a snapshot from graph membership and topic ages.
+    """Required nodes are running, and each required topic meets its rate.
 
-    ``ages_s[topic]`` is seconds since the last message, or ``None`` if never received.
-    During startup grace, missing nodes and silent topics are warnings, not errors.
+    ``rates_hz[topic]`` is arrivals per second, or ``None`` if nothing has arrived.
+    During startup grace, a miss is a warning. After grace it is an error.
     """
-    soft = grace_remaining_s > 0.0
-    miss_level = "warn" if soft else "error"
+    miss = "warn" if grace_remaining_s > 0.0 else "error"
     checks: list[CheckResult] = []
 
-    for name, namespace in required:
+    for name, namespace in REQUIRED_NODES:
         key = fq_name(name, namespace)
         if key in present:
             checks.append(CheckResult(key, "ok", "running"))
         else:
-            checks.append(CheckResult(key, miss_level, "not running"))
+            checks.append(CheckResult(key, miss, "not running"))
 
-    for hb in heartbeats:
-        owner = fq_name(*hb.owner)
-        age = ages_s.get(hb.topic)
-        if owner not in present:
-            # Owner absence is already reported as a node check.
-            checks.append(CheckResult(hb.topic, "ok", f"waiting for {owner}"))
-            continue
-        if age is None:
-            checks.append(CheckResult(hb.topic, miss_level, "has not published yet"))
-            continue
-        if age > hb.max_age_s:
-            checks.append(
-                CheckResult(
-                    hb.topic,
-                    miss_level,
-                    f"no message for {age:.1f} s (limit {hb.max_age_s:g} s)",
-                )
-            )
+    for topic, min_hz in REQUIRED_RATES:
+        rate = rates_hz.get(topic)
+        if rate is None:
+            checks.append(CheckResult(topic, miss, "has not published yet"))
+        elif rate < min_hz:
+            checks.append(CheckResult(topic, miss, f"rate {rate:.1f} Hz (min {min_hz:g})"))
         else:
-            checks.append(CheckResult(hb.topic, "ok", "publishing"))
+            checks.append(CheckResult(topic, "ok", f"rate {rate:.1f} Hz"))
 
     level = "ok"
     for c in checks:

@@ -5,6 +5,11 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import pytest
+
+pytest.importorskip("rclpy")
+pytest.importorskip("builtin_interfaces")
+
 from builtin_interfaces.msg import Time as TimeMsg
 
 from evader_msg_io import YawOdom, build_odom_tf, build_odometry, quat_from_yaw, yaw_of

@@ -1,4 +1,4 @@
-"""Unit checks for host-side Scenario preparation and procedure status."""
+"""Scenario preparation, procedure goals, sweep builder counts, and status logs."""
 
 from __future__ import annotations
 
@@ -9,13 +9,166 @@ from pathlib import Path
 import pytest
 
 from evader_py.scenario import Scenario
-from evadersim_py.scenario_orchestrator import prepare_scenario, procedure_status
+from evadersim_py import cli
+from evadersim_py.scenario_orchestrator import (
+    build_sweep_scenarios,
+    prepare_scenario,
+    procedure_status,
+    run_sweep,
+)
+from evadersim_py.scenario_runner import ordered_goals
+
+
+def _make_sim_dir(tmp_path: Path) -> Path:
+    (tmp_path / "compose.yaml").write_text("services: {}\n", encoding="utf-8")
+    worlds = tmp_path / "assets" / "worlds"
+    worlds.mkdir(parents=True)
+    (worlds / "air_ground.sdf").write_text(
+        '<sdf><world name="air_ground"/></sdf>', encoding="utf-8"
+    )
+    (worlds / "offroad_drive.sdf").write_text(
+        '<sdf><world name="offroad_drive"/></sdf>', encoding="utf-8"
+    )
+    (worlds / "bad_name.sdf").write_text('<sdf><world name="other"/></sdf>', encoding="utf-8")
+    return tmp_path
+
+
+def _drive_points(scenario: Scenario) -> int:
+    drive = next(goal for goal in scenario.goals if goal["name"] == "drive_path")
+    return len(drive["content"]["trajectory"])
+
+
+def test_resolve_world_rejects_mismatched_stem(tmp_path: Path) -> None:
+    """World SDF name must match its file stem."""
+    sim_dir = _make_sim_dir(tmp_path)
+    with pytest.raises(SystemExit) as exc:
+        cli._resolve_world(sim_dir, "assets/worlds/bad_name.sdf")
+    assert exc.value.code == 2
+
+
+def test_sim_presets_export_env_and_default_clears_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Heavy, off-road, alt, and lighting land in the scenario; a default run clears them."""
+    sim_dir = _make_sim_dir(tmp_path)
+    for key in ("CASE", "QUAD_ALT_M", "WORLD_LIGHTING", "ROVER_MODEL", "WORLD_NAME"):
+        monkeypatch.delenv(key, raising=False)
+    parser = cli.build_parser()
+    preset = cli._scenario_from_args(
+        sim_dir,
+        parser.parse_args(["sim", "--heavy", "--off-road", "--alt", "14.0", "--lighting", "cave"]),
+        "sim",
+    )
+    env = prepare_scenario(sim_dir, preset)
+    assert env["ROVER_MODEL"] == "evadersim_rover_heavy"
+    assert env["WORLD_NAME"] == "offroad_drive"
+    assert env["QUAD_ALT_M"] == "14.0"
+    assert env["WORLD_LIGHTING"] == "cave"
+    saved = json.loads(
+        (sim_dir / "results" / "sim" / env["CASE"] / "scenario.json").read_text(encoding="utf-8")
+    )
+    assert saved["rover"] == "evadersim_rover_heavy"
+    assert saved["world"] == "offroad_drive"
+    assert saved["lighting"] == "cave"
+    assert saved["quad_alt_setpoint_track"] == 14.0
+
+    monkeypatch.delenv("CASE", raising=False)
+    prepare_scenario(sim_dir, cli._scenario_from_args(sim_dir, parser.parse_args(["sim"]), "sim"))
+    assert "QUAD_ALT_M" not in os.environ
+    assert "WORLD_LIGHTING" not in os.environ
+
+
+def test_dispatch_keeps_every_goal_in_timestamp_order() -> None:
+    """Follow and drive do not drop a later hover, and equal timestamps keep list order."""
+    goals = ordered_goals(
+        (
+            {"name": "follow", "timestamp": 0.0, "content": {}},
+            {"name": "hover_at", "timestamp": 5.0, "content": {}},
+            {"name": "drive_path", "timestamp": 0.0, "content": {}},
+        )
+    )
+    assert [goal["name"] for goal in goals] == ["follow", "drive_path", "hover_at"]
+
+
+def test_procedure_scenarios_name_their_goals(tmp_path: Path) -> None:
+    """Smoke, launch, and track are separate scenarios with their own goals."""
+    sim_dir = _make_sim_dir(tmp_path)
+    parser = cli.build_parser()
+    expected = {
+        "smoke": ["link"],
+        "launch": ["hover_at"],
+        "track": ["follow", "drive_path"],
+    }
+    for name, goals in expected.items():
+        scenario = cli._scenario_from_args(sim_dir, parser.parse_args(["validate", name]), name)
+        assert scenario.name == name
+        assert [goal["name"] for goal in scenario.goals] == goals
+
+    track = cli._scenario_from_args(
+        sim_dir,
+        parser.parse_args(["validate", "track", "--alt", "15", "--lighting", "ultra-bright"]),
+        "track",
+    )
+    assert track.quad_alt_setpoint_track == 15.0
+    assert track.lighting == "ultra-bright"
+    assert [goal["name"] for goal in track.goals] == ["follow", "drive_path"]
+
+
+_NARROWED_OVERNIGHT = [
+    "sweep",
+    "--shapes",
+    "rectangle",
+    "asterisk",
+    "--sizes",
+    "small",
+    "--speeds",
+    "slow",
+    "--overnight",
+]
+
+
+def test_sweep_builder_counts() -> None:
+    """The builder returns one scenario per rover, world, shape, size, speed, and seed."""
+    parser = cli.build_parser()
+    default = build_sweep_scenarios(parser.parse_args(["sweep"]))
+    assert len(default) == 1 * 1 * 3 * 3 * 3 * 1
+
+    overnight = build_sweep_scenarios(parser.parse_args(["sweep", "--overnight"]))
+    assert len(overnight) == 2 * 2 * 3 * 3 * 3 * 1
+
+    narrowed = build_sweep_scenarios(parser.parse_args(_NARROWED_OVERNIGHT))
+    assert len(narrowed) == 2 * 2 * 2 * 1 * 1
+    # Rectangle has 4 points; asterisk has 12. Shape is the inner loop.
+    assert [(case.rover, case.world, _drive_points(case)) for case in narrowed] == [
+        (rover, world, points)
+        for rover in ("evadersim_rover", "evadersim_rover_heavy")
+        for world in ("air_ground", "offroad_drive")
+        for points in (4, 12)
+    ]
+
+
+def test_sweep_dry_run_writes_status_for_every_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dry-run records each built scenario in sweep.status and does not start compose."""
+    monkeypatch.setenv("PYTHONPATH", os.environ.get("PYTHONPATH", ""))
+    if "STAMP" in os.environ:
+        monkeypatch.setenv("STAMP", os.environ["STAMP"])
+    scenarios = build_sweep_scenarios(cli.build_parser().parse_args(_NARROWED_OVERNIGHT))
+    assert run_sweep(tmp_path, scenarios, dry_run=True) == 0
+    status = (tmp_path / "results" / "sweep.status").read_text(encoding="utf-8")
+    dry_lines = [line for line in status.splitlines() if " dry-run " in line]
+    assert dry_lines == [
+        f"{index}/8 dry-run {scenario.case_name()}"
+        for index, scenario in enumerate(scenarios, start=1)
+    ]
+    assert status.rstrip().endswith("8/8 done")
 
 
 def test_prepare_scenario_derives_case_and_writes_json(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CASE names follow pose/model defaults, and scenario.json records the full spec."""
+    """CASE names follow rover, world, lighting, altitude, and goals."""
     for key in ("STAMP", "CASE", "QUAD_ALT_M", "WORLD_LIGHTING", "SWEEP_SHAPE"):
         monkeypatch.delenv(key, raising=False)
 
@@ -33,7 +186,7 @@ def test_prepare_scenario_derives_case_and_writes_json(
     env = prepare_scenario(tmp_path, base)
     assert env["ROVER_NORTH"] == "5"
     assert env["ROVER_MODEL"] == "evadersim_rover"
-    assert env["CASE"] == "air_ground__n5_e2_h90"
+    assert env["CASE"] == "evadersim_rover__air_ground__follow__drive_leg"
     assert os.environ["ROVER_NORTH"] == "5"
     assert (tmp_path / "results" / ".last_run").is_file()
 
@@ -55,7 +208,9 @@ def test_prepare_scenario_derives_case_and_writes_json(
     )
     monkeypatch.delenv("CASE", raising=False)
     heavy_env = prepare_scenario(tmp_path, heavy)
-    assert heavy_env["CASE"] == "offroad_drive__n4_e-1.5_h45__evadersim_rover_heavy"
+    assert heavy_env["CASE"] == (
+        "evadersim_rover_heavy__offroad_drive__cave__alt14__follow__asterisk"
+    )
     assert heavy_env["QUAD_ALT_M"] == "14.0"
     assert heavy_env["WORLD_LIGHTING"] == "cave"
     assert heavy_env["SWEEP_SHAPE"] == "asterisk"

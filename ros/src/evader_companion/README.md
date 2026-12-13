@@ -29,7 +29,7 @@ ros2 launch evader_companion rqt.launch.py
 
 The default `nodes` are `beacon_detector`, `ugv_estimator`, and `setpoint_controller`. A slot left out is supplied by the bag. Playback omits topics the live nodes publish, including their TF, so the substitute is the only publisher and must use that slot's topic names. `params` is a YAML overlay on each live node. `rover_model` and `quad_model` pass through as in `companion.launch.py`. A mounted edit of the same executable needs no `replace`.
 
-`beacon_detector` and `setpoint_controller` start unconfigured. The goal server and the mission client call mavros services, which a bag does not carry, so they stay out of the default set. The launch configures and activates the lifecycle nodes it starts.
+`beacon_detector` and `setpoint_controller` start unconfigured. The goal servers call MAVROS services a bag does not carry, so they stay out of the default `play.launch.py` set. The launch configures and activates the lifecycle nodes it starts.
 
 The launch plays the bag and does not record. Nodes do not see truth.
 

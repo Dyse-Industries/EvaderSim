@@ -35,7 +35,7 @@ setup(
     entry_points={
         "console_scripts": [
             "operator_bridge = evader_operator.operator_bridge:main",
-            "fpv = evader_operator.fpv_bore_mux:main",
+            "fpv = evader_operator.fpv:main",
         ]
     },
 )

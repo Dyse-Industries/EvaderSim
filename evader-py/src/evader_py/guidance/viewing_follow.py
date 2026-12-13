@@ -61,13 +61,7 @@ class FollowGains:
             raise ValueError("kff must be in 0..1")
         if not math.isfinite(self.k_yaw) or self.k_yaw < 0.0:
             raise ValueError("k_yaw must be finite and non-negative")
-        if not self.trail:
-            raise ValueError("trail needs at least one (speed, distance) point")
-        speeds = [s for s, _ in self.trail]
-        if any(b <= a for a, b in itertools.pairwise(speeds)) or any(s < 0.0 for s in speeds):
-            raise ValueError("trail speeds must be non-negative and strictly ascending")
-        if any(not math.isfinite(d) or d < 0.0 for _, d in self.trail):
-            raise ValueError("trail distances must be finite and non-negative")
+        require_trail(self.trail)
 
 
 @dataclass(frozen=True)
@@ -112,6 +106,19 @@ def wrap(angle: float) -> float:
     return (angle + math.pi) % (2.0 * math.pi) - math.pi
 
 
+def require_trail(trail: Sequence[tuple[float, float]]) -> tuple[tuple[float, float], ...]:
+    """The trail table, or a ``ValueError`` when it is empty or not ascending."""
+    table = tuple((float(speed), float(distance)) for speed, distance in trail)
+    if not table:
+        raise ValueError("trail needs at least one (speed, distance) point")
+    speeds = [speed for speed, _ in table]
+    if any(b <= a for a, b in itertools.pairwise(speeds)) or any(speed < 0.0 for speed in speeds):
+        raise ValueError("trail speeds must be non-negative and strictly ascending")
+    if any(not math.isfinite(distance) or distance < 0.0 for _, distance in table):
+        raise ValueError("trail distances must be finite and non-negative")
+    return table
+
+
 def trail_distance(speed: float, table: Sequence[tuple[float, float]]) -> float:
     """Linear in |speed| between table points, held flat past either end."""
     s = abs(speed)
@@ -123,12 +130,17 @@ def trail_distance(speed: float, table: Sequence[tuple[float, float]]) -> float:
     return table[-1][1]
 
 
-def viewing_setpoint(car: CarEstimate, gains: FollowGains) -> tuple[float, float]:
+def viewing_point(car: CarEstimate, trail: Sequence[tuple[float, float]]) -> tuple[float, float]:
     """Horizontal point behind the car along its direction of travel. Unknown speed counts as zero."""
     speed = car.speed if math.isfinite(car.speed) else 0.0
     travel = car.heading + (math.pi if speed < 0.0 else 0.0)
-    d = trail_distance(speed, gains.trail)
-    return car.x - d * math.cos(travel), car.y - d * math.sin(travel)
+    distance = trail_distance(speed, trail)
+    return car.x - distance * math.cos(travel), car.y - distance * math.sin(travel)
+
+
+def viewing_setpoint(car: CarEstimate, gains: FollowGains) -> tuple[float, float]:
+    """``viewing_point`` for a command that already carries a trail table."""
+    return viewing_point(car, gains.trail)
 
 
 def follow_command(car: CarEstimate, quad: QuadState, gains: FollowGains) -> Command:

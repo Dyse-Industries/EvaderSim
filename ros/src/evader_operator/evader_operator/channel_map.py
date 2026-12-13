@@ -3,7 +3,7 @@
 A map file (TOML, see maps/) describes one vehicle: which controller axis
 drives which RC channel, which buttons select which mode-switch position,
 and which keys stand in for the axes and buttons when the operator uses a
-keyboard. The bridge owns one ChannelMap per vehicle.
+keyboard. The console owns one ChannelMap per vehicle.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ class KeyAxis:
 
 @dataclass
 class ChannelMap:
-    """One vehicle's axes, mode switch, keyboard stand-ins, and status-link ports."""
+    """One vehicle's axes, mode switch, and keyboard stand-ins."""
 
     vehicle: str
     sitl_rc_port: int
@@ -65,9 +65,6 @@ class ChannelMap:
     key_buttons: dict[str, str] = field(default_factory=dict)
     key_ramp_seconds: float = 0.3
     held_axes: dict[str, float] = field(default_factory=dict)  # starting values for holding axes
-    mavlink_port: int = 0  # a SITL MAVLink serial port; 0 means do not read status
-    mode_set: str = ""  # "copter" or "rover": which mode-number table to use
-    sysid: int = 0  # the vehicle's SYSID_THISMAV; 0 means accept any autopilot
     mode_slots: list[str] | None = None  # FLTMODE/MODE1..6 labels; None = unused
 
     @classmethod
@@ -97,9 +94,6 @@ class ChannelMap:
             for name, ka in key_axes.items()
             if ka.holds
         }
-        mode_set = str(raw.get("mode_set", ""))
-        if mode_set not in ("", "copter", "rover"):
-            raise ValueError(f"{path}: mode_set {mode_set!r} is not copter or rover")
         raw_slots = raw.get("mode_slots")
         mode_slots: list[str] | None = None
         if raw_slots is not None:
@@ -117,9 +111,6 @@ class ChannelMap:
             key_buttons=dict(keyboard.get("buttons", {})),
             key_ramp_seconds=float(keyboard.get("ramp_seconds", 0.3)),
             held_axes=held,
-            mavlink_port=int(raw.get("mavlink_port", 0)),
-            mode_set=mode_set,
-            sysid=int(raw.get("sysid", 0)),
             mode_slots=mode_slots,
         )
 

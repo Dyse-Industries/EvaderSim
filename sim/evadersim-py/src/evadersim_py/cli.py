@@ -30,6 +30,7 @@ from evadersim_py.scenario_orchestrator import (
 )
 
 _WORLD_NAME_RE = re.compile(r'<world name="([^"]*)"')
+_VALIDATE_PROCEDURES = ("smoke", "launch", "track")
 _ROS_SOURCE = "source /opt/ros/jazzy/setup.bash && source /opt/evader/setup.bash"
 _ALL_PROFILES = (
     "--profile",
@@ -128,14 +129,8 @@ def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Sce
         if world_arg is not None
         else ("/sim/assets/worlds/air_ground.sdf", "air_ground")
     )
-    rc_file = ""
     if ns.rc is not None:
-        rc_file, host_rc = _resolve_relpath(sim_dir, ns.rc, "RC file")
-        if not host_rc.is_file():
-            _err(f"RC file not found: {host_rc}")
-            raise SystemExit(2)
-    if rc_file and name not in ("sim", "track"):
-        _err(f"{name} does not drive; an RC file is only for track")
+        _err("an RC file is not a goal; the car runs DriveTrajectory")
         raise SystemExit(2)
 
     pose = {
@@ -149,8 +144,6 @@ def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Sce
         goals = GoalBuilder.launch_land(z_m=float(ns.alt) if ns.alt is not None else 2.0)
     elif name == "sim":
         goals = ()  # The operator starts the follow from the operator page.
-    elif rc_file:
-        goals = GoalBuilder.drive_rc(rc_file)
     else:
         goals = GoalBuilder.guidance("rectangle", "small", "nominal", pose=pose, seed=0)
 
@@ -186,7 +179,8 @@ def _cmd_status(sim_dir: Path, ns: argparse.Namespace) -> None:
 
 
 def _cmd_validate(sim_dir: Path, ns: argparse.Namespace) -> None:
-    for name in ("smoke", "track") if ns.procedure == "all" else (ns.procedure,):
+    names = _VALIDATE_PROCEDURES if ns.procedure == "all" else (ns.procedure,)
+    for name in names:
         status = run_test(sim_dir, _scenario_from_args(sim_dir, ns, name), extract=False)
         if status != 0:
             raise SystemExit(status)
@@ -446,7 +440,12 @@ def _add_start_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--rover-north", default="3", help="Initial rover north position (m).")
     p.add_argument("--rover-east", default="0", help="Initial rover east position (m).")
     p.add_argument("--rover-heading", default="0", help="Initial rover heading (deg).")
-    p.add_argument("--rc", default=None, metavar="FILE", help="Stick trace file under sim/.")
+    p.add_argument(
+        "--rc",
+        default=None,
+        metavar="FILE",
+        help="Removed. The car runs DriveTrajectory from the scenario.",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
@@ -476,7 +475,7 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     p.set_defaults(func=_cmd_status)
 
     p = sub.add_parser("validate", help="Run one validation procedure on a fresh stack.")
-    p.add_argument("procedure", choices=("smoke", "track", "all"), help="Procedure to run.")
+    p.add_argument("procedure", choices=(*_VALIDATE_PROCEDURES, "all"), help="Procedure to run.")
     _add_start_flags(p)
     p.set_defaults(func=_cmd_validate)
 

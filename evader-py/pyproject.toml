@@ -26,6 +26,11 @@ include = ["evader_py*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# This file replaces the repo pytest.ini when pytest is started here.
+# launch_testing's ignore hook returns False and disables norecursedirs.
+# launch_ros implements pytest_launch_collect_makemodule from that plugin;
+# leaving it loaded after launch_testing is disabled aborts collection.
+addopts = "-p no:launch_testing -p no:launch_ros"
 markers = [
   "p1: replay_folder contract",
   "p2: pool distributions",

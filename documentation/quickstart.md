@@ -24,13 +24,7 @@ evadersim sim && evadersim log
 
 This starts Gazebo, both autopilots, the companion and the browser controller in the background. `evadersim log` follows container output; each service also writes one to `results/sim/session/`.
 
-Wait for this line in the log, about a minute after start-up on the Mac:
-
-```
-serial0-hold: quad connected; the companion mission flies it. Take the sticks: Loiter without landing
-```
-
-The companion auto-starts FollowCar once both autopilots are connected and the quad has a local pose: it arms, climbs and follows the car. The operator page can start FollowCar again or cancel-and-land.
+Wait until `serial0-hold` logs that the quad is connected, about a minute after start-up on the Mac. The companion does not take off on its own. **Follow rover**, **Hover**, and **Cancel and land** are buttons on the page, and they do not require **Take control**.
 
 ## 3. Attach to the companion
 
@@ -59,11 +53,11 @@ You can also run one command without opening a shell, for example `evadersim att
 
 ## 5. Open the browser controller
 
-Open http://localhost:8090/. The page drives the car with the keyboard. Optionally pick a **Driver view** camera, then click **Take control**. The page shows whether the car is armed and its current mode.
+Open http://localhost:8090/. The page drives the car with the keyboard. Optionally pick a **Driver view** camera, then click **Take control**.
 
 ## 6. Arm the car
 
-Hold throttle at zero and steering right until the page shows **Armed**: hold **D** and don't press W or S.
+Hold throttle at zero and steering right: hold **D** and don't press W or S. The goal server arms the car for a drive.
 
 ## 7. Drive the car
 
@@ -92,7 +86,7 @@ The saved layout, `ros/src/evader_companion/perspectives/evadersim.perspective`,
 
 | View | Shows |
 | :--- | :--- |
-| Console (left) | Node log messages (INFO: wiring/lifecycle edges; raise `--log-level debug` for rates/idle). Highlights companion nodes (`beacon_detector`, `ugv_estimator`, `goal_server`, `mission`, `operator_bridge`, …) |
+| Console (left) | Node log messages (INFO: wiring/lifecycle edges; raise `--log-level debug` for rates/idle). Highlights companion nodes (`beacon_detector`, `ugv_estimator`, `goal_server`, `operator_bridge`, …) |
 | Image View ×4 (left, top→bottom) | Bore IR, bore RGB, forward IR, forward RGB (`/uav/bore_ir`, `/uav/bore_rgb`, `/uav/fwd_ir`, `/uav/fwd_rgb` `image_raw`) |
 | Plot 1 (top right, half width) | Car position from `/ugv/odom` and quad position from `/uav/mavros/local_position/pose` (x and y) |
 | Plot 2 (bottom right, half width) | Tracking state, number of beacon blobs, and beacon reprojection error |
@@ -109,8 +103,8 @@ To change the saved layout, rearrange the views, then use **Perspectives**, then
 evadersim stop
 ```
 
-Logs from the session stay in `sim/results/sim/session/`. The companion also writes an MCAP bag there, and the harness writes `truth_<stamp>.jsonl` beside it. For post-run model analysis and replay, see [`model-learning.md`](model-learning.md). Interactive model notebooks are in [`../analysis/README.md`](../analysis/README.md).
+Logs from the session stay in `sim/results/sim/session/`. The companion also writes an MCAP bag there, and the harness writes `truth_<stamp>.jsonl` beside it. Model notebooks are in [`../analysis/README.md`](../analysis/README.md). Bags without the sim are the `evader` command in [`../evader-py/README.md`](../evader-py/README.md#the-evader-command).
 
 ## Automated tests
 
-`evadersim validate smoke` and `evadersim validate track` each start a fresh stack, run one procedure, and tear it down. `evadersim validate all` runs both in order. See [`../sim/README.md`](../sim/README.md) for flags and runner details.
+`evadersim validate smoke`, `evadersim validate launch`, and `evadersim validate track` each start a fresh stack, run one procedure, and tear it down. `evadersim validate all` runs those three in that order. See [`../sim/README.md`](../sim/README.md) for flags and runner details.

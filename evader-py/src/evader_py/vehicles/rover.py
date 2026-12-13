@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import yaml
 from scipy.integrate import solve_ivp
 
 G = 9.80665
@@ -45,6 +44,8 @@ class RoverParams:
     @classmethod
     def from_yaml(cls, path: str | Path, section: str | None = None) -> RoverParams:
         """Load params from a YAML file, optionally under a nested top-level key."""
+        import yaml
+
         with Path.open(path, encoding="utf-8") as f:
             raw = yaml.safe_load(f) or {}
         if section is not None:

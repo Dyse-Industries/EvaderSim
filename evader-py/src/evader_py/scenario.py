@@ -165,7 +165,7 @@ class Scenario:
 
     @staticmethod
     def launch_land_goals(*, z_m: float, hold_s: float = 0.0) -> tuple[dict[str, Any], ...]:
-        """Climb to z_m and hold, then land. No follow and no rover drive."""
+        """One HoverAt. The quad server launches and leaves the quad hovering."""
         if not math.isfinite(z_m) or z_m <= 0.0:
             raise ValueError(f"launch height must be positive, got {z_m}")
         if not math.isfinite(hold_s) or hold_s < 0.0:
@@ -176,7 +176,6 @@ class Scenario:
                 "timestamp": 0.0,
                 "content": {"z": z_m, "hold_s": hold_s},
             },
-            {"name": "land", "timestamp": 0.0, "content": {}},
         )
 
     @classmethod

@@ -2,7 +2,7 @@
 """Host scenario runner for the car filter: pre-programmed car commands, many seeds.
 
 The car follows a scripted command profile through ``Model.step``. The quad
-is ``evader_py.host.plant.quad.Plant`` (``quad-plant-design.md``), driven by a user:
+is ``evader_py.host.plant.quad.Plant``, driven by a user:
 the scripted user holds a hover; the follow user runs ``evader_py.guidance.viewing_follow`` on
 the filter's estimate and the quad's reported pose. Neither user reads truth.
 The bore camera on the plant pose produces LED centroids with noise, dropped
@@ -12,9 +12,9 @@ viewing setpoint and reported pose go to ``user/commands.jsonl``. The plant
 pose, with its velocity and body rotation, is a label in the harness file.
 Truth is joined to the filter's record only after the run, for NEES and NIS.
 
-This is the ideal-model check of ``evader-ekf-design.md`` §6.2: the truth car
-is the model the filter is given, unless ``command_noise`` disturbs it. It
-says nothing about the Gazebo car or the field car. Results are unscored.
+This is an ideal-model check: the truth car is the model the filter is given,
+unless ``command_noise`` disturbs it. It says nothing about the Gazebo car or
+the field car. Results are unscored.
 
     evader scenario --profile slalom --runs 20 --out RESULTS
 """
@@ -131,7 +131,7 @@ class Config:
     led_drop_probability: float = 0.0
     false_centroids_per_frame: float = 0.0
     command_noise: tuple[float, float] = (0.0, 0.0)  # std on the command the truth car gets
-    # Navigation error on the quad's reported pose (quad-plant-design.md §5).
+    # Navigation error on the quad's reported pose. Zero means the reported pose is the plant pose.
     nav_attitude_bias_std_rad: float = 0.0  # one constant tilt per seed
     nav_attitude_noise_rad: float = 0.0  # white, per frame
     nav_position_noise_m: float = 0.0  # white, per frame, each axis

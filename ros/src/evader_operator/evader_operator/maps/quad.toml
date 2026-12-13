@@ -3,13 +3,7 @@
 # Arm with throttle low and yaw right, as on a field transmitter.
 vehicle = "quad"
 sitl_rc_port = 5501          # 5501 + 10 x instance
-# Third MAVLink port (SERIAL2, MAVLink2 by default in SITL). SITL serves one client per
-# port, and the companion's mavlink-router holds SERIAL1 (5762). The page reads arm state and FLTMODE1..FLTMODE6 here.
-# It sends no mode change, arm command, or RC override.
-mavlink_port = 5763
-sysid = 1                    # SYSID_THISMAV (ArduCopter default)
-mode_set = "copter"
-# FLTMODE1..6 labels for the mode switch (ArduCopter SITL defaults). Not read from mavros.
+# FLTMODE1..6 labels for the mode switch (ArduCopter SITL defaults).
 mode_slots = ["Circle", "Land", "RTL", "Auto", "Loiter", "Stabilize"]
 
 [channels]

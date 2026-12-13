@@ -1,0 +1,429 @@
+"""Bore and mux FPV on ``/uav/fpv/*``.
+
+Downward frames are attitude-derotated, cropped on the LED centre of mass, and
+blurred. Mux stacks forward RGB above that view. The zoom lead filter is
+``evader_py.guidance.fpv_zoom_center``. Estimation stays on the raw camera topics.
+
+    ros2 run evader_operator fpv
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Iterable, Sequence
+from typing import Any
+
+import cv2
+import numpy as np
+
+from evader_py.estimation.camera_attitude import attitude_warp, correction_from_base, quat_to_R
+from evader_py.geom.pinhole_frames import optical_mount
+from evader_py.guidance.fpv_zoom_center import ZoomCenter, focal_px, image_rate_from_rel_enu
+
+# Gazebo iris_downcam: optical -> base_link, pitch +90 deg.
+_MOUNT = (0.70710678, -0.70710678, 0.0, 0.0)
+_CYAN = (255, 255, 0)
+_LIME = (0, 255, 0)
+_YELLOW = (0, 255, 255)
+_WHITE = (240, 240, 240)
+_STATE_BGR = {"LOCKED": _LIME, "LOST": (0, 0, 255), "COASTING": _YELLOW, "ACQUIRING": _WHITE}
+
+# Bore RGB disks are ~3 px, so led_min_area stays 1. down_reliable is for a
+# reliable bore publisher (sim operator); best-effort drops whole frames.
+_PARAMS: dict[str, Any] = {
+    "down_topic": "/uav/bore_rgb/image_raw",
+    "forward_topic": "/uav/fwd_rgb/image_raw",
+    "out_bore_topic": "/uav/fpv/bore_rgb",
+    "out_mux_topic": "/uav/fpv/mux_rgb",
+    "quad_odom_topic": "/uav/mavros/local_position/odom",
+    "car_odom_topic": "/ugv/odom",
+    "crop_frac": 0.75,
+    "led_threshold": 220,
+    "led_min_area": 1,
+    "zoom_alpha": 0.12,
+    "zoom_lead_s": 0.25,
+    "zoom_hold_s": 1.0,
+    "hfov_deg": 60.0,
+    "status_url": "http://127.0.0.1:8090/status.json",
+    "status_period": 0.5,
+    "forward_trim_bottom_frac": 0.0,
+    "sigma": 0.8,
+    "attitude_stabilize": True,
+    "attitude_ref": "nadir",
+    "attitude_alpha": 0.15,
+    "down_mount_quat_xyzw": list(_MOUNT),
+    "down_reliable": False,
+}
+
+
+def fetch_status(url: str) -> dict[str, Any] | None:
+    """Read one bridge status snapshot, or None when the bridge is not up."""
+    try:
+        with urllib.request.urlopen(url, timeout=0.2) as resp:
+            return json.loads(resp.read().decode())
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+        return None
+
+
+def hud_from_status(status: dict[str, Any] | None) -> str:
+    """Active track word. Empty when the bridge has not published one."""
+    if not status:
+        return ""
+    track = status.get("track")
+    return track.strip() if isinstance(track, str) else ""
+
+
+def led_com(
+    img: np.ndarray, *, threshold: int = 220, min_area: int = 4
+) -> tuple[float, float] | None:
+    """Area-weighted centre of mass of bright blobs, or None when none qualify."""
+    if img.ndim == 2:
+        gray = img
+    elif img.ndim == 3 and img.shape[2] == 3:
+        gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+    else:
+        raise ValueError("led_com expects HxW or HxWx3")
+    _, mask = cv2.threshold(gray, threshold, 255, cv2.THRESH_BINARY)
+    n, _labels, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    areas = [
+        (float(stats[i, cv2.CC_STAT_AREA]), float(cents[i, 0]), float(cents[i, 1]))
+        for i in range(1, n)
+        if stats[i, cv2.CC_STAT_AREA] >= min_area
+    ]
+    if not areas:
+        return None
+    weight = np.asarray([row[0] for row in areas], dtype=float)
+    return (
+        float(np.average([row[1] for row in areas], weights=weight)),
+        float(np.average([row[2] for row in areas], weights=weight)),
+    )
+
+
+def center_crop(
+    img: np.ndarray, center_uv: tuple[float, float] | None, crop_frac: float = 0.75
+) -> np.ndarray:
+    """Full-size frame with ``center_uv`` at the image centre, black outside the source."""
+    h, w = img.shape[:2]
+    if center_uv is None:
+        return img
+    cu, cv = float(center_uv[0]), float(center_uv[1])
+    if not (math.isfinite(cu) and math.isfinite(cv)):
+        return img
+    frac = max(0.2, min(float(crop_frac), 1.0))
+    ch, cw = max(1, round(h * frac)), max(1, round(w * frac))
+    x0, y0 = round(cu - cw * 0.5), round(cv - ch * 0.5)
+    canvas = np.zeros((ch, cw, *img.shape[2:]), dtype=img.dtype)
+    src_x0, src_y0 = max(0, x0), max(0, y0)
+    src_x1, src_y1 = min(w, x0 + cw), min(h, y0 + ch)
+    if src_x1 > src_x0 and src_y1 > src_y0:
+        canvas[
+            src_y0 - y0 : src_y0 - y0 + (src_y1 - src_y0),
+            src_x0 - x0 : src_x0 - x0 + (src_x1 - src_x0),
+        ] = img[src_y0:src_y1, src_x0:src_x1]
+    return cv2.resize(canvas, (w, h), interpolation=cv2.INTER_LINEAR)
+
+
+def annotate(
+    img: np.ndarray,
+    *,
+    label: str | None = None,
+    points: Iterable[Sequence[float]] | None = None,
+    boxes: Iterable[Sequence[float]] | None = None,
+    seam_y: int | None = None,
+) -> np.ndarray:
+    """Copy of an HxWx3 RGB frame with an optional track word, marks, and seam."""
+    if img.ndim != 3 or img.shape[2] != 3:
+        raise ValueError("annotate expects an HxWx3 RGB image")
+    bgr = cv2.cvtColor(np.ascontiguousarray(img), cv2.COLOR_RGB2BGR)
+    if seam_y is not None:
+        y = int(np.clip(seam_y, 0, max(0, bgr.shape[0] - 1)))
+        cv2.line(bgr, (0, y), (bgr.shape[1] - 1, y), _YELLOW, 1, cv2.LINE_8)
+    for box in boxes or ():
+        x0, y0, x1, y1 = (round(v) for v in box[:4])
+        cv2.rectangle(bgr, (x0, y0), (x1, y1), _LIME, 1, cv2.LINE_8)
+    for pt in points or ():
+        cv2.circle(bgr, (round(pt[0]), round(pt[1])), 2, _CYAN, -1, cv2.LINE_8)
+    if label:
+        color = _STATE_BGR.get(label, _WHITE)
+        cv2.putText(bgr, label, (5, 15), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 1, cv2.LINE_8)
+        cv2.putText(bgr, label, (4, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_8)
+    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+
+
+def derotate_downward(  # noqa: PLR0913
+    img: np.ndarray,
+    R_world_from_base: np.ndarray | None,
+    R_base_from_optical: np.ndarray,
+    fx: float,
+    fy: float,
+    cx: float,
+    cy: float,
+    *,
+    enabled: bool = True,
+    ref: str = "nadir",
+    R_smooth: np.ndarray | None = None,
+    smooth_alpha: float = 0.15,
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """Attitude-derotate a downward frame. Returns the image and the next smooth state.
+
+    Disabled, or with no attitude, returns ``img`` and the prior smooth state.
+    """
+    if not enabled or R_world_from_base is None:
+        return img, R_smooth
+    correction, _, smooth_next = correction_from_base(
+        R_world_from_base,
+        R_base_from_optical,
+        ref=ref,
+        R_smooth=R_smooth,
+        smooth_alpha=smooth_alpha,
+    )
+    return attitude_warp(img, correction, fx, fy, cx, cy), smooth_next
+
+
+class OdomRates:
+    """Latest ENU pose and velocity for the attitude warp and the zoom lead."""
+
+    def __init__(self) -> None:
+        """Allocate empty pose and velocity caches."""
+        self.pose: dict[str, tuple[float, float, float, float]] = {}
+        self.vel: dict[str, tuple[float, float]] = {}
+        self.base_R: dict[str, np.ndarray] = {}
+        self._lock = threading.Lock()
+
+    def on_odom(self, name: str, msg: Any) -> None:
+        """Cache one vehicle's ENU position, yaw, attitude, and horizontal velocity."""
+        position = msg.pose.pose.position
+        orientation = msg.pose.pose.orientation
+        linear = msg.twist.twist.linear
+        rotation = quat_to_R(orientation.x, orientation.y, orientation.z, orientation.w)
+        yaw = math.atan2(
+            2.0 * (orientation.w * orientation.z + orientation.x * orientation.y),
+            1.0 - 2.0 * (orientation.y * orientation.y + orientation.z * orientation.z),
+        )
+        with self._lock:
+            self.pose[name] = (position.x, position.y, position.z, yaw)
+            self.vel[name] = (linear.x, linear.y)
+            self.base_R[name] = rotation
+
+    def base_rotation(self, name: str) -> np.ndarray | None:
+        """Latest map-from-base rotation for ``name``, or None."""
+        with self._lock:
+            rotation = self.base_R.get(name)
+            return None if rotation is None else rotation.copy()
+
+    def rel_image_rate(
+        self, quad: str, car: str, fx: float, fy: float
+    ) -> tuple[float, float] | None:
+        """Car-relative image rate in the quad frame, or None when either odom is missing."""
+        with self._lock:
+            quad_pose = self.pose.get(quad)
+            quad_vel = self.vel.get(quad)
+            car_vel = self.vel.get(car)
+        if quad_pose is None or quad_vel is None or car_vel is None:
+            return None
+        return image_rate_from_rel_enu(
+            car_vel[0] - quad_vel[0],
+            car_vel[1] - quad_vel[1],
+            quad_pose[3],
+            quad_pose[2],
+            fx,
+            fy,
+        )
+
+
+def _blur(img: np.ndarray, sigma: float) -> np.ndarray:
+    if sigma <= 0.0:
+        return img
+    return cv2.GaussianBlur(img, (0, 0), sigma)
+
+
+def _stack(
+    down_img: np.ndarray, fwd_img: np.ndarray, trim_bottom_frac: float
+) -> tuple[np.ndarray, int]:
+    height, width = down_img.shape[:2]
+    forward = cv2.resize(fwd_img, (width, height), interpolation=cv2.INTER_LINEAR)
+    trim = max(0.0, min(trim_bottom_frac, 0.9))
+    keep = max(1, round((1.0 - trim) * height))
+    return np.vstack([forward[:keep], down_img]), keep
+
+
+def _decode(msg: Any) -> np.ndarray:
+    encoding = (msg.encoding or "").lower()
+    buf = np.frombuffer(bytes(msg.data), dtype=np.uint8)
+    if encoding in ("mono8", "8uc1"):
+        gray = buf.reshape(msg.height, msg.width)
+        return np.stack([gray, gray, gray], axis=-1)
+    if encoding == "bgr8":
+        return cv2.cvtColor(buf.reshape(msg.height, msg.width, 3), cv2.COLOR_BGR2RGB)
+    return buf.reshape(msg.height, msg.width, 3)
+
+
+def _encode(src: Any, frame: np.ndarray) -> Any:
+    out = type(src)()
+    out.header = src.header
+    out.height, out.width = frame.shape[0], frame.shape[1]
+    out.encoding, out.is_bigendian, out.step = "rgb8", 0, frame.shape[1] * 3
+    out.data = np.ascontiguousarray(frame).tobytes()
+    return out
+
+
+class Fpv:
+    """Bore and mux publishers on one ROS node."""
+
+    def __init__(self, node: Any) -> None:
+        """Declare parameters and the camera and odometry subscriptions."""
+        from nav_msgs.msg import Odometry
+        from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+        from sensor_msgs.msg import Image
+
+        self.node = node
+        for name, default in _PARAMS.items():
+            value = list(default) if isinstance(default, list) else default
+            node.declare_parameter(name, value)
+        get = node.get_parameter
+        self.crop_frac = float(get("crop_frac").value)
+        self.led_threshold = int(get("led_threshold").value)
+        self.led_min_area = int(get("led_min_area").value)
+        self.hfov_deg = float(get("hfov_deg").value)
+        self.status_url = str(get("status_url").value)
+        self.status_period = float(get("status_period").value)
+        self.forward_trim = float(get("forward_trim_bottom_frac").value)
+        self.sigma = float(get("sigma").value)
+        self.attitude_stabilize = bool(get("attitude_stabilize").value)
+        self.attitude_ref = str(get("attitude_ref").value)
+        self.attitude_alpha = float(get("attitude_alpha").value)
+        mount = [float(v) for v in get("down_mount_quat_xyzw").value]
+        self.mount_R = (
+            quat_to_R(*mount) if len(mount) == 4 else optical_mount(0.0, math.pi / 2.0, 0.0)
+        )
+        self._smooth_state: np.ndarray | None = None
+        self.zoom = ZoomCenter(
+            alpha=float(get("zoom_alpha").value),
+            lead_s=float(get("zoom_lead_s").value),
+            hold_s=float(get("zoom_hold_s").value),
+        )
+        self.rates = OdomRates()
+        self._fwd: Any = None
+        self._track = ""
+        self._last_status = 0.0
+        self._frames = 0
+        self._status_fail_logged = False
+        sensor_qos = qos_profile_sensor_data
+        down_qos = (
+            QoSProfile(depth=5, reliability=ReliabilityPolicy.RELIABLE)
+            if bool(get("down_reliable").value)
+            else sensor_qos
+        )
+        self.pub_bore = node.create_publisher(Image, str(get("out_bore_topic").value), 10)
+        self.pub_mux = node.create_publisher(Image, str(get("out_mux_topic").value), 10)
+        node.create_subscription(Image, str(get("down_topic").value), self._on_down, down_qos)
+        node.create_subscription(Image, str(get("forward_topic").value), self._on_fwd, sensor_qos)
+        node.create_subscription(
+            Odometry,
+            str(get("quad_odom_topic").value),
+            lambda msg: self.rates.on_odom("quad", msg),
+            sensor_qos,
+        )
+        node.create_subscription(
+            Odometry,
+            str(get("car_odom_topic").value),
+            lambda msg: self.rates.on_odom("car", msg),
+            10,
+        )
+        node.get_logger().info(
+            f"{get('down_topic').value} + {get('forward_topic').value} -> "
+            f"{get('out_bore_topic').value}, {get('out_mux_topic').value} "
+            f"attitude_stabilize={self.attitude_stabilize} ref={self.attitude_ref} "
+            f"led_min_area={self.led_min_area} zoom_hold_s={get('zoom_hold_s').value}"
+        )
+
+    def _on_fwd(self, msg: Any) -> None:
+        self._fwd = msg
+
+    def _on_down(self, msg: Any) -> None:
+        now = time.monotonic()
+        if now - self._last_status >= self.status_period:
+            status = fetch_status(self.status_url)
+            if status is None and not self._status_fail_logged:
+                self.node.get_logger().warn(
+                    f"status poll failed ({self.status_url})", throttle_duration_sec=10.0
+                )
+                self._status_fail_logged = True
+            elif status is not None:
+                self._status_fail_logged = False
+                self._track = hud_from_status(status)
+            self._last_status = now
+        try:
+            self._publish(msg)
+        except Exception as exc:
+            self.node.get_logger().error(f"frame publish failed: {exc}")
+            return
+        self._frames += 1
+        if self._frames == 1:
+            self.node.get_logger().info("first FPV frame published")
+        elif self._frames % 300 == 0:
+            self.node.get_logger().debug(f"published {self._frames} frames")
+
+    def _publish(self, down: Any) -> None:
+        frame = _decode(down)
+        fx = fy = focal_px(down.width, math.radians(self.hfov_deg))
+        cx, cy = 0.5 * (down.width - 1), 0.5 * (down.height - 1)
+        frame, self._smooth_state = derotate_downward(
+            frame,
+            self.rates.base_rotation("quad"),
+            self.mount_R,
+            fx,
+            fy,
+            cx,
+            cy,
+            enabled=self.attitude_stabilize,
+            ref=self.attitude_ref,
+            R_smooth=self._smooth_state,
+            smooth_alpha=self.attitude_alpha,
+        )
+        center = self.zoom.update(
+            led_com(frame, threshold=self.led_threshold, min_area=self.led_min_area),
+            uv_rate=self.rates.rel_image_rate("quad", "car", fx, fy),
+        )
+        cropped = center_crop(frame, center, self.crop_frac)
+        mark = None
+        if center is not None:
+            mark = [(0.5 * (cropped.shape[1] - 1), 0.5 * (cropped.shape[0] - 1))]
+        label = self._track or None
+        bore = annotate(_blur(cropped, self.sigma), label=label, points=mark)
+        self.pub_bore.publish(_encode(down, bore))
+        forward = self._fwd
+        if forward is None:
+            mux, seam_y = cropped, None
+        else:
+            mux, seam_y = _stack(cropped, _decode(forward), self.forward_trim)
+        self.pub_mux.publish(
+            _encode(down, annotate(_blur(mux, self.sigma), label=label, seam_y=seam_y))
+        )
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Spin the FPV node."""
+    import rclpy
+    from rclpy.node import Node
+
+    rclpy.init(args=argv)
+    node = Node("fpv")
+    fpv = Fpv(node)
+    try:
+        rclpy.spin(fpv.node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

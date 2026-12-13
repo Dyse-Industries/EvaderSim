@@ -11,7 +11,7 @@ Run commands from this `sim/` directory.
 | `evadersim log` | Follow compose logs for the running session |
 | `evadersim validate smoke` | One smoke run on a fresh stack (`record:=false`) |
 | `evadersim validate track` | One track run on a fresh stack |
-| `evadersim validate all` | `smoke` then `track`, each on a fresh stack |
+| `evadersim validate all` | `smoke`, then `launch`, then `track`, each on a fresh stack |
 | `EVADER_SKIP_BUILD=1` | Skip companion/harness image rebuild |
 | `evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
 | `evadersim play BAG` | Replay that MCAP in a one-off companion container (ROS domain 12). `--replace slot:package/executable` swaps a node. |
@@ -23,10 +23,12 @@ Run commands from this `sim/` directory.
 ```mermaid
 flowchart LR
     sim["evadersim sim\n(interactive)"] --> stack["Compose sim stack\n(gz + copter + rover + companion)"]
-    val["evadersim validate\n(smoke | track | all)"] --> runner["run_test() + RC driver"]
-    sweep["evadersim sweep\n(case table + --shuffle)"] --> runner
-    runner --> stack
-    runner --> analyze["evader analyze"]
+    val["evadersim validate\n(smoke | track | all)"] --> orch["orchestrator\nscenario_orchestrator"]
+    sweep["evadersim sweep\n(evader_py.scenario sweep)"] --> orch
+    orch -- "scenario.json" --> runner["runner\nscenario_runner"]
+    runner -- "goals" --> stack
+    orch -- "bag" --> extract["extract → HDF5"]
+    extract --> analyze["evader analyze"]
     sweep --> score["evader score"]
 ```
 
@@ -36,12 +38,71 @@ Analysis, scoring and pruning without the sim are evader-py's `evader` command (
 
 See [`../documentation/compose.md`](../documentation/compose.md).
 
+## Stack
+
+```mermaid
+flowchart LR
+    subgraph SITL["SITL stack (sim/compose.yaml)"]
+        GZ["gz: Gazebo, offroad_drive.sdf"]
+        CP["copter: ArduCopter SITL, instance 0"]
+        RV["rover: ArduRover SITL, instance 1"]
+        BR["clock-bridge: /clock and cameras into ROS"]
+        OPS["sim helpers: gz-controls, simcam, serial0-hold"]
+        RUNS["runner: evadersim_py.scenario_runner"]
+    end
+    subgraph COMP["companion container (field image)"]
+        MR["mavlink-router"]
+        MU["mavros /uav"]
+        MG["mavros /ugv"]
+        BD["beacon_detector"]
+        UE["ugv_estimator"]
+        GS["uav_goal_server"]
+        UGS["ugv_goal_server"]
+        SP["uav_setpoint_controller"]
+        UI["evader_operator operator console"]
+    end
+    GZ <--> CP
+    GZ <--> RV
+    GZ --> BR --> BD --> UE
+    CP <--> MR
+    RV <--> MR
+    MR <--> MU
+    MR <--> MG
+    MG -- "RC channels" --> UE
+    UE -- "/ugv/odom, /ugv/track_status" --> GS
+    UE -- "/ugv/odom, /ugv/track_status" --> SP
+    RUNS -- "HoverAt, FollowCar, land" --> GS
+    RUNS -- "DriveTrajectory" --> UGS
+    UI -- "HoverAt, FollowCar, land" --> GS
+    UGS -- "/ugv/drive_ff" --> UI
+    UI -- "/operator/uav_control_latch" --> GS
+    UI -- "/operator/ugv_control_latch" --> UGS
+    UI -- "muxed car RC / UDP 5511" --> RV
+    GS -- "mode, arm, takeoff, land, lifecycle" --> SP
+    GS -- "lifecycle" --> BD
+    SP -- "position and velocity setpoints" --> MU
+    MU -- "battery" --> GS
+    MG -- "battery" --> GS
+    MU -- "battery" --> UGS
+    MG -- "battery" --> UGS
+```
+
+Node behavior is [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md). A run passes through separate owners. Each calls the next through a file or an action.
+
+| Owner | Owns | Does not |
+| :--- | :--- | :--- |
+| `evader_py.scenario`, `evader_py.goals` | The `Scenario` type, the sweep axes, and the goal tuples. A mission is a named goal tuple (`smoke`, `guidance`, `launch_land`). | Import ROS, Gazebo, or compose |
+| Orchestrator | Build the sweep, prepare each run directory, start and stop compose, hand one scenario to the runner, extract the bag | Talk to a vehicle |
+| Runner | Read one `scenario.json`, wait until companion health is ok, send each goal at its timestamp, write `run.json` | Arm, take off, land, change mode, or drive the car RC port |
+| Goal servers | Each vehicle's start-up and tear-down for each action ([`../ros/src/evader_guidance/README.md`](../ros/src/evader_guidance/README.md)) | Know about scenarios, sweeps, or truth |
+| Operator console | The same actions as the runner, from the browser | Hold its own vehicle policy |
+| Extract | Bag to HDF5 replay files | Run the sim |
+
 ## Runner contract
 
-- Procedures are hard-coded: `smoke` and `track`.
-- Canonical entrypoint: `python3 -m evadersim_py.smoke_track_runner`.
-- Track waits for FCU ready, starts FollowCar, and drives when `/uav/rover_arm_command`
-  is `ARM` (goal server arms the rover from track lock). Quad arming stays on the goal server.
+- One scenario per run. Missions are hard-coded goal tuples in `evader_py.goals` (`smoke`, `guidance`, `launch_land`).
+- Entrypoint: `python3 -m evadersim_py.scenario_runner`. Reads `$RUN/scenario.json`, writes `$RUN/run.json`.
+- The runner sends goals (`HoverAt`, `FollowCar`, `land`, `DriveTrajectory`) at their timestamps and drives the simulated operator. Arming, mode, takeoff and landing stay on the goal servers.
 - No scoring in the runner. `run.json` is the pass/fail record.
 - Track records `rtf` from `truth.jsonl` sim span over the procedure wall clock.
   Set `MIN_EXPECTED_RTF` (e.g. `0.8`) to fail the run when RTF is below that floor.
@@ -74,7 +135,8 @@ See [`../documentation/compose.md`](../documentation/compose.md).
 | Run | Behavior | Output |
 | :--- | :--- | :--- |
 | `smoke` | Clock, mavros links, GUIDED + arm/disarm | `results/smoke/<case>/run.json` |
-| `track` | Arm both, start `FollowCar` 150 s via mission client, drive 4 m leg or RC, wait disarm | `results/track/<case>/run.json` |
+| `launch` | Send one `HoverAt`. The quad server launches and the goal ends in a hold | `results/launch/<case>/run.json` |
+| `track` | Send `FollowCar` and `DriveTrajectory`, drive the path, then cancel the goals | `results/track/<case>/run.json` |
 
 The test container always exits `0` so compose does not treat a soft procedure
 outcome as a stack failure. `run.json` carries `status_code` (`0` when
@@ -85,7 +147,7 @@ after track.
 
 ## Operator services
 
-The browser session is the companion operator console ([`../ros/src/evader_operator/README.md`](../ros/src/evader_operator/README.md)). Quad sticks use MAVROS `rc/override`. Car sticks go through the quad-mounted RC radio abstraction, remapped in sim to SITL UDP `5511` so the car's receiver path still sees normal RC. Losing a controller is a simulator error: the bridge stops that vehicle's input and pauses Gazebo via `gz_controls`. Channel maps ship in the package. Requirements are [`../documentation/simulation/rc-operator-input-design.md`](../documentation/simulation/rc-operator-input-design.md).
+The browser session is the companion operator console ([`../ros/src/evader_operator/README.md`](../ros/src/evader_operator/README.md)). The page controls the car. Car sticks go through the quad-mounted RC radio abstraction, remapped in sim to SITL UDP `5511` so the car's receiver path still sees normal RC. Losing the car controller is a simulator error: the bridge pauses Gazebo via `gz_controls`. The console does not open a MAVLink client. Channel maps ship in the package.
 
 ## The mount boundary
 
@@ -95,15 +157,14 @@ The companion container mounts only its log folder, `evader-py`, and host config
 
 | Path | Role |
 | :--- | :--- |
-| `evadersim-py/` | Sim helpers package (`evadersim_py` import): smoke/track runner, Gazebo ready/spawn, truth, estimates, car driver, follow camera, gz_controls. See [`evadersim-py/README.md`](evadersim-py/README.md). |
+| `evadersim-py/` | Sim harness package (`evadersim_py`): orchestrator, runner, extract, simulated operator, Gazebo helpers. See [`evadersim-py/README.md`](evadersim-py/README.md). |
 | `scripts/` | Host helpers (`run_set.sh` compatibility) and compose health/spawn stubs |
 | `assets/` | Static sim content: `params/`, `worlds/`, `models/`; see [`assets/README.md`](assets/README.md) |
 | `docker/` | `Dockerfile` for the Gazebo, bridge and harness images ([`../documentation/compose.md`](../documentation/compose.md)) |
 
 ## Service + scripts
 
-- `/sim/scripts/run_set.sh smoke|track` (compatibility wrapper around `evadersim_py.runtime.run_test`)
-- In-container test service runs `python3 -m evadersim_py.smoke_track_runner` directly
+- In-container test service runs `python3 -m evadersim_py.scenario_runner`
 - `/sim/scripts/run_all_cases.sh`
 
 From the host: `evadersim validate all`.

@@ -3,7 +3,6 @@
 Holds the given keys (or gamepad axes) for a while, then lets go:
 
     python3 -m evader_operator.bridge_test_client --vehicle car --keys w d --seconds 2
-    python3 -m evader_operator.bridge_test_client --vehicle quad --axis left_y=1 --axis left_x=1 --seconds 3
 
 Without --hold-open the client closes the connection at the end, which the
 bridge reports as a controller error.

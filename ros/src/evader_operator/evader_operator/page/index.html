@@ -73,11 +73,10 @@
     <div id="fleet"><p class="arm sub">No link</p></div>
     <h2>Actions</h2>
     <div class="btns">
-      <button id="arm_toggle_btn">Arm</button>
       <button id="pause_toggle_btn">Pause Gazebo</button>
       <button id="follow_btn">Follow rover</button>
       <button id="hover_btn">Hover</button>
-      <button id="cancel_land_btn">Cancel and land</button>
+      <button id="cancel_land_btn">Cancel</button>
     </div>
     <h2>Mode switch</h2>
     <div id="modes"></div>
@@ -153,14 +152,14 @@ function modeList(msg) {
   const meta = modeMeta();
   if (!meta) return "";
   const v = msg && msg.vehicles[VEHICLE];
-  const slots = v && v.modes;
+  const slots = meta.slots || [];
   const pwm = v && v.pwm;
   const live = !!(v && v.connected);
   const rows = meta.buttons.map((button, i) => {
     const key = (meta.keys[i] || "").toUpperCase();
-    const named = slots ? (slots[i] || "no mode") : String(i + 1);
+    const named = slots.length ? (slots[i] || "no mode") : String(i + 1);
     const on = live && pwm && pwm[meta.channel - 1] === meta.positions[i];
-    const dead = !!(slots && !slots[i]);
+    const dead = !!(slots.length && !slots[i]);
     const cls = [on ? "on" : "", dead ? "dead" : ""].filter(Boolean).join(" ");
     return `<dt class="${cls}">${key}</dt><dd class="${cls}">${named}</dd>`;
   });
@@ -169,11 +168,9 @@ function modeList(msg) {
 
 function fleetHtml(msg) {
   const v = msg && msg.vehicles[VEHICLE];
-  if (!v) return `<p class="arm sub">No link</p>`;
-  if (v.armed == null) return `<p class="arm sub">No link</p>`;
-  const mode = v.mode || "no mode";
-  return `<p class="arm ${v.armed ? "ok" : ""}">${v.armed ? "Armed" : "Disarmed"}</p>`
-    + `<p class="now">Mode <b>${mode}</b></p>`;
+  if (!v || !v.connected) return `<p class="arm sub">No controller</p>`;
+  if (v.error) return `<p class="arm">${v.error}</p>`;
+  return `<p class="arm ok">Controlling</p>`;
 }
 
 function healthLabel(health) {
@@ -301,18 +298,11 @@ function sendControl(action) {
   ws.send(JSON.stringify({ type: "control", action }));
 }
 
-function selectedVehicleStatus() {
-  if (!lastStatus) return null;
-  return lastStatus.vehicles && lastStatus.vehicles[VEHICLE];
-}
-
 function controlReady() {
   return !!(ws && ws.readyState === WebSocket.OPEN && greeted && !releasing);
 }
 
 function updateActionButtons() {
-  const v = selectedVehicleStatus();
-  const armBtn = $("arm_toggle_btn");
   const pauseBtn = $("pause_toggle_btn");
   const followBtn = $("follow_btn");
   const hoverBtn = $("hover_btn");
@@ -323,11 +313,8 @@ function updateActionButtons() {
   const active = mission === "active";
   const following = active && goal === "FOLLOW";
   const hovering = active && (goal === "HOLD" || goal === "HOVER");
-  armBtn.textContent = v && v.armed ? "Disarm" : "Arm";
   pauseBtn.textContent = lastStatus && lastStatus.paused ? "Resume Gazebo" : "Pause Gazebo";
-  armBtn.disabled = !ready;
   pauseBtn.disabled = !ready;
-  armBtn.title = ready ? "" : "Take control first";
   pauseBtn.title = ready ? "" : "Take control first";
   followBtn.disabled = mission == null || following;
   hoverBtn.disabled = mission == null || hovering;
@@ -351,7 +338,7 @@ async function sendMission(action) {
       return;
     }
     const labels = {
-      cancel_and_land: "Cancel and land requested",
+      cancel: "Cancel requested",
       hover: "Hover requested",
       start_follow_car: "Follow rover started",
     };
@@ -469,7 +456,7 @@ function showStatus(msg) {
     return;
   }
   const meta = modeMeta();
-  const slots = info.modes;
+  const slots = meta && meta.slots;
   const rows = [];
   for (const [ch, label] of Object.entries(CHANNEL_NAMES)) {
     const v = info.pwm[ch - 1], f = Math.max(0, Math.min(1, (v - 1000) / 1000));
@@ -529,16 +516,12 @@ window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
 window.addEventListener("blur", () => keys.clear());
 $("connect").onclick = connect;
 $("driver_view").onchange = setDriverView;
-$("arm_toggle_btn").onclick = () => {
-  const v = selectedVehicleStatus();
-  sendControl(v && v.armed ? "disarm" : "arm");
-};
 $("pause_toggle_btn").onclick = () => {
   sendControl(lastStatus && lastStatus.paused ? "resume" : "pause");
 };
 $("follow_btn").onclick = () => sendMission("start_follow_car");
 $("hover_btn").onclick = () => sendMission("hover");
-$("cancel_land_btn").onclick = () => sendMission("cancel_and_land");
+$("cancel_land_btn").onclick = () => sendMission("cancel");
 $("console_on").onchange = () => setConsole($("console_on").checked);
 updateActionButtons();
 setDriverView();

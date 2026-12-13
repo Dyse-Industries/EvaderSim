@@ -2,7 +2,7 @@
 <package format="3">
   <name>evader_guidance</name>
   <version>0.1.0</version>
-  <description>Quad MAVROS goal server and the setpoint controller. Imports evader-py.</description>
+  <description>Quad MAVROS goal server and the setpoint controller. Imports evader_py, which the companion image puts on PYTHONPATH (/opt/evader-py/src). evader_py is not a rosdep package.</description>
   <maintainer email="noreply@example.com">EvaderSim</maintainer>
   <license>Proprietary</license>
 
@@ -14,6 +14,7 @@
   <exec_depend>std_msgs</exec_depend>
   <exec_depend>std_srvs</exec_depend>
   <exec_depend>lifecycle_msgs</exec_depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
   <exec_depend>evader_interfaces</exec_depend>
 
   <export>

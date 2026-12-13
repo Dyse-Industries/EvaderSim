@@ -16,8 +16,8 @@
 evader-py/notebooks/data/
 
 # Python
-/.venv/
-/venv/
+.venv/
+venv/
 __pycache__/
 *.py[cod]
 *.egg-info/

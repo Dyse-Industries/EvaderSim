@@ -1,7 +1,7 @@
 """EMA zoom centre with relative-velocity lead.
 
-Same filter the FPV page uses (``evader_operator.fpv_led_zoom``). Kept here so
-host analysis can replay it without importing the web UI package.
+Same filter the FPV node uses (``evader_operator.fpv``). Kept here so
+host analysis can replay it without importing the operator package.
 """
 
 from __future__ import annotations

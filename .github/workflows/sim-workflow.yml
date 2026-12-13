@@ -1,0 +1,122 @@
+# Parallel SITL validation, then one closed-path sweep per rover model.
+# Each job has its own runner, so the compose project name "sim" does not collide.
+# The sweep grid matches Sim Verification, pinned to one rover model per job.
+name: Sim workflow
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: sim-workflow-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  validate:
+    name: Validate ${{ matrix.procedure }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        # `evadersim validate` accepts smoke, launch, and track.
+        # latch is requested as its own job; the CLI does not accept it yet.
+        procedure: [smoke, launch, latch, track]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install host packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -e "./evader-py[test]" -e "./sim/evadersim-py"
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          df -h
+
+      - name: Build sim images
+        run: evadersim build companion test
+
+      - name: Run ${{ matrix.procedure }}
+        run: evadersim validate ${{ matrix.procedure }}
+
+      - name: Upload procedure results
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: validate-${{ matrix.procedure }}-${{ github.run_id }}
+          path: |
+            sim/results/${{ matrix.procedure }}/**/run.json
+            sim/results/${{ matrix.procedure }}/**/*.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  sweep:
+    name: Sweep ${{ matrix.rover }}
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        rover:
+          - evadersim_rover
+          - evadersim_rover_heavy
+    env:
+      EVADER_ANALYSIS_STRICT: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install host packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -e "./evader-py[test]" -e "./sim/evadersim-py"
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          df -h
+
+      - name: Build sim images
+        run: evadersim build companion test analysis
+
+      - name: Sweep ${{ matrix.rover }}
+        run: |
+          evadersim sweep \
+            --rover-models ${{ matrix.rover }} \
+            --shapes rectangle triangle asterisk \
+            --sizes small medium \
+            --speeds nominal fast \
+            --seeds 1
+
+      - name: Upload sweep results
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sweep-${{ matrix.rover }}-${{ github.run_id }}
+          path: |
+            sim/results/sweep.status
+            sim/results/analysis/groups/
+            sim/results/track/**/run.json
+          if-no-files-found: warn
+          retention-days: 14

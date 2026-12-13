@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""UAV goal server: launch, hold at a pose or follow the car, land."""
+"""Quad and car goal servers, and the quad setpoint controller."""
 
 from setuptools import setup
 
@@ -17,7 +17,7 @@ setup(
         "console_scripts": [
             "uav_goal_server = evader_guidance.uav_goal_server:main",
             "uav_setpoint_controller = evader_guidance.uav_setpoint_controller:main",
-            "uav_mission = evader_guidance.uav_mission:main",
+            "ugv_goal_server = evader_guidance.ugv_goal_server:main",
         ]
     },
 )

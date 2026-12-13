@@ -1,37 +1,29 @@
 # evadersim-py
 
-Import name: `evadersim_py`. **Sim harness only**: smoke/track procedures, Gazebo wait/spawn, truth and estimate recorders, follow camera and pause/play. It lives under `sim/` and is on the harness image’s `PYTHONPATH` (`/sim/evadersim-py/src`). Nothing here flies on the Pi.
+Import name: `evadersim_py`. **Sim harness only**: the orchestrator, the runner, bag extraction, the simulated operator and Gazebo helpers. It lives under `sim/` and is on the harness image's `PYTHONPATH` (`/sim/evadersim-py/src`). Nothing here flies on the Pi.
 
-The other Python package, [`evader-py`](../../evader-py/README.md) (`evader_py`), holds the **algorithms the companion imports** (beacon solve, EKF, follow). Prefer that package for filter, detection, or guidance changes; use this one to boot SITL, drive a scripted car, or write `truth.jsonl` / `estimates.jsonl`.
-
-```bash
-python3 -m evadersim_py.smoke_track_runner
-```
-
-Or via the service helper:
+The other Python package, [`evader-py`](../../evader-py/README.md) (`evader_py`), holds the **algorithms the companion imports** and the `Scenario` type, sweep axes and goal tuples (missions) the orchestrator uses. Ownership across orchestrator, runner and goal servers is [`../../sim/README.md`](../../sim/README.md#stack).
 
 ```bash
-# Prefer on the host:
+# On the host:
 evadersim validate smoke|track
+evadersim sweep
 # Inside the harness container the compose test service runs:
-python3 -m evadersim_py.smoke_track_runner
+python3 -m evadersim_py.scenario_runner
 ```
-
-| Path | What it is |
-| :--- | :--- |
-| [`evadersim_py/`](evadersim_py/) | Harness modules (smoke/track runner, Gazebo ready/spawn, truth, estimates, car driver, follow camera, gz_controls) |
-| [`tests/`](tests/) | Host-side unit checks for helpers that do not need Gazebo |
 
 | Module | Role |
 | :--- | :--- |
-| `smoke_track_runner.py` | Procedure orchestration and `main` |
-| `gz_boot.py` | Start up gazebo and spawn the needed models |
-| `rover_driver.py` | Rover RC sticks, built-in leg, RC replay |
-| `sitl_flight_helpers.py` | FollowCar, arming, battery, smoke link check |
-| `gz_port_ready.py` | Block until Gazebo or a TCP/UDP port is up |
-| `gz_rover_spawn.py` | Spawn the rover |
-| `truth_logger.py` | Gazebo poses to `truth.jsonl` |
-| `ros_estimates.py` | `/ugv/odom` to `estimates.jsonl` |
-| `gz_follow_camera.py` | Gazebo spectator camera framed on quad+rover |
+| `cli.py` | `evadersim` command |
+| `scenario_orchestrator.py` | Host: build the sweep, prepare run directories, start and stop compose, hand one scenario to the runner, extract |
+| `scenario_runner.py` | Container: one `scenario.json` in, goals out in timestamp order, `run.json` out |
+| `ros_flight.py` | Runner's goal client and vehicle-state monitor |
+| `mock_operator.py` | `path_length_m` and `rover_state` from `truth.jsonl`. The runner does not send car RC |
+| `extract.py` | Bag to HDF5 replay store (`evader_py.replay`) |
+| `status.py` | Run status report |
+| `gz/startup.py` | Wait for Gazebo and spawn models |
+| `gz/truth_logger.py` | Gazebo poses to `truth.jsonl` |
+| `gz/world_controls.py` | Pause, play, step, lighting |
+| `gz/spectator_camera.py` | Spectator camera framed on quad and car |
 
 Static Gazebo and ArduPilot assets live in `../assets/` (`params`, `worlds`, `models`). Compose and CLI: [`../README.md`](../README.md).

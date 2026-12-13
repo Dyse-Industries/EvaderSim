@@ -2,7 +2,7 @@
 
 Warps an image so measured camera lean matches a nadir (or smoothed)
 reference via the pinhole map ``u' ~ K R_corr K^{-1} u``. Used by the FPV
-display prestep (``evader_operator.fpv_bore_mux``). Never feeds ``beacon_detector``
+display prestep (``evader_operator.fpv``). Never feeds ``beacon_detector``
 or ``ugv_estimator`` (the EKF handles quad tilt directly via 3D camera pose).
 """
 

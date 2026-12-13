@@ -1,11 +1,26 @@
 # evader_guidance
 
-The quad's MAVROS goal server, the setpoint controller it activates, and the mission client that starts FollowCar. See [`ros/ARCHITECTURE.md`](../../ARCHITECTURE.md).
+Quad and car goal servers, and the setpoint controller the quad server activates. See [`ros/ARCHITECTURE.md`](../../ARCHITECTURE.md).
 
 | File | Does |
 | :--- | :--- |
-| `evader_guidance/uav_goal_server.py` | One goal at a time: `HoverAt` or `FollowCar`. Mode, arm, takeoff, land, and lifecycle of the detector and the setpoint controller. |
+| `evader_guidance/mavros_core.py` | MAVROS connection, mode, arm, and battery for one vehicle namespace. The quad subclass adds pose, takeoff, and land. |
+| `evader_guidance/goal_server_base.py` | One goal at a time: operator latch, startup, run, teardown. |
+| `evader_guidance/uav_goal_server.py` | `HoverAt` and `FollowCar`. GUIDED, arm, takeoff, land, and lifecycle of the detector and the setpoint controller. |
+| `evader_guidance/ugv_goal_server.py` | `DriveTrajectory` as latched `/ugv/drive_ff`, then a short-delay disarm. |
 | `evader_guidance/uav_setpoint_controller.py` | The only publisher of the quad position and velocity setpoints, while a goal has activated it. |
-| `evader_guidance/uav_mission.py` | Sole `FollowCar` action client: auto-start from config, `start_follow_car` / `cancel_and_land` services for the operator UI. |
 
-The goal server does not publish setpoints. Command gains are `follow.*` on `/uav/setpoint_controller` in `config/sim.yaml`. `kff` is 1. The goal server keeps `follow.height_m` and `follow.trail_m` for the climb and the feedback distance. `battery_low_fraction` is set in config. Taking the sticks moves an armed Guided quad to Loiter; the goal server then publishes `idle` and deactivates the controller. UI cancel-and-land cancels the action so the server lands.
+The goal servers do not publish setpoints. Each publishes `connected`, `goal_status`, and `goal_phase` on `/diagnostics`. Command gains are `follow.*` on `/uav/setpoint_controller`. The playback schedule is `evader_py.guidance.playback`. `battery_low_fraction` is set in config. A finished goal leaves the quad hovering or landed. A low battery lands it. The UAV operator latch preempts a goal without landing. Only the operator asserts that latch. UI cancel ends the goal and does not land.
+
+## Vehicle policies
+
+Start-up and tear-down live only in the goal server for that vehicle. A client sends a goal or cancels it. The server decides what that means for the vehicle.
+
+| Vehicle | Action | Start-up | Tear-down |
+| :--- | :--- | :--- | :--- |
+| Quad | `HoverAt` | Connect, activate detector and setpoints, GUIDED, arm, take off to target height | Hold the pose if airborne. Stay landed if it never left the ground. Operator latch preempts and does not land |
+| Quad | `FollowCar` | Connect, activate detector and setpoints, arm, take off to `follow.height_m` | Same as `HoverAt` |
+| Quad | this vehicle's operator latch | — | Preempt. Publish `idle`, deactivate setpoints then detector, and do not land |
+| Quad | low battery, or process exit while armed in GUIDED | — | Land, then deactivate setpoints and the detector |
+| Car | `DriveTrajectory` | Cancel a pending disarm, then arm | Neutral `/ugv/drive_ff`, then disarm after `disarm_delay_s` unless a new goal is accepted |
+| Both | low battery | — | Abort the goal. The quad lands if it is still armed in GUIDED |

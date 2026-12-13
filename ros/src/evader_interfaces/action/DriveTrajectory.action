@@ -1,0 +1,14 @@
+# Map-frame ENU samples, equal length. v is the speed on the segment that ends at that sample.
+float64[] x
+float64[] y
+float64[] v
+float64 initial_course_rad   # ENU heading, radians, 0 along +x (east)
+---
+bool success
+string message
+---
+uint32 index
+float64 course_rad
+float64 speed_mps
+float64 steer
+float64 throttle

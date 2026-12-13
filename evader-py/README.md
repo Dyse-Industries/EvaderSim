@@ -10,40 +10,50 @@ Pins: NumPy 2.5.5, `opencv-python-headless` 5.1.0.95. Host bag analyze adds `mca
 
 Nodes import `estimation` and `guidance`. Everything under `host` stays off the vehicle.
 
-| Module | Called by | Does | Written model |
+| Module | Called by | Does | Notebook |
 | :--- | :--- | :--- | :--- |
-| `estimation.defaults` | `beacon_detector`, `ugv_estimator` | Coefficient set, sim cameras, beacon layouts. Nothing measured | none |
-| `estimation.car_dynamics` | `ugv_estimator` | Planar car: delay, scale, lag, kinematic or single-track chassis | [`car-dynamics-proposal.md`](../documentation/estimation/car-dynamics-proposal.md) |
-| `estimation.ekf` | `ugv_estimator` | Predict, then pixel update on associated centroids | [`evader-ekf-design.md`](../documentation/estimation/evader-ekf-design.md) |
-| `estimation.ekf_measurement` | `ekf` | Predicted beacon pixels, pose measurement, association | [`ekf-measurement-model-design.md`](../documentation/estimation/ekf-measurement-model-design.md) |
-| `estimation.rc_mapping` | `ugv_estimator` | Manual command from RC channels (ArduRover Manual) | none |
-| `estimation.beacon_detector` | `beacon_detector` | LED blobs → P3P pose in the optical frame | [`beacon-detector-design.md`](../documentation/perception/beacon-detector-design.md) |
-| `estimation.camera_attitude` | FPV | Nadir derotation of bore images for display | [`camera-attitude-dynamics.md`](../documentation/sensors/camera-attitude-dynamics.md) |
-| `estimation.run_stats` | `run_stats` | Within-run estimand accumulator (companion publishes; host pools) | [`pipelines.md`](../documentation/pipelines.md) |
-| `guidance.viewing_follow` | `uav_setpoint_controller`, `uav_goal_server` | Viewing setpoint and velocity / yaw-rate command | none |
-| `guidance.fpv_zoom_center` | `evader_operator` / host replay | FPV zoom centre | [`fpv-design.md`](../documentation/simulation/fpv-design.md) |
+| `estimation.defaults` | `beacon_detector`, `ugv_estimator` | Coefficient set, sim cameras, beacon layouts. Nothing measured | |
+| `estimation.car_dynamics` | `ugv_estimator` | Planar car: delay, scale, lag, kinematic or single-track chassis | [`estimator.ipynb`](../analysis/notebooks/estimator.ipynb) |
+| `estimation.ekf` | `ugv_estimator` | Predict, then pixel update on associated centroids | [`estimator.ipynb`](../analysis/notebooks/estimator.ipynb) |
+| `estimation.ekf_measurement` | `ekf` | Predicted beacon pixels, pose measurement, association | [`estimator.ipynb`](../analysis/notebooks/estimator.ipynb) |
+| `estimation.rc_mapping` | `ugv_estimator` | Manual command from RC channels (ArduRover Manual) | |
+| `estimation.beacon_detector` | `beacon_detector` | LED blobs → P3P pose in the optical frame | [`perception.ipynb`](../analysis/notebooks/perception.ipynb) |
+| `estimation.camera_attitude` | FPV | Nadir derotation of bore images for display | [`perception.ipynb`](../analysis/notebooks/perception.ipynb) |
+| `estimation.run_stats` | `run_stats` | Within-run estimand accumulator (companion publishes; host pools) | |
+| `guidance.viewing_follow` | `uav_setpoint_controller`, `uav_goal_server` | Viewing setpoint and velocity / yaw-rate command | [`follow.ipynb`](../analysis/notebooks/follow.ipynb) |
+| `guidance.playback` | `ugv_goal_server` | Open-loop steer/throttle schedule for a map-frame `[x, y, v]` polyline | |
+| `guidance.fpv_zoom_center` | `evader_operator` / host replay | FPV zoom centre | |
 
 `geom.pinhole_frames` and `geom.param_provenance` are used by car dynamics and example coefficients.
 
+## Vehicle models
+
+Host-side plants. The companion filter still steps `estimation.car_dynamics`.
+
+| Module | Does | Notebook |
+| :--- | :--- | :--- |
+| `vehicles.rover` | 3D bicycle: lagged steer and speed, pitch along the terrain | [`rover.ipynb`](../analysis/notebooks/rover.ipynb) |
+| `vehicles.quad` | Velocity lag, drag, and a tilt cap | [`quad.ipynb`](../analysis/notebooks/quad.ipynb) |
+
 ## Host modules
 
-| Module | Does | Written model |
-| :--- | :--- | :--- |
-| `host.descriptors` | Pure-stdlib JSON descriptor read/write and component registry | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.manifest` | Pure-stdlib manifest hashing, `group_id`, and weights-tag/SHA-256 checks | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.pipeline` | Generic thread-pooled stage runner (`run_prerun`, `run_stage_pool`) | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.design` | Pre-run `Declare → Fit → Synthesize` (`.parm` parsing + validated `models/*.json`) | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.analyzers` | Thread-pooled per-model and mission behavioral analyzers (P1) | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.plant.quad` | Host quad plant | [`quad-plant-design.md`](../documentation/simulation/quad-plant-design.md) |
-| `host.stats.consistency` | NEES, NIS, chi-square bands (statistics, not pass lines) | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.stats.tracking` | Viewing-setpoint error after a position loop | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.stats.param_stats` | Pool bags into one analysis folder | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.scenario` | Multi-seed runner and offline 3D replay page | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.analyze` | One bag → structured `runs/<stamp>/` replay folder; finds a sim run folder's bag and truth | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.pool` | Pooling by `group_id` into `groups/<id>/`, `run_placement.json`, sampling distributions | [`pipelines.md`](../documentation/pipelines.md) |
-| `host.sample` | Latin hypercube draws from the pooled distributions, replayed into `groups/<id>/mc/` | [`pipelines.md`](../documentation/pipelines.md) |
+| Module | Does |
+| :--- | :--- |
+| `host.descriptors` | Pure-stdlib JSON descriptor read/write and component registry |
+| `host.manifest` | Pure-stdlib manifest hashing, `group_id`, and weights-tag/SHA-256 checks |
+| `host.pipeline` | Generic thread-pooled stage runner (`run_prerun`, `run_stage_pool`) |
+| `host.design` | Pre-run declare, fit, and synthesize (`.parm` parsing + validated `models/*.json`) |
+| `host.analyzers` | Thread-pooled per-model and mission behavioral analyzers |
+| `host.plant.quad` | Host quad plant ([`quad.ipynb`](../analysis/notebooks/quad.ipynb)) |
+| `host.stats.consistency` | NEES, NIS, chi-square bands (statistics, not pass lines) |
+| `host.stats.tracking` | Viewing-setpoint error after a position loop |
+| `host.stats.param_stats` | Pool bags into one analysis folder |
+| `host.scenario` | Multi-seed runner and offline 3D replay page |
+| `host.analyze` | One bag → structured `runs/<stamp>/` replay folder; finds a sim run folder's bag and truth |
+| `host.pool` | Pooling by `group_id` into `groups/<id>/`, `run_placement.json`, sampling distributions |
+| `host.sample` | Latin hypercube draws from the pooled distributions, replayed into `groups/<id>/mc/` |
 | `host.grade` | Grade the draws against truth into `groups/<id>/grade/verdict.json` |
-| `host.prune` | Bags that fail the analyze topic gate; runs with an old manifest schema | [`pipelines.md`](../documentation/pipelines.md) | [`pipelines.md`](../documentation/pipelines.md) |
+| `host.prune` | Bags that fail the analyze topic gate; runs with an old manifest schema |
 
 ## Install
 

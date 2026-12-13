@@ -1,20 +1,22 @@
 # Analysis
 
-Read-only interactive notebooks for inspecting `evader-py` models on real bags and simulation runs. Automated post-run analysis and parameter fitting live in `evader-py` (`evader` CLI) under [`../documentation/model-learning.md`](../documentation/model-learning.md).
+Notebooks that step an `evader-py` model on a synthetic input, then optionally print one analyzed run. Nothing in `evader-py`, `evadersim-py`, or `ros/` imports a notebook. A notebook does not write `.py`, `.yaml`, or `sim/results/`.
 
-- Zero code in `evader-py`, `evadersim-py`, or `ros/` imports or depends on any notebook.
-- Notebooks never write or mutate `.py`, `.yaml`, or `sim/results/` files.
+Parameter studies belong in the notebook for that model. Do not fit them anywhere else and copy the number back.
 
 ## Running (`analysis/notebooks/`)
 
 Start Jupyter in Docker: `cd sim && docker compose --profile notebook up notebook`, then open the `http://127.0.0.1:8888/` URL with the token printed in its log (see [`../documentation/compose.md`](../documentation/compose.md)).
 
-Each notebook uses `evader_py.host.replay_io`: `describe_runs()` lists the analyzed runs in `sim/results/analysis/runs`, `pick_run()` takes the newest (or a given stamp), `describe_stats()` prints that subsystem's `stats/models/` files (the run's `models/` file plus its metrics), `describe_config()` prints the companion `sim.yaml` blocks for its nodes, and `describe_bag(bag_dir(run))` prints duration and per-topic message counts of the bag `source.json` names. Parameter objects that have `describe()` print their tables.
+Recorded-run cells use `evader_py.host.replay_io`: `describe_runs()` lists analyzed runs, `pick_run()` takes the newest (or a given stamp), `describe_stats()` prints that model's stats, `describe_config()` prints the companion `sim.yaml` blocks, and `describe_bag()` prints the bag `source.json` names.
 
-| Notebook | Stats it prints |
+| Notebook | Steps |
 | :--- | :--- |
-| `perception.ipynb` | `camera`, `beacon`, `detector` |
-| `quad.ipynb` | `quad` |
-| `car.ipynb` | `car`, `rc_mapping` |
-| `estimator.ipynb` | `estimator`, `mission` |
-| `follow.ipynb` | `follow`, `mission` |
+| `rover.ipynb` | `evader_py.vehicles.rover` |
+| `quad.ipynb` | `evader_py.vehicles.quad`, `evader_py.host.plant.quad` |
+| `perception.ipynb` | `evader_py.perception.model`, `evader_py.estimation.camera_attitude` |
+| `estimator.ipynb` | `evader_py.estimation.car_dynamics`, `ekf`, `ekf_measurement` |
+| `ground.ipynb` | `evader_py.estimation.ground` |
+| `follow.ipynb` | `evader_py.guidance.viewing_follow` |
+
+Host commands that read bags without starting the sim are the `evader` CLI in [`../evader-py/README.md`](../evader-py/README.md#the-evader-command).
