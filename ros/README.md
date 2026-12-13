@@ -1,6 +1,6 @@
 # Companion ROS 2 workspace
 
-ROS 2 Jazzy workspace for the UAV companion computer. One image, `evader-companion`, runs in the simulation and on the Raspberry Pi 5; the two differ only by the config file passed at launch (`config:=sim` or `config:=field`). Node by node: [`ARCHITECTURE.md`](ARCHITECTURE.md).
+ROS 2 Jazzy workspace for the UAV companion computer. One image, `evader:ros`, runs in the simulation and on the Raspberry Pi 5; the two differ only by the config file passed at launch (`config:=sim` or `config:=field`). Node by node: [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## Layout
 
@@ -15,25 +15,23 @@ Each package under `src/` has its own short guide:
 | `src/evader_estimation/` | `ugv_estimator`: the car filter on `/ugv/odom`, and `/ugv/track_status` |
 | `src/evader_guidance/` | `uav_goal_server` and `ugv_goal_server`: one goal at a time per vehicle. `uav_setpoint_controller`: sole setpoint publisher |
 | `src/evader_operator/` | Operator console, control latches, and the car RC mux. See [`src/evader_operator/README.md`](src/evader_operator/README.md) |
-| `docker/Dockerfile` | `companion` target: ROS 2 Jazzy base, mavros, mavlink-router (pinned), the built workspace in `/opt/evader`, and `evader-py` in `/opt/.venv` with its pinned NumPy and OpenCV |
+| `docker/Dockerfile` | `companion` target, tagged `evader:ros`: ROS 2 Jazzy base, mavros, mavlink-router (pinned), ros_gz_bridge, the built workspace in `/opt/evader`, and `evader-py` plus `evadersim-py` in `/opt/.venv` |
 | `compose.yaml` | `companion` and `dev`; see [`../documentation/compose.md`](../documentation/compose.md) |
 
 ## Build
 
-Run from this `ros/` directory. The image context is the repository root, so the build can install `../evader-py`.
-
-This tags the same `evader-companion:dev` that the sim uses, but as root. Before running the sim, rebuild it from `sim/` ([why](../documentation/compose.md)).
+Run from this `ros/` directory. The image context is the repository root. The tag is `evader:ros`. Built from here, the image user is root. `evadersim build companion` from `sim/` rebuilds the same tag as the host user ([why](../documentation/compose.md)).
 
 ```bash
 docker compose build companion
 docker compose run --rm companion ros2 interface list | grep evader_
-docker compose run --rm companion ros2 launch evader_companion companion.launch.py config:=sim
+docker compose run --rm companion ros2 launch evader_companion companion.launch.py config:=field
 ```
 
 On an Apple Silicon Mac, `docker compose build` produces linux/arm64, the Pi 5 architecture. Both architectures in one tag:
 
 ```bash
-docker buildx build --platform linux/amd64,linux/arm64 -f docker/Dockerfile --target companion -t evader-companion:dev ..
+docker buildx build --platform linux/amd64,linux/arm64 -f docker/Dockerfile --target companion -t evader:ros ..
 ```
 
 ## Development loop

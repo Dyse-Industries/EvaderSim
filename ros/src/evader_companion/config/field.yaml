@@ -16,6 +16,7 @@
     battery_low_fraction: 0.2
     follow:
       height_m: 20.0
+      coast_height_m: 20.0    # coast altitude; stored, not used by the law
       trail_m: [0.0, 0.0]
 
 # Car goal server. disarm_delay_s is a bring-up placeholder, not a measured delay.

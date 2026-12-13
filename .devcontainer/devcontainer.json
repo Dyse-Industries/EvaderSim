@@ -10,10 +10,7 @@
   "updateRemoteUserUID": true,
   "overrideCommand": true,
   "runArgs": ["--init"],
-  "postCreateCommand": "git config --global --add safe.directory /workspace && /opt/.venv/bin/pip install --no-build-isolation --no-deps -e /workspace/evader-py -e /workspace/sim/evadersim-py",
-  "containerEnv": {
-    "PYTHONPATH": "/workspace/evader-py/src:/workspace/sim/evadersim-py/src:/workspace/ros/src/evader_interfaces:/workspace/ros/src/evader_estimation:/workspace/ros/src/evader_perception:/workspace/ros/src/evader_guidance:/workspace/ros/src/evader_operator:/opt/evader/lib/python3.12/site-packages:/opt/ros/jazzy/lib/python3.12/site-packages:/opt/evader-py/src"
-  },
+  "postCreateCommand": "git config --global --add safe.directory /workspace && /opt/.venv/bin/pip install --no-build-isolation --no-deps -e /workspace/evader-py -e /workspace/sim/evadersim-py -e /workspace/ros/src/evader_guidance -e /workspace/ros/src/evader_estimation -e /workspace/ros/src/evader_perception -e /workspace/ros/src/evader_operator -e /workspace/ros/src/evader_interfaces",
   "customizations": {
     "vscode": {
       "extensions": [
@@ -26,9 +23,7 @@
       "settings": {
         "python.defaultInterpreterPath": "/opt/.venv/bin/python",
         "ruff.path": ["/opt/.venv/bin/ruff"],
-        "ruff.configuration": "/workspace/ruff.toml",
-        "python.analysis.extraPaths": [ "...same list as now..." ],
-        "cursorpyright.analysis.extraPaths": [ "...the same list..." ]
+        "ruff.configuration": "/workspace/ruff.toml"
       }
     }
   }

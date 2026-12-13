@@ -1,6 +1,6 @@
 # evader-py
 
-Import name: `evader_py`. **Flight and analysis algorithms** for the companion: beacon detection math, car EKF, follow guidance, and host bag/harness tools. No module here imports ROS or Gazebo. The ROS nodes import this package, so the sim and the field run the same code. A sim run mounts the source tree into the companion, so an edit takes effect on the next start without rebuilding the image.
+Import name: `evader_py`. **Flight and analysis algorithms** for the companion: beacon detection math, car EKF, follow guidance, and host bag tools. No module here imports ROS or Gazebo. The ROS nodes import this package, so the sim and the field run the same code. The image installs this package; a node edit under `ros/src` is picked up from the `/ws/src` mount, and an edit here is picked up on the next image build.
 
 The other Python package, [`evadersim-py`](../sim/evadersim-py/README.md) (`evadersim_py`), is **sim-only harness** (SITL procedures, truth/estimate recorders, Gazebo helpers). It drives and records a run; it does not implement the filter or guidance the vehicle flies. Prefer this package for anything that should ship on the Pi.
 
@@ -61,7 +61,7 @@ Python 2 or newer. From the repository root:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -e "./evader-py[analyze]"
 ```
 
 That installs the package in editable mode and the host analyze extras (Matplotlib, MCAP). The package alone is `pip install -e "./evader-py"`.
@@ -69,7 +69,7 @@ That installs the package in editable mode and the host analyze extras (Matplotl
 The formatter and the style check are host tools. Python versions and style rules are in [`CONTRIBUTING.md`](../CONTRIBUTING.md).
 
 ```bash
-.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pip install -e "./evader-py[dev]"
 .venv/bin/pre-commit install
 ```
 
@@ -96,10 +96,7 @@ evader prune stale --root DIR [--yes]
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest evader-py/tests
-pytest evader-py/tests/harness                                  # CI: synthetics + skip missing live artifacts
-pytest evader-py/tests/harness --harness-require                # pipeline health gate after a real run
-pytest -m p4 --harness-root=sim/results/analysis                # single-stage check
+pytest evader-py/tests
 ```
 
 ## Using the model and filter from Python

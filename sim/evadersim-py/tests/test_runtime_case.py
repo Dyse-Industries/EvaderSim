@@ -52,7 +52,14 @@ def test_sim_presets_export_env_and_default_clears_them(
 ) -> None:
     """Heavy, off-road, alt, and lighting land in the scenario; a default run clears them."""
     sim_dir = _make_sim_dir(tmp_path)
-    for key in ("CASE", "QUAD_ALT_M", "WORLD_LIGHTING", "ROVER_MODEL", "WORLD_NAME"):
+    for key in (
+        "CASE",
+        "QUAD_ALT_M",
+        "QUAD_ALT_COAST_M",
+        "WORLD_LIGHTING",
+        "ROVER_MODEL",
+        "WORLD_NAME",
+    ):
         monkeypatch.delenv(key, raising=False)
     parser = cli.build_parser()
     preset = cli._scenario_from_args(
@@ -64,6 +71,7 @@ def test_sim_presets_export_env_and_default_clears_them(
     assert env["ROVER_MODEL"] == "evadersim_rover_heavy"
     assert env["WORLD_NAME"] == "offroad_drive"
     assert env["QUAD_ALT_M"] == "14.0"
+    assert env["QUAD_ALT_COAST_M"] == "14.0"
     assert env["WORLD_LIGHTING"] == "cave"
     saved = json.loads(
         (sim_dir / "results" / "sim" / env["CASE"] / "scenario.json").read_text(encoding="utf-8")
@@ -72,10 +80,20 @@ def test_sim_presets_export_env_and_default_clears_them(
     assert saved["world"] == "offroad_drive"
     assert saved["lighting"] == "cave"
     assert saved["quad_alt_setpoint_track"] == 14.0
+    assert saved["quad_alt_setpoint_coast"] == 14.0
+
+    monkeypatch.delenv("CASE", raising=False)
+    pair = cli._scenario_from_args(sim_dir, parser.parse_args(["sim", "--alt", "14", "18"]), "sim")
+    pair_env = prepare_scenario(sim_dir, pair)
+    assert pair.quad_alt_setpoint_track == 14.0
+    assert pair.quad_alt_setpoint_coast == 18.0
+    assert pair_env["QUAD_ALT_M"] == "14.0"
+    assert pair_env["QUAD_ALT_COAST_M"] == "18.0"
 
     monkeypatch.delenv("CASE", raising=False)
     prepare_scenario(sim_dir, cli._scenario_from_args(sim_dir, parser.parse_args(["sim"]), "sim"))
     assert "QUAD_ALT_M" not in os.environ
+    assert "QUAD_ALT_COAST_M" not in os.environ
     assert "WORLD_LIGHTING" not in os.environ
 
 
@@ -107,6 +125,7 @@ def test_procedure_scenarios_name_their_goals(tmp_path: Path) -> None:
             "hover_at",
             "drive_path",
             "set_latch",
+            "cancel",
         ],
         "track": ["follow", "drive_path"],
     }
@@ -121,13 +140,16 @@ def test_procedure_scenarios_name_their_goals(tmp_path: Path) -> None:
         "track",
     )
     assert track.quad_alt_setpoint_track == 15.0
+    assert track.quad_alt_setpoint_coast == 15.0
     assert track.lighting == "ultra-bright"
     assert [goal["name"] for goal in track.goals] == ["follow", "drive_path"]
 
     latch = cli._scenario_from_args(sim_dir, parser.parse_args(["validate", "latch"]), "latch")
     expects = [goal["content"].get("expect") for goal in latch.goals]
-    assert expects == [None, "reject", "accept", None, None, "reject", "accept", None]
+    assert expects == [None, "reject", "accept", None, None, "reject", "accept", None, None]
+    assert latch.goals[4]["content"]["expect_phase"] == "HOLD"
     assert latch.goals[6]["content"]["until"] == "accept"
+    assert latch.goals[8]["content"]["goal"] == "drive"
 
 
 _NARROWED_OVERNIGHT = [
@@ -154,11 +176,15 @@ def test_sweep_builder_counts() -> None:
 
     narrowed = build_sweep_scenarios(parser.parse_args(_NARROWED_OVERNIGHT))
     assert len(narrowed) == 2 * 2 * 2 * 1 * 1
-    # Rectangle has 4 points; asterisk has 12. Shape is the inner loop.
+    assert {case.name for case in narrowed} == {"track"}
+    assert {(case.quad_alt_setpoint_track, case.quad_alt_setpoint_coast) for case in narrowed} == {
+        (20.0, 20.0)
+    }
+    # Worlds, then rovers, then paths. Rectangle has 4 points; asterisk has 12.
     assert [(case.rover, case.world, _drive_points(case)) for case in narrowed] == [
         (rover, world, points)
-        for rover in ("evadersim_rover", "evadersim_rover_heavy")
         for world in ("air_ground", "offroad_drive")
+        for rover in ("evadersim_rover", "evadersim_rover_heavy")
         for points in (4, 12)
     ]
 
@@ -167,7 +193,6 @@ def test_sweep_dry_run_writes_status_for_every_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A dry-run records each built scenario in sweep.status and does not start compose."""
-    monkeypatch.setenv("PYTHONPATH", os.environ.get("PYTHONPATH", ""))
     if "STAMP" in os.environ:
         monkeypatch.setenv("STAMP", os.environ["STAMP"])
     scenarios = build_sweep_scenarios(cli.build_parser().parse_args(_NARROWED_OVERNIGHT))
@@ -178,6 +203,7 @@ def test_sweep_dry_run_writes_status_for_every_case(
         f"{index}/8 dry-run {scenario.case_name()}"
         for index, scenario in enumerate(scenarios, start=1)
     ]
+    assert " inadmissible " not in status
     assert status.rstrip().endswith("8/8 done")
 
 
@@ -185,7 +211,14 @@ def test_prepare_scenario_derives_case_and_writes_json(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """CASE names follow rover, world, lighting, altitude, and goals."""
-    for key in ("STAMP", "CASE", "QUAD_ALT_M", "WORLD_LIGHTING", "SWEEP_SHAPE"):
+    for key in (
+        "STAMP",
+        "CASE",
+        "QUAD_ALT_M",
+        "QUAD_ALT_COAST_M",
+        "WORLD_LIGHTING",
+        "SWEEP_SHAPE",
+    ):
         monkeypatch.delenv(key, raising=False)
 
     base = Scenario(
@@ -228,6 +261,7 @@ def test_prepare_scenario_derives_case_and_writes_json(
         "evadersim_rover_heavy__offroad_drive__cave__alt14__follow__asterisk"
     )
     assert heavy_env["QUAD_ALT_M"] == "14.0"
+    assert "QUAD_ALT_COAST_M" not in heavy_env
     assert heavy_env["WORLD_LIGHTING"] == "cave"
     assert heavy_env["SWEEP_SHAPE"] == "asterisk"
 
@@ -243,11 +277,11 @@ def test_prepare_scenario_derives_case_and_writes_json(
 
 
 def test_format_verdict_is_the_line_after_compose() -> None:
-    """PASS and FAIL name the procedure, the stop, and the run file."""
+    """PASS, FAIL, and ERROR name the procedure, the stop, and the run file."""
     fail = format_verdict(
         "latch",
         3,
-        {"step": "uav_not_ready", "stopped_at": "uav_not_ready", "status_code": 3},
+        {"stage": "uav_not_ready", "stopped_at": "uav_not_ready", "status_code": 3},
         "results/latch/case/run.json",
     )
     assert fail.startswith("verdict: FAIL  latch  stopped_at=uav_not_ready")
@@ -256,14 +290,27 @@ def test_format_verdict_is_the_line_after_compose() -> None:
     passed = format_verdict(
         "smoke",
         0,
-        {"step": "done", "status_code": 0},
+        {"stage": "done", "status_code": 0},
         "results/smoke/case/run.json",
     )
-    assert passed.startswith("verdict: PASS  smoke  step=done  status_code=0\n")
+    assert passed.startswith("verdict: PASS  smoke  stage=done  status_code=0\n")
 
     missing = format_verdict("track", 3, None, "results/track/case/run.json", compose_code=1)
-    assert "verdict: FAIL  track  run.json missing" in missing
+    assert "verdict: ERROR  track  run.json missing" in missing
     assert "compose_exit=1" in missing
+
+    crashed = format_verdict(
+        "track",
+        3,
+        {
+            "stage": "drive",
+            "stopped_at": "drive",
+            "error": "RuntimeError('boom')",
+            "status_code": 3,
+        },
+        "results/track/case/run.json",
+    )
+    assert crashed.startswith("verdict: ERROR  track  stopped_at=drive  error=RuntimeError('boom')")
 
 
 def test_procedure_status_reads_run_json(tmp_path: Path) -> None:
@@ -273,17 +320,20 @@ def test_procedure_status_reads_run_json(tmp_path: Path) -> None:
     assert procedure_status(tmp_path, "track", "case") == 3
 
     (run_dir / "run.json").write_text(
-        json.dumps({"step": "done", "status_code": 0}) + "\n", encoding="utf-8"
+        json.dumps({"stage": "done", "status_code": 0}) + "\n", encoding="utf-8"
     )
     assert procedure_status(tmp_path, "track", "case") == 0
 
     (run_dir / "run.json").write_text(
-        json.dumps({"step": "aborted", "stopped_at": "aborted", "status_code": 3}) + "\n",
+        json.dumps({"stage": "aborted", "stopped_at": "aborted", "status_code": 3}) + "\n",
         encoding="utf-8",
     )
     assert procedure_status(tmp_path, "track", "case") == 3
 
     (run_dir / "run.json").write_text(
-        json.dumps({"step": "done", "rtf_fail": True}) + "\n", encoding="utf-8"
+        json.dumps({"stage": "done", "rtf_fail": True}) + "\n", encoding="utf-8"
     )
     assert procedure_status(tmp_path, "track", "case") == 3
+
+    (run_dir / "run.json").write_text(json.dumps({"step": "done"}) + "\n", encoding="utf-8")
+    assert procedure_status(tmp_path, "track", "case") == 0

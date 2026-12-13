@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 """Companion graph. Sim and field differ only by the config file."""
 
+import os
 import time
 from pathlib import Path
 
@@ -11,6 +12,65 @@ from launch.actions import DeclareLaunchArgument, ExecuteProcess, LogInfo, Opaqu
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
+
+
+def _positive_alt(raw: str, name: str) -> float | None:
+    """A positive altitude, or None when the launch argument is empty."""
+    text = raw.strip()
+    if not text:
+        return None
+    value = float(text)
+    if value <= 0.0:
+        raise ValueError(f"{name} must be positive, got {raw!r}")
+    return value
+
+
+def _env(name: str, fallback: str) -> str:
+    """Launch-argument default from the environment evadersim sets. Blank keeps the fallback."""
+    value = os.environ.get(name, "").strip()
+    return value or fallback
+
+
+def gz_bridge(context: LaunchContext) -> list:
+    """ros_gz_bridge for sim. An operator session uses the operator bridge file."""
+    if context.launch_configurations["config"] != "sim":
+        return []
+    name = "bridge_operator.yaml" if os.environ.get("TEST", "sim") == "sim" else "bridge.yaml"
+    cfg = f"/opt/evadersim/assets/{name}"
+    env = {
+        "GZ_PARTITION": os.environ.get("GZ_PARTITION", "evader"),
+        "RMW_FASTRTPS_PUBLICATION_MODE": "ASYNCHRONOUS",
+    }
+    profile = "/opt/evadersim/assets/fastdds_bridge_images.xml"
+    if Path(profile).is_file():
+        env["FASTRTPS_DEFAULT_PROFILES_FILE"] = profile
+    return [
+        ExecuteProcess(
+            cmd=[
+                "ros2",
+                "run",
+                "ros_gz_bridge",
+                "parameter_bridge",
+                "--ros-args",
+                "-p",
+                f"config_file:={cfg}",
+            ],
+            additional_env=env,
+            output="screen",
+        )
+    ]
+
+
+def quad_alt_override(context: LaunchContext) -> list:
+    """Track altitude overrides ``follow.height_m``. Coast is stored beside it."""
+    override: dict = {}
+    track = _positive_alt(context.launch_configurations["quad_alt_m"], "quad_alt_m")
+    coast = _positive_alt(context.launch_configurations["quad_alt_coast_m"], "quad_alt_coast_m")
+    if track is not None:
+        override["follow.height_m"] = track
+    if coast is not None:
+        override["follow.coast_height_m"] = coast
+    return [override] if override else []
 
 
 def description_path(model: str) -> Path | None:
@@ -378,15 +438,10 @@ def generate_launch_description() -> LaunchDescription:
     def guidance_nodes(context: LaunchContext) -> list:
         """UAV setpoint controller and the quad and car goal servers.
 
-        A non-empty quad_alt_m argument overrides follow.height_m on the quad nodes.
+        A non-empty quad_alt_m argument overrides follow.height_m (the track altitude).
+        quad_alt_coast_m sets follow.coast_height_m. The follow law reads height_m.
         """
-        alt_raw = context.launch_configurations["quad_alt_m"].strip()
-        alt_override: list = []
-        if alt_raw:
-            alt_val = float(alt_raw)
-            if alt_val <= 0.0:
-                raise ValueError(f"quad_alt_m must be positive, got {alt_raw!r}")
-            alt_override.append({"follow.height_m": alt_val})
+        alt_override = quad_alt_override(context)
         return [
             slot_node("setpoint_controller", [params, *alt_override]),
             field_node(
@@ -415,21 +470,23 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument(
                 "record",
-                default_value="true",
+                default_value=_env("RECORD", "true"),
                 choices=["true", "false"],
                 description="Record a bag of the companion's topics",
             ),
             DeclareLaunchArgument(
-                "bag_dir", default_value="/log", description="Folder for the bag"
+                "bag_dir",
+                default_value=_env("BAG_DIR", "/log"),
+                description="Folder for the bag",
             ),
             DeclareLaunchArgument(
                 "bag_stamp",
-                default_value="",
+                default_value=_env("STAMP", ""),
                 description="Date and time in the bag name; empty uses the time at launch",
             ),
             DeclareLaunchArgument(
                 "rover_model",
-                default_value="",
+                default_value=_env("ROVER_MODEL", ""),
                 description=(
                     "Rover registry name for the detector and estimator "
                     "(evadersim_rover, evadersim_rover_heavy); empty keeps the config's"
@@ -437,7 +494,7 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument(
                 "quad_model",
-                default_value="",
+                default_value=_env("QUAD_MODEL", ""),
                 description=(
                     "Quad description in evader_description (evadersim_quad): published on "
                     "/uav/robot_description and the source of the camera mounts; empty uses "
@@ -446,12 +503,17 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument(
                 "quad_alt_m",
-                default_value="",
-                description="Optional quad target altitude setpoint in meters; empty keeps the config's",
+                default_value=_env("QUAD_ALT_M", ""),
+                description="Track altitude setpoint in meters; empty keeps follow.height_m",
+            ),
+            DeclareLaunchArgument(
+                "quad_alt_coast_m",
+                default_value=_env("QUAD_ALT_COAST_M", ""),
+                description="Coast altitude setpoint in meters; empty keeps follow.coast_height_m",
             ),
             DeclareLaunchArgument(
                 "fpv_reliable",
-                default_value="false",
+                default_value=_env("FPV_RELIABLE", "false"),
                 description="Reliable bore camera feed into the FPV node (operator sim session)",
             ),
             DeclareLaunchArgument(
@@ -462,10 +524,11 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument(
                 "follow_duration_s",
-                default_value="3600.0",
+                default_value=_env("FOLLOW_DURATION_S", "3600.0"),
                 description="FollowCar duration_s for operator-started follows",
             ),
             LogInfo(msg=["companion: config ", config, " params ", params]),
+            OpaqueFunction(function=gz_bridge),
             ExecuteProcess(
                 # Ignore launch's SIGINT so the router outlives the goal server's LAND burst;
                 # launch's SIGTERM 10 s later stops it.

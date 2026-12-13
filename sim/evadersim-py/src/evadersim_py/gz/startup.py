@@ -19,7 +19,9 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-DESCRIPTION_MODELS = Path(os.environ.get("ROVER_DESCRIPTION_MODELS", "/description/models"))
+DESCRIPTION_MODELS = Path(
+    os.environ.get("ROVER_DESCRIPTION_MODELS", "/opt/evader/share/evader_description/models")
+)
 SPAWN_CLEARANCE_M = 0.02
 # The quad stands on its legs: leg bottoms are 0.195 m below base_link (quad.urdf.xacro).
 QUAD_SPAWN_Z_M = 0.195
@@ -228,6 +230,10 @@ def _cmd_wait(a: argparse.Namespace) -> int:
             return gz_world_up(a.world)
         if a.kind == "gz-ready":
             return gz_world_up(a.world) and udp_port_bound(9002) and udp_port_bound(9012)
+        if a.kind == "stack":
+            # stack.ready is written only after both serial-0 links are held.
+            run = Path(os.environ.get("RUN", ""))
+            return bool(run) and (run / "stack.ready").is_file() and gz_world_up(a.world)
         if a.kind == "tcp":
             return tcp_up(a.host, a.port)
         return a.port is not None and udp_port_bound(a.port)
@@ -299,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
 
     w = sub.add_parser("wait")
     w.set_defaults(func=_cmd_wait)
-    w.add_argument("kind", choices=["gz", "gz-ready", "tcp", "udp"])
+    w.add_argument("kind", choices=["gz", "gz-ready", "stack", "tcp", "udp"])
     w.add_argument("--world", default=os.environ.get("WORLD_NAME", "air_ground"))
     w.add_argument("--host", default="127.0.0.1")
     w.add_argument("--port", type=int)

@@ -194,6 +194,8 @@ class UavGoalServer(_Base):
         self.declare_parameter("mode_timeout_s", 10.0)
         self.declare_parameter("phase_timeout_s", 120.0)
         self.declare_parameter("follow.height_m", Parameter.Type.DOUBLE)
+        # Stored for a later coast altitude. Takeoff and follow use follow.height_m.
+        self.declare_parameter("follow.coast_height_m", Parameter.Type.DOUBLE)
         self.declare_parameter("follow.trail_m", Parameter.Type.DOUBLE_ARRAY)
         self.declare_parameter("battery_low_fraction", Parameter.Type.DOUBLE)
         self._airborne = False

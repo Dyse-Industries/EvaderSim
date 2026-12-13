@@ -1,12 +1,13 @@
-"""Open-loop steer/throttle schedule for a map-frame [x, y, v] polyline.
+"""Open-loop steer and throttle for a map-frame [x, y, v] polyline.
 
 Pure function. No ROS. x is east and y is north, the map frame of
 ``/ugv/odom``. Course is atan2(dy, dx), zero along +x, the yaw convention of
 :class:`evader_py.vehicles.rover.Rover`.
 
-Each segment is the constant-curvature arc that leaves the previous exit
-heading and ends on the next sample. The stick commands are the rover model's
-steady-state inverse for that arc and speed: steer and speed lags are ignored.
+Each leg is the straight chord to the next sample. ``v`` is the speed on that
+leg and the chord is its direction. Steer is the heading change onto that
+direction. A chord behind the nose is a straight reverse, steer zero and a
+negative throttle. The rover is not required to pass through the samples.
 """
 
 from __future__ import annotations
@@ -45,25 +46,25 @@ def playback_schedule(
     initial_course_rad: float,
     params: RoverParams | None = None,
 ) -> list[DriveSegment]:
-    """Build segment commands from the samples and the spawn course.
+    """One command per chord: its direction, its speed, and the steer onto it.
 
-    ``course_rad`` is the segment's exit heading. Steer saturates when the arc
-    is tighter than the model's maximum steer angle; the car then misses the
-    sample and the schedule does not correct it.
+    ``course_rad`` is the chord direction. A heading change of more than a
+    right angle backs up that chord with zero steer. The nose heading used for
+    the next leg is the direction just driven, and stays put on a reverse.
     """
-    p = params or RoverParams()
     if not (len(x) == len(y) == len(v)):
         raise ValueError("x, y, and v must have equal length")
     if len(x) < 2:
         raise ValueError("trajectory needs at least two samples")
     if not math.isfinite(initial_course_rad):
         raise ValueError("initial course must be finite")
-    samples = []
+    samples: list[tuple[float, float, float]] = []
     for xi, yi, vi in zip(x, y, v, strict=True):
         if not (math.isfinite(xi) and math.isfinite(yi) and math.isfinite(vi)) or vi <= 0.0:
             raise ValueError("samples must be finite and v must be positive")
         samples.append((float(xi), float(yi), float(vi)))
 
+    p = params or RoverParams()
     segments: list[DriveSegment] = []
     heading = float(initial_course_rad)
     for i in range(len(samples) - 1):
@@ -72,22 +73,23 @@ def playback_schedule(
         chord = math.hypot(x1 - x0, y1 - y0)
         if chord < 1e-6:
             continue
-        half = _wrap_pi(math.atan2(y1 - y0, x1 - x0) - heading)
-        if abs(half) > math.pi - 1e-3:
-            raise ValueError(f"sample {i + 1} is directly behind the car")
-        turn = 2.0 * half
-        arc = chord if abs(half) < 1e-9 else chord * half / math.sin(half)
-        curvature = turn / arc
-        steer_rad = math.atan(curvature * p.wheelbase_m)
-        heading = _wrap_pi(heading + turn)
+        bearing = math.atan2(y1 - y0, x1 - x0)
+        half = _wrap_pi(bearing - heading)
+        throttle = _clamp(speed / p.top_speed_mps, 0.0, 1.0)
+        if abs(half) > math.pi / 2.0:
+            steer = 0.0
+            throttle = -throttle
+        else:
+            steer = _clamp(half / p.max_steer_rad, -1.0, 1.0)
+            heading = bearing
         segments.append(
             DriveSegment(
                 index=i + 1,
-                course_rad=heading,
+                course_rad=bearing,
                 speed_mps=speed,
-                steer=_clamp(steer_rad / p.max_steer_rad, -1.0, 1.0),
-                throttle=_clamp(speed / p.top_speed_mps, 0.0, 1.0),
-                duration_s=arc / speed,
+                steer=steer,
+                throttle=throttle,
+                duration_s=chord / speed,
             )
         )
     if not segments:

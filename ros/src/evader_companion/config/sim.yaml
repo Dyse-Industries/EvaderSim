@@ -72,7 +72,8 @@
   ros__parameters:
     battery_low_fraction: 0.2
     follow:
-      height_m: 20.0
+      height_m: 20.0          # track altitude; climb and follow use this
+      coast_height_m: 20.0    # coast altitude; stored, not used by the law
       trail_m: [0.0, 0.0]
 
 # Car goal server. disarm_delay_s is a bring-up placeholder, not a measured delay.
@@ -99,7 +100,8 @@
       kp: 0.5
       kff: 1.0              # car-velocity feed-forward; 0 leaves a steady lag of speed/kp
       kz: 0.5
-      height_m: 20.0
+      height_m: 20.0           # track altitude; the velocity command uses this
+      coast_height_m: 20.0     # coast altitude; stored, not used by the law
       v_max: 10.0              # above the car's 20 mph (8.9 m/s) cap
       vz_max: 1.0
       k_yaw: 0.5

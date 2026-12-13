@@ -502,7 +502,7 @@ def analyze_mission(
         "scenario": {
             "path": meta.get("path"),
             "spawn": meta.get("spawn"),
-            "completion_step": meta.get("step"),
+            "completion_step": meta.get("stage", meta.get("step")),
         },
         "metrics": {
             "position_rmse_m": (_finite(math.sqrt(sum(pos_sq) / len(pos_sq))) if pos_sq else None),

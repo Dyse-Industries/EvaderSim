@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, field
+from itertools import product
 from typing import Any
+
+from evader_py.goals import GoalBuilder
 
 LIGHTING_PRESETS = ("cave", "normal", "ultra-bright")
 SWEEP_ROVER_MODELS = ("evadersim_rover", "evadersim_rover_heavy")
@@ -120,8 +123,14 @@ class Scenario:
     def case_name(self) -> str:
         """Build a descriptive case identifier from rover, world, lighting, alt, and goals."""
         parts = [p for p in (self.rover, self.world, self.lighting) if p]
-        if self.quad_alt_setpoint_track:
-            parts.append(f"alt{self.quad_alt_setpoint_track:g}")
+        track = self.quad_alt_setpoint_track
+        coast = self.quad_alt_setpoint_coast
+        if track and coast and coast != track:
+            parts.append(f"alt{track:g}c{coast:g}")
+        elif track:
+            parts.append(f"alt{track:g}")
+        elif coast:
+            parts.append(f"coast{coast:g}")
         for g in self.goals:
             name = g.get("name", "")
             content = g.get("content") or {}
@@ -185,20 +194,36 @@ class Scenario:
         worlds: list[str],
         lighting: list[str],
         alt_setpoints: list[tuple[float, float]] | None = None,
-        goals: tuple[dict[str, Any], ...] = (),
+        shapes: Sequence[str] | None = None,
+        sizes: Sequence[str] | None = None,
+        speeds: Sequence[str] | None = None,
+        seeds: int = 1,
     ) -> Iterator[Scenario]:
-        """Generate all combinations: rovers, then lighting, then altitudes, then worlds."""
+        """Worlds, altitude pairs, lighting, rovers, then closed paths.
+
+        Each case is ``track``, spawned at the sweep pose, with that path's goals.
+        """
         alt_setpoints = alt_setpoints or [(20.0, 20.0)]
+        pose = {"n": 3.0, "e": 0.0, "yaw_deg": 0.0}
+        path_shapes = SWEEP_SHAPES if shapes is None else tuple(shapes)
+        path_sizes = tuple(SWEEP_SIZES) if sizes is None else tuple(sizes)
+        path_speeds = tuple(SWEEP_SPEEDS) if speeds is None else tuple(speeds)
         for world in worlds:
             for track_alt, coast_alt in alt_setpoints:
                 for light in lighting:
                     for rover in rovers:
-                        yield cls(
-                            name=f"{rover}_{world}_{light}_{track_alt}_{coast_alt}",
-                            rover=rover,
-                            world=world,
-                            lighting=light,
-                            quad_alt_setpoint_track=track_alt,
-                            quad_alt_setpoint_coast=coast_alt,
-                            goals=goals,
-                        )
+                        for shape, size, speed, seed in product(
+                            path_shapes, path_sizes, path_speeds, range(seeds)
+                        ):
+                            yield cls(
+                                name="track",
+                                rover=rover,
+                                world=world,
+                                lighting=light,
+                                pose=pose,
+                                quad_alt_setpoint_track=track_alt,
+                                quad_alt_setpoint_coast=coast_alt,
+                                goals=GoalBuilder.guidance(
+                                    shape, size, speed, pose=pose, seed=seed
+                                ),
+                            )

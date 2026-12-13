@@ -35,6 +35,8 @@ class UavSetpointController(LifecycleNode):
         self.declare_parameter("setpoint_rate_hz", 10.0)
         for name in (*FOLLOW_GAINS, "stale_s", "max_command_rate_hz"):
             self.declare_parameter(f"follow.{name}", Parameter.Type.DOUBLE)
+        # Stored for a later coast altitude. The velocity command uses follow.height_m.
+        self.declare_parameter("follow.coast_height_m", Parameter.Type.DOUBLE)
         self.declare_parameter("follow.trail_m", Parameter.Type.DOUBLE_ARRAY)
         self.active = False
         self.configured = False

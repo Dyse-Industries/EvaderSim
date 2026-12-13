@@ -21,6 +21,7 @@ from evader_py.scenario import (
     SWEEP_WORLDS,
     Scenario,
 )
+from evadersim_py.paths import CONTAINER_ASSETS, assets_dir
 from evadersim_py.scenario_orchestrator import (
     analyze_last_run,
     build_sweep_scenarios,
@@ -34,11 +35,9 @@ _VALIDATE_PROCEDURES = ("smoke", "launch", "latch", "track")
 _ROS_SOURCE = "source /opt/ros/jazzy/setup.bash && source /opt/evader/setup.bash"
 _ALL_PROFILES = (
     "--profile",
-    "sim",
-    "--profile",
     "test",
     "--profile",
-    "analysis",
+    "analyze",
     "--profile",
     "notebook",
 )
@@ -56,6 +55,25 @@ def _positive_float(raw: str) -> float:
     if not math.isfinite(val) or val <= 0.0:
         raise argparse.ArgumentTypeError(f"must be finite and positive: {raw!r}")
     return val
+
+
+class _AltPairAction(argparse.Action):
+    """``--alt METERS`` sets both setpoints. ``--alt TRACK COAST`` sets each one."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: list[float],
+        option_string: str | None = None,
+    ) -> None:
+        if len(values) > 2:
+            raise argparse.ArgumentError(
+                self, "pass one altitude (both setpoints) or two (track, coast)"
+            )
+        track = values[0]
+        coast = track if len(values) == 1 else values[1]
+        setattr(namespace, self.dest, (track, coast))
 
 
 def _resolve_sim_dir() -> Path:
@@ -102,7 +120,17 @@ def _resolve_relpath(sim_dir: Path, raw: str, label: str) -> tuple[str, Path]:
 
 
 def _resolve_world(sim_dir: Path, raw: str) -> tuple[str, str]:
-    world_file, host_path = _resolve_relpath(sim_dir, raw, "world file")
+    if raw.startswith("/sim/"):
+        host_path = sim_dir / raw[5:]
+    elif raw.startswith("/"):
+        _err(f"world file must be under sim/ or an installed world: {raw}")
+        raise SystemExit(2)
+    elif (sim_dir / raw).is_file():
+        host_path = sim_dir / raw
+    else:
+        host_path = assets_dir() / raw.removeprefix("assets/")
+        if not host_path.is_file():
+            host_path = sim_dir / raw
     if not host_path.is_file():
         _err(f"world file not found: {host_path}")
         raise SystemExit(2)
@@ -111,7 +139,7 @@ def _resolve_world(sim_dir: Path, raw: str) -> tuple[str, str]:
     if name != host_path.stem:
         _err(f'world name "{name}" does not match the file stem "{host_path.stem}"')
         raise SystemExit(2)
-    return world_file, host_path.stem
+    return f"{CONTAINER_ASSETS}/worlds/{host_path.stem}.sdf", host_path.stem
 
 
 def _docker_ps(*filters: str) -> list[tuple[str, str]]:
@@ -124,11 +152,7 @@ def _docker_ps(*filters: str) -> list[tuple[str, str]]:
 
 def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Scenario:
     world_arg = "assets/worlds/offroad_drive.sdf" if ns.off_road and ns.world is None else ns.world
-    _world_file, world_name = (
-        _resolve_world(sim_dir, world_arg)
-        if world_arg is not None
-        else ("/sim/assets/worlds/air_ground.sdf", "air_ground")
-    )
+    _world_file, world_name = _resolve_world(sim_dir, world_arg or "assets/worlds/air_ground.sdf")
     if ns.rc is not None:
         _err("an RC file is not a goal; the car runs DriveTrajectory")
         raise SystemExit(2)
@@ -141,7 +165,7 @@ def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Sce
     if name == "smoke":
         goals: tuple[dict[str, object], ...] = GoalBuilder.smoke()
     elif name == "launch":
-        goals = GoalBuilder.launch_land(z_m=float(ns.alt) if ns.alt is not None else 2.0)
+        goals = GoalBuilder.launch_land(z_m=2.0 if ns.alt is None else float(ns.alt[0]))
     elif name == "latch":
         goals = GoalBuilder.latch(pose)
     elif name == "sim":
@@ -154,7 +178,8 @@ def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Sce
         world=world_name,
         pose=pose,
         rover="evadersim_rover_heavy" if ns.heavy else (ns.rover_model or "evadersim_rover"),
-        quad_alt_setpoint_track=0.0 if ns.alt is None else float(ns.alt),
+        quad_alt_setpoint_track=0.0 if ns.alt is None else float(ns.alt[0]),
+        quad_alt_setpoint_coast=0.0 if ns.alt is None else float(ns.alt[1]),
         lighting=ns.lighting or "",
         goals=goals,
     )
@@ -167,7 +192,7 @@ def _cmd_build(_sim_dir: Path, ns: argparse.Namespace) -> None:
 
 def _cmd_sim(sim_dir: Path, ns: argparse.Namespace) -> None:
     prepare_scenario(sim_dir, _scenario_from_args(sim_dir, ns, "sim"))
-    _exec(["docker", "compose", "-p", "sim", "--profile", "sim", "up", "-d", *ns.compose_args])
+    _exec(["docker", "compose", "-p", "sim", "up", "-d", *ns.compose_args])
 
 
 def _cmd_log(_sim_dir: Path, ns: argparse.Namespace) -> None:
@@ -197,7 +222,7 @@ def _cmd_sweep(sim_dir: Path, ns: argparse.Namespace) -> None:
 
 def _cmd_rqt(sim_dir: Path, _ns: argparse.Namespace) -> None:
     entries = _docker_ps(
-        "label=com.docker.compose.service=gz", "label=com.docker.compose.project=sim"
+        "label=com.docker.compose.service=sim", "label=com.docker.compose.project=sim"
     )
     if len(entries) != 1:
         _err(
@@ -238,7 +263,7 @@ def _cmd_rqt(sim_dir: Path, _ns: argparse.Namespace) -> None:
             "DISPLAY=host.docker.internal:0",
             "-v",
             f"{persp}:/opt/evader/share/evader_companion/perspectives/evadersim.perspective:rw",
-            "evader-companion:dev",
+            "evader:ros",
             "ros2",
             "launch",
             "evader_companion",
@@ -250,7 +275,6 @@ def _cmd_rqt(sim_dir: Path, _ns: argparse.Namespace) -> None:
 _PLAY_DOMAIN = "12"
 # Host 8765 is the live sim's foxglove_bridge, so the replay's bridge goes on 8766.
 _PLAY_PORT = "127.0.0.1:8766:8765"
-_PLAY_PACKAGES = ("evader_perception", "evader_estimation", "evader_guidance")
 
 
 def _replace_token(raw: str) -> str:
@@ -262,9 +286,9 @@ def _replace_token(raw: str) -> str:
 
 
 def _require_companion_image() -> None:
-    inspect = ["docker", "image", "inspect", "evader-companion:dev"]
+    inspect = ["docker", "image", "inspect", "evader:ros"]
     if subprocess.run(inspect, capture_output=True, check=False).returncode != 0:
-        _err("image evader-companion:dev is missing. Build it with: evadersim build companion")
+        _err("image evader:ros is missing. Build it with: evadersim build companion")
         raise SystemExit(1)
 
 
@@ -279,17 +303,7 @@ def _cmd_play(sim_dir: Path, ns: argparse.Namespace) -> None:
         raise SystemExit(2)
     repo = sim_dir.parent
     src = repo / "ros" / "src"
-    share = "/opt/evader/share"
-    site = "/opt/evader/lib/python3.12/site-packages"
-    # The compose companion's source mounts, so a host edit is what plays.
-    mounts = [
-        f"{src}/evader_companion/launch:{share}/evader_companion/launch:ro",
-        f"{src}/evader_companion/config/sim.yaml:{share}/evader_companion/config/sim.yaml:ro",
-        f"{src}/evader_description/models:{share}/evader_description/models:ro",
-        f"{repo}/evader-py:/opt/evader-py",
-        *(f"{src}/{pkg}/{pkg}:{site}/{pkg}:ro" for pkg in _PLAY_PACKAGES),
-        f"{src}/evader_estimation/scripts/foxglove_debug:/opt/evader/lib/evader_estimation/foxglove_debug:ro",
-    ]
+    mounts = [f"{src}:/ws/src:ro"]
     launch = ["bag:=/bag", "config:=sim"]
     if ns.params:
         params = (repo / ns.params).resolve()
@@ -315,7 +329,7 @@ def _cmd_play(sim_dir: Path, ns: argparse.Namespace) -> None:
         argv += ["-e", f"ROS_DOMAIN_ID={_PLAY_DOMAIN}", "-e", "FASTDDS_BUILTIN_TRANSPORTS=UDPv4"]
         for mount in [*mounts, f"{bag_copy}:/bag"]:
             argv += ["-v", mount]
-        argv += ["evader-companion:dev", "ros2", "launch", "evader_companion", "play.launch.py"]
+        argv += ["evader:ros", "ros2", "launch", "evader_companion", "play.launch.py"]
         sys.stdout.write(f"play: {bag}\n")
         status = subprocess.run([*argv, *launch], check=False).returncode
     finally:
@@ -427,10 +441,12 @@ def _add_pin_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--off-road", action="store_true", help="Use offroad_drive world.")
     p.add_argument(
         "--alt",
+        nargs="+",
         type=_positive_float,
         default=None,
         metavar="METERS",
-        help="Quad target altitude (m).",
+        action=_AltPairAction,
+        help="Track and coast altitudes (m). One value sets both; two are track, then coast.",
     )
     p.add_argument(
         "--lighting", choices=LIGHTING_PRESETS, default=None, help="World lighting preset."
@@ -491,7 +507,13 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         "--rover-models", nargs="+", default=[SWEEP_ROVER_MODELS[0]], choices=SWEEP_ROVER_MODELS
     )
     p.add_argument("--worlds", nargs="+", default=[SWEEP_WORLDS[0]], choices=SWEEP_WORLDS)
-    p.add_argument("--alts", nargs="+", type=_positive_float, default=None)
+    p.add_argument(
+        "--alts",
+        nargs="+",
+        type=_positive_float,
+        default=None,
+        help="Sweep altitudes (m). Each value sets track and coast to that altitude. Ignored when --alt is set.",
+    )
     p.add_argument("--lightings", nargs="+", choices=LIGHTING_PRESETS, default=None)
     p.add_argument("--overnight", action="store_true")
     p.add_argument("--shuffle", action="store_true")

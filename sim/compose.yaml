@@ -1,309 +1,130 @@
-# One stack, project name sim. Run from sim/. evadersim is the short form.
-#   evadersim sim                          browser session at http://localhost:8090/
-#   evadersim validate <smoke|track|all> [--rover-north N] [--rover-east E] [--rover-heading H]
-#                                    [--world FILE] [--rc FILE]
-#   evadersim attach                       shell in the running companion
-#   evadersim rqt                          rqt on the companion image (XQuartz)
-#   evadersim sweep                        closed-path track grid, then evader score
-#   evadersim stop
-# Profiles only select services. sim is the browser session. test is one procedure.
-# The companion starts in every run and auto-starts FollowCar (mission client).
-# The operator console can start FollowCar or cancel-and-land. Taking the sticks
-# moves an armed Guided quad to Loiter; that ends the goal without landing.
-# Every service shares the gz network namespace, so Gazebo transport, the ArduPilot JSON
-# link (9002 / 9012), MAVLink (5760 + 10*I) and the RC ports (5501, 5511) stay on localhost.
-# ROS services also share its IPC namespace so Fast DDS shared memory works, as with
-# --ipc host on the Pi. Each service tees its output to <service>.log in $RUN.
+# evadersim is the runner. From sim/: evadersim sim, evadersim validate, evadersim stop.
+# sim (evader:gazebo) is Gazebo, both SITL binaries, truth, controls, and serial 0.
+# companion (evader:ros) shares that network and runs the companion launch.
+# test (evader:ros, profile test) runs one procedure. analyze and notebook use evader:py.
 
 name: sim
 
-x-env: &env
-  PYTHONPATH: /sim/evadersim-py/src
+x-runtime: &runtime
   PYTHONUNBUFFERED: "1"
-  TEST: ${TEST:-}
+  TEST: ${TEST:-sim}
   CASE: ${CASE:-session}
-  RUN: "/sim/results/${TEST:-sim}/${CASE:-session}"
-  ROS_DOMAIN_ID: "11"
-  WORLD_FILE: ${WORLD_FILE:-/sim/assets/worlds/air_ground.sdf}
+  STAMP: ${STAMP:-}
+  RUN: /sim/results/${TEST:-sim}/${CASE:-session}
+  WORLD_FILE: ${WORLD_FILE:-/opt/evadersim/assets/worlds/air_ground.sdf}
   WORLD_NAME: ${WORLD_NAME:-air_ground}
   WORLD_LIGHTING: ${WORLD_LIGHTING:-}
-  QUAD_ALT_M: ${QUAD_ALT_M:-}
   ROVER_NORTH: ${ROVER_NORTH:-3}
   ROVER_EAST: ${ROVER_EAST:-0}
   ROVER_HEADING: ${ROVER_HEADING:-0}
   ROVER_MODEL: ${ROVER_MODEL:-evadersim_rover}
   QUAD_MODEL: ${QUAD_MODEL:-evadersim_quad}
-  RC_FILE: ${RC_FILE:-}
+  QUAD_ALT_M: ${QUAD_ALT_M:-}
+  QUAD_ALT_COAST_M: ${QUAD_ALT_COAST_M:-}
+  RECORD: ${RECORD:-true}
   FOLLOW_DURATION_S: ${FOLLOW_DURATION_S:-3600.0}
-  # Closed path for evadersim sweep. Empty = default single-leg track.
+  FPV_RELIABLE: ${FPV_RELIABLE:-false}
+  BAG_DIR: ${BAG_DIR:-}
   SWEEP_SHAPE: ${SWEEP_SHAPE:-}
   SWEEP_SIZE_M: ${SWEEP_SIZE_M:-}
   SWEEP_SPEED_MPS: ${SWEEP_SPEED_MPS:-}
   SWEEP_SEED: ${SWEEP_SEED:-}
-  # Default gz-transport partition is "<hostname>:<user>". The harness image inherits
-  # companion ENV USER=<host user> even after USER root, so its partition diverges from
-  # gz/truth (root) and `gz topic -l` stays empty. Pin one partition for the whole stack.
-  GZ_PARTITION: ${GZ_PARTITION:-evader}
-  GZ_VERSION: harmonic
-  # Local assets first so overlays (e.g. iris_with_ardupilot lock_step=0) win. The rover
-  # models come from the companion's description package (mounted at /description/models).
-  GZ_SIM_RESOURCE_PATH: /sim/assets/models:/description/models:/sim/assets/worlds:/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds
+  GZ_PARTITION: evader
 
-x-gazebo-base: &gazebo-base
-  image: evader:gazebo
-  build: { context: docker, target: gazebo }
-  volumes: [".:/sim", "../ros/src/evader_description/models:/description/models:ro"]
-  environment: *env
-  init: true
-
-x-gazebo: &gazebo
-  <<: *gazebo-base
-  network_mode: service:gz
-
-x-ros: &ros
-  image: evader-companion:dev
-  volumes: [".:/sim"]
-  environment: *env
-  init: true
-  network_mode: service:gz
-  ipc: service:gz
+x-ros-build: &ros-build
+  context: ..
+  dockerfile: ros/docker/Dockerfile
+  target: companion
+  args:
+    USERNAME: ${USERNAME:-root}
+    USER_UID: ${USER_UID:-0}
+    USER_GID: ${USER_GID:-0}
 
 services:
-  # --- simulator and both autopilots, every run ----------------------------------------
-  gz:
-    <<: *gazebo-base
-    ipc: shareable
-    # 8090 operator page; 8765 foxglove_bridge (companion) for the Foxglove app on the Mac.
-    ports: ["127.0.0.1:8090:8090", "127.0.0.1:8765:8765"]
-    command: ["python3", "-m", "evadersim_py.gz.startup", "serve"]
-    healthcheck:
-      test: ["CMD", "python3", "-m", "evadersim_py.gz.startup", "wait", "gz-ready", "--timeout", "5"]
-      interval: 1s
-      timeout: 5s
-      retries: 90
-      start_period: 5s
-  copter:
-    <<: *gazebo
-    depends_on:
-      gz:
-        condition: service_healthy
-    # quad-spawn already waited for UDP 9002. Health = MAVLink TCP 5760 listening (0x1680 in /proc/net/tcp).
-    healthcheck:
-      test: ["CMD-SHELL", "grep -q ':1680 [0-9A-F:]* 0A ' /proc/net/tcp"]
-      interval: 1s
-      timeout: 2s
-      retries: 120
-      start_period: 2s
-    command: >
-      bash -o pipefail -c "mkdir -p $$RUN/copter && cd $$RUN/copter && {
-      /ardupilot/build/sitl/bin/arducopter --model JSON -I0 --wipe
-      --defaults /ardupilot/Tools/autotest/default_params/copter.parm,/ardupilot/Tools/autotest/default_params/gazebo-iris.parm,/sim/assets/params/sitl_nolog.parm; } 2>&1 | tee $$RUN/copter.log"
-  rover:
-    <<: *gazebo
-    depends_on:
-      gz:
-        condition: service_healthy
-    # rover-spawn already waited for UDP 9012. Health = MAVLink TCP 5770 listening (0x168A in /proc/net/tcp).
-    healthcheck:
-      test: ["CMD-SHELL", "grep -q ':168A [0-9A-F:]* 0A ' /proc/net/tcp"]
-      interval: 1s
-      timeout: 2s
-      retries: 120
-      start_period: 2s
-    command: >
-      bash -o pipefail -c "mkdir -p $$RUN/rover && cd $$RUN/rover && {
-      /ardupilot/build/sitl/bin/ardurover --model JSON -I1 --wipe
-      --defaults /ardupilot/Tools/autotest/default_params/rover.parm,/sim/assets/params/ugv.parm,/sim/assets/params/ugv_sim.parm,/sim/assets/params/sitl_nolog.parm; } 2>&1 | tee $$RUN/rover.log"
-
-  # --- the companion: the field image, with Gazebo /clock and the bore camera bridged in ---
-  clock-bridge:
-    <<: *ros
-    image: evader:bridge
-    build: { context: docker, target: bridge }
-    # Gazebo transport is root-only in the gz container, so this process stays
-    # root. Fast DDS would then offer /clock on a shared-memory port the
-    # companion user cannot lock and drop the UDP copy. UDP only keeps
-    # use_sim_time moving in the companion.
-    environment:
-      PYTHONPATH: /sim/evadersim-py/src
-      PYTHONUNBUFFERED: "1"
-      RUN: "/sim/results/${TEST:-sim}/${CASE:-session}"
-      ROS_DOMAIN_ID: "11"
-      GZ_PARTITION: ${GZ_PARTITION:-evader}
-      GZ_VERSION: harmonic
-      FASTDDS_BUILTIN_TRANSPORTS: UDPv4
-      # Paces the bore image writer (see the file). BRIDGE_DDS_PROFILE= (empty) turns it off.
-      FASTRTPS_DEFAULT_PROFILES_FILE: ${BRIDGE_DDS_PROFILE-/sim/assets/fastdds_bridge_images.xml}
-      # rmw_fastrtps forces SYNCHRONOUS writers unless told otherwise, and Fast DDS refuses a
-      # flow controller on a synchronous writer.
-      RMW_FASTRTPS_PUBLICATION_MODE: ASYNCHRONOUS
-    depends_on:
-      gz:
-        condition: service_healthy
-    command: >
-      bash -o pipefail -c "mkdir -p $$RUN && cfg=bridge.yaml && { [ '${TEST:-sim}' != sim ] || cfg=bridge_operator.yaml; }
-      && ros2 run ros_gz_bridge parameter_bridge
-      --ros-args -p config_file:=/sim/assets/$$cfg 2>&1 | tee $$RUN/clock.log"
-  # The system under test mounts its log folder and the evader-py tree. It does not mount sim/.
-  companion:
-    <<: *ros
+  sim:
+    image: evader:gazebo
     build:
       context: ..
-      dockerfile: ros/docker/Dockerfile
-      target: companion
-      args:
-        USERNAME: ${USERNAME:-root}
-        USER_UID: ${USER_UID:-0}
-        USER_GID: ${USER_GID:-0}
-    volumes:
-      - "./results/${TEST:-sim}/${CASE:-session}/companion:/log"
-      - "../evader-py:/opt/evader-py"
-      # Host entrypoint (editable reinstall guard) without an image rebuild.
-      - "../ros/docker/entrypoint.sh:/entrypoint.sh:ro"
-      # Host sim.yaml so layout-related detector params (min_matched) apply without an image rebuild.
-      - "../ros/src/evader_companion/config/sim.yaml:/opt/evader/share/evader_companion/config/sim.yaml:ro"
-      # Host launch (respawn + health) without an image rebuild.
-      - "../ros/src/evader_companion/launch:/opt/evader/share/evader_companion/launch:ro"
-      # Host rover and quad descriptions (robot_description, camera mounts) without a rebuild.
-      - "../ros/src/evader_description/models:/opt/evader/share/evader_description/models:ro"
-      # Host mavros allowlists (no param plugin) without an image rebuild.
-      - "../ros/src/evader_companion/config/mavros/uav.yaml:/opt/evader/share/evader_companion/config/mavros/uav.yaml:ro"
-      - "../ros/src/evader_companion/config/mavros/ugv.yaml:/opt/evader/share/evader_companion/config/mavros/ugv.yaml:ro"
-      # Host ROS Python packages so node edits apply without a companion image rebuild.
-      - "../ros/src/evader_operator/evader_operator:/opt/evader/lib/python3.12/site-packages/evader_operator:ro"
-      - "../ros/src/evader_estimation/evader_estimation:/opt/evader/lib/python3.12/site-packages/evader_estimation:ro"
-      - "../ros/src/evader_estimation/scripts/companion_health:/opt/evader/lib/evader_estimation/companion_health:ro"
-      - "../ros/src/evader_estimation/scripts/foxglove_debug:/opt/evader/lib/evader_estimation/foxglove_debug:ro"
-      - "../ros/src/evader_perception/evader_perception:/opt/evader/lib/python3.12/site-packages/evader_perception:ro"
-      - "../ros/src/evader_guidance/evader_guidance:/opt/evader/lib/python3.12/site-packages/evader_guidance:ro"
-    environment:
-      ROS_DOMAIN_ID: "11"
-      FOLLOW_DURATION_S: ${FOLLOW_DURATION_S:-3600.0}
-      RECORD: ${RECORD:-true}
-    depends_on:
-      copter:
-        condition: service_healthy
-      rover:
-        condition: service_healthy
-      clock-bridge:
-        condition: service_started
-    # Stop like Ctrl-C: exec makes ros2 launch the process that gets the signal, and it then
-    # stops every node and lets ros2 bag close the bag (metadata.yaml). The grace period
-    # covers launch's own SIGINT, SIGTERM, SIGKILL escalation (5 s each by default).
-    # Smoke sets COMPANION_STOP_GRACE=10s when record:=false.
-    stop_signal: SIGINT
-    stop_grace_period: ${COMPANION_STOP_GRACE:-60s}
-    healthcheck:
-      test: >-
-        bash -c 'source /opt/ros/jazzy/setup.bash && source /opt/evader/setup.bash &&
-        ros2 topic echo --once --field data /companion/health | head -1 | grep -q "{\"level\":\"ok\""'
-      interval: 10s
-      timeout: 20s
-      retries: 3
-      start_period: 60s
-    command: >
-      bash -c "s=${STAMP:-}; s=$${s:-$$(date +%Y-%m-%d_%H-%M-%S)}; alt='${QUAD_ALT_M:-}';
-      exec ros2 launch evader_companion companion.launch.py config:=sim
-      follow_duration_s:=$${FOLLOW_DURATION_S:-3600.0}
-      record:=$${RECORD:-true} rover_model:=${ROVER_MODEL:-evadersim_rover} quad_model:=${QUAD_MODEL:-evadersim_quad}
-      $${alt:+quad_alt_m:=$$alt}
-      fpv_reliable:=$$([ '${TEST:-sim}' = sim ] && echo true || echo false)
-      bag_stamp:=$$s > >(tee /log/companion.log) 2>&1"
-
-  # --- truth and estimate records ----------------------------------------------------------
-  # Every run: truth_<STAMP>.jsonl in $RUN pairs with the bag companion/<STAMP>, never
-  # inside the companion's folder. truth.jsonl links to the latest one for the evaluators.
-  truth:
-    <<: *gazebo
-    depends_on:
-      gz:
-        condition: service_healthy
-    working_dir: /sim
-    command: >
-      bash -o pipefail -c "s=${STAMP:-}; s=$${s:-$$(date +%Y-%m-%d_%H-%M-%S)};
-      mkdir -p $$RUN && { rm -f $$RUN/truth.jsonl &&
-      ln -s truth_$$s.jsonl $$RUN/truth.jsonl &&
-      python3 -m evadersim_py.gz.truth_logger --world $$WORLD_NAME --out $$RUN/truth_$$s.jsonl; } 2>&1 | tee $$RUN/truth.log"
-  # --- test profile: one runner process. The procedure is $TEST. ---
-  # Root, UDP-only DDS: Gazebo transport from this container is root, and the companion is not.
-  test:
-    image: evader:harness
-    build: { context: docker, dockerfile: Dockerfile, target: harness }
-    # The rover URDFs: the spawner reads the spawn height from them.
-    volumes: [".:/sim", "../ros/src/evader_description/models:/description/models:ro"]
-    environment:
-      <<: *env
-      FASTDDS_BUILTIN_TRANSPORTS: UDPv4
+      dockerfile: sim/docker/Dockerfile
+      target: gazebo
+    ipc: shareable
     init: true
-    network_mode: service:gz
-    ipc: service:gz
-    profiles: [test]
-    depends_on:
-      companion: { condition: service_healthy }
-      truth: { condition: service_started }
-    working_dir: /sim
-    command: >
-      bash -o pipefail -c "mkdir -p $$RUN && {
-      export TEST=$${TEST:?missing TEST}; python3 -m evadersim_py.scenario_runner; } 2>&1 | tee $$RUN/test.log"
+    ports: ["127.0.0.1:8090:8090", "127.0.0.1:8765:8765"]
+    volumes: ["./results:/sim/results"]
+    environment: *runtime
+    command: ["python", "-m", "evadersim_py.gz.stack"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "evadersim_py.gz.startup", "wait", "stack", "--timeout", "5"]
+      interval: 2s
+      timeout: 10s
+      retries: 90
+      start_period: 15s
 
-  # --- Gazebo controls (always on so WORLD_LIGHTING and pause/play work in every mode) ---
-  gz-controls:
-    <<: *gazebo
+  companion:
+    image: evader:ros
+    build: *ros-build
+    user: "0:0"
+    init: true
+    network_mode: service:sim
+    ipc: service:sim
     depends_on:
-      gz:
-        condition: service_healthy
-    working_dir: /sim
-    command: >
-      bash -o pipefail -c "mkdir -p $$RUN && {
-      python3 -m evadersim_py.gz.world_controls --world $$WORLD_NAME --port 8091 $${WORLD_LIGHTING:+--lighting $$WORLD_LIGHTING}; } 2>&1 | tee $$RUN/gz_controls.log"
-
-  # --- sim profile: browser operator UI runs on the companion; Gazebo helpers stay here. ---
-  simcam:
-    <<: *gazebo
-    profiles: [sim]
-    depends_on:
-      gz:
-        condition: service_healthy
-    working_dir: /sim
-    command: >
-      bash -o pipefail -c "mkdir -p $$RUN && {
-      python3 -m evadersim_py.gz.spectator_camera --world $$WORLD_NAME; } 2>&1 | tee $$RUN/gz_follow_camera.log"
-  serial0-hold:
-    <<: *gazebo
-    profiles: [sim]
-    # rover-spawn already created the model; this holds serial-0 and relays status text.
-    depends_on:
-      copter:
-        condition: service_started
-      rover:
-        condition: service_started
-    working_dir: /sim
-    command: >
-      bash -o pipefail -c "mkdir -p $$RUN && { python3 -m evadersim_py.gz.startup hold-serial0; } 2>&1 | tee $$RUN/serial0-hold.log"
-
-  # evader-py's `evader` command (analyze, score, prune) on sim/results. Not the companion;
-  # may join truth. evadersim passes the command: docker compose run --rm analysis <args>.
-  analysis:
-    image: evader:analysis
-    build: { context: ../evader-py, dockerfile: docker/Dockerfile, target: analysis }
-    profiles: [analysis]
+      sim: { condition: service_healthy }
     volumes:
-      - "../ros/src/evader_description/models:/opt/evader/share/evader_description/models:ro"
-      - ".:/sim"
-      - "../evader-py:/opt/evader-py"
+      - "../ros/src:/ws/src:ro"
+      - "./results:/sim/results"
+    environment:
+      <<: *runtime
+      ROS_DOMAIN_ID: "11"
+      FASTDDS_BUILTIN_TRANSPORTS: UDPv4
+    command: ["ros2", "launch", "evader_companion", "companion.launch.py", "config:=sim"]
+    healthcheck:
+      test: ["CMD", "companion-healthy"]
+      interval: 5s
+      timeout: 20s
+      retries: 30
+      start_period: 20s
+
+  test:
+    image: evader:ros
+    build: *ros-build
+    profiles: [test]
+    init: true
+    network_mode: service:sim
+    ipc: service:sim
+    depends_on:
+      sim: { condition: service_healthy }
+      companion: { condition: service_healthy }
+    volumes: ["./results:/sim/results"]
+    environment:
+      <<: *runtime
+      ROS_DOMAIN_ID: "11"
+      FASTDDS_BUILTIN_TRANSPORTS: UDPv4
+    command: ["python", "-m", "evadersim_py.scenario_runner"]
+
+  analyze:
+    image: evader:py
+    profiles: [analyze]
+    build:
+      context: ..
+      dockerfile: evader-py/docker/Dockerfile
+      target: notebook
+    entrypoint: ["evader"]
+    init: true
+    volumes:
+      - "./results:/sim/results"
       - "../ros/src/evader_companion/config/sim.yaml:/opt/sim.yaml:ro"
     working_dir: /sim
-    init: true
 
   notebook:
-    image: evader:notebook
-    build: { context: ../evader-py, dockerfile: docker/Dockerfile, target: notebook }
+    image: evader:py
     profiles: [notebook]
+    build:
+      context: ..
+      dockerfile: evader-py/docker/Dockerfile
+      target: notebook
     user: "${USER_UID:-1000}:${USER_GID:-1000}"
     ports: ["127.0.0.1:8888:8888"]
-    volumes:
-      - "..:/workspace:ro"
-      - "../analysis/notebooks:/workspace/analysis/notebooks"
+    volumes: ["../analysis/notebooks:/workspace/analysis/notebooks"]
     working_dir: /workspace
     read_only: true
     tmpfs: ["/tmp"]
@@ -311,7 +132,6 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       HOME: /tmp
-      PYTHONPATH: /workspace/evader-py/src:/workspace/sim/evadersim-py/src
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUNBUFFERED: "1"
     init: true

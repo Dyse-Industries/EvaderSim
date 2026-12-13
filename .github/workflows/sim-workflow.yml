@@ -17,8 +17,46 @@ env:
   PYTHON_VERSION: "3.12"
 
 jobs:
+  image-validation:
+    name: Image validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            **/pyproject.toml
+            **/setup.py
+
+      - name: Install host packages
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "./evader-py" -e "./sim/evadersim-py"
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          df -h
+
+      - name: Build sim images
+        run: evadersim build sim companion
+
+      - name: Check image package installs
+        run: |
+          docker run --rm evader:gazebo python -m evader_py.env_check
+          docker run --rm evader:gazebo python -m evadersim_py.env_check
+          docker run --rm evader:ros python -m evader_py.env_check
+          docker run --rm evader:ros python -m evadersim_py.env_check
+
   validate:
     name: Validate ${{ matrix.procedure }}
+    needs: image-validation
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -34,11 +72,14 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
+          cache-dependency-path: |
+            **/pyproject.toml
+            **/setup.py
 
       - name: Install host packages
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt -e "./evader-py[test]" -e "./sim/evadersim-py"
+          python -m pip install -e "./evader-py" -e "./sim/evadersim-py"
 
       - name: Free disk space
         run: |
@@ -46,7 +87,7 @@ jobs:
           df -h
 
       - name: Build sim images
-        run: evadersim build companion test
+        run: evadersim build sim companion
 
       - name: Run ${{ matrix.procedure }}
         run: evadersim validate ${{ matrix.procedure }}
@@ -82,11 +123,14 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
+          cache-dependency-path: |
+            **/pyproject.toml
+            **/setup.py
 
       - name: Install host packages
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt -e "./evader-py[test]" -e "./sim/evadersim-py"
+          python -m pip install -e "./evader-py" -e "./sim/evadersim-py"
 
       - name: Free disk space
         run: |
@@ -94,7 +138,7 @@ jobs:
           df -h
 
       - name: Build sim images
-        run: evadersim build companion test
+        run: evadersim build sim companion
 
       - name: Sweep ${{ matrix.rover }}
         run: |

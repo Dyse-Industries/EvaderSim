@@ -1,0 +1,6 @@
+#!/bin/bash
+# Companion healthcheck. Compose does not run the image entrypoint, so source here.
+set -eo pipefail
+source /opt/ros/jazzy/setup.bash
+source /opt/evader/setup.bash
+ros2 topic echo --once --field data /companion/health | grep -q '{"level":"ok"'

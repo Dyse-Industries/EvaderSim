@@ -1,122 +1,51 @@
 # Docker Compose
 
-How the compose stacks fit together, and the raw commands behind `evadersim`. Other docs link here.
+`evadersim` is the runner. It calls compose in `sim/` with project name `sim`. The commands below are what that call does.
 
-## The stack at a glance
+## The stack
 
 ```mermaid
 flowchart LR
-  subgraph always["always on (no profile)"]
-    gz --> quad-spawn --> copter
-    gz --> rover-spawn --> rover
-    gz --> clock-bridge
-    gz --> truth
-    gz --> gz-controls
-    copter --> companion
-    rover --> companion
-    clock-bridge --> companion
-  end
-  subgraph sim["--profile sim"]
-    simcam
-    serial0-hold
-  end
-  subgraph test["--profile test"]
-    estimate-recorder
-    test-runner["test"]
-  end
-  subgraph oneshot["one-shot, never start the sim"]
-    analysis["analysis (--profile analysis)"]
-    notebook["notebook (--profile notebook)"]
-  end
-  companion --> estimate-recorder --> test-runner
-  gz --> sim
+  sim["sim\nevader:gazebo"]
+  companion["companion\nevader:ros"]
+  test["test\nevader:ros, profile test"]
+  py["analyze / notebook\nevader:py"]
+  sim --> companion
+  sim --> test
+  companion --> test
 ```
 
-Arrows are start order (`depends_on`).
+`sim` is one process: Gazebo, both SITL binaries, the truth logger, world controls, the spectator camera, and the serial-0 hold. `companion` shares that container's network and runs `companion.launch.py config:=sim`, including `ros_gz_bridge` for `/clock`. `test` is the same ROS image and runs `python -m evadersim_py.scenario_runner`. `analyze` and `notebook` use `evader:py` and do not start the sim.
 
-## How it works
+## Images
 
-1. **Two compose files.** `sim/compose.yaml` is the whole sim; run it from `sim/`. `ros/compose.yaml` builds and runs the companion alone (`companion`, plus `dev` for colcon builds); run it from `ros/`. The editor container (`.devcontainer/`) is separate from both.
+| Image | Dockerfile | Stage | Services |
+| :--- | :--- | :--- | :--- |
+| `evader:gazebo` | `sim/docker/Dockerfile` | `gazebo` | `sim` |
+| `evader:ros` | `ros/docker/Dockerfile` | `companion` | `companion`, `test` |
+| `evader:py` | `evader-py/docker/Dockerfile` | `notebook` | `analyze`, `notebook` |
 
-2. **One project, `sim`.** Plain `docker compose` in `sim/` always reaches the same stack, so leave out `-p`. Another project name starts a second full stack, which fails on port 8090.
-   ```bash
-   cd sim
-   docker compose ps            # what is running
-   docker compose ls            # every project; a second one is a stray copy
-   ```
+Each image has `evader-py`, `evadersim-py`, and the ROS Python packages installed. There is no `PYTHONPATH`. Worlds, Gazebo models, and SITL params ship in `evadersim-py` at `/opt/evadersim/assets`. Rover and quad URDFs are copied into the Gazebo image.
 
-3. **The core is always on.** Gazebo, both spawners, both autopilots, the clock bridge, the companion and the truth logger have no profile. Any `up` that doesn't name a service starts them.
-   ```bash
-   docker compose up -d
-   ```
-
-4. **Profiles add services on top.** `sim` adds the browser-session helpers. `test` adds the estimate recorder and the test runner. The session and the test runs share containers, so run one at a time.
-   ```bash
-   docker compose --profile sim up -d
-   docker compose --profile test up ...
-   ```
-
-5. **Naming a service starts only it and its dependencies.** `analysis` and `notebook` have none, so they never start the sim.
-   ```bash
-   docker compose --profile analysis run --rm --no-deps analysis --help    # evader CLI
-   docker compose --profile notebook up notebook                           # Jupyter, token in its log
-   ```
-
-6. **One shared network.** Every sim service joins `gz`'s network, so they talk on localhost. Three ports reach the Mac, on 127.0.0.1: 8090 (operator console), 8765 (Foxglove) and 8888 (Jupyter). The rest stay inside: 8091 (pause and play), 9002 and 9012 (ArduPilot to Gazebo), 5760 and 5770 (SITL MAVLink), 5762 and 5772 (mavlink-router), 5501 and 5511 (SITL RC input).
-
-7. **Runs write to `sim/results/$TEST/$CASE/`,** `sim/session` by default, with one `<service>.log` each.
-   ```bash
-   TEST=smoke CASE=try1 docker compose --profile test up ...   # sim/results/smoke/try1/
-   ```
-
-8. **The companion can't see the sim.** It is the system under test, so it mounts only its log folder, `evader-py`, and the host's config, launch and node files (read-only), never `sim/`. Node edits need a restart, not a rebuild. The other services mount `sim/` at `/sim`, except the notebook, which mounts the repo read-only.
-
-9. **Six images from three Dockerfiles.** Each is built by the service named below.
-
-   | Image | Dockerfile | Target | Built by |
-   | :--- | :--- | :--- | :--- |
-   | `evader:gazebo` | `sim/docker/Dockerfile` | `gazebo` | `gz` |
-   | `evader:bridge` | `sim/docker/Dockerfile` | `bridge` | `clock-bridge` |
-   | `evader:harness` | `sim/docker/Dockerfile` | `harness` | `test` |
-   | `evader-companion:dev` | `ros/docker/Dockerfile` | `companion` | `companion` |
-   | `evader:analysis` | `evader-py/docker/Dockerfile` | `analysis` | `analysis` |
-   | `evader:notebook` | `evader-py/docker/Dockerfile` | `notebook` | `notebook` |
-
-   `harness` builds on `evader-companion:dev`, so build the companion first. `build` only covers the profiles you name.
-   ```bash
-   docker compose build companion
-   docker compose --profile sim --profile test --profile analysis --profile notebook build
-   ```
-
-10. **Build the companion from `sim/`.** Both compose files tag `evader-companion:dev`, and the last build wins. Built from `sim/` with `USERNAME`, `USER_UID` and `USER_GID` set (as `evadersim` does), it runs as you; from `ros/`, as root.
+`ros/compose.yaml` is the field and dev file. It uses the same `evader:ros` image. Build the sim's copy from `sim/` so `USERNAME`, `USER_UID`, and `USER_GID` match the host. The field file leaves those unset and runs as root. The sim companion runs as root so Gazebo transport can reach `sim`. The test container keeps the image user and writes `run.json` as you.
 
 ## What evadersim runs
 
-`evadersim` sets `USERNAME`, `USER_UID`, `USER_GID` and `STAMP`, then calls compose (its `-p sim` is the same project):
+`evadersim` sets `USERNAME`, `USER_UID`, `USER_GID`, and `STAMP`, prepares `sim/results/$TEST/$CASE/`, then calls compose. Project name `sim`. A second project name collides on port 8090.
 
 ```bash
-evadersim build [svc]       # docker compose --profile sim --profile test --profile analysis --profile notebook build [svc]
-evadersim sim               # docker compose --profile sim up -d
-evadersim log               # docker compose logs -f
-evadersim validate smoke    # docker compose --profile test build companion; ... build test
-                            # TEST=smoke docker compose --profile test up --abort-on-container-exit --exit-code-from test --attach test
-                            # docker compose --profile test down; then the analysis step
-evadersim stop              # docker compose --profile sim --profile test --profile analysis down --remove-orphans; then the analysis step
-# analysis step:            docker compose --profile analysis run --rm --no-deps analysis analyze --root /sim/results/analysis --run /sim/results/$TEST/$CASE ...
+evadersim build sim companion   # evader:gazebo and evader:ros
+evadersim sim                   # compose up -d  (sim and companion)
+evadersim log                   # compose logs -f
+evadersim validate smoke        # build sim, companion, test; up --profile test --exit-code-from test
+evadersim notebook start        # compose --profile notebook up -d notebook
+evadersim stop                  # stop companion, compose down, then evader analyze
 ```
 
-`evadersim sim` also creates the companion log folder and records the run for `stop` to analyze; raw `up` does neither. `attach` and `rqt` use plain `docker exec` and `docker run`.
+`analyze` is `compose --profile analyze run --rm --no-deps analyze analyze` with the last run under `/sim/results`. Jupyter is http://127.0.0.1:8888/. The operator page is http://127.0.0.1:8090/. Foxglove is 127.0.0.1:8765.
 
-## Raw commands
+Ports that stay inside the `sim` network: 8091 (pause and play), 9002 and 9012 (ArduPilot JSON), 5760 and 5770 (SITL serial 0), 5501 and 5511 (SITL RC). Companion and test use ROS domain 11 and UDP DDS. `evadersim play` uses domain 12 and host port 8766.
 
-```bash
-cd sim
-export USERNAME=$(id -un) USER_UID=$(id -u) USER_GID=$(id -g)
+## Mounts
 
-docker compose --profile sim up -d             # browser session, http://localhost:8090/
-docker compose logs -f companion               # follow one service
-docker compose restart companion               # pick up node edits
-docker compose --profile notebook up notebook  # notebooks
-docker compose stop notebook                   # stop only the notebook
-docker compose --profile sim --profile test --profile analysis --profile notebook down --remove-orphans   # stop everything
-```
+`sim` mounts `sim/results` at `/sim/results`. `companion` mounts that directory and `ros/src` at `/ws/src` (read-only). The image install is a symlink install, so a node edit is the file the process imports. `evader-py` is the copy in the image. `test` mounts only the results directory. It does not see truth state except the truth file the Gazebo process writes under the run directory.

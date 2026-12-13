@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from typing import Any
 
 SWEEP_SHAPES = ("rectangle", "triangle", "asterisk")
@@ -32,6 +33,36 @@ def _shape_points(shape: str, size_m: float, seed: int) -> list[tuple[float, flo
             pts.append((0.0, 0.0))
         return pts
     raise ValueError(f"unknown shape: {shape!r}")
+
+
+def enu_drive(
+    pose: dict[str, float],
+    trajectory: Sequence[Sequence[float]],
+    speed_mps: float,
+    distance_m: float = 4.0,
+) -> tuple[list[float], list[float], list[float], float]:
+    """Map north/east samples to a DriveTrajectory in ENU.
+
+    ``trajectory`` rows are ``(north, east)`` or ``(north, east, speed)``. The
+    spawn point is prepended. ``x`` is east and ``y`` is north. The course is
+    ENU (0 along +x) from the spawn NED yaw. An empty trajectory is one
+    ``distance_m`` leg along the spawn heading.
+    """
+    n0 = float(pose.get("n", 0.0))
+    e0 = float(pose.get("e", 0.0))
+    yaw = math.radians(float(pose.get("yaw_deg", 0.0)))
+    north = [n0]
+    east = [e0]
+    speeds = [float(speed_mps)]
+    for pt in trajectory:
+        north.append(float(pt[0]))
+        east.append(float(pt[1]))
+        speeds.append(float(pt[2]) if len(pt) > 2 else float(speed_mps))
+    if len(north) < 2:
+        north.append(n0 + float(distance_m) * math.cos(yaw))
+        east.append(e0 + float(distance_m) * math.sin(yaw))
+        speeds.append(float(speed_mps))
+    return east, north, speeds, math.pi / 2.0 - yaw
 
 
 class GoalBuilder:
@@ -84,7 +115,12 @@ class GoalBuilder:
 
     @staticmethod
     def latch(pose: dict[str, float] | None = None) -> tuple[dict[str, Any], ...]:
-        """Each latch blocks only that vehicle. The other vehicle's goal is admitted."""
+        """Each latch blocks only that vehicle. The other vehicle's goal is admitted.
+
+        After the hover finishes, the quad latch is asserted and ``expect_phase``
+        is HOLD: the finished hover leaves the stream up. The open drive is then
+        canceled so the run does not end with the rover still driving.
+        """
         origin_n = float((pose or {}).get("n", 3.0))
         origin_e = float((pose or {}).get("e", 0.0))
         leg = [[origin_n + 10.0, origin_e, 1.0]]
@@ -101,7 +137,11 @@ class GoalBuilder:
                 "content": {"z": 2.0, "hold_s": 0.0, "expect": "accept"},
             },
             {"name": "set_latch", "timestamp": 0.0, "content": {"vehicle": "ugv", "held": False}},
-            {"name": "set_latch", "timestamp": 0.0, "content": {"vehicle": "uav", "held": True}},
+            {
+                "name": "set_latch",
+                "timestamp": 0.0,
+                "content": {"vehicle": "uav", "held": True, "expect_phase": "HOLD"},
+            },
             {
                 "name": "hover_at",
                 "timestamp": 0.0,
@@ -113,4 +153,5 @@ class GoalBuilder:
                 "content": {"expect": "accept", "until": "accept", "trajectory": leg},
             },
             {"name": "set_latch", "timestamp": 0.0, "content": {"vehicle": "uav", "held": False}},
+            {"name": "cancel", "timestamp": 0.0, "content": {"goal": "drive"}},
         )

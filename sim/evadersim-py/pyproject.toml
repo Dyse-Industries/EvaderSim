@@ -10,14 +10,20 @@ requires-python = ">=3.12"
 # Runtime deps live in the harness/gazebo images (pymavlink, pyyaml). Not pinned here.
 
 [project.optional-dependencies]
-test = ["pytest==9.2.0"]
+test = ["pytest==9.2.0", "pyyaml"]
 
 [project.scripts]
 evadersim = "evadersim_py.cli:main"
 
+[tool.setuptools]
+include-package-data = true
+
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["evadersim_py*"]
+
+[tool.setuptools.package-data]
+evadersim_py = ["assets/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

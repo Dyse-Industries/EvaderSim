@@ -1,13 +1,10 @@
 # Editor image for completions and doc pop-ups. Not a compose service.
-# Base: evader-companion:dev (ROS 2 Jazzy, the workspace install, evader-py).
+# Base: evader:ros (ROS 2 Jazzy, the workspace install, the Python packages).
 #
-# The companion entrypoint sources the ROS setup files and reinstalls evader-py.
-# This image clears that entrypoint. Cursor starts its language server with
-# docker exec, which inherits ENV from the image, not variables a shell sourced
-# before exec. The values below are that entrypoint's environment
-# (`docker run --rm evader-companion:dev printenv`). PYTHONPATH is not set
-# here: the dev container prepends the mounted source tree, which this image
-# does not have.
+# This image clears the companion entrypoint. Cursor starts its language server
+# with docker exec, which inherits ENV from the image, not variables a shell
+# sourced before exec. Gazebo message bindings stay so the editor can import
+# gz.msgs10 and gz.transport13 from the sim helpers.
 #
 # LD_LIBRARY_PATH names aarch64-linux-gnu because that is what this companion
 # image printed. Recapture printenv when the companion environment changes.
@@ -16,7 +13,7 @@
 # USER from localEnv:USER: that variable is unset inside the container, so a
 # rebuild-from-container would pass an empty remoteUser and fail to attach.
 
-FROM evader-companion:dev
+FROM evader:ros
 
 # Stay on the companion USER. Root uses apt directly; the host user has sudo.
 RUN if [ "$(id -u)" -eq 0 ]; then \

@@ -1,8 +1,0 @@
-# Host tools. Interpreter: .venv/bin/python. numpy and OpenCV come pinned from evader-py.
-# Not installed in the companion image.
-matplotlib==3.11.2
-# Bag analyze. mcap 1.7.0 pulls lz4 and zstandard (resolved here as lz4 4.4.5, zstandard 0.25.0).
-mcap==1.7.0
-mcap-ros2-support==0.7.0
--e ./evader-py[analyze]
--e ./sim/evadersim-py

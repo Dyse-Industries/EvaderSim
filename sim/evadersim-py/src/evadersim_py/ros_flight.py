@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import math
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -175,7 +174,8 @@ class Flight:
         from rclpy.action import ActionClient
 
         from evader_interfaces.action import DriveTrajectory, FollowCar, HoverAt
-        from evader_interfaces.msg import TrackStatus
+        from evader_interfaces.msg import FlightPhase, TrackStatus
+        from evader_msg_io import PHASE
 
         self.node = node
         self.duration_s = float(duration_s)
@@ -194,6 +194,7 @@ class Flight:
         self._DriveTrajectory = DriveTrajectory
         self._PoseStamped = PoseStamped
         self.uav_pose: Any = None
+        self.flight_phase = ""
         self._goal_handle: Any = None
 
         self._drive_handle: Any = None
@@ -235,6 +236,7 @@ class Flight:
         )
         node.create_subscription(State, "/ugv/mavros/state", self._on_ugv_state, 10)
         node.create_subscription(TrackStatus, "/ugv/track_status", self._on_track, 10)
+        node.create_subscription(FlightPhase, "/uav/flight_phase", self._on_phase, PHASE)
 
     def _on_uav_state(self, msg: Any) -> None:
         self.connected = bool(msg.connected)
@@ -252,6 +254,9 @@ class Flight:
 
     def _on_track(self, msg: Any) -> None:
         self.lock.observe(int(msg.state))
+
+    def _on_phase(self, msg: Any) -> None:
+        self.flight_phase = str(msg.phase)
 
     def start(self, timeout_s: float = 30.0) -> bool:
         """Send ``FollowCar`` goal and wait for acceptance."""
@@ -320,7 +325,7 @@ class Flight:
         initial_course_rad: float,
         timeout_s: float = 30.0,
     ) -> bool:
-        """Send ``DriveTrajectory``. The goal server arms the car."""
+        """Send ``DriveTrajectory``. The goal server arms the rover."""
         if not self._drive_client.wait_for_server(timeout_sec=timeout_s):
             return False
         goal = self._DriveTrajectory.Goal()
@@ -384,28 +389,10 @@ def enu_drive(
     speed_mps: float,
     distance_m: float = 4.0,
 ) -> tuple[list[float], list[float], list[float], float]:
-    """Map north/east samples to a DriveTrajectory in ENU.
+    """Map north/east samples to a DriveTrajectory in ENU. See ``evader_py.goals.enu_drive``."""
+    from evader_py.goals import enu_drive as _enu_drive
 
-    ``trajectory`` rows are ``(north, east)`` or ``(north, east, speed)``. The
-    spawn point is prepended. ``x`` is east and ``y`` is north. The course is
-    ENU (0 along +x) from the spawn NED yaw. An empty trajectory is one
-    ``distance_m`` leg along the spawn heading.
-    """
-    n0 = float(pose.get("n", 0.0))
-    e0 = float(pose.get("e", 0.0))
-    yaw = math.radians(float(pose.get("yaw_deg", 0.0)))
-    north = [n0]
-    east = [e0]
-    speeds = [float(speed_mps)]
-    for pt in trajectory:
-        north.append(float(pt[0]))
-        east.append(float(pt[1]))
-        speeds.append(float(pt[2]) if len(pt) > 2 else float(speed_mps))
-    if len(north) < 2:
-        north.append(n0 + float(distance_m) * math.cos(yaw))
-        east.append(e0 + float(distance_m) * math.sin(yaw))
-        speeds.append(float(speed_mps))
-    return east, north, speeds, math.pi / 2.0 - yaw
+    return _enu_drive(pose, trajectory, speed_mps, distance_m)
 
 
 def wait_companion_health(
@@ -459,7 +446,7 @@ def link(run_json: Path, timeout_s: float = 120.0) -> dict[str, Any]:
     executor.add_node(node)
     spin = threading.Thread(target=executor.spin, daemon=True)
     spin.start()
-    run: dict[str, Any] = {"step": "health"}
+    run: dict[str, Any] = {"stage": "health"}
     try:
         if not clock_is_running(node):
             run["stopped_at"] = "clock"
@@ -469,7 +456,7 @@ def link(run_json: Path, timeout_s: float = 120.0) -> dict[str, Any]:
             run["stopped_at"] = "health"
             _write_json(run_json, run)
             return run
-        run["step"] = "link"
+        run["stage"] = "link"
         if not wait_clock(
             node,
             lambda: (
@@ -493,7 +480,7 @@ def link(run_json: Path, timeout_s: float = 120.0) -> dict[str, Any]:
             return run
         _mavros_call(arm_cli, CommandBool.Request(value=False))
         wait_clock(node, lambda: state["uav"] is not None and not state["uav"].armed, 15.0)
-        run["step"] = "done"
+        run["stage"] = "done"
         run["status_code"] = 0
         _write_json(run_json, run)
         return run

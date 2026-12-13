@@ -1,5 +1,4 @@
-# Companion image context is the repository root. The sim images build
-# from sim/docker and do not use this file.
+# Image build context is the repository root.
 .git
 .devcontainer
 .venv
@@ -7,7 +6,7 @@
 **/*.egg-info
 **/.ipynb_checkpoints
 **/.DS_Store
-sim
+sim/results
 documentation
 target
 ros/build

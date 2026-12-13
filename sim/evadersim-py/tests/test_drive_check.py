@@ -1,0 +1,137 @@
+"""Scenario drives are checked with the same ENU samples the runner sends."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from evader_py.goals import SWEEP_SIZES, SWEEP_SPEEDS, GoalBuilder
+from evader_py.scenario import Scenario
+from evader_py.vehicles.rover import RoverParams
+from evadersim_py.drive_check import drive_fault, scenario_drive_faults, schedule_basis
+from evadersim_py.scenario_orchestrator import run_sweep, run_test
+
+POSE = {"n": 3.0, "e": 0.0, "yaw_deg": 0.0}
+
+
+def _fault(shape: str, size: str, speed: str, seed: int, yaw: float) -> str | None:
+    pose = {"n": 3.0, "e": 0.0, "yaw_deg": yaw}
+    goals = GoalBuilder.guidance(shape, size, speed, pose=pose, seed=seed)
+    content = next(goal["content"] for goal in goals if goal["name"] == "drive_path")
+    return drive_fault(pose, content)
+
+
+def _track(shape: str, size: str, speed: str, seed: int = 0, yaw: float = 0.0) -> Scenario:
+    pose = {"n": 3.0, "e": 0.0, "yaw_deg": yaw}
+    return Scenario(
+        name="track",
+        world="air_ground",
+        pose=pose,
+        rover="evadersim_rover",
+        goals=GoalBuilder.guidance(shape, size, speed, pose=pose, seed=seed),
+    )
+
+
+def test_triangles_are_scenario_paths() -> None:
+    """Every default triangle size and speed is playable at the spawn heading."""
+    faults = [
+        f"{size}/{speed}: {err}"
+        for size in SWEEP_SIZES
+        for speed in SWEEP_SPEEDS
+        if (err := _fault("triangle", size, speed, 0, 0.0))
+    ]
+    assert faults == []
+
+
+def test_track_and_default_sweep_drives_are_admissible() -> None:
+    """Validate track and the default rectangle and seed-0 asterisk sweeps are commands."""
+    faults = [
+        f"{shape}/{size}/{speed}: {err}"
+        for shape in ("rectangle", "asterisk")
+        for size in SWEEP_SIZES
+        for speed in SWEEP_SPEEDS
+        if (err := _fault(shape, size, speed, 0, 0.0))
+    ]
+    assert faults == []
+
+
+def test_rectangle_is_playable_at_each_spawn_heading() -> None:
+    """A rectangle is a command at the spawn heading, including 0, 45, 90, 180, and -90."""
+    admitted = {
+        yaw: _fault("rectangle", "small", "nominal", 0, yaw) is None
+        for yaw in (0, 45, 90, 180, -90)
+    }
+    assert admitted == {0: True, 45: True, 90: True, 180: True, -90: True}
+
+
+def test_asterisk_return_is_playable() -> None:
+    """Seed 1 still has a return along the spoke. That leg is a reverse command."""
+    assert _fault("asterisk", "small", "nominal", 1, 0.0) is None
+
+
+def test_latch_leg_is_playable() -> None:
+    """The latch drive is a straight leg. Its rejection in the mission is the latch, not the path."""
+    scenario = Scenario(
+        name="latch", pose=POSE, goals=GoalBuilder.latch(POSE), rover="evadersim_rover"
+    )
+    assert scenario_drive_faults(scenario) == []
+
+
+def test_heavy_schedule_uses_the_nominal_wheelbase() -> None:
+    """The goal server schedules with RoverParams. The heavy platform wheelbase is longer.
+
+    The server has no rover input, so a heavy sweep gets the nominal stick schedule.
+    """
+    nominal = schedule_basis("evadersim_rover")
+    heavy = schedule_basis("evadersim_rover_heavy")
+    assert (
+        nominal["schedule_wheelbase_m"]
+        == heavy["schedule_wheelbase_m"]
+        == RoverParams().wheelbase_m
+    )
+    assert nominal["schedule_wheelbase_m"] == pytest.approx(nominal["platform_wheelbase_m"])
+    assert heavy["platform_wheelbase_m"] > heavy["schedule_wheelbase_m"]
+
+
+def test_bad_speed_skips_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A non-positive speed writes run.json and does not start compose."""
+    import evadersim_py.scenario_orchestrator as orch
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("compose started")
+
+    monkeypatch.setattr(orch.subprocess, "run", boom)
+    monkeypatch.setattr(orch.subprocess, "Popen", boom)
+    for key in ("CASE", "STAMP", "TEST"):
+        monkeypatch.delenv(key, raising=False)
+    scenario = Scenario(
+        name="track",
+        world="air_ground",
+        pose=POSE,
+        rover="evadersim_rover",
+        goals=(
+            {"name": "drive_path", "timestamp": 0.0, "content": {"trajectory": [[7.0, 0.0, 0.0]]}},
+        ),
+    )
+    assert run_test(tmp_path, scenario, extract=False) == 3
+    runs = list((tmp_path / "results" / "track").glob("*/run.json"))
+    assert len(runs) == 1
+    run = json.loads(runs[0].read_text(encoding="utf-8"))
+    assert run["stopped_at"] == "drive_admissibility"
+    assert "positive" in run["error"]
+    check = json.loads(runs[0].with_name("drive_check.json").read_text(encoding="utf-8"))
+    assert check["faults"]
+    assert check["schedule_wheelbase_m"] == RoverParams().wheelbase_m
+
+
+def test_dry_run_keeps_a_triangle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A playable drive is recorded as a dry-run and the sweep exits 0."""
+    for key in ("CASE", "STAMP"):
+        monkeypatch.delenv(key, raising=False)
+    scenario = _track("triangle", "small", "nominal")
+    assert run_sweep(tmp_path, [scenario], dry_run=True) == 0
+    status = (tmp_path / "results" / "sweep.status").read_text(encoding="utf-8")
+    assert f"1/1 dry-run {scenario.case_name()}" in status
+    assert status.rstrip().endswith("1/1 done")

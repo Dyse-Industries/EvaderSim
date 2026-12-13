@@ -119,7 +119,7 @@ def _mcap_handle(path: Path) -> Any:
         except ImportError as exc:
             handle.close()
             raise ImportError(
-                "reading an .mcap.zstd needs zstandard; install requirements.txt"
+                "reading an .mcap.zstd needs zstandard; pip install -e './evader-py[analyze]'"
             ) from exc
         return zstd.ZstdDecompressor().stream_reader(handle)
     return handle
@@ -134,7 +134,8 @@ def read_mcap(path: Path) -> dict:
         from mcap_ros2.decoder import DecoderFactory
     except ImportError as exc:
         raise ImportError(
-            "reading an .mcap needs mcap and mcap-ros2-support; install requirements.txt"
+            "reading an .mcap needs mcap and mcap-ros2-support; "
+            "pip install -e './evader-py[analyze]'"
         ) from exc
 
     factory = DecoderFactory()
@@ -189,7 +190,8 @@ def iter_mcap_images(
         from mcap_ros2.decoder import DecoderFactory
     except ImportError as exc:
         raise ImportError(
-            "reading an .mcap needs mcap, mcap-ros2-support, and numpy; install requirements.txt"
+            "reading an .mcap needs mcap, mcap-ros2-support, and numpy; "
+            "pip install -e './evader-py[analyze]'"
         ) from exc
 
     keep_every = max(1, int(stride))

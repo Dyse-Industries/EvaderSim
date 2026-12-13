@@ -28,13 +28,6 @@ except ImportError:
     sys.modules.setdefault("evader_interfaces", ModuleType("evader_interfaces"))
     sys.modules["evader_interfaces.msg"] = _msg_mod
 
-if "evader_msg_io" not in sys.modules:
-    _io_mod = ModuleType("evader_msg_io")
-    _io_mod.Ros2OdomPub = MagicMock()  # type: ignore[attr-defined]
-    _io_mod.Ros2TrackStatusPub = MagicMock()  # type: ignore[attr-defined]
-    _io_mod.YawOdom = MagicMock()  # type: ignore[attr-defined]
-    sys.modules["evader_msg_io"] = _io_mod
-
 from evader_estimation.ugv_estimator import UgvEstimator
 from evader_py.estimation.track import RoverTrack, TrackConfig
 
@@ -62,7 +55,8 @@ def _make_estimator(start_ns: int = 1_000_000_000) -> tuple[UgvEstimator, _FakeC
     clock = _FakeClock(start_ns)
     node.get_clock = lambda: clock  # type: ignore[method-assign]
     node.get_logger = lambda: MagicMock()  # type: ignore[method-assign]
-    node.command = np.zeros(2)
+    node.rover_command = (0.0, 0.0)
+    node.bore_cam_geometry = object()
     node.geometry = object()
     node.layout = object()
     node.beacon_height = 0.2

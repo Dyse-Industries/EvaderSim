@@ -1,4 +1,4 @@
-# Camera mounts on the UAV, simulation. Taken from sim/assets/models/iris_downcam/model.sdf
+# Camera mounts on the UAV, simulation. The bore IR pose matches the quad URDF.
 # (downcam_link pose 0 0 -0.05, pitched 90 deg down). Optical frame: x image right,
 # y image down, z along the view. Quaternion is optical -> uav/base_link (FLU).
 bore_ir:

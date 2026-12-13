@@ -80,6 +80,7 @@ def test_sweep_build_cases_pins_and_shuffle() -> None:
     assert {c.rover for c in cases} == {"evadersim_rover_heavy"}
     assert {c.world for c in cases} == {"offroad_drive"}
     assert {c.quad_alt_setpoint_track for c in cases} == {14.0}
+    assert {c.quad_alt_setpoint_coast for c in cases} == {14.0}
     assert {c.lighting for c in cases} == {"cave"}
 
     ns_shuf = parser.parse_args(
@@ -101,6 +102,9 @@ def test_sweep_case_name_includes_alt_and_lighting() -> None:
         )
     )[0]
     assert "air_ground" in base.case_name()
+    assert base.quad_alt_setpoint_track == 20.0
+    assert base.quad_alt_setpoint_coast == 20.0
+    assert "alt20" in base.case_name()
     varied = cli.build_sweep_scenarios(
         parser.parse_args(
             [
@@ -119,28 +123,53 @@ def test_sweep_case_name_includes_alt_and_lighting() -> None:
         )
     )[0]
     assert "alt14" in varied.case_name()
+    assert varied.quad_alt_setpoint_coast == 14.0
     assert "ultra-bright" in varied.case_name()
+
+
+def test_alt_pair_and_equal_grid() -> None:
+    """One --alt value sets both setpoints. Two values set track, then coast. --alts sets both equal."""
+    parser = cli.build_parser()
+    narrow = ["--shapes", "rectangle", "--sizes", "small", "--speeds", "slow"]
+    pair = cli.build_sweep_scenarios(parser.parse_args(["sweep", "--alt", "14", "18", *narrow]))
+    assert {(c.quad_alt_setpoint_track, c.quad_alt_setpoint_coast) for c in pair} == {(14.0, 18.0)}
+    assert "alt14c18" in pair[0].case_name()
+    grid = cli.build_sweep_scenarios(parser.parse_args(["sweep", "--alts", "12", "16", *narrow]))
+    assert {(c.quad_alt_setpoint_track, c.quad_alt_setpoint_coast) for c in grid} == {
+        (12.0, 12.0),
+        (16.0, 16.0),
+    }
+
+
+def test_alt_rejects_three_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """--alt accepts one altitude or a track/coast pair."""
+    sim_dir = _make_sim_dir(tmp_path)
+    monkeypatch.setenv("EVADERSIM_SIM_DIR", str(sim_dir))
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["sim", "--alt", "14", "18", "20"])
+    assert exc.value.code == 2
 
 
 def test_sweep_worlds_exist() -> None:
     """Every sweep world has a file whose world name is its stem."""
+    from evadersim_py.paths import assets_dir
+
     for world in cli.SWEEP_WORLDS:
-        text = (SIM_DIR / "assets" / "worlds" / f"{world}.sdf").read_text(encoding="utf-8")
+        text = (assets_dir() / "worlds" / f"{world}.sdf").read_text(encoding="utf-8")
         assert f'<world name="{world}">' in text
 
 
 def test_compose_service_invariants() -> None:
-    """Verify compose invariants for gz-controls, notebook, and manifest images."""
+    """sim, companion, and test are the stack, on evader:gazebo and evader:ros."""
     services = yaml.safe_load((SIM_DIR / "compose.yaml").read_text(encoding="utf-8"))["services"]
-    # gz-controls must run in every sim mode (no profile) so --lighting applies everywhere.
-    assert "profiles" not in services["gz-controls"]
-    # notebook must define its Jupyter command and healthcheck.
-    assert "jupyter notebook" in services["notebook"]["command"]
-    assert "healthcheck" in services["notebook"]
-    # Manifest image names match companion, test, and analysis services.
-    images = {services[name]["image"] for name in ("companion", "test", "analysis")}
+    assert services["sim"]["image"] == "evader:gazebo"
+    assert services["companion"]["image"] == "evader:ros"
+    assert services["test"]["image"] == "evader:ros"
+    assert services["analyze"]["image"] == "evader:py"
+    assert "profiles" not in services["sim"]
+    assert "profiles" not in services["companion"]
     source = Path(runtime.__file__).read_text(encoding="utf-8")
-    for image in images:
+    for image in ("evader:ros", "evader:py", "evader:gazebo"):
         assert f'"{image}"' in source
 
 

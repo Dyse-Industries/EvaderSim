@@ -135,14 +135,17 @@ class Scenario:
         alt_setpoints: list[tuple[float, float]] | None = None,
         goals: tuple[dict[str, Any], ...] = (),
     ) -> Iterator[Scenario]:
-        """Generate all combinations: rovers, then lighting, then altitudes, then worlds."""
+        """Generate worlds, then altitude pairs, then lighting, then rovers.
+
+        ``name`` stays ``track`` so the hard-coded runner can execute each case.
+        """
         alt_setpoints = alt_setpoints or [(20.0, 20.0)]
         for world in worlds:
             for track_alt, coast_alt in alt_setpoints:
                 for light in lighting:
                     for rover in rovers:
                         yield cls(
-                            name=f"{rover}_{world}_{light}_{track_alt}_{coast_alt}",
+                            name="track",
                             rover=rover,
                             world=world,
                             lighting=light,

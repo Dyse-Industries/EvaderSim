@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "evader-interfaces"
+version = "0.1.0"
+description = "evader_msg_io helpers for the evader_interfaces messages."
+requires-python = ">=3.12"
+
+[tool.setuptools]
+packages = ["evader_msg_io"]

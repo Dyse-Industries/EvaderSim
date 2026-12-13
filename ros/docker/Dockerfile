@@ -51,6 +51,7 @@ RUN apt-get update \
         ros-jazzy-mavros \
         ros-jazzy-mavros-msgs \
         ros-jazzy-robot-state-publisher \
+        ros-jazzy-ros-gz-bridge \
         ros-jazzy-rosbag2-storage-mcap \
         ros-jazzy-rqt \
         ros-jazzy-rqt-common-plugins \
@@ -70,30 +71,41 @@ RUN geographiclib-get-geoids egm96-5
 
 COPY --from=mavlink-router /usr/local/bin/mavlink-routerd /usr/local/bin/mavlink-routerd
 
-# Debian marks the system Python as externally managed. The node interpreter is
-# the venv below. PYTHONPATH points at the project directory: evader_py is its child.
+# Debian marks the system Python as externally managed. Node entry points use
+# `env python`, which is this venv. rclpy comes from the ROS setup the entrypoint sources.
 ENV RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
     PIP_BREAK_SYSTEM_PACKAGES=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PYTHONPATH=/opt/evader-py/src
+    GZ_PARTITION=evader
 
 COPY ros/src /ws/src
 RUN . /opt/ros/jazzy/setup.sh \
  && cd /ws \
  && pip3 install --no-cache-dir 'xacro==2.1.2' \
- && colcon build --merge-install --install-base /opt/evader \
+ && colcon build --merge-install --symlink-install --install-base /opt/evader \
         --cmake-args -DCMAKE_BUILD_TYPE=Release \
  && rm -rf /ws/build /ws/log
 
-# Companion interpreter: evader-py and its pinned numpy and OpenCV, nothing from the
-# notebook requirements.txt. OpenCV comes from pip, not apt: Ubuntu 24.04 ships 4.6,
-# whose solveP3P misses the beacon points (4.13 or newer is needed).
-# --system-site-packages keeps the apt modules on the path; the venv's numpy and cv2
-# come first. rclpy is added by the ROS setup the entrypoint sources.
-COPY evader-py /opt/evader-py
+# Companion interpreter: evader-py, evadersim-py, and their pinned numpy and OpenCV.
+# OpenCV comes from pip, not apt: Ubuntu 24.04 ships 4.6, whose solveP3P misses the
+# beacon points (4.13 or newer is needed). --system-site-packages keeps the apt
+# modules on the path; the venv's numpy and cv2 come first.
+COPY evader-py /tmp/evader-py
+COPY sim/evadersim-py /tmp/evadersim-py
 RUN python3 -m venv --system-site-packages /opt/.venv \
- && /opt/.venv/bin/pip install --no-cache-dir -e '/opt/evader-py[test]' \
- && sha256sum /opt/evader-py/pyproject.toml | awk '{print $1}' > /opt/evader/.evader-py-pyproject-fp
+ && /opt/.venv/bin/pip install --no-cache-dir '/tmp/evader-py[test]' /tmp/evadersim-py \
+ && /opt/.venv/bin/python - <<'PY'
+import os
+from pathlib import Path
+import evadersim_py
+src = Path(evadersim_py.__file__).resolve().parent / "assets"
+os.makedirs("/opt/evadersim", exist_ok=True)
+link = Path("/opt/evadersim/assets")
+if link.is_symlink() or link.exists():
+    link.unlink()
+link.symlink_to(src, target_is_directory=True)
+PY
+RUN rm -rf /tmp/evader-py /tmp/evadersim-py
 
 # Default interpreter. #!/usr/bin/env python follows PATH.
 ENV VIRTUAL_ENV=/opt/.venv \
@@ -112,12 +124,13 @@ RUN if [ "$USER_UID" != 0 ]; then \
       && apt-get install -y --no-install-recommends sudo \
       && printf '%s ALL=(root) NOPASSWD:ALL\n' "$USERNAME" > "/etc/sudoers.d/$USERNAME" \
       && chmod 0440 "/etc/sudoers.d/$USERNAME" \
-      && chown -R "$USER_UID:$USER_GID" /opt/.venv /opt/evader /opt/evader-py \
+      && chown -R "$USER_UID:$USER_GID" /opt/.venv /opt/evader \
       && rm -rf /var/lib/apt/lists/*; \
     fi
 
 COPY ros/docker/entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+COPY ros/docker/companion-healthy /usr/local/bin/companion-healthy
+RUN chmod +x /entrypoint.sh /usr/local/bin/companion-healthy
 
 USER ${USERNAME}
 # Docker USER does not export USER. The ide image and rebuild-from-container

@@ -6,7 +6,7 @@ Parameter studies belong in the notebook for that model. Do not fit them anywher
 
 ## Running (`analysis/notebooks/`)
 
-Start Jupyter in Docker: `cd sim && docker compose --profile notebook up notebook`, then open the `http://127.0.0.1:8888/` URL with the token printed in its log (see [`../documentation/compose.md`](../documentation/compose.md)).
+Start Jupyter with `evadersim notebook start`, then open http://127.0.0.1:8888/ (see [`../documentation/compose.md`](../documentation/compose.md)).
 
 Recorded-run cells use `evader_py.host.replay_io`: `describe_runs()` lists analyzed runs, `pick_run()` takes the newest (or a given stamp), `describe_stats()` prints that model's stats, `describe_config()` prints the companion `sim.yaml` blocks, and `describe_bag()` prints the bag `source.json` names.
 
@@ -18,5 +18,6 @@ Recorded-run cells use `evader_py.host.replay_io`: `describe_runs()` lists analy
 | `estimator.ipynb` | `evader_py.estimation.car_dynamics`, `ekf`, `ekf_measurement` |
 | `ground.ipynb` | `evader_py.estimation.ground` |
 | `follow.ipynb` | `evader_py.guidance.viewing_follow` |
+| `waypoint.ipynb` | `evader_py.vehicles.rover`, `evader_py.goals` |
 
 Host commands that read bags without starting the sim are the `evader` CLI in [`../evader-py/README.md`](../evader-py/README.md#the-evader-command).

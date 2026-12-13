@@ -19,6 +19,7 @@ from evader_guidance.goal_server_base import Outcome, Stop
 from evader_guidance.mavros_core import VehicleMavrosClient
 from evader_guidance.ugv_goal_server import UgvGoalServer
 from evader_interfaces.action import DriveTrajectory
+from evader_py.goals import GoalBuilder, enu_drive
 from evader_py.guidance.playback import playback_schedule
 
 
@@ -256,6 +257,24 @@ class UgvGoalTest(unittest.TestCase):
         _link(node.ugv, connected=True, armed=True)
         node._on_rc(held)
         self.assertEqual(calls, [True])
+
+    def test_track_rectangle_and_seed0_asterisk_are_accepted(self) -> None:
+        """The default track paths are commands. The shape does not have to be exact."""
+        node = self.node
+        pose = {"n": 3.0, "e": 0.0, "yaw_deg": 0.0}
+        for shape in ("rectangle", "asterisk"):
+            goals = GoalBuilder.guidance(shape, "small", "nominal", pose=pose, seed=0)
+            trajectory = next(
+                goal["content"]["trajectory"] for goal in goals if goal["name"] == "drive_path"
+            )
+            east, north, speeds, course = enu_drive(pose, trajectory, float(trajectory[0][2]))
+            goal = DriveTrajectory.Goal()
+            goal.x, goal.y, goal.v = east, north, speeds
+            goal.initial_course_rad = course
+            with self.subTest(shape=shape):
+                node.release()
+                self.assertEqual(node._on_goal(goal), GoalResponse.ACCEPT)
+                self.assertTrue(node.is_busy())
 
 
 def _rc(steer: int, throttle: int) -> RCIn:

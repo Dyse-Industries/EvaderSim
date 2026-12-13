@@ -1,9 +1,7 @@
-# Simulation images.
+# evader:gazebo. ArduPilot SITL, Gazebo Harmonic, and the shared Python packages.
 #
 #   sitl      ArduPilot SITL, Rover and Copter, from a pinned commit.
-#   gazebo    sitl plus Gazebo Harmonic and the ardupilot_gazebo plugin.
-#   bridge    ROS 2 Jazzy ros_gz_bridge for /clock. This image has no Gazebo.
-#   harness   Test image: companion plus Gazebo client and pymavlink (runs evadersim_py).
+#   gazebo    sitl plus Gazebo Harmonic, ardupilot_gazebo, and the Python packages.
 
 FROM ubuntu:24.04 AS sitl
 
@@ -27,10 +25,11 @@ RUN apt-get update \
         rsync \
  && rm -rf /var/lib/apt/lists/*
 
-# waf does not run on Ubuntu 24.04's Python without these. This is not the
-# companion interpreter; that venv is built in ros/docker/Dockerfile.
-RUN python3 -m venv --system-site-packages /opt/venv
-ENV PATH=/opt/venv/bin:$PATH
+# waf does not run on Ubuntu 24.04's Python without these.
+# Same interpreter path as the ROS image.
+RUN python3 -m venv --system-site-packages /opt/.venv
+ENV VIRTUAL_ENV=/opt/.venv \
+    PATH=/opt/.venv/bin:$PATH
 RUN pip install --no-cache-dir \
         dronecan \
         empy==3.3.4 \
@@ -99,49 +98,39 @@ RUN git init /opt/ardupilot_gazebo \
  && cmake -S /opt/ardupilot_gazebo -B /opt/ardupilot_gazebo/build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
  && cmake --build /opt/ardupilot_gazebo/build -j"$(nproc)"
 
+COPY evader-py /tmp/evader-py
+COPY sim/evadersim-py /tmp/evadersim-py
+COPY ros/src/evader_guidance /tmp/evader_guidance
+COPY ros/src/evader_estimation /tmp/evader_estimation
+COPY ros/src/evader_perception /tmp/evader_perception
+COPY ros/src/evader_operator /tmp/evader_operator
+COPY ros/src/evader_interfaces /tmp/evader_interfaces
+COPY ros/src/evader_description/models /opt/evader/share/evader_description/models
+RUN pip install --no-cache-dir \
+        /tmp/evader-py \
+        /tmp/evadersim-py \
+        /tmp/evader_guidance \
+        /tmp/evader_estimation \
+        /tmp/evader_perception \
+        /tmp/evader_operator \
+        /tmp/evader_interfaces \
+ && python - <<'PY'
+import os
+from pathlib import Path
+import evadersim_py
+src = Path(evadersim_py.__file__).resolve().parent / "assets"
+os.makedirs("/opt/evadersim", exist_ok=True)
+link = Path("/opt/evadersim/assets")
+if link.is_symlink() or link.exists():
+    link.unlink()
+link.symlink_to(src, target_is_directory=True)
+PY
+RUN rm -rf /tmp/evader-py /tmp/evadersim-py /tmp/evader_guidance /tmp/evader_estimation \
+        /tmp/evader_perception /tmp/evader_operator /tmp/evader_interfaces
+
 ENV GZ_VERSION=harmonic \
     GZ_SIM_SYSTEM_PLUGIN_PATH=/opt/ardupilot_gazebo/build \
-    GZ_SIM_RESOURCE_PATH=/sim/assets/models:/description/models:/sim/assets/worlds:/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds
-
-
-# Same base digest as the companion image.
-FROM ros:jazzy-ros-base@sha256:5147d3ae250ce754afd399f6bfec15b33dd4e473ca357e30432a3182031bfad6 AS bridge
-
-ARG DEBIAN_FRONTEND=noninteractive
-
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ros-jazzy-ros-gz-bridge \
- && rm -rf /var/lib/apt/lists/*
-
-ENV RMW_IMPLEMENTATION=rmw_fastrtps_cpp
-
-
-# Test image. The field companion image stays without Gazebo or pymavlink.
-# This layer adds the Gazebo client and pymavlink so one process can spawn the car,
-# hold serial 0, and talk to the companion. It runs as root: Gazebo transport from
-# another container is root-only. Compose sets Fast DDS to UDP so that still reaches
-# the companion.
-FROM evader-companion:dev AS harness
-
-USER root
-ARG DEBIAN_FRONTEND=noninteractive
-
-RUN apt-get update \
- && apt-get install -y --no-install-recommends curl gnupg lsb-release \
- && curl -fsSL https://packages.osrfoundation.org/gazebo.gpg \
-        -o /usr/share/keyrings/pkgs-osrf-archive-keyring.gpg \
- && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/pkgs-osrf-archive-keyring.gpg] http://packages.osrfoundation.org/gazebo/ubuntu-stable $(lsb_release -cs) main" \
-        > /etc/apt/sources.list.d/gazebo-stable.list \
- && apt-get update \
- && apt-get install -y --no-install-recommends gz-harmonic \
- && rm -rf /var/lib/apt/lists/*
-
-RUN /opt/.venv/bin/pip install --no-cache-dir pymavlink pyyaml
-
-# Companion leaves ENV USER=<build USERNAME>. gz-transport's default partition is
-# "<hostname>:<user>"; clear that so compose GZ_PARTITION=evader is the only key.
-ENV USER=root \
-    GZ_VERSION=harmonic \
     GZ_PARTITION=evader \
-    GZ_SIM_RESOURCE_PATH=/sim/assets/models:/description/models:/sim/assets/worlds \
-    FASTDDS_BUILTIN_TRANSPORTS=UDPv4
+    ROVER_DESCRIPTION_MODELS=/opt/evader/share/evader_description/models \
+    GZ_SIM_RESOURCE_PATH=/opt/evadersim/assets/models:/opt/evader/share/evader_description/models:/opt/evadersim/assets/worlds:/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds \
+    PYTHONUNBUFFERED=1

@@ -4,7 +4,7 @@ Static simulation content (not Python): Gazebo worlds, Gazebo models (`model://â
 
 ## Worlds (`worlds/`)
 
-`evadersim sim`, `evadersim validate`, and `scripts/run_set.sh` default to `air_ground.sdf`. Compose and `evadersim` take `--world` under `sim/`. File stem must match `<world name>`.
+`evadersim sim`, `evadersim validate`, and `scripts/run_set.sh` default to `air_ground.sdf`. The file stem must match `<world name>`.
 
 | World | Use |
 | :--- | :--- |
@@ -20,11 +20,11 @@ Static simulation content (not Python): Gazebo worlds, Gazebo models (`model://â
 | `mud_box` | Flat mud patch (Fuel texture, PBR) |
 | `Oak tree`, `Pine Tree` | Fuel OpenRobotics trees for `offroad_drive` landmarks |
 
-The rovers (`evadersim_rover`, `evadersim_rover_heavy`) are URDFs in `ros/src/evader_description/models/`, because the companion publishes the same file on `/ugv/robot_description`. `sim/compose.yaml` mounts that folder at `/description/models`, and the spawner creates the rover from `/description/models/<rover_model>/model.urdf` (Gazebo converts URDF on load).
+The rovers (`evadersim_rover`, `evadersim_rover_heavy`) are URDFs in `ros/src/evader_description/models/`, because the companion publishes the same file on `/ugv/robot_description`. The Gazebo image copies that folder to `/opt/evader/share/evader_description/models`, and the spawner creates the rover from `<rover_model>/model.urdf` there (Gazebo converts URDF on load).
 
 ## Parameters (`params/`)
 
-ArduPilot parameter files used by SITL in compose:
+ArduPilot parameter files used by SITL inside `evadersim_py.gz.stack`:
 
 - `ugv.parm`: car vehicle configuration, shared with the field (system id 2, no GPS, no compass).
 - `ugv_sim.parm`: sim only (GPS disabled, arming checks off, servo mapping to the Gazebo plugin).

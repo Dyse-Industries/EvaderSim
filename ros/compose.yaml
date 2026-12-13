@@ -6,7 +6,7 @@
 # without rebuilding the image; its /ws/install overlays the image's /opt/evader.
 
 x-companion: &companion
-  image: evader-companion:dev
+  image: evader:ros
   build: { context: .., dockerfile: ros/docker/Dockerfile, target: companion }
   init: true
 
