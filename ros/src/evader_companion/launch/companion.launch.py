@@ -474,23 +474,23 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument(
                 "record",
-                default_value=_env("RECORD", "true"),
+                default_value=_env("EVADER_ROS_RECORD", "true"),
                 choices=["true", "false"],
                 description="Record a bag of the companion's topics",
             ),
             DeclareLaunchArgument(
                 "bag_dir",
-                default_value=_env("BAG_DIR", "/log"),
+                default_value=_env("EVADER_ROS_BAG_DIR", "/log"),
                 description="Folder for the bag",
             ),
             DeclareLaunchArgument(
                 "bag_stamp",
-                default_value=_env("STAMP", ""),
-                description="Date and time in the bag name; empty uses the time at launch",
+                default_value=_env("EVADER_ORCHESTRATOR_RUN_ID", ""),
+                description="Run id in the bag name; empty uses the time at launch",
             ),
             DeclareLaunchArgument(
                 "rover_model",
-                default_value=_env("ROVER_MODEL", ""),
+                default_value=_env("EVADER_ROS_ROVER_MODEL", ""),
                 description=(
                     "Rover registry name for the detector and estimator "
                     "(evadersim_rover, evadersim_rover_heavy); empty keeps the config's"
@@ -498,7 +498,7 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument(
                 "quad_model",
-                default_value=_env("QUAD_MODEL", ""),
+                default_value=_env("EVADER_ROS_QUAD_MODEL", ""),
                 description=(
                     "Quad description in evader_description (evadersim_quad): published on "
                     "/uav/robot_description and the source of the camera mounts; empty uses "
@@ -507,17 +507,17 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument(
                 "quad_alt_m",
-                default_value=_env("QUAD_ALT_M", ""),
+                default_value=_env("EVADER_ROS_QUAD_ALT_M", ""),
                 description="Track altitude setpoint in meters; empty keeps follow.height_m",
             ),
             DeclareLaunchArgument(
                 "quad_alt_coast_m",
-                default_value=_env("QUAD_ALT_COAST_M", ""),
+                default_value=_env("EVADER_ROS_QUAD_ALT_COAST_M", ""),
                 description="Coast altitude setpoint in meters; empty keeps follow.coast_height_m",
             ),
             DeclareLaunchArgument(
                 "fpv_reliable",
-                default_value=_env("FPV_RELIABLE", "false"),
+                default_value=_env("EVADER_ROS_FPV_RELIABLE", "false"),
                 description="Reliable bore camera feed into the FPV node (operator sim session)",
             ),
             DeclareLaunchArgument(
@@ -528,7 +528,7 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument(
                 "follow_duration_s",
-                default_value=_env("FOLLOW_DURATION_S", "3600.0"),
+                default_value=_env("EVADER_ROS_FOLLOW_DURATION_S", "3600.0"),
                 description="FollowCar duration_s for operator-started follows",
             ),
             LogInfo(msg=["companion: config ", config, " params ", params]),

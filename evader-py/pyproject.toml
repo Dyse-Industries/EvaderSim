@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Algorithms and analysis for evasive guidance."
 requires-python = ">=3.12"
 # OpenCV 4.13 or newer: older solveP3P misses the beacon points.
-dependencies = ["numpy==2.5.5", "scipy==1.16", "opencv-python-headless==5.1.0.95"]
+dependencies = ["numpy==2.5.5", "scipy==1.16", "opencv-python-headless==5.1.0.95", "h5py==3.16.0"]
 
 [project.scripts]
 evader = "evader_py.cli:run"

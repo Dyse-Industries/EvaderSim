@@ -104,7 +104,7 @@ def test_bad_speed_skips_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(orch.subprocess, "run", boom)
     monkeypatch.setattr(orch.subprocess, "Popen", boom)
-    for key in ("CASE", "STAMP", "TEST", "RUN", "EVADER_ORCHESTRATOR_RUN_ID"):
+    for key in ("CASE", "STAMP", "TEST", "RUN", "EVADER_ORCHESTRATOR_RUN_ID", "ROVER_MODEL"):
         monkeypatch.delenv(key, raising=False)
     scenario = Scenario(
         name="track",

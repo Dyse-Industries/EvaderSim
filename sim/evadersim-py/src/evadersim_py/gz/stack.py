@@ -12,7 +12,12 @@ from pathlib import Path
 from typing import Any
 
 from evadersim_py.gz.startup import boot, gz_world_up, spawn, wait_for, world_from_env
-from evadersim_py.paths import CONTAINER_ASSETS, require_run_directory
+from evadersim_py.paths import (
+    CONTAINER_ASSETS,
+    GZ_WORLD_LIGHTING,
+    RUN_ID,
+    require_run_directory,
+)
 
 log = logging.getLogger(__name__)
 
@@ -89,7 +94,7 @@ def _start_sitl(run: Path, logs: list[Any], children: list[Any]) -> None:
 
 
 def _start_helpers(run: Path, logs: list[Any], children: list[Any], world_name: str) -> None:
-    stamp = os.environ.get("STAMP") or time.strftime("%Y-%m-%d_%H-%M-%S")
+    stamp = os.environ.get(RUN_ID, "").strip() or time.strftime("%Y-%m-%d_%H-%M-%S")
     truth_name = f"truth_{stamp}.jsonl"
     link = run / "truth.jsonl"
     if link.is_symlink() or link.exists():
@@ -119,7 +124,7 @@ def _start_helpers(run: Path, logs: list[Any], children: list[Any], world_name: 
         "--port",
         "8091",
     ]
-    lighting = os.environ.get("WORLD_LIGHTING", "")
+    lighting = os.environ.get(GZ_WORLD_LIGHTING, "")
     if lighting in _LIGHTING:
         controls += ["--lighting", lighting]
     _popen(run, logs, children, controls, "gz_controls.log")

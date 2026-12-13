@@ -18,7 +18,7 @@ Frames: `base_link` is the beacon frame and the frame the estimator publishes (`
 | Model | What it is |
 | --- | --- |
 | `evadersim_rover` | 1/8 scale Ackermann rover with the 4-LED shared-edge beacon. Steering on servo 1, throttle on servo 3 (`fdm_port_in` 9012, `lock_step` 0). Chassis, mass and wheel values are placeholders, not measured. |
-| `evadersim_rover_heavy` | Synthetic heavier, slower variant: larger chassis, 0.30 m LED pitch, reduced drive gains. Not measured. Select it with `ROVER_MODEL=evadersim_rover_heavy`. |
+| `evadersim_rover_heavy` | Synthetic heavier, slower variant: larger chassis, 0.30 m LED pitch, reduced drive gains. Not measured. Select it with `EVADER_ORCHESTRATOR_ROVER_MODEL=evadersim_rover_heavy`. |
 
 The rover dynamics coefficients are not in URDF. They stay in the rover registry (`evader_py.estimation.defaults`), and the same test checks that the registry's LED layout and beacon height match these files.
 
@@ -36,4 +36,4 @@ The frame, rotors, lift-drag, IMU and ArduPilot plugin are ported from ardupilot
 
 The companion publishes it on `/uav/robot_description` (frame prefix `uav/`) with `quad_model:=evadersim_quad`, and then takes the camera mounts from it instead of `config/mounts/sim.yaml`.
 
-Gazebo spawns it like the rover: `evadersim_py.gz.stack` creates model `quad` from `/opt/evader/share/evader_description/models/$QUAD_MODEL/model.urdf` at the world origin, nose north, legs on the ground, and waits for UDP 9002; copter SITL starts after it. The worlds no longer include a quad. Visuals are simple shapes (hub box, arm rods, rotor discs) so RViz and Foxglove can draw them; only the base collision keeps the Iris mesh (Gazebo only).
+Gazebo spawns it like the rover: `evadersim_py.gz.stack` creates model `quad` from `/opt/evader/share/evader_description/models/$EVADER_GZ_QUAD_MODEL/model.urdf` at the world origin, nose north, legs on the ground, and waits for UDP 9002; copter SITL starts after it. The worlds no longer include a quad. Visuals are simple shapes (hub box, arm rods, rotor discs) so RViz and Foxglove can draw them; only the base collision keeps the Iris mesh (Gazebo only).

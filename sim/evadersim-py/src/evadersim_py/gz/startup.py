@@ -17,7 +17,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from evadersim_py.paths import CONTAINER_RESULTS, RUN_ID, run_directory
+from evadersim_py.paths import (
+    CONTAINER_RESULTS,
+    GZ_WORLD_FILE,
+    GZ_WORLD_NAME,
+    RUN_ID,
+    run_directory,
+)
 
 log = logging.getLogger(__name__)
 
@@ -31,11 +37,11 @@ QUAD_NAME = "quad"
 
 
 def world_from_env() -> tuple[str, str]:
-    """``WORLD_NAME`` and ``WORLD_FILE``. Compose sets both."""
-    name = os.environ.get("WORLD_NAME", "").strip()
-    path = os.environ.get("WORLD_FILE", "").strip()
+    """``EVADER_GZ_WORLD_NAME`` and ``EVADER_GZ_WORLD_FILE``. Compose sets both."""
+    name = os.environ.get(GZ_WORLD_NAME, "").strip()
+    path = os.environ.get(GZ_WORLD_FILE, "").strip()
     if not name or not path:
-        raise SystemExit("WORLD_NAME and WORLD_FILE are required")
+        raise SystemExit(f"{GZ_WORLD_NAME} and {GZ_WORLD_FILE} are required")
     return name, path
 
 
@@ -120,8 +126,8 @@ class Vehicle:
 
 
 VEHICLES = {
-    "quad": Vehicle("QUAD", "evadersim_quad", "0", "quad", 9002, QUAD_SPAWN_Z_M),
-    "rover": Vehicle("ROVER", "evadersim_rover", "3", "rover", 9012),
+    "quad": Vehicle("EVADER_GZ_QUAD", "evadersim_quad", "0", "quad", 9002, QUAD_SPAWN_Z_M),
+    "rover": Vehicle("EVADER_GZ_ROVER", "evadersim_rover", "3", "rover", 9012),
 }
 
 
@@ -160,7 +166,7 @@ def create(world: str, req: str) -> str:
 
 
 def spawn(vehicle: str) -> str:
-    """Create the named vehicle from ``WORLD_NAME`` and ``<ENV>_{MODEL,NORTH,EAST,HEADING}``."""
+    """Create the named vehicle from ``EVADER_GZ_WORLD_NAME`` and ``<ENV>_{MODEL,NORTH,EAST,HEADING}``."""
     spec = VEHICLES[vehicle]
     model = os.environ.get(f"{spec.env}_MODEL", spec.default_model)
     pose = {
@@ -319,19 +325,19 @@ def main(argv: list[str] | None = None) -> int:
     w = sub.add_parser("wait")
     w.set_defaults(func=_cmd_wait)
     w.add_argument("kind", choices=["gz", "gz-ready", "stack", "tcp", "udp"])
-    w.add_argument("--world", default=os.environ.get("WORLD_NAME", ""))
+    w.add_argument("--world", default=os.environ.get(GZ_WORLD_NAME, ""))
     w.add_argument("--host", default="127.0.0.1")
     w.add_argument("--port", type=int)
     w.add_argument("--timeout", type=float, default=300)
 
     s = sub.add_parser("serve")
     s.set_defaults(func=_cmd_serve)
-    s.add_argument("--world", default=os.environ.get("WORLD_NAME", ""))
-    s.add_argument("--world-file", default=os.environ.get("WORLD_FILE", ""))
+    s.add_argument("--world", default=os.environ.get(GZ_WORLD_NAME, ""))
+    s.add_argument("--world-file", default=os.environ.get(GZ_WORLD_FILE, ""))
 
     h = sub.add_parser("hold-serial0")
     h.set_defaults(func=_cmd_hold_serial0)
-    h.add_argument("--world", default=os.environ.get("WORLD_NAME", ""))
+    h.add_argument("--world", default=os.environ.get(GZ_WORLD_NAME, ""))
     h.add_argument("--quad", default="tcp:127.0.0.1:5760")
     h.add_argument("--rover", default="tcp:127.0.0.1:5770")
 

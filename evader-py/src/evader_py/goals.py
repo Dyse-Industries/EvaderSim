@@ -94,7 +94,15 @@ class GoalBuilder:
             {
                 "name": "drive_path",
                 "timestamp": 0.0,
-                "content": {"trajectory": trajectory},
+                "content": {
+                    "trajectory": trajectory,
+                    "shape": shape,
+                    "size_label": size_label,
+                    "speed_label": speed_label,
+                    "size_m": size_m,
+                    "speed_mps": speed_mps,
+                    "seed": seed,
+                },
             },
         )
 

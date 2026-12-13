@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 _ERROR_TOKENS = ("ERROR", "Traceback", "died", "ModuleNotFoundError")
+_RUN_LOGS = ("gz.log", "copter.log", "rover.log", "truth.log")
 
 
 def _run_text(cmd: list[str], cwd: Path | None = None, timeout: float = 3.0) -> str:
@@ -29,39 +30,28 @@ def _iso_mtime(path: Path) -> str:
 
 
 def _sim_runs(results_dir: Path, tail: int) -> list[str]:
-    if not results_dir.is_dir():
+    runs_dir = results_dir / "runs"
+    if not runs_dir.is_dir():
         return ["(none)"]
-    candidates: list[Path] = []
-    for child in results_dir.iterdir():
-        if not child.is_dir():
-            continue
-        if (child / "truth.jsonl").exists() or (child / "companion").is_dir():
-            candidates.append(child)
-        else:
-            candidates.extend(sub for sub in child.iterdir() if sub.is_dir())
+    candidates = [child for child in runs_dir.iterdir() if child.is_dir()]
     candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
 
     lines: list[str] = []
     for run_dir in candidates[:tail]:
-        companion_dir = run_dir / "companion"
-        log_file = run_dir / "companion.log"
-        if not log_file.is_file():
-            log_file = companion_dir / "companion.log"
+        present = [name for name in _RUN_LOGS if (run_dir / name).is_file()]
         bag_count = sum(
             1 for p in run_dir.iterdir() if p.is_dir() and (p / "metadata.yaml").is_file()
         )
-        if companion_dir.is_dir():
-            bag_count += sum(
-                1 for p in companion_dir.iterdir() if p.is_dir() and (p / "metadata.yaml").is_file()
-            )
+        logs = ",".join(name.removesuffix(".log") for name in present) or "none"
         lines.append(
             f"{run_dir.relative_to(results_dir)}  [{_iso_mtime(run_dir)}]  "
-            f"truth={(run_dir / 'truth.jsonl').exists()}  log={log_file.is_file()}  bags={bag_count}"
+            f"truth={(run_dir / 'truth.jsonl').exists()}  logs={logs}  bags={bag_count}"
         )
-        if log_file.is_file():
-            log_lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
-            for err in [ln for ln in log_lines if any(tok in ln for tok in _ERROR_TOKENS)][-5:]:
-                lines.append(f"  ! {err}")
+        for name in present:
+            log_lines = (run_dir / name).read_text(encoding="utf-8", errors="replace").splitlines()
+            errors = [ln for ln in log_lines if any(tok in ln for tok in _ERROR_TOKENS)]
+            for err in errors[-5:]:
+                lines.append(f"  ! {name}: {err}")
     return lines or ["(none)"]
 
 

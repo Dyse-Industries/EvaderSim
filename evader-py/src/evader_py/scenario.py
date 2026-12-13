@@ -3,20 +3,16 @@
 from __future__ import annotations
 
 import json
-import math
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, field
 from itertools import product
 from typing import Any
 
-from evader_py.goals import GoalBuilder
+from evader_py.goals import SWEEP_SHAPES, SWEEP_SIZES, SWEEP_SPEEDS, GoalBuilder
 
 LIGHTING_PRESETS = ("cave", "normal", "ultra-bright")
 SWEEP_ROVER_MODELS = ("evadersim_rover", "evadersim_rover_heavy")
 SWEEP_WORLDS = ("air_ground", "offroad_drive")
-SWEEP_SHAPES = ("rectangle", "triangle", "asterisk")
-SWEEP_SIZES = {"small": 4.0, "medium": 8.0, "large": 12.0}
-SWEEP_SPEEDS = {"slow": 0.8, "nominal": 1.5, "fast": 2.4}
 
 
 def _normalize_goal(item: Any) -> dict[str, Any]:
@@ -27,34 +23,6 @@ def _normalize_goal(item: Any) -> dict[str, Any]:
             "content": dict(item.get("content") or {}),
         }
     return {"name": str(item), "timestamp": 0.0, "content": {}}
-
-
-def points_from_shape(shape: str, size_m: float, seed: int) -> list[tuple[float, float]]:
-    """Generate points for a shape with a given size and seed."""
-    if shape == "rectangle":
-        return [
-            (size_m / 2.0, size_m / 2.0),
-            (-size_m / 2.0, size_m / 2.0),
-            (-size_m / 2.0, -size_m / 2.0),
-            (size_m / 2.0, -size_m / 2.0),
-        ]
-    elif shape == "triangle":
-        return [
-            (0.0, size_m),
-            (-size_m / 2.0, -size_m / 2.0),
-            (size_m / 2.0, -size_m / 2.0),
-        ]
-    elif shape == "asterisk":
-        return [
-            (0.0, size_m),
-            (-size_m / 2.0, size_m / 2.0),
-            (size_m / 2.0, size_m / 2.0),
-            (0.0, 0.0),
-            (-size_m / 2.0, -size_m / 2.0),
-            (size_m / 2.0, -size_m / 2.0),
-        ]
-    else:
-        raise ValueError(f"unknown shape: {shape!r}")
 
 
 @dataclass(frozen=True)
@@ -143,49 +111,6 @@ class Scenario:
             elif name:
                 parts.append(name)
         return "__".join(parts) or self.name
-
-    @staticmethod
-    def guidance_goals(
-        shape: str,
-        size_label: str,
-        speed_label: str,
-        pose: dict[str, float] | None = None,
-        seed: int = 0,
-    ) -> tuple[dict[str, Any], ...]:
-        """Build the (follow, drive_path) goal tuple with a feasible [x, y, v] trajectory."""
-        size_m = SWEEP_SIZES[size_label]
-        speed_mps = SWEEP_SPEEDS[speed_label]
-
-        origin_n = float((pose or {}).get("n", 0.0))
-        origin_e = float((pose or {}).get("e", 0.0))
-        pts = points_from_shape(pose, shape, size_m, seed)
-
-        pts = [(origin_n + x, origin_e + y) for x, y in pts]
-
-        trajectory = [[x, y, speed_mps] for x, y in pts]
-        return (
-            {"name": "follow", "timestamp": 0.0, "content": {}},
-            {
-                "name": "drive_path",
-                "timestamp": 0.0,
-                "content": {"trajectory": trajectory},
-            },
-        )
-
-    @staticmethod
-    def launch_land_goals(*, z_m: float, hold_s: float = 0.0) -> tuple[dict[str, Any], ...]:
-        """One HoverAt. The quad server launches and leaves the quad hovering."""
-        if not math.isfinite(z_m) or z_m <= 0.0:
-            raise ValueError(f"launch height must be positive, got {z_m}")
-        if not math.isfinite(hold_s) or hold_s < 0.0:
-            raise ValueError(f"hold_s must be non-negative, got {hold_s}")
-        return (
-            {
-                "name": "hover_at",
-                "timestamp": 0.0,
-                "content": {"z": z_m, "hold_s": hold_s},
-            },
-        )
 
     @classmethod
     def sweep_walr(

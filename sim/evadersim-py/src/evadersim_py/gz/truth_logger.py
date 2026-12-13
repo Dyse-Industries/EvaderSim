@@ -4,7 +4,7 @@ Also republishes the quad and rover poses on Gazebo topics the clock bridge turn
 into ROS, so Foxglove can draw where each vehicle has been. The world frame is ENU,
 the same frame as the companion map.
 
-python3 -m evadersim_py.truth_logger --world air_ground --out results/runs/<id>/truth_<id>.jsonl
+python3 -m evadersim_py.gz.truth_logger --world air_ground --out results/runs/<id>/truth_<id>.jsonl
 """
 
 import argparse

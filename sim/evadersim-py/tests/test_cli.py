@@ -106,6 +106,7 @@ def test_sweep_case_name_includes_alt_and_lighting() -> None:
     assert base.quad_alt_setpoint_track == 20.0
     assert base.quad_alt_setpoint_coast == 20.0
     assert "alt20" in base.case_name()
+    assert "rectangle_medium_nominal" in base.case_name()
     varied = cli.build_sweep_scenarios(
         parser.parse_args(
             [
@@ -177,19 +178,29 @@ def test_compose_service_invariants() -> None:
 def test_status_forwards_output_and_errors(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Verify status forwards native output and includes recent companion.log errors."""
+    """Status lists results/runs and errors from gz, copter, rover, and truth logs."""
     from types import SimpleNamespace
 
     from evadersim_py import cli, status
 
-    run_dir = tmp_path / "results" / "sim" / "session"
-    (run_dir / "companion").mkdir(parents=True)
+    run_dir = tmp_path / "results" / "runs" / "session"
+    run_dir.mkdir(parents=True)
     (run_dir / "truth.jsonl").write_text("{}\n", encoding="utf-8")
-    (run_dir / "companion" / "companion.log").write_text("ERROR boom\n", encoding="utf-8")
+    (run_dir / "gz.log").write_text("ERROR boom\n", encoding="utf-8")
+    (run_dir / "copter.log").write_text("ready\n", encoding="utf-8")
+    (run_dir / "rover.log").write_text("ready\n", encoding="utf-8")
+    (run_dir / "truth.log").write_text("Traceback (most recent call last):\n", encoding="utf-8")
+    old = tmp_path / "results" / "sim" / "session" / "companion"
+    old.mkdir(parents=True)
+    (old / "companion.log").write_text("ERROR stale\n", encoding="utf-8")
 
     monkeypatch.setattr(status, "_run_text", lambda *a, **kw: "unavailable")
     cli._cmd_status(tmp_path, SimpleNamespace(tail=3))
     out = capsys.readouterr().out
     assert "Git\n" in out
-    assert "sim/session" in out
-    assert "! ERROR boom" in out
+    assert "runs/session" in out
+    assert "logs=gz,copter,rover,truth" in out
+    assert "! gz.log: ERROR boom" in out
+    assert "! truth.log: Traceback (most recent call last):" in out
+    assert "sim/session" not in out
+    assert "ERROR stale" not in out

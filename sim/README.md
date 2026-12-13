@@ -140,7 +140,7 @@ Waits use the sim clock. A clock that does not advance for 30 s of wall time end
 
 Launch, latch, and track also stop at `boot` when the Gazebo world, rover plugin port 9012, or either MAVLink TCP port does not come up, and at `health` when `/companion/health` is not ok within 180 s. An unrecognized goal name stops at `unknown_goal:<name>`. An exception is stored in `error` and the run fails. These three procedures record `rtf`, `sim_span_s`, and `wall_span_s` from `truth.jsonl` over the procedure wall clock. A short or non-positive span stores `rtf_error` and leaves the result unchanged. `MIN_EXPECTED_RTF` sets `rtf_fail` when `rtf` is below that floor, including when `stage` is `done`.
 
-A procedure that omits altitude, lighting, or a sweep path clears `QUAD_ALT_M`, `QUAD_ALT_COAST_M`, `WORLD_LIGHTING`, and the `SWEEP_*` variables, so the next procedure in the same process does not inherit them. Each prepare writes a new directory `results/runs/<id>/` and sets `STAMP` to that id, so the bag directory and `truth_<id>.jsonl` share it. The follow law uses the track altitude. The coast altitude is stored on the quad goal server and the setpoint controller.
+A procedure that omits altitude, lighting, or a sweep path clears `EVADER_ORCHESTRATOR_QUAD_ALT_M`, `EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M`, `EVADER_ORCHESTRATOR_WORLD_LIGHTING`, and the `EVADER_ORCHESTRATOR_SWEEP_*` variables, so the next procedure in the same process does not inherit them. Each prepare writes a new directory `results/runs/<id>/`. The bag directory and `truth_<id>.jsonl` use that id. The follow law uses the track altitude. The coast altitude is stored on the quad goal server and the setpoint controller.
 
 ### smoke
 

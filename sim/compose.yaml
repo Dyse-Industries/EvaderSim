@@ -5,30 +5,31 @@
 
 name: sim
 
-x-runtime: &runtime
+x-run: &run
   PYTHONUNBUFFERED: "1"
   EVADER_ORCHESTRATOR_PROC_ID: ${EVADER_ORCHESTRATOR_PROC_ID:-sim}
-  STAMP: ${STAMP:-}
   EVADER_ORCHESTRATOR_RUN_ID: ${EVADER_ORCHESTRATOR_RUN_ID:-}
-  WORLD_FILE: ${WORLD_FILE:-/opt/evadersim/assets/worlds/air_ground.sdf}
-  WORLD_NAME: ${WORLD_NAME:-air_ground}
-  WORLD_LIGHTING: ${WORLD_LIGHTING:-}
-  ROVER_NORTH: ${ROVER_NORTH:-3}
-  ROVER_EAST: ${ROVER_EAST:-0}
-  ROVER_HEADING: ${ROVER_HEADING:-0}
-  ROVER_MODEL: ${ROVER_MODEL:-evadersim_rover}
-  QUAD_MODEL: ${QUAD_MODEL:-evadersim_quad}
-  QUAD_ALT_M: ${QUAD_ALT_M:-}
-  QUAD_ALT_COAST_M: ${QUAD_ALT_COAST_M:-}
-  RECORD: ${RECORD:-true}
-  FOLLOW_DURATION_S: ${FOLLOW_DURATION_S:-3600.0}
-  FPV_RELIABLE: ${FPV_RELIABLE:-false}
-  BAG_DIR: ${BAG_DIR:-}
-  SWEEP_SHAPE: ${SWEEP_SHAPE:-}
-  SWEEP_SIZE_M: ${SWEEP_SIZE_M:-}
-  SWEEP_SPEED_MPS: ${SWEEP_SPEED_MPS:-}
-  SWEEP_SEED: ${SWEEP_SEED:-}
+
+x-gz: &gz
+  EVADER_GZ_WORLD_FILE: ${EVADER_ORCHESTRATOR_WORLD_FILE:-/opt/evadersim/assets/worlds/air_ground.sdf}
+  EVADER_GZ_WORLD_NAME: ${EVADER_ORCHESTRATOR_WORLD_NAME:-air_ground}
+  EVADER_GZ_WORLD_LIGHTING: ${EVADER_ORCHESTRATOR_WORLD_LIGHTING:-}
+  EVADER_GZ_ROVER_NORTH: ${EVADER_ORCHESTRATOR_ROVER_NORTH:-3}
+  EVADER_GZ_ROVER_EAST: ${EVADER_ORCHESTRATOR_ROVER_EAST:-0}
+  EVADER_GZ_ROVER_HEADING: ${EVADER_ORCHESTRATOR_ROVER_HEADING:-0}
+  EVADER_GZ_ROVER_MODEL: ${EVADER_ORCHESTRATOR_ROVER_MODEL:-evadersim_rover}
+  EVADER_GZ_QUAD_MODEL: ${EVADER_ORCHESTRATOR_QUAD_MODEL:-evadersim_quad}
   GZ_PARTITION: evader
+
+x-ros-env: &ros-env
+  EVADER_ROS_BAG_DIR: ${EVADER_ORCHESTRATOR_BAG_DIR:-}
+  EVADER_ROS_RECORD: ${EVADER_ORCHESTRATOR_RECORD:-true}
+  EVADER_ROS_FOLLOW_DURATION_S: ${EVADER_ORCHESTRATOR_FOLLOW_DURATION_S:-3600.0}
+  EVADER_ROS_FPV_RELIABLE: ${EVADER_ORCHESTRATOR_FPV_RELIABLE:-false}
+  EVADER_ROS_ROVER_MODEL: ${EVADER_ORCHESTRATOR_ROVER_MODEL:-}
+  EVADER_ROS_QUAD_MODEL: ${EVADER_ORCHESTRATOR_QUAD_MODEL:-}
+  EVADER_ROS_QUAD_ALT_M: ${EVADER_ORCHESTRATOR_QUAD_ALT_M:-}
+  EVADER_ROS_QUAD_ALT_COAST_M: ${EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M:-}
 
 x-ros-build: &ros-build
   context: ..
@@ -50,7 +51,8 @@ services:
     init: true
     ports: ["127.0.0.1:8090:8090", "127.0.0.1:8765:8765"]
     volumes: ["./results:/sim/results"]
-    environment: *runtime
+    environment:
+      <<: [*run, *gz]
     command: ["python", "-m", "evadersim_py.gz.stack"]
     healthcheck:
       test: ["CMD", "python", "-m", "evadersim_py.gz.startup", "wait", "stack", "--timeout", "5"]
@@ -72,9 +74,10 @@ services:
       - "../ros/src:/ws/src:ro"
       - "./results:/sim/results"
     environment:
-      <<: *runtime
+      <<: [*run, *ros-env]
       ROS_DOMAIN_ID: "11"
       FASTDDS_BUILTIN_TRANSPORTS: UDPv4
+      GZ_PARTITION: evader
     command: ["ros2", "launch", "evader_companion", "companion.launch.py", "config:=sim"]
     healthcheck:
       test: ["CMD", "companion-healthy"]
@@ -95,7 +98,7 @@ services:
       companion: { condition: service_healthy }
     volumes: ["./results:/sim/results"]
     environment:
-      <<: *runtime
+      <<: *run
       ROS_DOMAIN_ID: "11"
       FASTDDS_BUILTIN_TRANSPORTS: UDPv4
     command: ["python", "-m", "evadersim_py.scenario_runner"]

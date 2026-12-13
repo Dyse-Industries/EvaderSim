@@ -54,11 +54,17 @@ def test_sim_presets_export_env_and_default_clears_them(
     sim_dir = _make_sim_dir(tmp_path)
     for key in (
         "EVADER_ORCHESTRATOR_RUN_ID",
+        "EVADER_ORCHESTRATOR_QUAD_ALT_M",
+        "EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M",
+        "EVADER_ORCHESTRATOR_WORLD_LIGHTING",
+        "EVADER_ORCHESTRATOR_ROVER_MODEL",
+        "EVADER_ORCHESTRATOR_WORLD_NAME",
         "QUAD_ALT_M",
         "QUAD_ALT_COAST_M",
         "WORLD_LIGHTING",
         "ROVER_MODEL",
         "WORLD_NAME",
+        "STAMP",
     ):
         monkeypatch.delenv(key, raising=False)
     parser = cli.build_parser()
@@ -68,11 +74,12 @@ def test_sim_presets_export_env_and_default_clears_them(
         "sim",
     )
     env = prepare_scenario(sim_dir, preset)
-    assert env["ROVER_MODEL"] == "evadersim_rover_heavy"
-    assert env["WORLD_NAME"] == "offroad_drive"
-    assert env["QUAD_ALT_M"] == "14.0"
-    assert env["QUAD_ALT_COAST_M"] == "14.0"
-    assert env["WORLD_LIGHTING"] == "cave"
+    assert env["EVADER_ORCHESTRATOR_ROVER_MODEL"] == "evadersim_rover_heavy"
+    assert env["EVADER_ORCHESTRATOR_WORLD_NAME"] == "offroad_drive"
+    assert env["EVADER_ORCHESTRATOR_QUAD_ALT_M"] == "14.0"
+    assert env["EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M"] == "14.0"
+    assert env["EVADER_ORCHESTRATOR_WORLD_LIGHTING"] == "cave"
+    assert "STAMP" not in env and "ROVER_MODEL" not in env and "WORLD_NAME" not in env
     saved = json.loads(
         (
             sim_dir / "results" / "runs" / env["EVADER_ORCHESTRATOR_RUN_ID"] / "scenario.json"
@@ -89,14 +96,16 @@ def test_sim_presets_export_env_and_default_clears_them(
     pair_env = prepare_scenario(sim_dir, pair)
     assert pair.quad_alt_setpoint_track == 14.0
     assert pair.quad_alt_setpoint_coast == 18.0
-    assert pair_env["QUAD_ALT_M"] == "14.0"
-    assert pair_env["QUAD_ALT_COAST_M"] == "18.0"
+    assert pair_env["EVADER_ORCHESTRATOR_QUAD_ALT_M"] == "14.0"
+    assert pair_env["EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M"] == "18.0"
 
     monkeypatch.delenv("EVADER_ORCHESTRATOR_RUN_ID", raising=False)
     prepare_scenario(sim_dir, cli._scenario_from_args(sim_dir, parser.parse_args(["sim"]), "sim"))
+    assert "EVADER_ORCHESTRATOR_QUAD_ALT_M" not in os.environ
+    assert "EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M" not in os.environ
+    assert "EVADER_ORCHESTRATOR_WORLD_LIGHTING" not in os.environ
     assert "QUAD_ALT_M" not in os.environ
-    assert "QUAD_ALT_COAST_M" not in os.environ
-    assert "WORLD_LIGHTING" not in os.environ
+    assert "STAMP" not in os.environ
 
 
 def test_dispatch_keeps_every_goal_in_timestamp_order() -> None:
@@ -195,8 +204,7 @@ def test_sweep_dry_run_writes_status_for_every_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A dry-run records each built scenario in sweep.status and does not start compose."""
-    if "STAMP" in os.environ:
-        monkeypatch.setenv("STAMP", os.environ["STAMP"])
+    monkeypatch.delenv("STAMP", raising=False)
     scenarios = build_sweep_scenarios(cli.build_parser().parse_args(_NARROWED_OVERNIGHT))
     assert run_sweep(tmp_path, scenarios, dry_run=True) == 0
     status = (tmp_path / "results" / "sweep.status").read_text(encoding="utf-8")
@@ -219,8 +227,11 @@ def test_prepare_scenario_writes_a_run_directory(
         "TEST",
         "RUN",
         "EVADER_ORCHESTRATOR_RUN_ID",
+        "EVADER_ORCHESTRATOR_QUAD_ALT_M",
+        "EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M",
+        "EVADER_ORCHESTRATOR_WORLD_LIGHTING",
+        "EVADER_ORCHESTRATOR_SWEEP_SHAPE",
         "QUAD_ALT_M",
-        "QUAD_ALT_COAST_M",
         "WORLD_LIGHTING",
         "SWEEP_SHAPE",
     ):
@@ -238,12 +249,13 @@ def test_prepare_scenario_writes_a_run_directory(
         lighting="",
     )
     env = prepare_scenario(tmp_path, base)
-    assert env["ROVER_NORTH"] == "5"
-    assert env["ROVER_MODEL"] == "evadersim_rover"
+    assert env["EVADER_ORCHESTRATOR_ROVER_NORTH"] == "5"
+    assert env["EVADER_ORCHESTRATOR_ROVER_MODEL"] == "evadersim_rover"
     assert env["EVADER_ORCHESTRATOR_PROC_ID"] == "track"
-    assert env["STAMP"] == env["EVADER_ORCHESTRATOR_RUN_ID"]
-    assert "CASE" not in env and "TEST" not in env and "RUN" not in env
-    assert os.environ["ROVER_NORTH"] == "5"
+    assert "STAMP" not in env and "CASE" not in env and "TEST" not in env and "RUN" not in env
+    assert "ROVER_NORTH" not in env and "ROVER_MODEL" not in env
+    assert os.environ["EVADER_ORCHESTRATOR_ROVER_NORTH"] == "5"
+    assert "STAMP" not in os.environ
     run_dir = tmp_path / "results" / "runs" / env["EVADER_ORCHESTRATOR_RUN_ID"]
     assert (run_dir / "scenario.json").is_file()
     assert not (run_dir / "companion").exists()
@@ -267,11 +279,17 @@ def test_prepare_scenario_writes_a_run_directory(
     )
     heavy_env = prepare_scenario(tmp_path, heavy)
     assert heavy_env["EVADER_ORCHESTRATOR_RUN_ID"] != env["EVADER_ORCHESTRATOR_RUN_ID"]
-    assert heavy_env["QUAD_ALT_M"] == "14.0"
-    assert "QUAD_ALT_COAST_M" not in heavy_env
-    assert heavy_env["WORLD_LIGHTING"] == "cave"
-    assert heavy_env["SWEEP_SHAPE"] == "asterisk"
-    assert heavy_env["BAG_DIR"] == f"/sim/results/runs/{heavy_env['EVADER_ORCHESTRATOR_RUN_ID']}"
+    assert heavy_env["EVADER_ORCHESTRATOR_QUAD_ALT_M"] == "14.0"
+    assert "EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M" not in heavy_env
+    assert heavy_env["EVADER_ORCHESTRATOR_WORLD_LIGHTING"] == "cave"
+    assert heavy_env["EVADER_ORCHESTRATOR_SWEEP_SHAPE"] == "asterisk"
+    assert (
+        heavy_env["EVADER_ORCHESTRATOR_BAG_DIR"]
+        == f"/sim/results/runs/{heavy_env['EVADER_ORCHESTRATOR_RUN_ID']}"
+    )
+    assert "STAMP" not in heavy_env and "BAG_DIR" not in heavy_env
+    last_run = (tmp_path / "results" / ".last_run").read_text(encoding="utf-8")
+    assert "STAMP=" not in last_run
 
     saved = json.loads(
         (
@@ -371,8 +389,11 @@ def test_each_scenario_gets_a_new_run_id(tmp_path: Path, monkeypatch: pytest.Mon
         run_dir = tmp_path / "results" / "runs" / env["EVADER_ORCHESTRATOR_RUN_ID"]
         assert (run_dir / "scenario.json").is_file()
         assert not (run_dir / "companion").exists()
-        assert env["BAG_DIR"] == f"/sim/results/runs/{env['EVADER_ORCHESTRATOR_RUN_ID']}"
-        assert env["STAMP"] == env["EVADER_ORCHESTRATOR_RUN_ID"]
+        assert (
+            env["EVADER_ORCHESTRATOR_BAG_DIR"]
+            == f"/sim/results/runs/{env['EVADER_ORCHESTRATOR_RUN_ID']}"
+        )
+        assert "STAMP" not in env and "BAG_DIR" not in env
 
 
 def test_runner_refuses_a_missing_run_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

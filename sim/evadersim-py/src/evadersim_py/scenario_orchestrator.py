@@ -17,7 +17,55 @@ from evader_py.scenario import (
     SWEEP_WORLDS,
     Scenario,
 )
-from evadersim_py.paths import CONTAINER_ASSETS, PROC_ID, RUN_ID, run_directory
+from evadersim_py.paths import (
+    BAG_DIR,
+    CONTAINER_ASSETS,
+    FOLLOW_DURATION_S,
+    FPV_RELIABLE,
+    PROC_ID,
+    QUAD_ALT_COAST_M,
+    QUAD_ALT_M,
+    QUAD_MODEL,
+    RECORD,
+    ROVER_EAST,
+    ROVER_HEADING,
+    ROVER_MODEL,
+    ROVER_NORTH,
+    RUN_ID,
+    SWEEP_SEED,
+    SWEEP_SHAPE,
+    SWEEP_SIZE_M,
+    SWEEP_SPEED_MPS,
+    WORLD_FILE,
+    WORLD_LIGHTING,
+    WORLD_NAME,
+    run_directory,
+)
+
+_LEAKED_ENV = (
+    "CASE",
+    "TEST",
+    "RUN",
+    "STAMP",
+    "WORLD_FILE",
+    "WORLD_NAME",
+    "WORLD_LIGHTING",
+    "ROVER_NORTH",
+    "ROVER_EAST",
+    "ROVER_HEADING",
+    "ROVER_MODEL",
+    "QUAD_MODEL",
+    "QUAD_ALT_M",
+    "QUAD_ALT_COAST_M",
+    "RECORD",
+    "FOLLOW_DURATION_S",
+    "FPV_RELIABLE",
+    "BAG_DIR",
+    "SWEEP_SHAPE",
+    "SWEEP_SIZE_M",
+    "SWEEP_SPEED_MPS",
+    "SWEEP_SEED",
+)
 
 # Results as the analysis container sees them (sim/results is mounted at /sim/results).
 ANALYSIS_ROOT = "/sim/results/analysis"
@@ -51,11 +99,11 @@ def _world_name(world: str) -> str:
 
 
 def save_last_run(sim_dir: Path) -> None:
-    """Write ``results/.last_run`` from the run id. ``STAMP`` is that same id."""
+    """Write ``results/.last_run`` from the run id and the procedure id."""
     run_id = os.environ[RUN_ID]
     proc = os.environ.get(PROC_ID, "")
     (sim_dir / "results" / ".last_run").write_text(
-        f"{RUN_ID}={run_id}\n{PROC_ID}={proc}\nSTAMP={run_id}\n",
+        f"{RUN_ID}={run_id}\n{PROC_ID}={proc}\n",
         encoding="utf-8",
     )
 
@@ -90,32 +138,34 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
     world_file = _world_file(scenario.world)
     run_id = uuid.uuid4().hex
     proc = scenario.name or "track"
-    for key in ("CASE", "TEST", "RUN", "STAMP"):
+    follow_s = os.environ.get(FOLLOW_DURATION_S, "3600.0")
+    quad_model = os.environ.get(QUAD_MODEL, "evadersim_quad")
+    for key in _LEAKED_ENV:
         os.environ.pop(key, None)
 
     env = {
         RUN_ID: run_id,
         PROC_ID: proc,
-        "STAMP": run_id,
-        "WORLD_FILE": world_file,
-        "WORLD_NAME": world_name,
-        "ROVER_NORTH": north,
-        "ROVER_EAST": east,
-        "ROVER_HEADING": heading,
-        "ROVER_MODEL": scenario.rover,
-        "RECORD": "true",
-        "FOLLOW_DURATION_S": os.environ.get("FOLLOW_DURATION_S", "3600.0"),
-        "FPV_RELIABLE": "true" if proc == "sim" else "false",
-        "BAG_DIR": f"/sim/results/runs/{run_id}",
+        WORLD_FILE: world_file,
+        WORLD_NAME: world_name,
+        ROVER_NORTH: north,
+        ROVER_EAST: east,
+        ROVER_HEADING: heading,
+        ROVER_MODEL: scenario.rover,
+        QUAD_MODEL: quad_model,
+        RECORD: "true",
+        FOLLOW_DURATION_S: follow_s,
+        FPV_RELIABLE: "true" if proc == "sim" else "false",
+        BAG_DIR: f"/sim/results/runs/{run_id}",
     }
     os.environ.update(env)
 
     track_alt = str(scenario.quad_alt_setpoint_track) if scenario.quad_alt_setpoint_track else ""
     coast_alt = str(scenario.quad_alt_setpoint_coast) if scenario.quad_alt_setpoint_coast else ""
     for env_key, value in (
-        ("QUAD_ALT_M", track_alt),
-        ("QUAD_ALT_COAST_M", coast_alt),
-        ("WORLD_LIGHTING", scenario.lighting),
+        (QUAD_ALT_M, track_alt),
+        (QUAD_ALT_COAST_M, coast_alt),
+        (WORLD_LIGHTING, scenario.lighting),
     ):
         if value:
             os.environ[env_key] = value
@@ -125,15 +175,15 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
 
     if path_params and "shape" in path_params:
         sweep_env = {
-            "SWEEP_SHAPE": str(path_params["shape"]),
-            "SWEEP_SIZE_M": str(path_params["size_m"]),
-            "SWEEP_SPEED_MPS": str(path_params["speed_mps"]),
-            "SWEEP_SEED": str(path_params.get("seed", 0)),
+            SWEEP_SHAPE: str(path_params["shape"]),
+            SWEEP_SIZE_M: str(path_params["size_m"]),
+            SWEEP_SPEED_MPS: str(path_params["speed_mps"]),
+            SWEEP_SEED: str(path_params.get("seed", 0)),
         }
         os.environ.update(sweep_env)
         env.update(sweep_env)
     else:
-        for key in ("SWEEP_SHAPE", "SWEEP_SIZE_M", "SWEEP_SPEED_MPS", "SWEEP_SEED"):
+        for key in (SWEEP_SHAPE, SWEEP_SIZE_M, SWEEP_SPEED_MPS, SWEEP_SEED):
             os.environ.pop(key, None)
 
     run_dir = run_directory(sim_dir / "results", run_id)
@@ -164,9 +214,9 @@ def write_env_manifest(sim_dir: Path) -> None:
                 digests[img] = proc.stdout.strip()
         payload = collect_env_sw(
             repo_root,
-            world_file=os.environ.get("WORLD_FILE", ""),
+            world_file=os.environ.get(WORLD_FILE, ""),
             image_digests=digests,
-            rover_model=os.environ.get("ROVER_MODEL", "evadersim_rover"),
+            rover_model=os.environ.get(ROVER_MODEL, "evadersim_rover"),
         )
         out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     except Exception as exc:
@@ -375,22 +425,22 @@ def run_test(sim_dir: Path, scenario: Scenario) -> int:
             {
                 "test": env[PROC_ID],
                 "run_id": env[RUN_ID],
-                "world": env["WORLD_NAME"],
+                "world": env[WORLD_NAME],
                 "rover": {
-                    "north": env["ROVER_NORTH"],
-                    "east": env["ROVER_EAST"],
-                    "heading": env["ROVER_HEADING"],
-                    "model": env["ROVER_MODEL"],
+                    "north": env[ROVER_NORTH],
+                    "east": env[ROVER_EAST],
+                    "heading": env[ROVER_HEADING],
+                    "model": env[ROVER_MODEL],
                 },
             },
             indent=2,
         )
         + "\n"
     )
-    if env.get("SWEEP_SHAPE"):
+    if env.get(SWEEP_SHAPE):
         sys.stdout.write(
-            f"    path: shape={env['SWEEP_SHAPE']} size_m={env['SWEEP_SIZE_M']} "
-            f"speed_mps={env['SWEEP_SPEED_MPS']} seed={env['SWEEP_SEED']} "
+            f"    path: shape={env[SWEEP_SHAPE]} size_m={env[SWEEP_SIZE_M]} "
+            f"speed_mps={env[SWEEP_SPEED_MPS]} seed={env[SWEEP_SEED]} "
             f"case={scenario.case_name()}\n"
         )
     sys.stdout.write(f"    logs: sim/results/runs/{env[RUN_ID]}/\n")
