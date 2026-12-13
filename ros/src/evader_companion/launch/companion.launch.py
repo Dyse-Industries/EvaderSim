@@ -1,5 +1,10 @@
 #!/usr/bin/env python
-"""Companion graph. Sim and field differ only by the config file."""
+"""Companion graph. Sim and field share one parameter file.
+
+``config`` selects the mavlink router, the Gazebo bridge, the operator transport,
+and the clock. A sim launch sets ``use_sim_time``. A field launch leaves the
+system clock.
+"""
 
 import os
 import time
@@ -9,20 +14,25 @@ import yaml
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from launch import LaunchContext, LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, LogInfo, OpaqueFunction
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
-def _positive_alt(raw: str, name: str) -> float | None:
-    """A positive altitude, or None when the launch argument is empty."""
-    text = raw.strip()
-    if not text:
-        return None
-    value = float(text)
-    if value <= 0.0:
-        raise ValueError(f"{name} must be positive, got {raw!r}")
-    return value
+def _companion_yaml() -> Path:
+    """The one parameter file, installed beside this launch file."""
+    return Path(get_package_share_directory("evader_companion")) / "config" / "companion.yaml"
+
+
+def _use_sim_time() -> dict:
+    """True when ``config`` is sim. Field leaves the parameter false."""
+    return {
+        "use_sim_time": ParameterValue(
+            PythonExpression(["'", LaunchConfiguration("config"), "' == 'sim'"]),
+            value_type=bool,
+        )
+    }
 
 
 def _env(name: str, fallback: str) -> str:
@@ -63,18 +73,6 @@ def gz_bridge(context: LaunchContext) -> list:
             output="screen",
         )
     ]
-
-
-def quad_alt_override(context: LaunchContext) -> list:
-    """Track altitude overrides ``follow.height_m``. Coast is stored beside it."""
-    override: dict = {}
-    track = _positive_alt(context.launch_configurations["quad_alt_m"], "quad_alt_m")
-    coast = _positive_alt(context.launch_configurations["quad_alt_coast_m"], "quad_alt_coast_m")
-    if track is not None:
-        override["follow.height_m"] = track
-    if coast is not None:
-        override["follow.coast_height_m"] = coast
-    return [override] if override else []
 
 
 def description_path(model: str) -> Path | None:
@@ -135,13 +133,7 @@ def mounts(context: LaunchContext) -> list:
                     "--child-frame-id",
                     cam["child"],
                 ],
-                parameters=[
-                    context.perform_substitution(
-                        PathJoinSubstitution(
-                            [FindPackageShare("evader_companion"), "config", [name, ".yaml"]]
-                        )
-                    )
-                ],
+                parameters=[_use_sim_time()],
             )
         )
     return out
@@ -152,8 +144,7 @@ def rover_model(context: LaunchContext) -> str:
     arg = context.launch_configurations["rover_model"]
     if arg:
         return arg
-    name = context.launch_configurations["config"]
-    path = Path(get_package_share_directory("evader_companion")) / "config" / f"{name}.yaml"
+    path = _companion_yaml()
     with path.open() as f:
         cfg = yaml.safe_load(f) or {}
     node = cfg.get("/ugv/ugv_estimator") or {}
@@ -175,8 +166,7 @@ def description_nodes(context: LaunchContext, model: str, namespace: str) -> lis
         return [
             LogInfo(msg=[f"companion: no description for {model} in evader_description (rebuild?)"])
         ]
-    name = context.launch_configurations["config"]
-    params = str(Path(get_package_share_directory("evader_companion")) / "config" / f"{name}.yaml")
+    params = str(_companion_yaml())
     return [
         LogInfo(msg=[f"companion: /{namespace}/robot_description from {path}"]),
         field_node(
@@ -261,10 +251,16 @@ def recorder(context: LaunchContext) -> list:
 
 
 def field_node(**kwargs: object) -> Node:
-    """Required field node: respawn on crash so a single death does not end the stack."""
+    """Required field node: respawn on crash so a single death does not end the stack.
+
+    Every node takes the sim clock when ``config`` is sim.
+    """
     kwargs.setdefault("output", "screen")
     kwargs.setdefault("respawn", True)
     kwargs.setdefault("respawn_delay", 2.0)
+    parameters = list(kwargs.get("parameters") or [])
+    parameters.append(_use_sim_time())
+    kwargs["parameters"] = parameters
     return Node(**kwargs)
 
 
@@ -318,7 +314,7 @@ def generate_launch_description() -> LaunchDescription:
     """Build the companion launch description."""
     config = LaunchConfiguration("config")
     share = FindPackageShare("evader_companion")
-    params = PathJoinSubstitution([share, "config", [config, ".yaml"]])
+    params = PathJoinSubstitution([share, "config", "companion.yaml"])
     router = PathJoinSubstitution([share, "config", "mavlink-router", [config, ".conf"]])
 
     def mavros(vehicle: str) -> Node:
@@ -356,9 +352,6 @@ def generate_launch_description() -> LaunchDescription:
         op_params = {
             "follow_car.duration_s": float(context.launch_configurations["follow_duration_s"]),
         }
-        alt_raw = context.launch_configurations["quad_alt_m"].strip()
-        if alt_raw:
-            op_params["follow.height_m"] = float(alt_raw)
         return [
             field_node(
                 package="evader_operator",
@@ -439,21 +432,20 @@ def generate_launch_description() -> LaunchDescription:
             )
         return out
 
-    def guidance_nodes(context: LaunchContext) -> list:
+    def guidance_nodes(_context: LaunchContext) -> list:
         """UAV setpoint controller and the quad and car goal servers.
 
-        A non-empty quad_alt_m argument overrides follow.height_m (the track altitude).
-        quad_alt_coast_m sets follow.coast_height_m. The follow law reads height_m.
+        Follow height, coast, and trail are the quad goal server's parameters.
+        The controller reads height and trail from that server.
         """
-        alt_override = quad_alt_override(context)
         return [
-            slot_node("setpoint_controller", [params, *alt_override]),
+            slot_node("setpoint_controller", [params]),
             field_node(
                 package="evader_guidance",
                 executable="uav_goal_server",
                 name="goal_server",
                 namespace="uav",
-                parameters=[params, *alt_override],
+                parameters=[params],
                 # shutdown_land waits for disarm while the process is still up.
                 sigterm_timeout="50",
             ),
@@ -506,18 +498,10 @@ def generate_launch_description() -> LaunchDescription:
                 ),
             ),
             DeclareLaunchArgument(
-                "quad_alt_m",
-                default_value=_env("EVADER_ROS_QUAD_ALT_M", ""),
-                description="Track altitude setpoint in meters; empty keeps follow.height_m",
-            ),
-            DeclareLaunchArgument(
-                "quad_alt_coast_m",
-                default_value=_env("EVADER_ROS_QUAD_ALT_COAST_M", ""),
-                description="Coast altitude setpoint in meters; empty keeps follow.coast_height_m",
-            ),
-            DeclareLaunchArgument(
                 "fpv_reliable",
-                default_value=_env("EVADER_ROS_FPV_RELIABLE", "false"),
+                default_value="true"
+                if os.environ.get("EVADER_ORCHESTRATOR_PROC_ID", "") == "sim"
+                else "false",
                 description="Reliable bore camera feed into the FPV node (operator sim session)",
             ),
             DeclareLaunchArgument(
@@ -528,7 +512,7 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument(
                 "follow_duration_s",
-                default_value=_env("EVADER_ROS_FOLLOW_DURATION_S", "3600.0"),
+                default_value="3600.0",
                 description="FollowCar duration_s for operator-started follows",
             ),
             LogInfo(msg=["companion: config ", config, " params ", params]),

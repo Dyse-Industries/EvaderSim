@@ -1,0 +1,108 @@
+# Parameters for every companion node. Sim and field load this file.
+# use_sim_time is not here: a sim launch sets it, a field launch leaves the system clock.
+
+# Beacon detector: 4-LED shared-edge layout requires all four matches (see scenes.SIM_LED_*).
+/uav/beacon_detector:
+  ros__parameters:
+    min_matched: 4
+    # Gazebo rover model the camera sees; selects the LED layout from the rover registry
+    # (evader_py.estimation.defaults). The launch argument rover_model replaces it.
+    rover_model: evadersim_rover
+
+# Foxglove debug views on hidden /_debug/ topics: trails, detector pose, drawable odometry.
+# uav_path_source: autopilot (mavros local_position/odom) or sim (Gazebo model pose).
+/companion/foxglove_debug:
+  ros__parameters:
+    rover_model: evadersim_rover
+    uav_path_source: autopilot
+
+# IR reproduction and semantic image: the same rover as the estimator.
+/uav/bore_debug_view:
+  ros__parameters:
+    rover_model: evadersim_rover
+
+# Within-run estimands for host cross-run pooling (bag-parameter-stats).
+/companion/run_stats:
+  ros__parameters:
+    gate_px: 15.0
+    publish_rate_hz: 1.0
+    tf_rate_hz: 10.0
+
+# The rover estimator's RC input: the sim rover's channel map (evader_operator maps/car.toml,
+# PWM 1000-2000) and the RCn_MIN/TRIM/MAX/DZ that SITL loads from ArduPilot's autotest
+# default_params/rover.parm (1000/1500/2000; ugv.parm does not change them). The firmware's
+# own defaults (1100/1900) do not apply in SITL.
+/ugv/ugv_estimator:
+  ros__parameters:
+    steer_channel: 1
+    throttle_channel: 3
+    steer_rc: [1000, 1500, 2000, 30]
+    throttle_rc: [1000, 1500, 2000, 30]
+    # Car filter. Process step = the bore IR camera's frame period (iris_downcam/model.sdf
+    # update_rate 30), so each frame is about one predict step. A timer predicts at this
+    # rate between beacon frames so RC coasts the estimate when detections are sparse.
+    process_dt_s: 0.0333333333
+    # Gazebo rover model; selects the LED layout, the beacon height above the map's z = 0
+    # (registry value; assumes the map's z = 0 is the ground, not verified) and the car
+    # coefficients from the rover registry. The launch argument rover_model replaces it.
+    rover_model: evadersim_rover
+    # Nearest-centroid association gate (bring-up 10–15 px). Raised with cam_sigma_px.
+    gate_px: 15.0
+    # Filter R = cam_sigma_px per LED + a shared whole-frame shift (u, v) px of
+    # cam_pose_sigma_px + cam_pose_sigma_per_rad_px * quad tilt. The shift is the quad's
+    # reported attitude error (~1 degree, worse in a lean); fitted 2026-12-08 on the 11:37,
+    # 13:10 and 13:19 session bags. 4 px per LED with the shared term matched 8 px alone on
+    # error and halved NEES. Was 8.0 alone (11:37 bag), before that 4.1.
+    cam_sigma_px: 4.0
+    cam_pose_sigma_px: [6.0, 4.0]
+    cam_pose_sigma_per_rad_px: [25.0, 11.0]
+    # Keep predicting on RC through brief association gaps. 0.5 s cleared the filter during
+    # ordinary flicker and zeroed the follow command while the car drove out of the FOV.
+    # 5 s ran out during a hover before Follow could use the coast (2026-12-08 bag); 30 s.
+    lost_after_s: 30.0
+    # Age since last association still reported as LOCKED; then COASTING until lost_after_s.
+    # Longer than the sparse beacon rate so ordinary gaps stay LOCKED, not LOCK/COAST flicker.
+    locked_hold_s: 1.5
+
+# Goal server: climb height and feedback trail only. Command gains live on
+# /uav/setpoint_controller. The controller and the operator read height and trail
+# from this node. battery_low_fraction is a bring-up placeholder (MAVROS 0..1).
+/uav/goal_server:
+  ros__parameters:
+    battery_low_fraction: 0.2
+    follow:
+      height_m: 20.0          # track altitude; climb and follow use this
+      coast_height_m: 20.0    # coast altitude; stored, not used by the law
+      trail_m: [0.0, 0.0]
+
+# Car goal server. disarm_delay_s is a bring-up placeholder, not a measured delay.
+# Stick arming is off on the sim car (ugv_sim.parm ARMING_RUDDER 0). The server
+# arms Rover's rudder corner itself. The RC map is the SITL rover.parm calibration,
+# the same one the estimator uses.
+/ugv/goal_server:
+  ros__parameters:
+    battery_low_fraction: 0.2
+    disarm_delay_s: 2.0
+    steer_channel: 1
+    throttle_channel: 3
+    steer_rc: [1000, 1500, 2000, 30]
+    throttle_rc: [1000, 1500, 2000, 30]
+
+# Setpoint controller (evader_py.follow). kff is 1, so the command at the car is the
+# car's velocity. The other gains and the stale limit are bring-up values, not tuned.
+# Height and trail are the goal server's parameters. max_command_rate_hz is half of
+# Copter-4.5.7's 400 Hz main loop; the controller also never runs faster than the car
+# estimator, one command per /ugv/odom.
+/uav/setpoint_controller:
+  ros__parameters:
+    setpoint_rate_hz: 10.0
+    follow:
+      kp: 0.5
+      kff: 1.0              # car-velocity feed-forward; 0 leaves a steady lag of speed/kp
+      kz: 0.5
+      v_max: 10.0              # above the car's 20 mph (8.9 m/s) cap
+      vz_max: 1.0
+      k_yaw: 0.5
+      yaw_rate_max: 1.0
+      stale_s: 30.0             # match estimator lost_after_s; keep chasing last odom through gaps
+      max_command_rate_hz: 200.0
