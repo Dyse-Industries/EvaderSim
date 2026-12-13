@@ -52,16 +52,10 @@ class ReplayStore:
         """Initialize a replay store with a root directory."""
         self.root = Path(root)
 
-    def canonical_path(self, recorded_at: datetime) -> Path:
-        """Return canonical path: root/YYYY-MM-DD/HH-MM-SS.h5."""
-        return (
-            self.root / recorded_at.strftime("%Y-%m-%d") / f"{recorded_at.strftime('%H-%M-%S')}.h5"
-        )
-
     def link_run(self, h5_path: Path, tags: Scenario) -> list[Path]:
-        """Create relative symlinks: <tag>/YYYY-MM-DD-HH-MM-SS.h5 -> ../YYYY-MM-DD/HH-MM-SS.h5."""
-        date_dir = h5_path.parent.name
-        flat_name = f"{date_dir}-{h5_path.name}"
+        """Create relative symlinks: ``<tag>/runs-<id>.h5`` -> ``../runs/<id>.h5``."""
+        parent = h5_path.parent.name
+        flat_name = f"{parent}-{h5_path.name}"
         links: list[Path] = []
         for tag in tags.labels():
             link_path = self.root / tag / flat_name
@@ -86,10 +80,6 @@ class ReplayStore:
         self.link_run(path, meta.tags)
         return path
 
-    def save(self, signals: dict[str, np.ndarray], meta: RunMeta) -> Path:
-        """Write unaligned (t, *values) timeseries arrays to canonical HDF5 and create tag symlinks."""
-        return self.write(self.canonical_path(meta.recorded_at), signals, meta)
-
     @staticmethod
     def load(h5_path: str | Path) -> tuple[dict[str, np.ndarray], RunMeta]:
         """Load timeseries arrays and root metadata from an HDF5 replay file."""
@@ -98,14 +88,14 @@ class ReplayStore:
             return signals, RunMeta.read(f.attrs)
 
     def list_runs(self, tag: str | None = None) -> list[Path]:
-        """Return chronologically sorted .h5 paths for a tag (or all canonical runs)."""
+        """Return sorted ``runs/*.h5`` paths, or the tag symlinks when ``tag`` is set."""
         if tag:
             tag_dir = self.root / tag
             return sorted(tag_dir.glob("*.h5")) if tag_dir.exists() else []
-        return sorted(p for p in self.root.glob("????-??-??/*.h5") if not p.is_symlink())
+        return sorted(p for p in self.root.glob("runs/*.h5") if not p.is_symlink())
 
     def reindex(self) -> list[Path]:
-        """Scan canonical YYYY-MM-DD/*.h5 files and rebuild all relative tag symlinks."""
+        """Scan ``runs/*.h5`` and rebuild relative tag symlinks."""
         created: list[Path] = []
         for h5_path in self.list_runs():
             with h5py.File(h5_path, "r") as f:

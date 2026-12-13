@@ -1,7 +1,7 @@
 """ROS 2 bag extraction into HDF5 replay files.
 
-A sim run with ``scenario.json`` is written to ``<store>/runs/<id>.h5``. A bag
-with no scenario stays on the date path. Reading a bag imports rosbags.
+A sim run with ``scenario.json`` is written to ``<store>/runs/<id>.h5``.
+Reading a bag imports rosbags.
 """
 
 from __future__ import annotations
@@ -119,64 +119,6 @@ def read_signals(bag: Path) -> dict[str, np.ndarray]:
             name, values = parsed
             rows.setdefault(name, []).append(values)
     return {name: np.asarray(values, dtype=np.float64) for name, values in rows.items() if values}
-
-
-class BagExtractor:
-    """Extracts ROS 2 bags into a ReplayStore."""
-
-    def __init__(self, store: ReplayStore | str | Path) -> None:
-        """Initialize extractor with a ReplayStore or root path."""
-        replay_store, _run_meta = _replay_types()
-        self.store = store if isinstance(store, replay_store) else replay_store(store)
-
-    @staticmethod
-    def _recorded_at(bag: Path) -> datetime:
-        from rosbags.highlevel import AnyReader
-
-        with AnyReader([bag]) as reader:
-            return datetime.fromtimestamp(reader.start_time * 1e-9, tz=UTC)
-
-    @staticmethod
-    def scenario_for(bag: Path) -> Scenario | None:
-        """The scenario.json in the run directory that holds this bag, or None."""
-        path = bag.parent / "scenario.json"
-        if path.is_file():
-            return Scenario.from_json(json.loads(path.read_text(encoding="utf-8")))
-        return None
-
-    def meta_from_bag(self, bag: Path, tags: Scenario | None) -> RunMeta:
-        """Identity of one closed bag, with tags taken from its scenario.json when present."""
-        run_meta = _replay_types()[1]
-        if not (bag / "metadata.yaml").is_file():
-            raise ValueError(f"not a closed bag: {bag}")
-        recorded_at = self._recorded_at(bag)
-        if tags is None:
-            return run_meta(name=bag.name, recorded_at=recorded_at, time_source="field")
-        return run_meta(
-            name=tags.name or bag.name,
-            recorded_at=recorded_at,
-            time_source="sim",
-            tags=tags,
-        )
-
-    def extract(self, bag_path: str | Path, *, force: bool = False) -> Path | None:
-        """Extract a ROS 2 bag into the store and create tag symlinks.
-
-        A sim bag is ``<store>/runs/<id>.h5``. A field bag stays on the date path.
-        Returns None when that file already exists and ``force`` is false.
-        """
-        bag = Path(bag_path)
-        tags = self.scenario_for(bag)
-        meta = self.meta_from_bag(bag, tags)
-        if tags is None:
-            out_path = self.store.canonical_path(meta.recorded_at)
-            if out_path.exists() and not force:
-                return None
-            return self.store.save(read_signals(bag), meta)
-        out_path = replay_path(self.store.root, bag.parent.name)
-        if out_path.exists() and not force:
-            return None
-        return self.store.write(out_path, read_signals(bag), meta)
 
 
 def replay_path(store_root: Path, run_id: str) -> Path:

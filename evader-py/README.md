@@ -78,8 +78,7 @@ The formatter and the style check are host tools. Python versions and style rule
 `pip install -e "./evader-py[analyze]"` puts `evader` on the path (`python -m evader_py` is the same). It reads bags and result folders and never starts the sim; `evadersim` calls it through the analysis container (`evader-py/docker/Dockerfile`). `--root` is an analysis root: `runs/<stamp>/` per analyzed bag, `groups/<group_id>/` per group of runs with the same model, environment and software hashes.
 
 ```bash
-evader analyze --root DIR --run RUN_DIR [--stamp STAMP] [--params PATH]   # a sim run folder
-evader analyze --root DIR --bag BAG [--truth PATH] [--params PATH]        # one bag
+evader analyze (--root DIR | --out DIR) --run RUN_DIR [--stamp STAMP] [--params PATH]
 evader score --root DIR [--draws 20] [--seed 0] [--world ideal|realistic] [--jobs N]
 evader pool --root DIR          # score's steps one at a time: pool, sample, grade
 evader sample --root DIR [--draws N] [--seed N] [--world W] [--jobs N]

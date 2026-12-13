@@ -2,7 +2,7 @@
 
 ## Baseline
 
-The companion stack (`beacon_detector`, `ugv_estimator`, `uav_goal_server`, `ugv_goal_server`, `uav_setpoint_controller`, `evader_operator`) closes the loop on `FollowCar` in SITL using a 4-LED IR beacon, kinematic car prediction with pixel-centroid EKF updates, and bring-up gains/covariances ([`../sim/README.md`](../sim/README.md#stack), [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md#open-items)). Each vehicle accepts one goal at a time. Operator latches are independent, and `DriveTrajectory` plays an open-loop steer/throttle schedule on `/ugv/drive_ff`. Host tooling (`evadersim` and `evader`) runs smoke/track checks, closed-path sweeps, bag analysis, and flight-code replay. Model derivations are the notebooks in [`../analysis/README.md`](../analysis/README.md).
+The companion stack (`beacon_detector`, `ugv_estimator`, `uav_goal_server`, `ugv_goal_server`, `uav_setpoint_controller`, `evader_operator`) closes the loop on `FollowCar` in SITL using a 4-LED IR beacon, kinematic car prediction with pixel-centroid EKF updates, and bring-up gains/covariances ([`../sim/README.md`](../sim/README.md#stack), [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md#open-items)). Each vehicle accepts one goal at a time. Operator Hover cancels a running FollowCar and then sends HoverAt. That does not land. Operator latches are independent, and `DriveTrajectory` plays an open-loop steer/throttle schedule on `/ugv/drive_ff`. Host tooling (`evadersim` and `evader`) runs smoke/track checks, closed-path sweeps, bag analysis, and flight-code replay. Model derivations are the notebooks in [`../analysis/README.md`](../analysis/README.md).
 
 The future projects below are ordered by priority and dependency.
 
@@ -30,7 +30,6 @@ flowchart LR
 
 ## Early Slices
 
-- **Hover that replaces a running FollowCar:** A second goal is rejected while one is running. An operator Hover that takes over a FollowCar without landing is still open.
 - **Thin operator training slice:** Let `evader_operator` launch, pause (reusing existing `gz_client` / `gz-controls` support), and reset the existing tracking scenarios immediately rather than waiting on the full ConOps scenario gymnasium.
 - **Closed-loop Driven and ArduRover GUIDED:** Open-loop `DriveTrajectory` on `/ugv/drive_ff` is in the baseline. What remains are the two command modes that later anchor tactical autonomy (Project 4):
   - **Driven mode (direct stick stream, ArduRover `MANUAL`):** The companion sends steering and throttle commands over the same quad-hosted RC radio path (`CarRcRadio`) as the human operator, closed-loop on `/ugv/odom`. Works with `GPS_TYPE 0` / `EK3_SRC1_POSXY 0` in `ugv.parm`, and seeds low-level reactive maneuvers (breakaways, tight corner escapes).

@@ -1,6 +1,6 @@
 # Companion architecture
 
-**Status:** Describes the tree as of 2026-12-12 · Light, not traced. The code wins where this page differs.
+**Status:** Describes the tree as of 2026-12-13 · Light, not traced. The code wins where this page differs.
 
 The companion is the software that runs on the quad's Raspberry Pi 5. In the sim it is the `companion` service of [`../sim/README.md`](../sim/README.md), from the same image. Build and development steps are in [`README.md`](README.md).
 
@@ -10,9 +10,9 @@ The companion is the software that runs on the quad's Raspberry Pi 5. In the sim
 
 - ROS 2 Jazzy base (pinned digest), mavros, mavlink-router (pinned v4 commit), cv_bridge, tf2, foxglove bridge, rosbag2 MCAP.
 - The `ros/src` workspace built into `/opt/evader`.
-- `evader-py` installed editable into `/opt/.venv`, with its pinned NumPy (2.5.5) and `opencv-python-headless` (5.1.0.95). OpenCV comes from pip because Ubuntu's 4.6 `solveP3P` misses the beacon points; 4.13 or newer is needed.
+- `evader-py` installed into `/opt/.venv`, with its pinned NumPy (2.5.5) and `opencv-python-headless` (5.1.0.95). OpenCV comes from pip because Ubuntu's 4.6 `solveP3P` misses the beacon points; 4.13 or newer is needed.
 - The build runs the `evader-py` tests and fails if any fails.
-- The entrypoint reinstalls a mounted `/opt/evader-py` editable, so in the sim a source edit is what the nodes import.
+- The entrypoint sources ROS and `/opt/evader`. Compose mounts `ros/src` at `/ws/src` (read-only) and the run directory, not `evader-py`. The workspace install is a symlink install, so a node edit is what the next start imports. An `evader-py` edit is the copy in the image and waits for the next image build.
 
 ## Launch
 
@@ -31,8 +31,9 @@ The companion is the software that runs on the quad's Raspberry Pi 5. In the sim
 | `ugv_goal_server` | `/ugv/goal_server` | `evader_guidance` |
 | `operator_bridge` | process | `evader_operator` (HTTP :8090) |
 | `fpv` | `/fpv` | `evader_operator` |
+| `companion_health` | `/companion/health` | `evader_estimation` |
 
-The launch fails if `config/mounts/<config>.yaml` is missing. Only `sim.yaml` exists: the field camera mounts are unmeasured. On shutdown the operator page and FPV ignore the first SIGINT until `/uav/goal_server` and `/ugv/goal_server` have exited. Launch sends them SIGTERM after 50 s, the quad server's landing window. The Gazebo image bridge stays up until the companion container exits.
+`companion_health` publishes a latched JSON snapshot on `/companion/health`: the required nodes are up, and `/ugv/track_status` is at 1 Hz. `evadersim validate` waits until that snapshot is ok. The launch fails if `config/mounts/<config>.yaml` is missing. Only `sim.yaml` exists: the field camera mounts are unmeasured. On shutdown the operator page and FPV ignore the first SIGINT until `/uav/goal_server` and `/ugv/goal_server` have exited. Launch sends them SIGTERM after 50 s, the quad server's landing window. The Gazebo image bridge stays up until the companion container exits.
 
 ## Operator console (`evader_operator`)
 

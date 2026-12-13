@@ -142,13 +142,52 @@ jobs:
 
       - name: Sweep ${{ matrix.rover }}
         run: |
+          mkdir -p sim/results
           evadersim sweep \
             --rover-models ${{ matrix.rover }} \
             --shapes rectangle triangle asterisk \
             --sizes small medium \
             --speeds nominal fast \
             --seeds 1 \
-            --no-score
+            --no-score \
+            2>&1 | tee sim/results/sweep.log
+
+      - name: Check replay extracts
+        if: always() && !cancelled() && hashFiles('sim/results/sweep.log') != ''
+        run: |
+          set -u
+          fail=0
+          if grep -F -q 'extract: skipped' sim/results/sweep.log; then
+            echo "extract: skipped"
+            fail=1
+          fi
+          shopt -s nullglob
+          for scenario in sim/results/runs/*/scenario.json; do
+            if ! jq -e '
+              .name == "track"
+              and any(.goals[]?; .name == "drive_path" and (.content.shape | type) == "string" and .content.shape != "")
+            ' "$scenario" >/dev/null; then
+              continue
+            fi
+            run_dir=$(dirname "$scenario")
+            run_id=$(basename "$run_dir")
+            closed=0
+            for child in "$run_dir"/*/; do
+              if [[ -f "${child}metadata.yaml" ]]; then
+                closed=1
+                break
+              fi
+            done
+            if [[ "$closed" -eq 0 ]]; then
+              continue
+            fi
+            h5="sim/results/replay/runs/${run_id}.h5"
+            if [[ ! -s "$h5" ]]; then
+              echo "missing replay: ${run_id}"
+              fail=1
+            fi
+          done
+          exit "$fail"
 
       - name: Upload sweep results
         if: always() && !cancelled()
@@ -157,6 +196,8 @@ jobs:
           name: sweep-${{ matrix.rover }}-${{ github.run_id }}
           path: |
             sim/results/sweep.status
+            sim/results/sweep.log
             sim/results/runs/**/run.json
+            sim/results/replay/runs/*.h5
           if-no-files-found: warn
           retention-days: 14

@@ -1,7 +1,6 @@
 """evader: the modelling pipeline, run on bags and result folders. No sim needed.
 
-    evader analyze --root DIR --run RUN_DIR [--stamp STAMP] [--params PATH]
-    evader analyze (--root DIR | --out DIR) --bag BAG [--truth PATH] [--params PATH]
+    evader analyze (--root DIR | --out DIR) --run RUN_DIR [--stamp STAMP] [--params PATH]
     evader score --root DIR [--draws N] [--seed N] [--world ideal|realistic] [--jobs N]
     evader pool --root DIR
     evader sample --root DIR [--draws N] [--seed N] [--world ideal|realistic] [--jobs N]
@@ -46,13 +45,15 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="evader", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
 
-    p = sub.add_parser("analyze", help="replay one bag into runs/<stamp>/")
+    p = sub.add_parser("analyze", help="analyze one sim run into runs/<stamp>/")
     p.add_argument("--root", type=Path, help="analysis root (writes runs/<stamp>/)")
-    src = p.add_mutually_exclusive_group(required=True)
-    src.add_argument("--run", type=Path, help="sim run folder (closed bag and truth_<stamp>.jsonl)")
-    src.add_argument("--bag", type=Path, help="one bag file")
-    p.add_argument("--stamp", help="with --run: the session stamp (default: newest closed bag)")
-    p.add_argument("--truth", type=Path, help="with --bag: truth jsonl")
+    p.add_argument(
+        "--run",
+        type=Path,
+        required=True,
+        help="sim run folder (closed bag and truth_<stamp>.jsonl)",
+    )
+    p.add_argument("--stamp", help="session stamp (default: newest closed bag)")
     p.add_argument("--params", type=Path, help="yaml overlay; replaces only the keys it contains")
     p.add_argument("--out", type=Path, help="output folder instead of <root>/runs/<stamp>/")
     p.add_argument(
@@ -98,29 +99,20 @@ def _parser() -> argparse.ArgumentParser:
 
 def _analyze(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     from evader_py.host.analyze.bag_analyze_cli import execute
-    from evader_py.host.analyze.companion_bag_reader import session_stamp
     from evader_py.host.analyze.run_folder import find_run_inputs
 
     if args.root is None and args.out is None:
         parser.error("analyze needs --root or --out")
-    if args.run is not None:
-        if args.truth is not None:
-            parser.error("--truth goes with --bag; --run finds truth_<stamp>.jsonl")
-        inputs, reason = find_run_inputs(args.run, args.stamp)
-        if inputs is None:
-            log.info("analyze: nothing to analyze: %s", reason)
-            return 0
-        if inputs.truth is None:
-            log.info("analyze: nothing to analyze: no truth file for %s", inputs.bag)
-            return 0
-        bag, truth, stamp = inputs.bag, inputs.truth, inputs.stamp
-    else:
-        if args.stamp is not None:
-            parser.error("--stamp goes with --run")
-        bag, truth, stamp = args.bag, args.truth, session_stamp(args.bag.name)
-    out = args.out if args.out is not None else args.root / "runs" / stamp
-    log.info("analyze: bag=%s truth=%s out=%s", bag, truth, out)
-    return execute(bag, args.params, truth, out=out, ir=args.ir)
+    inputs, reason = find_run_inputs(args.run, args.stamp)
+    if inputs is None:
+        log.info("analyze: nothing to analyze: %s", reason)
+        return 0
+    if inputs.truth is None:
+        log.info("analyze: nothing to analyze: no truth file for %s", inputs.bag)
+        return 0
+    out = args.out if args.out is not None else args.root / "runs" / inputs.stamp
+    log.info("analyze: bag=%s truth=%s out=%s", inputs.bag, inputs.truth, out)
+    return execute(inputs.bag, args.params, inputs.truth, out=out, ir=args.ir)
 
 
 def _runs(root: Path) -> list[Path]:
