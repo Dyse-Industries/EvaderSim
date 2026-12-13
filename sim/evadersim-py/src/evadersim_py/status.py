@@ -29,6 +29,10 @@ def _iso_mtime(path: Path) -> str:
     return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).strftime("%Y-%m-%d %H:%M:%SZ")
 
 
+def _yes_no(present: bool) -> str:
+    return "yes" if present else "no"
+
+
 def _sim_runs(results_dir: Path, tail: int) -> list[str]:
     runs_dir = results_dir / "runs"
     if not runs_dir.is_dir():
@@ -39,13 +43,11 @@ def _sim_runs(results_dir: Path, tail: int) -> list[str]:
     lines: list[str] = []
     for run_dir in candidates[:tail]:
         present = [name for name in _RUN_LOGS if (run_dir / name).is_file()]
-        bag_count = sum(
-            1 for p in run_dir.iterdir() if p.is_dir() and (p / "metadata.yaml").is_file()
-        )
-        logs = ",".join(name.removesuffix(".log") for name in present) or "none"
+        has_bag = any(p.is_dir() and (p / "metadata.yaml").is_file() for p in run_dir.iterdir())
         lines.append(
             f"{run_dir.relative_to(results_dir)}  [{_iso_mtime(run_dir)}]  "
-            f"truth={(run_dir / 'truth.jsonl').exists()}  logs={logs}  bags={bag_count}"
+            f"truth={_yes_no((run_dir / 'truth.jsonl').exists())}  "
+            f"logs={_yes_no(bool(present))}  bags={_yes_no(has_bag)}"
         )
         for name in present:
             log_lines = (run_dir / name).read_text(encoding="utf-8", errors="replace").splitlines()

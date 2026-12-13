@@ -190,6 +190,8 @@ def test_status_forwards_output_and_errors(
     (run_dir / "copter.log").write_text("ready\n", encoding="utf-8")
     (run_dir / "rover.log").write_text("ready\n", encoding="utf-8")
     (run_dir / "truth.log").write_text("Traceback (most recent call last):\n", encoding="utf-8")
+    empty = tmp_path / "results" / "runs" / "empty"
+    empty.mkdir()
     old = tmp_path / "results" / "sim" / "session" / "companion"
     old.mkdir(parents=True)
     (old / "companion.log").write_text("ERROR stale\n", encoding="utf-8")
@@ -199,7 +201,10 @@ def test_status_forwards_output_and_errors(
     out = capsys.readouterr().out
     assert "Git\n" in out
     assert "runs/session" in out
-    assert "logs=gz,copter,rover,truth" in out
+    assert "truth=yes" in out
+    assert "logs=yes" in out
+    assert "bags=no" in out
+    assert "truth=no  logs=no  bags=no" in out
     assert "! gz.log: ERROR boom" in out
     assert "! truth.log: Traceback (most recent call last):" in out
     assert "sim/session" not in out
