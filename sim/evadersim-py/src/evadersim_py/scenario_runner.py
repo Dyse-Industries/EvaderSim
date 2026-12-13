@@ -150,7 +150,9 @@ def _run_goals(
             content = goal.get("content") or {}
             if name == "link":
                 continue
-            if name == "hover_at":
+            if name == "set_latch":
+                failed = not _set_latch(node, flight, content, run)
+            elif name == "hover_at":
                 failed = not _hover(node, flight, content, run)
             elif name == "follow":
                 failed = not _follow(flight, run)
@@ -174,15 +176,34 @@ def _run_goals(
         rclpy.try_shutdown()
 
 
+def _set_latch(node: Any, flight: Flight, content: dict[str, Any], run: dict[str, Any]) -> bool:
+    """Publish one vehicle's operator latch and wait for the servers to take it."""
+    vehicle = str(content.get("vehicle") or "")
+    if vehicle not in ("uav", "ugv"):
+        run["stopped_at"] = "set_latch"
+        return False
+    flight.set_operator_latch(vehicle, bool(content.get("held")))
+    start = clock_s(node)
+    if not wait_clock(node, lambda: clock_s(node) - start >= 0.5, 2.0):
+        run["stopped_at"] = "set_latch"
+        return False
+    run["step"] = f"latch_{vehicle}"
+    return True
+
+
 def _hover(node: Any, flight: Flight, content: dict[str, Any], run: dict[str, Any]) -> bool:
     """Send HoverAt and wait for it on the node clock. A timeout cancels the goal."""
     if not wait_clock(node, lambda: flight.connected and flight.uav_pose is not None, 60.0):
         run["step"] = "uav_not_ready"
         return False
-    if not flight.start_hover_at(
+    started = flight.start_hover_at(
         z_m=float(content.get("z", 2.0)),
         hold_s=float(content.get("hold_s", 0.0)),
-    ):
+    )
+    if content.get("expect") == "reject":
+        run["step" if not started else "stopped_at"] = "hover_at_rejected"
+        return not started
+    if not started:
         run["step"] = "hover_at_rejected"
         return False
     run["step"] = "hover_at"
@@ -237,9 +258,15 @@ def _drive(
     run["step"] = "drive"
     st0 = rover_state(tru)
     run["drive_start_sim"] = st0[0] if st0 else None
-    if not flight.start_drive(x, y, v, course):
+    started = flight.start_drive(x, y, v, course)
+    if content.get("expect") == "reject":
+        run["step" if not started else "stopped_at"] = "drive_rejected"
+        return not started
+    if not started:
         run["stopped_at"] = "drive_start"
         return False
+    if content.get("until") == "accept":
+        return True
     wait_s = float(drive_cfg.get("duration_s", 240.0))
     if content.get("trajectory"):
         wps = [(float(pt[0]), float(pt[1])) for pt in trajectory]

@@ -1,8 +1,7 @@
-"""Drone camera frames from ROS Image topics, re-encoded as JPEG for the page.
+"""Downward FPV frames from ROS, re-encoded as JPEG for the page.
 
-The bridge serves each camera as an MJPEG stream (/camera/<name>.mjpg). A camera
-is subscribed on the first request so unwatched cameras cost nothing beyond the
-upstream bridge.
+The bridge serves that one view as ``/camera/fpv.mjpg``. The subscription starts
+on the first request.
 """
 
 from __future__ import annotations
@@ -12,22 +11,8 @@ from typing import Any
 
 from . import operator_logger as log
 
-# Driver-view streams: FPV implementations and the Gazebo sim overview camera.
-DRIVER_CAMERAS = {
-    "fpv_bore": "/uav/fpv/bore_rgb",
-    "fpv_mux": "/uav/fpv/mux_rgb",
-    "gazebo_sim": "/sim/overview/image_raw",
-}
-
-# Raw quad cameras shown in the optional windows below the driver view.
-RAW_CAMERAS = {
-    "bore_rgb": "/uav/bore_rgb/image_raw",
-    "bore_ir": "/uav/bore_ir/image_raw",
-    "forward_rgb": "/uav/fwd_rgb/image_raw",
-    "forward_ir": "/uav/fwd_ir/image_raw",
-}
-
-CAMERAS = {**DRIVER_CAMERAS, **RAW_CAMERAS}
+# The page's only picture: attitude-stabilized, LED-centered downward FPV.
+CAMERAS = {"fpv": "/uav/fpv/bore_rgb"}
 JPEG_QUALITY = 80
 
 

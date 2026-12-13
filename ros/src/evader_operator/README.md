@@ -9,12 +9,12 @@ Runs on the companion (`config:=sim` or `config:=field`) at http://0.0.0.0:8090/
 | `operator_bridge.py` (`operator_bridge`) | Car controller session, 20 ms radio clock, and the page on port 8090. A lost controller pauses the sim world |
 | `car_radio.py` | The car frame (operator sticks, `/ugv/drive_ff`, or neutral) and the backend that sends it (`udp` or `radio`) |
 | `mission_link.py` | Follow, hover, and cancel on `/uav/goal_server` |
-| `mjpeg_camera_feeds.py` | ROS `sensor_msgs/Image` → MJPEG |
+| `mjpeg_camera_feeds.py` | Downward FPV (`/uav/fpv/bore_rgb`) → the page's one MJPEG |
 | `fpv.py` (`fpv`) | Attitude-derotate, LED-centered crop, and forward/down mux on `/uav/fpv/*`. Homography: [`perception.ipynb`](../../../analysis/notebooks/perception.ipynb) |
 | `gz_client.py` | Sim-only pause/play/step client → `evadersim_py.gz_controls` |
-| `maps/` | Per-vehicle channel maps |
+| `maps/car.toml` | Car channel map. The quad map is not loaded |
 
-The page opens the car session. **Follow rover**, **Hover**, and **Cancel** call `/uav/goal_server` without holding a latch. Cancel does not land. Quad stick control is not on this console until the quad goal server offers an interface for it.
+The page opens the car session, which holds the rover latch. The header latches the rover or the quad on its own. **Follow rover**, **Hover**, **Cancel**, and **Land** stay enabled; sending one clears the quad latch and then calls `/uav/goal_server`. Cancel does not land. Quad stick control is not on this console until the quad goal server offers an interface for it. On SIGINT the page and FPV stay up until both goal servers have exited, so the stream remains through the quad server's landing.
 
 Car sticks go to the quad-mounted RC radio; in sim launch remaps that to UDP `127.0.0.1:5511`. An active `/ugv/drive_ff` trajectory is sent on that radio while the car session is clear.
 

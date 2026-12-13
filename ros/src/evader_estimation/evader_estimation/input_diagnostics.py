@@ -1,7 +1,8 @@
 """Diagnostic status publishing and a per-input arrival rate.
 
-The estimator chooses the level, the message, and the values. RateTracker
-counts arrivals at the node clock.
+The estimator chooses the level, the message, and the values. One publish
+carries every status, the way ``diagnostic_updater`` does. RateTracker counts
+arrivals at the node clock.
 """
 
 from __future__ import annotations
@@ -12,24 +13,49 @@ from builtin_interfaces.msg import Time
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from rclpy.publisher import Publisher
 
+# mavros_node sets the UAS url to /uas{tgt_system} and the diagnostic hardware
+# id to uas:// plus that url. The quad is system 1, the car is system 2
+# (config/mavros/uav.yaml, ugv.yaml).
+_UAS_HARDWARE_ID = {"uav": "uas:///uas1", "ugv": "uas:///uas2"}
 
-def write_diagnostic(
-    pub: Publisher,
-    stamp: Time,
-    name: str,
+
+def diagnostic_hardware_id(namespace: str, node_name: str = "") -> str:
+    """MAVROS UAS hardware id for this vehicle. ``none`` when it is not one."""
+    vehicle = namespace.strip("/").split("/")[0]
+    if vehicle in _UAS_HARDWARE_ID:
+        return _UAS_HARDWARE_ID[vehicle]
+    for key, hwid in _UAS_HARDWARE_ID.items():
+        if node_name == key or node_name.startswith(f"{key}_"):
+            return hwid
+    return "none"
+
+
+def diagnostic_status_name(fqn: str, task: str) -> str:
+    """``diagnostic_updater`` status name: ``<fully qualified node>: <task>``."""
+    return f"{fqn}: {task}"
+
+
+def make_diagnostic(
+    node_fqn: str,
+    task: str,
+    hardware_id: str,
     level: int,
     message: str,
     **values: object,
-) -> None:
-    """Publish one status named ``ugv_estimator: <name>``."""
-    status = DiagnosticStatus(
+) -> DiagnosticStatus:
+    """One status. The caller publishes the node's tasks in a single array."""
+    return DiagnosticStatus(
         level=level,
-        name=f"ugv_estimator: {name}",
+        name=diagnostic_status_name(node_fqn, task),
         message=message,
-        hardware_id="ugv",
+        hardware_id=hardware_id,
         values=[KeyValue(key=key, value=str(value)) for key, value in values.items()],
     )
-    array = DiagnosticArray(status=[status])
+
+
+def publish_diagnostics(pub: Publisher, stamp: Time, statuses: list[DiagnosticStatus]) -> None:
+    """Publish this node's statuses in one ``DiagnosticArray``."""
+    array = DiagnosticArray(status=statuses)
     array.header.stamp = stamp
     pub.publish(array)
 

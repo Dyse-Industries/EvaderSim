@@ -93,7 +93,7 @@ The saved layout, `ros/src/evader_companion/perspectives/evadersim.perspective`,
 | Node Graph | Starts hidden; open it from Plugins. Nodes and topics — press refresh if it opens empty. |
 | Topic Monitor | Starts hidden; open it from Plugins. Every topic with its type. Tick a topic to see its rate and bandwidth. |
 
-Bore IR/RGB, forward IR/RGB, and the sim overview camera are bridged into ROS for the companion operator console.
+Bore IR/RGB, forward IR/RGB, and the sim overview camera are bridged into ROS. The operator page shows the downward FPV stream; rqt shows the four raw cameras.
 
 To change the saved layout, rearrange the views, then use **Perspectives**, then **Export**, and save over `/opt/evader/share/evader_companion/perspectives/evadersim.perspective`.
 
@@ -107,4 +107,4 @@ Logs from the session stay in `sim/results/sim/session/`. The companion also wri
 
 ## Automated tests
 
-`evadersim validate smoke`, `evadersim validate launch`, and `evadersim validate track` each start a fresh stack, run one procedure, and tear it down. `evadersim validate all` runs those three in that order. See [`../sim/README.md`](../sim/README.md) for flags and runner details.
+`evadersim validate smoke`, `evadersim validate launch`, `evadersim validate latch`, and `evadersim validate track` each start a fresh stack, run one procedure, and tear it down. `evadersim validate all` runs those four in that order. See [`../sim/README.md`](../sim/README.md) for flags and runner details.

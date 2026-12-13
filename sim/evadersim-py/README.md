@@ -6,7 +6,7 @@ The other Python package, [`evader-py`](../../evader-py/README.md) (`evader_py`)
 
 ```bash
 # On the host:
-evadersim validate smoke|track
+evadersim validate smoke|launch|latch|track
 evadersim sweep
 # Inside the harness container the compose test service runs:
 python3 -m evadersim_py.scenario_runner

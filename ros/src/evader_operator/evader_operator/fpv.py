@@ -408,16 +408,21 @@ class Fpv:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Spin the FPV node."""
+    """Spin the FPV node. SIGINT waits until the goal servers have exited."""
     import rclpy
+    from rclpy.executors import ExternalShutdownException
     from rclpy.node import Node
+    from rclpy.signals import SignalHandlerOptions
 
-    rclpy.init(args=argv)
+    from .shutdown_hold import install_shutdown_hold
+
+    rclpy.init(args=argv, signal_handler_options=SignalHandlerOptions.NO)
     node = Node("fpv")
-    fpv = Fpv(node)
+    install_shutdown_hold(node, rclpy.try_shutdown)
+    Fpv(node)
     try:
-        rclpy.spin(fpv.node)
-    except KeyboardInterrupt:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.destroy_node()

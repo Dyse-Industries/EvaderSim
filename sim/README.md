@@ -11,7 +11,7 @@ Run commands from this `sim/` directory.
 | `evadersim log` | Follow compose logs for the running session |
 | `evadersim validate smoke` | One smoke run on a fresh stack (`record:=false`) |
 | `evadersim validate track` | One track run on a fresh stack |
-| `evadersim validate all` | `smoke`, then `launch`, then `track`, each on a fresh stack |
+| `evadersim validate all` | `smoke`, then `launch`, then `latch`, then `track`, each on a fresh stack |
 | `EVADER_SKIP_BUILD=1` | Skip companion/harness image rebuild |
 | `evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
 | `evadersim play BAG` | Replay that MCAP in a one-off companion container (ROS domain 12). `--replace slot:package/executable` swaps a node. |
@@ -23,7 +23,7 @@ Run commands from this `sim/` directory.
 ```mermaid
 flowchart LR
     sim["evadersim sim\n(interactive)"] --> stack["Compose sim stack\n(gz + copter + rover + companion)"]
-    val["evadersim validate\n(smoke | track | all)"] --> orch["orchestrator\nscenario_orchestrator"]
+    val["evadersim validate\n(smoke | launch | latch | track | all)"] --> orch["orchestrator\nscenario_orchestrator"]
     sweep["evadersim sweep\n(evader_py.scenario sweep)"] --> orch
     orch -- "scenario.json" --> runner["runner\nscenario_runner"]
     runner -- "goals" --> stack

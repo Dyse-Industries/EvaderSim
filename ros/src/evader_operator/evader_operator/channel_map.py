@@ -1,9 +1,9 @@
 """Turn one operator's controller state into RC channel pulse widths.
 
-A map file (TOML, see maps/) describes one vehicle: which controller axis
+A map file (TOML, see maps/) describes the car: which controller axis
 drives which RC channel, which buttons select which mode-switch position,
 and which keys stand in for the axes and buttons when the operator uses a
-keyboard. The console owns one ChannelMap per vehicle.
+keyboard. This console loads the car map.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ class KeyAxis:
 
 @dataclass
 class ChannelMap:
-    """One vehicle's axes, mode switch, and keyboard stand-ins."""
+    """The car's axes, mode switch, and keyboard stand-ins."""
 
     vehicle: str
     sitl_rc_port: int
@@ -116,7 +116,7 @@ class ChannelMap:
 
 
 class VehicleInput:
-    """Live input state for one vehicle; produces the RC packet for SITL."""
+    """Live stick and mode-switch state; produces the RC packet for SITL."""
 
     def __init__(self, channel_map: ChannelMap) -> None:
         """Start from the map's rest axes and its mode-switch start position."""

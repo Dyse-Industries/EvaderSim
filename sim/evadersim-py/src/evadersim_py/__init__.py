@@ -1,1 +1,1 @@
-"""Simulation test package for smoke and track procedures."""
+"""Simulation test package for smoke, launch, latch, and track procedures."""

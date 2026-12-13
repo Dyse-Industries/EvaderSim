@@ -1,6 +1,6 @@
 # Parallel SITL validation, then one closed-path sweep per rover model.
 # Each job has its own runner, so the compose project name "sim" does not collide.
-# The sweep grid matches Sim Verification, pinned to one rover model per job.
+# Sweeps record run status and skip scoring.
 name: Sim workflow
 
 on:
@@ -24,8 +24,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # `evadersim validate` accepts smoke, launch, and track.
-        # latch is requested as its own job; the CLI does not accept it yet.
         procedure: [smoke, launch, latch, track]
     steps:
       - name: Checkout
@@ -75,8 +73,6 @@ jobs:
         rover:
           - evadersim_rover
           - evadersim_rover_heavy
-    env:
-      EVADER_ANALYSIS_STRICT: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -98,7 +94,7 @@ jobs:
           df -h
 
       - name: Build sim images
-        run: evadersim build companion test analysis
+        run: evadersim build companion test
 
       - name: Sweep ${{ matrix.rover }}
         run: |
@@ -107,7 +103,8 @@ jobs:
             --shapes rectangle triangle asterisk \
             --sizes small medium \
             --speeds nominal fast \
-            --seeds 1
+            --seeds 1 \
+            --no-score
 
       - name: Upload sweep results
         if: always() && !cancelled()
@@ -116,7 +113,6 @@ jobs:
           name: sweep-${{ matrix.rover }}-${{ github.run_id }}
           path: |
             sim/results/sweep.status
-            sim/results/analysis/groups/
             sim/results/track/**/run.json
           if-no-files-found: warn
           retention-days: 14

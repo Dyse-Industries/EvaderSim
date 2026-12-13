@@ -10,7 +10,7 @@ import pytest
 
 pytest.importorskip("rclpy")
 
-from evader_guidance.mavros_core import VehicleMavrosClient
+from evader_guidance.mavros_core import UavMavrosClient, VehicleMavrosClient
 
 
 def _client() -> VehicleMavrosClient:
@@ -57,3 +57,59 @@ class CommandSubmitTest(unittest.TestCase):
         client._arm_cli.service_is_ready.return_value = False
         client.command_arm(True)
         client._arm_cli.call_async.assert_not_called()
+
+
+def _uav() -> UavMavrosClient:
+    client = UavMavrosClient.__new__(UavMavrosClient)
+    client._lock = threading.Lock()
+    client._connected = None
+    client._armed = False
+    client._mode = ""
+    client._rates_set = False
+    client._pose_rate_hz = 50.0
+    client.namespace = "/uav/mavros"
+    client.node = MagicMock()
+    client._interval_cli = MagicMock()
+    client._interval_cli.service_is_ready.return_value = True
+
+    def _accept(_hz: float) -> bool:
+        client._rates_set = True
+        return True
+
+    client.request_pose_rates = MagicMock(side_effect=_accept)
+    return client
+
+
+def _state(*, connected: bool) -> MagicMock:
+    msg = MagicMock()
+    msg.connected = connected
+    msg.armed = False
+    msg.mode = ""
+    return msg
+
+
+class PoseStreamTest(unittest.TestCase):
+    """The quad link requests the local-position stream when it connects."""
+
+    def test_connect_requests_the_stream(self) -> None:
+        """A connected state message asks once, at the stored rate."""
+        client = _uav()
+        client._on_state(_state(connected=True))
+        client._on_state(_state(connected=True))
+        client.request_pose_rates.assert_called_once_with(50.0)
+
+    def test_connect_waits_for_the_interval_service(self) -> None:
+        """No request until set_message_interval is ready."""
+        client = _uav()
+        client._interval_cli.service_is_ready.return_value = False
+        client._on_state(_state(connected=True))
+        client.request_pose_rates.assert_not_called()
+
+    def test_disconnect_asks_again_on_the_next_connect(self) -> None:
+        """A dropped link clears the acceptance so the next connect requests."""
+        client = _uav()
+        client._rates_set = True
+        client._on_state(_state(connected=False))
+        self.assertFalse(client._rates_set)
+        client._on_state(_state(connected=True))
+        client.request_pose_rates.assert_called_once_with(50.0)

@@ -81,3 +81,36 @@ class GoalBuilder:
                 "content": {"z": z_m, "hold_s": hold_s},
             },
         )
+
+    @staticmethod
+    def latch(pose: dict[str, float] | None = None) -> tuple[dict[str, Any], ...]:
+        """Each latch blocks only that vehicle. The other vehicle's goal is admitted."""
+        origin_n = float((pose or {}).get("n", 3.0))
+        origin_e = float((pose or {}).get("e", 0.0))
+        leg = [[origin_n + 10.0, origin_e, 1.0]]
+        return (
+            {"name": "set_latch", "timestamp": 0.0, "content": {"vehicle": "ugv", "held": True}},
+            {
+                "name": "drive_path",
+                "timestamp": 0.0,
+                "content": {"expect": "reject", "trajectory": leg},
+            },
+            {
+                "name": "hover_at",
+                "timestamp": 0.0,
+                "content": {"z": 2.0, "hold_s": 0.0, "expect": "accept"},
+            },
+            {"name": "set_latch", "timestamp": 0.0, "content": {"vehicle": "ugv", "held": False}},
+            {"name": "set_latch", "timestamp": 0.0, "content": {"vehicle": "uav", "held": True}},
+            {
+                "name": "hover_at",
+                "timestamp": 0.0,
+                "content": {"z": 2.0, "hold_s": 0.0, "expect": "reject"},
+            },
+            {
+                "name": "drive_path",
+                "timestamp": 0.0,
+                "content": {"expect": "accept", "until": "accept", "trajectory": leg},
+            },
+            {"name": "set_latch", "timestamp": 0.0, "content": {"vehicle": "uav", "held": False}},
+        )

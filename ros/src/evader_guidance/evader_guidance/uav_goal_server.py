@@ -4,11 +4,11 @@
 Startup waits for MAVROS and a local pose, activates the beacon detector and
 the setpoint controller, then sets GUIDED, arms, and takes off. The run loop
 publishes the flight phase the setpoint controller streams. Teardown lands for
-a battery failsafe, an explicit land request, or a canceled HoverAt once that
-hover is achieved. A canceled or finished FollowCar leaves an airborne GUIDED
-quad hovering. An operator-latch preempt deactivates the setpoint controller.
-The controller and the detector are deactivated when the quad is not left in
-the air.
+a battery failsafe or an explicit land request. A canceled or finished goal
+leaves an airborne GUIDED quad hovering. An operator-latch preempt deactivates
+the setpoint controller. The controller and the detector are deactivated when
+the quad is not left in the air. Land stops that stream before commanding LAND,
+so the hover pose cannot hold the vehicle in GUIDED.
 """
 
 from __future__ import annotations
@@ -49,10 +49,9 @@ SHUTDOWN_LAND_S = 45.0
 def land_on_exit(reason: str, armed: bool, mode: str) -> bool:
     """Land for a battery failsafe or an explicit land request while armed in GUIDED.
 
-    A finished FollowCar, a canceled FollowCar, or a HoverAt cancel that has not
-    reached HOLD leaves an airborne quad hovering. An operator-latch preempt
-    deactivates the setpoint controller in ``_teardown``. A canceled HoverAt
-    that has reached HOLD lands there.
+    A finished or canceled goal leaves an airborne quad hovering. Arrival at the
+    hover point is not a land condition. An operator-latch preempt deactivates
+    the setpoint controller in ``_teardown``.
     """
     if not armed or mode != "GUIDED":
         return False
@@ -130,34 +129,16 @@ class UavGoalServer(_Base):
         peer = str(self.get_parameter("peer_mavros_ns").value)
         arm_s = float(self.get_parameter("arm_timeout_s").value)
         mode_s = float(self.get_parameter("mode_timeout_s").value)
-        self.uav = UavMavrosClient(self, ns, arm_s, mode_s, None, callback_group=cb)
+        pose_hz = float(self.get_parameter("pose_rate_hz").value)
+        self.uav = UavMavrosClient(
+            self, ns, arm_s, mode_s, None, pose_rate_hz=pose_hz, callback_group=cb
+        )
         self.ugv = VehicleMavrosClient(self, peer, arm_s, mode_s, None, callback_group=cb)
         self._batteries = [("uav", self.uav), ("ugv", self.ugv)]
         self._managed = _Managed(self, self.uav._call, cb)
         self._bind_flight(cb)
         self._bind_actions(cb)
         self.get_logger().info(f"mavros_ns={ns} managed={list(MANAGED)}")
-
-    def stop_guards(self) -> list[Callable[[object], Stop | None]]:
-        """A HoverAt cancel waits until the hover point is reached. A FollowCar cancel does not."""
-        guards = super().stop_guards()
-
-        def _cancel(goal: Any) -> Stop | None:
-            if not goal.is_cancel_requested:
-                self._cancel_t0 = None
-                return None
-            # Reach the hover point when the approach is still inside its phase budget.
-            # Past that budget the cancel is honoured even if HOLD was never reached.
-            if self._run_phase == "GOTO" and self._phase != "HOLD":
-                if self._cancel_t0 is None:
-                    self._cancel_t0 = self.now_s()
-                limit = float(self.get_parameter("phase_timeout_s").value)
-                if self.now_s() - self._cancel_t0 < limit:
-                    return None
-            return Stop(Outcome.CANCEL, "canceled")
-
-        guards[1] = _cancel
-        return guards
 
     def vehicle_lost(self) -> str | None:
         """The quad left GUIDED or disarmed after it was airborne."""
@@ -229,7 +210,6 @@ class UavGoalServer(_Base):
         self._car = None
         self._trail: tuple[tuple[float, float], ...] = ()
         self._height_m = 0.0
-        self._cancel_t0: float | None = None
         self._shutdown_done = False
         self._landing = False
         self._next_cmd = 0.0
@@ -262,11 +242,11 @@ class UavGoalServer(_Base):
             callback_group=cb,
         )
 
-    def _on_hover(self, _goal: HoverAt.Goal) -> GoalResponse:
+    def _on_hover(self, goal: HoverAt.Goal) -> GoalResponse:
         why = self._apply_fraction()
         return self.respond(why is None, why or "", goal="HoverAt")
 
-    def _on_follow(self, _goal: FollowCar.Goal) -> GoalResponse:
+    def _on_follow(self, goal: FollowCar.Goal) -> GoalResponse:
         why = self._apply_fraction() or self._load_gains()
         return self.respond(why is None, why or "", goal="FollowCar")
 
@@ -342,13 +322,11 @@ class UavGoalServer(_Base):
         self._climb_m = float(target.pose.position.z)
         self._run_phase = "GOTO"
         self._fb_type = HoverAt.Feedback
-        self._cancel_t0 = None
 
     def _arm_follow(self, request: FollowCar.Goal) -> None:
         self._target = None
         self._duration_s = float(request.duration_s)
         self._climb_m = self._height_m
-        self._cancel_t0 = None
         self._run_phase = "FOLLOW"
         self._fb_type = FollowCar.Feedback
 
@@ -399,11 +377,16 @@ class UavGoalServer(_Base):
         )
 
     def _land_now(self) -> bool:
-        """Land, confirm disarm, and deactivate the managed nodes."""
+        """Stop the hover stream, command LAND, and confirm disarm.
+
+        The setpoint controller is deactivated before the mode change. A pose
+        that is still streaming holds GUIDED, so LAND never becomes the mode
+        and the quad stays at the last hover.
+        """
         self._set_idle()
         self._log("LAND")
-        ok = self.uav.land() and self._wait_disarm()
         self._managed.down()
+        ok = self.uav.land() and self._wait_disarm()
         self._airborne = False
         return ok
 
@@ -439,7 +422,7 @@ class UavGoalServer(_Base):
             self._log("HOLD")
         self._set_phase(FlightPhase.POSE, phase=self._phase, target=self._target)
         held = self.now_s() - self._phase_t0
-        # Arrival with a cancel pending is not success. The next poll lands.
+        # A cancel ends the goal. It does not wait for arrival and it does not land.
         done = self._phase == "HOLD" and held >= self._hold_s and not goal.is_cancel_requested
         return Step(done=done, phase=self._phase, distance_m=dist)
 
@@ -452,15 +435,7 @@ class UavGoalServer(_Base):
     def _teardown(self, outcome: Outcome, reason: str) -> str:
         armed = self.uav.is_armed()
         mode = self.uav.mode()
-        # Cancel of a hover lands only after HOLD. Cancel of a follow holds.
-        hover_cancel = (
-            outcome is Outcome.CANCEL
-            and self._run_phase == "GOTO"
-            and self._phase == "HOLD"
-            and armed
-            and mode == "GUIDED"
-        )
-        if land_on_exit(reason, armed, mode) or hover_cancel:
+        if land_on_exit(reason, armed, mode):
             ok = self._land_now()
             return reason + ("; landed" if ok else "; land timeout")
         if (

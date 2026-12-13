@@ -229,7 +229,10 @@ class VehicleMavrosClient:
 
 
 class UavMavrosClient(VehicleMavrosClient):
-    """Quad client: local pose, message rates, takeoff, and land."""
+    """Quad client: local pose, message rates, takeoff, and land.
+
+    Local position and attitude are requested when the MAVROS link connects.
+    """
 
     def __init__(
         self,
@@ -239,6 +242,7 @@ class UavMavrosClient(VehicleMavrosClient):
         mode_timeout_s: float,
         battery_low_fraction: float | None,
         *,
+        pose_rate_hz: float,
         callback_group: object | None = None,
     ) -> None:
         """Add the local-position subscription and the takeoff and rate clients."""
@@ -252,6 +256,7 @@ class UavMavrosClient(VehicleMavrosClient):
         )
         self._pose: PoseStamped | None = None
         self._rates_set = False
+        self._pose_rate_hz = float(pose_rate_hz)
         self._tol_cli = node.create_client(
             CommandTOL, f"{namespace}/cmd/takeoff", callback_group=callback_group
         )
@@ -284,9 +289,13 @@ class UavMavrosClient(VehicleMavrosClient):
         return self._wait(self.pose_ready, timeout_s)
 
     def request_pose_rates(self, hz: float) -> bool:
-        """Ask MAVROS for local position and attitude at ``hz``. Once is enough."""
-        if self._rates_set:
-            return True
+        """Ask MAVROS for local position and attitude at ``hz``.
+
+        Accepted once per connection. A later connect asks again.
+        """
+        with self._lock:
+            if self._rates_set:
+                return True
         ok = True
         for message_id in (LOCAL_POSITION_NED, ATTITUDE_QUATERNION):
             resp = self._call(
@@ -294,8 +303,26 @@ class UavMavrosClient(VehicleMavrosClient):
                 MessageInterval.Request(message_id=message_id, message_rate=float(hz)),
             )
             ok = ok and bool(resp and resp.success)
-        self._rates_set = ok
-        return ok
+        if not ok:
+            return False
+        with self._lock:
+            if not self._connected:
+                return False
+            self._rates_set = True
+        self.node.get_logger().info(f"{self.namespace} local position stream at {float(hz):g} Hz")
+        return True
+
+    def _on_state(self, msg: State) -> None:
+        super()._on_state(msg)
+        if not msg.connected:
+            with self._lock:
+                self._rates_set = False
+            return
+        # The interval service appears after mavros. Skip until it does so this
+        # callback does not block the state subscription on the wait.
+        if self._rates_set or not self._interval_cli.service_is_ready():
+            return
+        self.request_pose_rates(self._pose_rate_hz)
 
     def takeoff(self, height_m: float) -> bool:
         """Send a takeoff command. False when the link is down or the command is rejected."""

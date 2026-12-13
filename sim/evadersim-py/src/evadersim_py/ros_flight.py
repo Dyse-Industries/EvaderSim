@@ -202,13 +202,36 @@ class Flight:
         self._drive_client = ActionClient(
             node, DriveTrajectory, "/ugv/goal_server/drive_trajectory"
         )
+        from rclpy.qos import (
+            DurabilityPolicy,
+            HistoryPolicy,
+            QoSProfile,
+            ReliabilityPolicy,
+            qos_profile_sensor_data,
+        )
+        from std_msgs.msg import Bool
+
+        latch_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
+        self._Bool = Bool
+        self._latch_pubs = {
+            name: node.create_publisher(Bool, f"/operator/{name}_control_latch", latch_qos)
+            for name in ("uav", "ugv")
+        }
 
         self._client = ActionClient(node, FollowCar, "/uav/goal_server/follow_car")
         self._hover_client = ActionClient(node, HoverAt, "/uav/goal_server/hover_at")
         node.create_subscription(State, "/uav/mavros/state", self._on_uav_state, 10)
         node.create_subscription(ExtendedState, "/uav/mavros/extended_state", self._on_ext, 10)
         node.create_subscription(
-            PoseStamped, "/uav/mavros/local_position/pose", self._on_uav_pose, 10
+            PoseStamped,
+            "/uav/mavros/local_position/pose",
+            self._on_uav_pose,
+            qos_profile_sensor_data,
         )
         node.create_subscription(State, "/ugv/mavros/state", self._on_ugv_state, 10)
         node.create_subscription(TrackStatus, "/ugv/track_status", self._on_track, 10)
@@ -253,6 +276,10 @@ class Flight:
             self.goal_status = None
         self.done = True
         self.goal_active = False
+
+    def set_operator_latch(self, vehicle: str, held: bool) -> None:
+        """Publish this vehicle's operator control latch."""
+        self._latch_pubs[vehicle].publish(self._Bool(data=bool(held)))
 
     def start_hover_at(self, z_m: float, hold_s: float = 0.0, timeout_s: float = 30.0) -> bool:
         """Send ``HoverAt`` goal at the quad's current x/y and target z_m."""

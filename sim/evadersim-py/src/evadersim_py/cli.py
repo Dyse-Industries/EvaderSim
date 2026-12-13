@@ -30,7 +30,7 @@ from evadersim_py.scenario_orchestrator import (
 )
 
 _WORLD_NAME_RE = re.compile(r'<world name="([^"]*)"')
-_VALIDATE_PROCEDURES = ("smoke", "launch", "track")
+_VALIDATE_PROCEDURES = ("smoke", "launch", "latch", "track")
 _ROS_SOURCE = "source /opt/ros/jazzy/setup.bash && source /opt/evader/setup.bash"
 _ALL_PROFILES = (
     "--profile",
@@ -142,6 +142,8 @@ def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Sce
         goals: tuple[dict[str, object], ...] = GoalBuilder.smoke()
     elif name == "launch":
         goals = GoalBuilder.launch_land(z_m=float(ns.alt) if ns.alt is not None else 2.0)
+    elif name == "latch":
+        goals = GoalBuilder.latch(pose)
     elif name == "sim":
         goals = ()  # The operator starts the follow from the operator page.
     else:

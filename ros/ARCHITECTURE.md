@@ -32,11 +32,11 @@ The companion is the software that runs on the quad's Raspberry Pi 5. In the sim
 | `operator_bridge` | process | `evader_operator` (HTTP :8090) |
 | `fpv` | `/fpv` | `evader_operator` |
 
-The launch fails if `config/mounts/<config>.yaml` is missing. Only `sim.yaml` exists: the field camera mounts are unmeasured.
+The launch fails if `config/mounts/<config>.yaml` is missing. Only `sim.yaml` exists: the field camera mounts are unmeasured. On shutdown the operator page and FPV ignore the first SIGINT until `/uav/goal_server` and `/ugv/goal_server` have exited. Launch sends them SIGTERM after 50 s, the quad server's landing window. The Gazebo image bridge stays up until the companion container exits.
 
 ## Operator console (`evader_operator`)
 
-Serves http://0.0.0.0:8090/ on the companion (hotspot / `evadersim sim`). Cameras are ROS Image topics; FPV publishes `/uav/fpv/bore_rgb` and `/uav/fpv/mux_rgb`. The page controls the car. The bridge publishes `/operator/uav_control_latch` and `/operator/ugv_control_latch`; the quad latch stays clear because this console does not fly the quad. Car RC on the quad-mounted radio (`udp` → SITL 5511 in sim; `radio` device path open in field) is operator sticks while the car latch is held, `/ugv/drive_ff` while a drive command is active, and neutral otherwise. Sim pause/play/step goes to `evadersim_py.gz_controls` over UDP 8091. **Follow car**, **Hover**, and **Cancel** are goal-client calls (`mission_link.py`) on `/uav/goal_server` `follow_car` and `hover_at`. Cancel ends the goal. The same actions are what the runner sends (no vehicle takeover required). Launch and land stay on the quad server. The companion bag (MCAP zstd) records bore IR for replay but omits RGB/FPV/overview frames; those stay live on ROS for the console only.
+Serves http://0.0.0.0:8090/ on the companion (hotspot / `evadersim sim`). Cameras are ROS Image topics; FPV publishes `/uav/fpv/bore_rgb` and `/uav/fpv/mux_rgb`. The page controls the car. The bridge publishes `/operator/uav_control_latch` and `/operator/ugv_control_latch`; the quad latch stays clear because this console does not fly the quad. Car RC on the quad-mounted radio (`udp` → SITL 5511 in sim; `radio` device path open in field) is operator sticks while the car latch is held, `/ugv/drive_ff` while a drive command is active, and neutral otherwise. Sim pause/play/step goes to `evadersim_py.gz_controls` over UDP 8091. **Follow car**, **Hover**, and **Cancel** are goal-client calls (`mission_link.py`) on `/uav/goal_server` `follow_car` and `hover_at`. Cancel ends the goal. The same actions are what the runner sends (no vehicle takeover required). Launch and land stay on the quad server. The companion bag (MCAP zstd) records bore IR for replay but omits RGB/FPV/overview frames; those stay live on ROS. The page shows the downward FPV.
 
 ## mavlink-router
 
@@ -76,6 +76,7 @@ In: `/uav/bore_ir/image_raw`, `/uav/bore_ir/camera_info`. Out: `/uav/beacon/obse
 - Builds the car process (`evader_py.estimation.car_dynamics.Model`, kinematic, RK2, `ExampleParameters`). `process_dt_s` has no default; sim sets the bore IR frame period, 1/30 s.
 - Reads the car's RC sticks from `/ugv/mavros/rc/in`, gets RC_CHANNELS at 20 Hz from the car's `SR1_RC_CHAN` (`sim/assets/params/ugv.parm`), and converts steering and throttle as ArduRover Manual does (`evader_py.estimation.rc_mapping`). Until the first message the command is `(0, 0)`. The channel numbers and RC calibration are parameters with no default; `sim.yaml` carries the sim car's, and the field values are unmeasured.
 - Does not publish `/ugv/model_param`. The process and the pixel update are in [`../analysis/notebooks/estimator.ipynb`](../analysis/notebooks/estimator.ipynb).
+- Publishes `/diagnostics` once a second as one array. Status names are `/ugv/ugv_estimator: command`, `obs`, `tf`, and `track`. The hardware id is the car's MAVROS UAS id, `uas:///uas2`.
 
 ## run_stats
 
@@ -87,7 +88,7 @@ First-class within-run estimand accumulator for cross-run pooling on the host. N
 
 ## ugv_goal_server
 
-The car's goal server. Serves `/ugv/goal_server/drive_trajectory` (`DriveTrajectory`). It rejects the goal when the car operator latch is held, another goal is running, or `playback_schedule` (`evader_py.guidance.playback`) cannot build the trajectory. Startup cancels a pending disarm and arms through `/ugv/mavros/cmd/arming`, and fails immediately if `/ugv/mavros` is disconnected. It plays each segment as latched `/ugv/drive_ff` (`RoverDriveCommand`). Tear-down publishes neutral drive, then disarms after `disarm_delay_s` unless a new goal is accepted first. A low battery on either vehicle aborts the goal.
+The car's goal server. Serves `/ugv/goal_server/drive_trajectory` (`DriveTrajectory`). It rejects the goal when the car operator latch is held, another goal is running, or `playback_schedule` (`evader_py.guidance.playback`) cannot build the trajectory. Startup cancels a pending disarm and arms through `/ugv/mavros/cmd/arming`, and fails immediately if `/ugv/mavros` is disconnected. The same arm runs when throttle sits in the trim dead zone and steering is held full right: the sim car has stick arming disabled, so the server sends the command. The left corner does not disarm. It plays each segment as latched `/ugv/drive_ff` (`RoverDriveCommand`). Tear-down publishes neutral drive, then disarms after `disarm_delay_s` unless a new goal is accepted first. A low battery on either vehicle aborts the goal.
 
 There is no mission node. Goal clients are the runner and the operator console; the policy for each action lives in its goal server ([`src/evader_guidance/README.md`](src/evader_guidance/README.md#vehicle-policies)).
 
@@ -103,12 +104,12 @@ It subscribes to `/ugv/track_status` and to `/uav/mavros/battery` and `/ugv/mavr
 
 It subscribes to `/operator/uav_control_latch`. A goal is rejected while the operator holds that latch or while another goal is running. If the operator asserts the latch during a goal, the goal is preempted: the server publishes `idle` and deactivates the controller and does not land.
 
-Both goal servers publish `diagnostic_msgs/DiagnosticArray` on `/diagnostics` once a second. The status name is the node's fully qualified name. Values include `connected`, `goal_status` (the active goal's name: `HoverAt`, `FollowCar`, or `DriveTrajectory`, otherwise `idle`), and `goal_phase` (quad: `CONNECT`, `ARM`, `TAKEOFF`, `GOTO`, `HOLD`, `FOLLOW`, or `idle`; car: `DRIVE` or `idle`).
+Both goal servers publish `diagnostic_msgs/DiagnosticArray` on `/diagnostics` once a second. The status name is `<fully qualified node>: goal` (`/uav/goal_server: goal`), the same form MAVROS `diagnostic_updater` uses. The hardware id is that vehicle's MAVROS UAS id (`uas:///uas1` for the quad, `uas:///uas2` for the car). MAVROS runs with `diagnostic_updater.use_fqn`, so its statuses are `/uav/mavros: MAVROS UAS` and `/ugv/mavros: MAVROS UAS`. Values include `connected`, `goal_status` (the active goal's name: `HoverAt`, `FollowCar`, or `DriveTrajectory`, otherwise `idle`), and `goal_phase` (quad: `CONNECT`, `ARM`, `TAKEOFF`, `GOTO`, `HOLD`, `FOLLOW`, or `idle`; car: `DRIVE` or `idle`).
 
 - `HoverAt`: connect, activate detector/setpoints, GUIDED and arm, take off to the target height, stream `pose` through phase `GOTO` until arrival and `HOLD` for `hold_s`, then keep that pose.
 - `FollowCar`: connect, activate detector/setpoints, arm, take off to `follow.height_m` (20 m), stream `follow` for `duration_s` (`0` follows until canceled), then hold the last pose. A lost track is recorded and the goal continues.
 
-A finished or canceled goal leaves the quad hovering when it is airborne and landed when it never took off. The setpoint controller stays active for the hover. An operator-latch preempt publishes `idle` and deactivates the controller and the detector. Only the operator asserts that latch. A low battery, or process exit while the quad is still armed in GUIDED and MAVROS is connected, lands and then deactivates them. Operator **Cancel** cancels the active goal and does not land.
+A finished or canceled goal leaves the quad hovering when it is airborne and landed when it never took off. The setpoint controller stays active for the hover. An operator-latch preempt publishes `idle` and deactivates the controller and the detector. Only the operator asserts that latch. A low battery, or process exit while the quad is still armed in GUIDED and MAVROS is connected, stops the setpoint stream and then lands. Operator **Cancel** cancels the active goal and does not land. **Hover** ends a running follow first and does not land. **Land** does not wait until the hover point is reached.
 
 ## uav_setpoint_controller
 

@@ -10,6 +10,7 @@ import pytest
 pytest.importorskip("rclpy")
 
 import rclpy
+from mavros_msgs.msg import RCIn
 from rclpy.action import GoalResponse
 from rclpy.parameter import Parameter
 from std_msgs.msg import Bool
@@ -225,3 +226,41 @@ class UgvGoalTest(unittest.TestCase):
         self.assertIsNone(node.vehicle_lost())
         goal.is_cancel_requested = True
         self.assertEqual(node.poll(goal), Stop(Outcome.CANCEL, "canceled"))
+
+    def test_a_held_rudder_corner_arms_and_the_left_corner_does_not(self) -> None:
+        """Full right with throttle at trim arms after the hold. Full left does not."""
+        node = self.node
+        results = node.set_parameters(
+            [
+                Parameter("steer_channel", Parameter.Type.INTEGER, 1),
+                Parameter("throttle_channel", Parameter.Type.INTEGER, 3),
+                Parameter("steer_rc", Parameter.Type.INTEGER_ARRAY, [1000, 1500, 2000, 30]),
+                Parameter("throttle_rc", Parameter.Type.INTEGER_ARRAY, [1000, 1500, 2000, 30]),
+            ]
+        )
+        self.assertTrue(all(item.successful for item in results))
+        node._rc = None
+        calls: list[bool] = []
+        node.ugv.command_arm = lambda value: calls.append(bool(value))
+        _link(node.ugv, connected=True, armed=False)
+        held = _rc(2000, 1500)
+        node._arm_hold_t0 = node.now_s()
+        node._on_rc(held)
+        self.assertEqual(calls, [])
+        node._arm_hold_t0 = node.now_s() - 3.0
+        node._on_rc(held)
+        self.assertEqual(calls, [True])
+        node._on_rc(_rc(1000, 1500))
+        self.assertEqual(calls, [True])
+        self.assertIsNone(node._arm_hold_t0)
+        _link(node.ugv, connected=True, armed=True)
+        node._on_rc(held)
+        self.assertEqual(calls, [True])
+
+
+def _rc(steer: int, throttle: int) -> RCIn:
+    msg = RCIn()
+    msg.channels = [0] * 8
+    msg.channels[0] = steer
+    msg.channels[2] = throttle
+    return msg

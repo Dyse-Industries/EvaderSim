@@ -76,7 +76,7 @@ def load_last_run(sim_dir: Path) -> bool:
 
 def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
     """Export compose env from ``scenario``, write ``scenario.json``, and save ``.last_run``."""
-    if scenario.name not in ("sim", "smoke", "launch", "track"):
+    if scenario.name not in ("sim", "smoke", "launch", "latch", "track"):
         raise ValueError(f"unknown scenario {scenario.name!r}")
 
     north = f"{float(scenario.pose.get('n', 3.0)):g}"
@@ -244,6 +244,42 @@ def procedure_status(sim_dir: Path, test: str | None = None, case: str | None = 
     return 0 if data.get("step") == "done" else 3
 
 
+def format_verdict(
+    test: str,
+    status: int,
+    run: dict[str, Any] | None,
+    rel: str,
+    *,
+    compose_code: int = 0,
+) -> str:
+    """The procedure result, printed after compose releases the terminal."""
+    fields = ["verdict: PASS" if status == 0 else "verdict: FAIL", test]
+    if not run:
+        fields.append("run.json missing")
+        fields.append(f"status_code={status}")
+    else:
+        stopped = run.get("stopped_at")
+        step = run.get("step")
+        if stopped:
+            fields.append(f"stopped_at={stopped}")
+        if step and step != stopped:
+            fields.append(f"step={step}")
+        fields.append(f"status_code={run.get('status_code', status)}")
+    if compose_code:
+        fields.append(f"compose_exit={compose_code}")
+    return "  ".join(str(part) for part in fields) + f"\n  {rel}\n"
+
+
+def _load_run(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def extract_run_bags(sim_dir: Path, test: str, case: str) -> None:
     """Extract any closed companion bags for ``test/case`` into ``results/replay``."""
     companion_dir = sim_dir / "results" / test / case / "companion"
@@ -338,13 +374,22 @@ def run_test(sim_dir: Path, scenario: Scenario, *, extract: bool = True) -> int:
     if extract and env["TEST"] != "smoke":
         extract_run_bags(sim_dir, env["TEST"], env["CASE"])
     status = procedure_status(sim_dir, env["TEST"], env["CASE"])
-    if up.returncode != 0:
-        sys.stderr.write(f"test: compose exited {up.returncode}\n")
-        status = status or up.returncode
-    if status != 0:
-        run_path = sim_dir / "results" / env["TEST"] / env["CASE"] / "run.json"
-        rel = run_path.relative_to(sim_dir) if run_path.is_file() else run_path
-        sys.stderr.write(f"test: procedure warning status_code={status} (see {rel})\n")
+    compose_code = int(up.returncode or 0)
+    if compose_code != 0:
+        status = status or compose_code
+    run_path = sim_dir / "results" / env["TEST"] / env["CASE"] / "run.json"
+    rel = run_path.relative_to(sim_dir)
+    sys.stdout.write(
+        "\n"
+        + format_verdict(
+            env["TEST"],
+            status,
+            _load_run(run_path),
+            str(rel),
+            compose_code=compose_code,
+        )
+    )
+    sys.stdout.flush()
     return status
 
 

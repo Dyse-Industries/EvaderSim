@@ -76,10 +76,17 @@
       trail_m: [0.0, 0.0]
 
 # Car goal server. disarm_delay_s is a bring-up placeholder, not a measured delay.
+# Stick arming is off on the sim car (ugv_sim.parm ARMING_RUDDER 0). The server
+# arms Rover's rudder corner itself. The RC map is the SITL rover.parm calibration,
+# the same one the estimator uses.
 /ugv/goal_server:
   ros__parameters:
     battery_low_fraction: 0.2
     disarm_delay_s: 2.0
+    steer_channel: 1
+    throttle_channel: 3
+    steer_rc: [1000, 1500, 2000, 30]
+    throttle_rc: [1000, 1500, 2000, 30]
 
 # Setpoint controller (evader_py.follow). kff is 1, so the command at the car is the
 # car's velocity. The other gains, the trail curve and the stale limit are bring-up

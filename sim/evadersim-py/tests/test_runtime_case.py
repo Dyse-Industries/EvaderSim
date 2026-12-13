@@ -12,6 +12,7 @@ from evader_py.scenario import Scenario
 from evadersim_py import cli
 from evadersim_py.scenario_orchestrator import (
     build_sweep_scenarios,
+    format_verdict,
     prepare_scenario,
     procedure_status,
     run_sweep,
@@ -91,12 +92,22 @@ def test_dispatch_keeps_every_goal_in_timestamp_order() -> None:
 
 
 def test_procedure_scenarios_name_their_goals(tmp_path: Path) -> None:
-    """Smoke, launch, and track are separate scenarios with their own goals."""
+    """Smoke, launch, latch, and track are separate scenarios with their own goals."""
     sim_dir = _make_sim_dir(tmp_path)
     parser = cli.build_parser()
     expected = {
         "smoke": ["link"],
         "launch": ["hover_at"],
+        "latch": [
+            "set_latch",
+            "drive_path",
+            "hover_at",
+            "set_latch",
+            "set_latch",
+            "hover_at",
+            "drive_path",
+            "set_latch",
+        ],
         "track": ["follow", "drive_path"],
     }
     for name, goals in expected.items():
@@ -112,6 +123,11 @@ def test_procedure_scenarios_name_their_goals(tmp_path: Path) -> None:
     assert track.quad_alt_setpoint_track == 15.0
     assert track.lighting == "ultra-bright"
     assert [goal["name"] for goal in track.goals] == ["follow", "drive_path"]
+
+    latch = cli._scenario_from_args(sim_dir, parser.parse_args(["validate", "latch"]), "latch")
+    expects = [goal["content"].get("expect") for goal in latch.goals]
+    assert expects == [None, "reject", "accept", None, None, "reject", "accept", None]
+    assert latch.goals[6]["content"]["until"] == "accept"
 
 
 _NARROWED_OVERNIGHT = [
@@ -224,6 +240,30 @@ def test_prepare_scenario_derives_case_and_writes_json(
     assert saved["lighting"] == "cave"
     assert saved["quad_alt_setpoint_track"] == 14.0
     assert [g["name"] for g in saved["goals"]] == ["follow", "drive_path"]
+
+
+def test_format_verdict_is_the_line_after_compose() -> None:
+    """PASS and FAIL name the procedure, the stop, and the run file."""
+    fail = format_verdict(
+        "latch",
+        3,
+        {"step": "uav_not_ready", "stopped_at": "uav_not_ready", "status_code": 3},
+        "results/latch/case/run.json",
+    )
+    assert fail.startswith("verdict: FAIL  latch  stopped_at=uav_not_ready")
+    assert fail.endswith("results/latch/case/run.json\n")
+
+    passed = format_verdict(
+        "smoke",
+        0,
+        {"step": "done", "status_code": 0},
+        "results/smoke/case/run.json",
+    )
+    assert passed.startswith("verdict: PASS  smoke  step=done  status_code=0\n")
+
+    missing = format_verdict("track", 3, None, "results/track/case/run.json", compose_code=1)
+    assert "verdict: FAIL  track  run.json missing" in missing
+    assert "compose_exit=1" in missing
 
 
 def test_procedure_status_reads_run_json(tmp_path: Path) -> None:

@@ -74,7 +74,6 @@ class UavGoalTest(unittest.TestCase):
         node._on_latch(Bool(data=False))
         node._airborne = False
         node._phase = node._run_phase = ""
-        node._cancel_t0 = None
         node._landing = False
         node.sleep = self._refuse_sleep
         node.uav.request_pose_rates = lambda _hz: True
@@ -140,8 +139,8 @@ class UavGoalTest(unittest.TestCase):
         self.assertTrue(node.is_land_requested())
         self.assertEqual(self.landed, [])
 
-    def test_hover_reaches_hold_and_cancel_waits_for_it(self) -> None:
-        """GOTO becomes HOLD inside the arrive radius. Cancel is deferred until that HOLD."""
+    def test_hover_reaches_hold_and_cancel_ends(self) -> None:
+        """GOTO becomes HOLD inside the arrive radius. Cancel ends without waiting for that HOLD."""
         node = self.node
         _pose(node, 10.0, 0.0, 2.0)
         goal = HoverAt.Goal()
@@ -151,25 +150,32 @@ class UavGoalTest(unittest.TestCase):
         moving = SimpleNamespace(is_cancel_requested=False)
         step = node._step_hover(moving)
         self.assertEqual((step.phase, step.done), ("GOTO", False))
-        self.assertIsNone(node.poll(SimpleNamespace(is_cancel_requested=True)))
+        self.assertEqual(
+            node.poll(SimpleNamespace(is_cancel_requested=True)), Stop(Outcome.CANCEL, "canceled")
+        )
         _pose(node, 0.0, 0.0, 2.0)
         step = node._step_hover(moving)
         self.assertEqual((step.phase, step.done), ("HOLD", False))
         node._phase_t0 = node.now_s() - 1.0
         self.assertFalse(node._step_hover(SimpleNamespace(is_cancel_requested=True)).done)
         self.assertTrue(node._step_hover(moving).done)
-        self.assertEqual(
-            node.poll(SimpleNamespace(is_cancel_requested=True)), Stop(Outcome.CANCEL, "canceled")
-        )
 
-    def test_a_deferred_hover_cancel_ends_when_the_phase_budget_expires(self) -> None:
-        """A HoverAt cancel that never reaches HOLD is honoured after phase_timeout_s."""
+    def test_land_stops_the_hover_stream_before_the_mode_change(self) -> None:
+        """LAND is commanded only after the setpoint controller is stopped."""
         node = self.node
-        node._run_phase, node._phase = "GOTO", "GOTO"
-        node._cancel_t0 = node.now_s() - float(node.get_parameter("phase_timeout_s").value)
-        self.assertEqual(
-            node.poll(SimpleNamespace(is_cancel_requested=True)), Stop(Outcome.CANCEL, "canceled")
-        )
+        order: list[str] = []
+        saved = (node._set_idle, node._log, node._managed.down, node.uav.land, node._wait_disarm)
+        node._set_idle = lambda: order.append("idle")
+        node._log = lambda phase: order.append(phase)
+        node._managed.down = lambda: order.append("down")
+        node.uav.land = lambda: order.append("land") or True
+        node._wait_disarm = lambda: order.append("disarm") or True
+        try:
+            self.assertTrue(UavGoalServer._land_now(node))
+            self.assertEqual(order, ["idle", "LAND", "down", "land", "disarm"])
+            self.assertFalse(node._airborne)
+        finally:
+            node._set_idle, node._log, node._managed.down, node.uav.land, node._wait_disarm = saved
 
     def test_follow_runs_until_its_duration_and_cancel_stops_it(self) -> None:
         """A zero duration follows until cancel. A positive duration ends the step."""
@@ -209,8 +215,8 @@ class UavGoalTest(unittest.TestCase):
         self.assertEqual(self.down, [True])
         self.assertFalse(node._airborne)
 
-    def test_teardown_lands_a_held_hover_and_holds_a_follow(self) -> None:
-        """Cancel after HOLD lands. Cancel in GOTO and a FollowCar cancel hold the pose. A battery abort lands."""
+    def test_teardown_holds_a_cancel_and_lands_a_battery(self) -> None:
+        """Cancel in GOTO, HOLD, or FOLLOW keeps the hover. A battery abort lands."""
         node = self.node
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
         node._airborne, node._run_phase, node._phase = True, "GOTO", "GOTO"
@@ -218,8 +224,8 @@ class UavGoalTest(unittest.TestCase):
         self.assertEqual(node._phase, "HOLD")
         self.assertEqual(self.landed, [])
         node._phase = "HOLD"
-        self.assertEqual(node._teardown(Outcome.CANCEL, "canceled"), "canceled; landed")
-        self.assertEqual(self.landed, [True])
+        self.assertEqual(node._teardown(Outcome.CANCEL, "canceled"), "canceled")
+        self.assertEqual(self.landed, [])
         node._run_phase, node._phase = "FOLLOW", "FOLLOW"
         self.assertEqual(node._teardown(Outcome.CANCEL, "canceled"), "canceled")
         self.assertEqual(node._phase, "HOLD")

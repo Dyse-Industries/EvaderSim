@@ -65,7 +65,7 @@ async def run(args: argparse.Namespace) -> None:
             if msg.get("type") == "refused":
                 log.info(f"refused: {msg['reason']}")
                 return
-            v = msg["vehicles"][args.vehicle]
+            v = msg["car"]
             log.info(f"paused={msg['paused']} error={v['error']} pwm={v['pwm'][:8]}")
 
     status_task = asyncio.create_task(show_status())

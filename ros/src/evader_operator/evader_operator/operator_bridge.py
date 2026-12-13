@@ -5,9 +5,11 @@ through the quad-mounted RC radio (UDP to SITL in sim). While the car session is
 held, those are the operator's sticks. Otherwise the frame is ``/ugv/drive_ff``
 while a drive is active, and neutral otherwise.
 
-Follow, hover, and cancel are actions on the quad goal server. The console does
-not open a MAVLink or MAVROS client. Quad stick control waits on an interface
-from that server.
+Follow, hover, cancel, and land are actions on the quad goal server. Sending one
+clears the quad latch first. The rover latch is held while the car session is
+held, and either latch can also be held from the page. The console does not open
+a MAVLink or MAVROS client. Quad stick control waits on an interface from that
+server. Armed state is the latest ``/uav/mavros/state`` and ``/ugv/mavros/state``.
 
 Losing the car controller is a simulator error when Gazebo controls are enabled:
 the console pauses the world and tells every open page. In the field the pause
@@ -35,14 +37,19 @@ from .browser_websocket import ConnectionClosed, WebSocket, handshake_response
 from .car_radio import CarRcRadio, UdpCarRcRadio, make_car_radio, select_car_pwm
 from .channel_map import ChannelMap, VehicleInput
 from .gz_client import WorldControl
-from .mjpeg_camera_feeds import DRIVER_CAMERAS, RAW_CAMERAS, Cameras
+from .mjpeg_camera_feeds import Cameras
+from .shutdown_hold import install_shutdown_hold
 
 SEND_PERIOD = 0.02
 STATUS_PERIOD = 0.1
+# The goal server applies a latch on its own executor. After a send publishes a
+# clear, wait this long so the goal is not still rejected for the old latch.
+LATCH_SETTLE_S = 0.05
+_LATCH_KEYS = {"uav": "uav", "quad": "uav", "ugv": "ugv", "rover": "ugv", "car": "ugv"}
+_QUAD_ACTIONS = frozenset({"start_follow_car", "hover", "cancel", "land"})
 TRACK_NAMES = {0: "ACQUIRING", 1: "LOCKED", 2: "COASTING", 3: "LOST"}
 LOG_LIMIT = 400
 _LOG_LEVELS = {10: "DEBUG", 20: "INFO", 30: "WARN", 40: "ERROR", 50: "FATAL"}
-CAMERA_MAX_FPS = 20
 PAGE_DIR = Path(__file__).parent / "page"
 _DESCRIPTION = "Operator console: browser controller in, car radio out."
 
@@ -68,7 +75,7 @@ class OperatorConsole:
 
     def __init__(
         self,
-        maps: list[ChannelMap],
+        car_map: ChannelMap,
         world: WorldControl,
         timeout: float,
         *,
@@ -76,8 +83,8 @@ class OperatorConsole:
         car_radio: CarRcRadio | None = None,
         mission: Any | None = None,
     ) -> None:
-        """Build one session per map and attach the car radio when given."""
-        self.vehicles = {m.vehicle: ControllerSession(m, VehicleInput(m)) for m in maps}
+        """Hold the car controller session and attach its radio."""
+        self.car = ControllerSession(car_map, VehicleInput(car_map))
         self.world = world
         self.timeout = timeout
         self.pages: set[WebSocket] = set()
@@ -95,12 +102,12 @@ class OperatorConsole:
         self._uav_latch_pub: Any | None = None
         self._ugv_latch_pub: Any | None = None
         self._latch_sent: dict[str, bool | None] = {"uav": None, "ugv": None}
-        if car_radio is not None and "car" in self.vehicles:
-            self.vehicles["car"].radio = car_radio
+        self._explicit_latch: dict[str, bool] = {"uav": False, "ugv": False}
+        self._vehicle_state: dict[str, dict[str, bool] | None] = {"uav": None, "ugv": None}
+        if car_radio is not None:
+            self.car.radio = car_radio
         else:
-            for session in self.vehicles.values():
-                if session.map.vehicle == "car" and session.radio is None:
-                    session.radio = UdpCarRcRadio("127.0.0.1", session.map.sitl_rc_port)
+            self.car.radio = UdpCarRcRadio("127.0.0.1", car_map.sitl_rc_port)
 
     def set_health(self, snapshot: dict[str, Any] | None) -> None:
         """Replace the latched companion health snapshot from ``/companion/health``."""
@@ -148,36 +155,36 @@ class OperatorConsole:
         if text:
             self.phase = text
 
+    def set_vehicle_state(self, vehicle: str, *, connected: bool, armed: bool) -> None:
+        """Store the latest MAVROS link and arm flag for one vehicle."""
+        key = _LATCH_KEYS.get(str(vehicle).strip().lower())
+        if key is None:
+            return
+        self._vehicle_state[key] = {"connected": bool(connected), "armed": bool(armed)}
+
     async def fail(self, session: ControllerSession, reason: str) -> None:
         """Record a controller error and pause the world."""
         if session.error is None:
             session.error = reason
-            log.error("%s controller error: %s; pausing", session.map.vehicle, reason)
+            log.error("car controller error: %s; pausing", reason)
         await self.world.set_paused(True)
 
     async def recover(self, session: ControllerSession) -> None:
-        """Clear this session's error and resume once every session is clear."""
+        """Clear the car controller error and resume the world."""
         if session.error is not None:
-            log.info("%s controller back; clearing error", session.map.vehicle)
+            log.info("car controller back; clearing error")
             session.error = None
-        for other in self.vehicles.values():
-            if other is session or other.client is not None or other.error is None:
-                continue
-            other.input.center()
-            other.released = True
-            other.error = None
-            log.info("%s left uncontrolled; holding neutral", other.map.vehicle)
-        if not any(item.error for item in self.vehicles.values()):
-            await self.world.set_paused(False)
+        await self.world.set_paused(False)
 
     async def release(self, session: ControllerSession) -> None:
         """The operator let go. Center the sticks and leave the world running."""
         session.input.center()
         session.released = True
         session.error = None
-        log.info("%s controller released", session.map.vehicle)
-        if not any(item.error for item in self.vehicles.values()):
-            await self.world.set_paused(False)
+        self._explicit_latch["ugv"] = False
+        log.info("car controller released")
+        await self.world.set_paused(False)
+        self._publish_latches()
 
     async def handle_message(self, session: ControllerSession, msg: dict[str, Any]) -> None:
         """Apply one page message: a release, a disconnect, or a new input frame."""
@@ -212,9 +219,15 @@ class OperatorConsole:
             )
 
     async def run_control(self, action: str | None) -> tuple[bool, str]:
-        """Run one control action. Mission actions do not need a stick session."""
+        """Run one control action. Mission actions do not need a stick session.
+
+        A quad action clears the quad latch before the goal is sent. The rover
+        latch is left as it is.
+        """
         ok = False
         reason = ""
+        if action in _QUAD_ACTIONS:
+            await self._clear_latch("uav")
         if action == "pause":
             await self.world.set_paused(True)
             ok = True
@@ -225,7 +238,7 @@ class OperatorConsole:
             ok = await self.world.step()
             if not ok:
                 reason = "gz step unavailable"
-        elif action in {"start_follow_car", "hover", "cancel"}:
+        elif action in _QUAD_ACTIONS:
             if self.mission is None:
                 reason = "mission client unavailable"
             else:
@@ -242,29 +255,22 @@ class OperatorConsole:
         session: ControllerSession | None = None
         try:
             hello = json.loads(await ws.recv())
-            name = hello.get("vehicle")
-            if name not in self.vehicles:
-                await ws.send(
-                    json.dumps({"type": "refused", "reason": f"unknown vehicle {name!r}"})
-                )
-                return
-            session = self.vehicles[name]
-            if session.map.vehicle != "car":
+            if hello.get("vehicle") != "car":
                 await ws.send(
                     json.dumps({"type": "refused", "reason": "this console controls the car"})
                 )
-                session = None
                 return
+            session = self.car
             if session.client is not None:
                 await ws.send(
-                    json.dumps({"type": "refused", "reason": f"{name} already has a controller"})
+                    json.dumps({"type": "refused", "reason": "the car already has a controller"})
                 )
                 session = None
                 return
             session.client = ws
             session.released = False
             session.last_input = time.monotonic()
-            log.info("%s controller connected", name)
+            log.info("car controller connected")
             while True:
                 await self.handle_message(session, json.loads(await ws.recv()))
         except (ConnectionClosed, json.JSONDecodeError) as exc:
@@ -277,8 +283,39 @@ class OperatorConsole:
             await ws.close()
 
     def control_latches(self) -> dict[str, bool]:
-        """Quad and car operator latches. True while that controller session is live."""
-        return {"uav": self._held("quad"), "ugv": self._held("car")}
+        """Quad and rover operator latches.
+
+        The rover latch is held while the car session is held, or while the page
+        holds it on its own. Releasing the session clears both. The quad latch is
+        only the page hold, and a quad action clears it.
+        """
+        return {
+            "uav": bool(self._explicit_latch["uav"]),
+            "ugv": bool(self._explicit_latch["ugv"] or self._car_held()),
+        }
+
+    async def set_latch(self, vehicle: str, held: bool) -> str | None:
+        """Hold or clear one operator latch. Returns the canonical vehicle, or None."""
+        key = _LATCH_KEYS.get(str(vehicle).strip().lower())
+        if key is None:
+            return None
+        if held:
+            self._explicit_latch[key] = True
+            self._publish_latches()
+            return key
+        await self._clear_latch(key)
+        return key
+
+    async def _clear_latch(self, vehicle: str) -> None:
+        """Publish one latch clear. A held rover session is released with it."""
+        was_held = self.control_latches()[vehicle]
+        self._explicit_latch[vehicle] = False
+        if vehicle == "ugv" and self._car_held():
+            await self.release(self.car)
+        else:
+            self._publish_latches()
+        if was_held:
+            await asyncio.sleep(LATCH_SETTLE_S)
 
     def set_drive(self, active: bool, steer: float, throttle: float) -> None:
         """Latch the latest ``/ugv/drive_ff`` command for the car radio."""
@@ -295,30 +332,19 @@ class OperatorConsole:
     async def tick(self, dt: float) -> None:
         """Send the car radio, and fail a car controller that has gone quiet."""
         self._publish_latches()
+        session = self.car
         now = time.monotonic()
-        for session in self.vehicles.values():
-            if session.map.vehicle != "car":
-                continue
-            if session.released and session.client is None:
-                continue
-            if not session.started:
-                continue
+        quiet = session.released and session.client is None
+        if session.started and not quiet:
             if session.error is None and now - session.last_input > self.timeout:
                 await self.fail(session, f"no input for {self.timeout:.1f} s")
-            if session.error is not None:
-                continue
-            if session.source == "keyboard":
+            if session.error is None and session.source == "keyboard":
                 session.input.step_keys(dt)
         self._send_car()
 
-    def _held(self, name: str) -> bool:
-        session = self.vehicles.get(name)
-        return bool(
-            session is not None
-            and session.client is not None
-            and not session.released
-            and session.error is None
-        )
+    def _car_held(self) -> bool:
+        session = self.car
+        return bool(session.client is not None and not session.released and session.error is None)
 
     def _publish_latches(self) -> None:
         if self._uav_latch_pub is None or self._ugv_latch_pub is None:
@@ -334,12 +360,12 @@ class OperatorConsole:
 
     def _send_car(self) -> None:
         """Operator sticks, the drive feedforward, or neutral, on the car radio."""
-        car = self.vehicles.get("car")
-        if car is None or car.radio is None:
+        car = self.car
+        if car.radio is None:
             return
         with self._drive_lock:
             active, steer, throttle = self._drive_active, self._drive_steer, self._drive_throttle
-        operator = car.input.pwm() if self._held("car") else None
+        operator = car.input.pwm() if self._car_held() else None
         car.radio.send(
             select_car_pwm(
                 operator_pwm=operator, drive_active=active, steer=steer, throttle=throttle
@@ -347,8 +373,16 @@ class OperatorConsole:
         )
         car.sent += 1
 
+    def _vehicle_status(self, key: str) -> dict[str, bool | None]:
+        """Armed flag and link for one vehicle. Both are None until MAVROS state arrives."""
+        state = self._vehicle_state[key]
+        if state is None:
+            return {"armed": None, "connected": None}
+        return {"armed": state["armed"], "connected": state["connected"]}
+
     def status(self) -> dict[str, Any]:
-        """Pause flag, mission, health, track, goal phase, and each controller session."""
+        """Pause flag, mission, health, track, goal phase, arming, latches, and the car controller."""
+        session = self.car
         return {
             "type": "status",
             "paused": self.world.paused,
@@ -357,14 +391,16 @@ class OperatorConsole:
             "health": self.health,
             "track": self.track,
             "phase": self.phase,
+            "latches": self.control_latches(),
             "vehicles": {
-                name: {
-                    "connected": session.client is not None,
-                    "error": session.error,
-                    "source": session.source,
-                    "pwm": session.input.pwm(),
-                }
-                for name, session in self.vehicles.items()
+                "rover": self._vehicle_status("ugv"),
+                "quad": self._vehicle_status("uav"),
+            },
+            "car": {
+                "connected": session.client is not None,
+                "error": session.error,
+                "source": session.source,
+                "pwm": session.input.pwm(),
             },
         }
 
@@ -416,13 +452,15 @@ class OperatorConsole:
             )
         elif route == "/mission" and method == "POST":
             await self.serve_mission(reader, request, writer)
+        elif route == "/latch" and method == "POST":
+            await self.serve_latch(reader, request, writer)
         else:
             await self.serve_file(method, path, writer)
 
-    async def serve_mission(
-        self, reader: asyncio.StreamReader, request: bytes, writer: asyncio.StreamWriter
-    ) -> None:
-        """POST JSON {action: start_follow_car|hover|cancel}; no vehicle takeover needed."""
+    async def _read_json(
+        self, reader: asyncio.StreamReader, request: bytes
+    ) -> dict[str, Any] | None:
+        """JSON object from a POST body. None when the body is not an object."""
         headers = _headers(request.decode(errors="replace").split("\r\n")[1:])
         length = int(headers.get("content-length", "0") or "0")
         body = b""
@@ -430,36 +468,58 @@ class OperatorConsole:
             body = await reader.readexactly(length)
         try:
             msg = json.loads(body.decode() or "{}")
-            action = msg.get("action")
         except (json.JSONDecodeError, UnicodeDecodeError):
-            action = None
+            return None
+        return msg if isinstance(msg, dict) else None
+
+    async def serve_mission(
+        self, reader: asyncio.StreamReader, request: bytes, writer: asyncio.StreamWriter
+    ) -> None:
+        """POST JSON {action: start_follow_car|hover|cancel|land|pause|resume}; no takeover needed."""
+        msg = await self._read_json(reader, request)
+        action = None if msg is None else msg.get("action")
         ok, reason = await self.run_control(action)
         payload = json.dumps({"ok": ok, "action": action, "reason": reason}).encode()
         self.send_body(writer, "200 OK", "application/json", payload)
 
-    def config(self) -> dict[str, Any]:
-        """Camera names and each vehicle's keyboard and mode-switch layout."""
-        return {
-            "driver_cameras": list(DRIVER_CAMERAS),
-            "raw_cameras": list(RAW_CAMERAS),
-            "vehicles": {
-                name: {
-                    "keys": {
-                        axis: {"negative": ka.negative, "positive": ka.positive}
-                        for axis, ka in session.map.key_axes.items()
-                    },
-                    "mode_keys": session.map.key_buttons,
-                    "mode": {
-                        "channel": session.map.mode_channel,
-                        "buttons": list(session.map.mode_buttons),
-                        "positions": list(session.map.mode_buttons.values()),
-                        "keys": [
-                            session.map.key_buttons.get(b, "") for b in session.map.mode_buttons
-                        ],
-                        "slots": list(session.map.mode_slots or []),
-                    },
+    async def serve_latch(
+        self, reader: asyncio.StreamReader, request: bytes, writer: asyncio.StreamWriter
+    ) -> None:
+        """POST JSON {vehicle: uav|ugv, held: bool}. The page may latch either vehicle."""
+        msg = await self._read_json(reader, request) or {}
+        key = await self.set_latch(str(msg.get("vehicle") or ""), bool(msg.get("held")))
+        if key is None:
+            payload = json.dumps(
+                {
+                    "ok": False,
+                    "vehicle": msg.get("vehicle"),
+                    "held": None,
+                    "reason": "unknown vehicle",
                 }
-                for name, session in self.vehicles.items()
+            ).encode()
+        else:
+            payload = json.dumps(
+                {"ok": True, "vehicle": key, "held": self.control_latches()[key], "reason": ""}
+            ).encode()
+        self.send_body(writer, "200 OK", "application/json", payload)
+
+    def config(self) -> dict[str, Any]:
+        """Car keyboard and mode-switch layout."""
+        session = self.car
+        return {
+            "car": {
+                "keys": {
+                    axis: {"negative": ka.negative, "positive": ka.positive}
+                    for axis, ka in session.map.key_axes.items()
+                },
+                "mode_keys": session.map.key_buttons,
+                "mode": {
+                    "channel": session.map.mode_channel,
+                    "buttons": list(session.map.mode_buttons),
+                    "positions": list(session.map.mode_buttons.values()),
+                    "keys": [session.map.key_buttons.get(b, "") for b in session.map.mode_buttons],
+                    "slots": list(session.map.mode_slots or []),
+                },
             },
         }
 
@@ -507,7 +567,6 @@ class OperatorConsole:
                     + b"\r\n"
                 )
                 await writer.drain()
-                await asyncio.sleep(1.0 / CAMERA_MAX_FPS)
         except ConnectionError:
             pass
         finally:
@@ -553,7 +612,7 @@ def default_maps() -> list[Path]:
 def parse_args(argv: list[str] | None) -> Any:
     """Command line for the console process. ROS launch arguments are ignored."""
     ap = argparse.ArgumentParser(description=_DESCRIPTION)
-    ap.add_argument("--map", action="append", help="vehicle map file (repeat)")
+    ap.add_argument("--map", action="append", help="car channel map (repeat; exactly one car map)")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=8090)
     ap.add_argument("--timeout", type=float, default=2.0)
@@ -581,10 +640,13 @@ def start_ros(use_ros: bool) -> tuple[Any, Any, Any, threading.Event | None]:
     if not use_ros:
         return None, None, None, None
     import rclpy
+    from rclpy.signals import SignalHandlerOptions
     from std_msgs.msg import String
 
-    rclpy.init()
+    # Launch's SIGINT must not tear the page down while a goal server is still landing.
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = rclpy.create_node("operator_bridge")
+    install_shutdown_hold(node, rclpy.try_shutdown)
     log.bind(node.get_logger())
     cameras = Cameras(node)
     gz_pub = node.create_publisher(String, "/sim/gz_controls/cmd", 10)
@@ -606,6 +668,26 @@ def _spin(node: Any, stop: threading.Event) -> None:
         pass
     finally:
         stop.set()
+
+
+def _subscribe_arm_state(node: Any, console: OperatorConsole) -> None:
+    """Copy ``armed`` and ``connected`` from each vehicle's MAVROS state."""
+    try:
+        from mavros_msgs.msg import State
+    except ImportError:
+        log.warn("mavros_msgs unavailable; armed status omitted")
+        return
+
+    def _on_state(vehicle: str) -> Any:
+        """Callback for one vehicle's MAVROS state."""
+
+        def _cb(msg: Any) -> None:
+            console.set_vehicle_state(vehicle, connected=bool(msg.connected), armed=bool(msg.armed))
+
+        return _cb
+
+    node.create_subscription(State, "/uav/mavros/state", _on_state("uav"), 10)
+    node.create_subscription(State, "/ugv/mavros/state", _on_state("ugv"), 10)
 
 
 def _subscribe_rosout(node: Any, console: OperatorConsole) -> None:
@@ -661,6 +743,7 @@ def attach_ros(node: Any, console: OperatorConsole) -> None:
         durability=DurabilityPolicy.TRANSIENT_LOCAL,
     )
     node.create_subscription(String, "/companion/health", _on_health, latch)
+    _subscribe_arm_state(node, console)
     console.bind_latches(
         node.create_publisher(Bool, "/operator/uav_control_latch", latch),
         node.create_publisher(Bool, "/operator/ugv_control_latch", latch),
@@ -727,7 +810,9 @@ def main(argv: list[str] | None = None) -> None:
     """Parse arguments, start ROS when available, and run the console."""
     args = parse_args(argv)
     map_paths = [Path(p) for p in args.map] if args.map else default_maps()
-    maps = [ChannelMap.load(p) for p in map_paths]
+    car_maps = [m for m in (ChannelMap.load(p) for p in map_paths) if m.vehicle == "car"]
+    if len(car_maps) != 1:
+        raise SystemExit("operator_bridge needs one car channel map")
     node, cameras, gz_pub, stop = start_ros(args.use_ros)
     car_radio = make_car_radio(
         args.car_rc_backend,
@@ -742,7 +827,7 @@ def main(argv: list[str] | None = None) -> None:
         ros_pub=gz_pub,
     )
     console = OperatorConsole(
-        maps,
+        car_maps[0],
         world,
         args.timeout,
         cameras=cameras,

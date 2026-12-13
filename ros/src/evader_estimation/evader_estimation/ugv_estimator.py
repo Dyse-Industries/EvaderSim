@@ -54,7 +54,12 @@ from sensor_msgs.msg import CameraInfo
 from std_msgs.msg import Header, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from evader_estimation.input_diagnostics import RateTracker, write_diagnostic
+from evader_estimation.input_diagnostics import (
+    RateTracker,
+    diagnostic_hardware_id,
+    make_diagnostic,
+    publish_diagnostics,
+)
 from evader_interfaces.msg import BeaconObservation, RoverReprojection, TrackStatus
 from evader_msg_io import Ros2OdomPub, Ros2TrackStatusPub, YawOdom
 from evader_py.estimation import ekf
@@ -398,57 +403,57 @@ class UgvEstimator(Node):
             )
 
     def publish_diagnostics(self) -> None:
-        """Publish command, observation, TF, and track-status rates."""
+        """Publish command, observation, TF, and track-status rates as one array."""
         now = self.get_clock().now()
-        stamp = now.to_msg()
         now_ns = now.nanoseconds
-        self._write_stream(
-            stamp,
-            now_ns,
-            "command",
-            self.command_rate,
-            min_hz=self.command_min_hz,
-            stall_s=1.0,
-            error_on_stall=True,
-            topic="/ugv/mavros/rc/in",
-        )
-        self._write_stream(
-            stamp,
-            now_ns,
-            "obs",
-            self.obs_rate,
-            min_hz=self.frame_min_hz,
-            stall_s=1.0,
-            error_on_stall=False,
-            topic="/uav/beacon/observation",
-        )
-        self._write_stream(
-            stamp,
-            now_ns,
-            "tf",
-            self.tf_rate,
-            min_hz=self.frame_min_hz,
-            stall_s=0.5,
-            error_on_stall=True,
-            miss=self._tf_miss,
-            camera_frame=self._camera_frame,
-            uav_frame=self.uav,
-        )
-        self._write_stream(
-            stamp,
-            now_ns,
-            "track",
-            self.track_rate,
-            min_hz=0.5 * self.status_hz,
-            stall_s=1.0,
-            error_on_stall=True,
-            topic="/ugv/track_status",
-            state=self.track.state(now_ns).name,
+        publish_diagnostics(
+            self.diag_pub,
+            now.to_msg(),
+            [
+                self._stream_status(
+                    now_ns,
+                    "command",
+                    self.command_rate,
+                    min_hz=self.command_min_hz,
+                    stall_s=1.0,
+                    error_on_stall=True,
+                    topic="/ugv/mavros/rc/in",
+                ),
+                self._stream_status(
+                    now_ns,
+                    "obs",
+                    self.obs_rate,
+                    min_hz=self.frame_min_hz,
+                    stall_s=1.0,
+                    error_on_stall=False,
+                    topic="/uav/beacon/observation",
+                ),
+                self._stream_status(
+                    now_ns,
+                    "tf",
+                    self.tf_rate,
+                    min_hz=self.frame_min_hz,
+                    stall_s=0.5,
+                    error_on_stall=True,
+                    miss=self._tf_miss,
+                    camera_frame=self._camera_frame,
+                    uav_frame=self.uav,
+                ),
+                self._stream_status(
+                    now_ns,
+                    "track",
+                    self.track_rate,
+                    min_hz=0.5 * self.status_hz,
+                    stall_s=1.0,
+                    error_on_stall=True,
+                    topic="/ugv/track_status",
+                    state=self.track.state(now_ns).name,
+                ),
+            ],
         )
 
-    def _write_stream(
+    def _stream_status(
         self,
-        stamp: TimeMsg,
         now_ns: int,
         name: str,
         tracker: RateTracker,
@@ -458,17 +463,17 @@ class UgvEstimator(Node):
         error_on_stall: bool,
         miss: str = "",
         **values: object,
-    ) -> None:
-        """Publish one stream from its tracker."""
+    ) -> DiagnosticStatus:
+        """One stream status from its tracker."""
         rate = tracker.rate_hz(now_ns)
         age = tracker.age_s(now_ns)
         level, message = _diag_level(rate, age, min_hz, stall_s, error_on_stall=error_on_stall)
         if miss and level != DiagnosticStatus.OK:
             message = f"{message}; {miss}"
-        write_diagnostic(
-            self.diag_pub,
-            stamp,
+        return make_diagnostic(
+            self.get_fully_qualified_name(),
             name,
+            diagnostic_hardware_id(self.get_namespace(), self.get_name()),
             level,
             message,
             rate_hz=_rate_text(rate),

@@ -302,6 +302,9 @@ def generate_launch_description() -> LaunchDescription:
                 name="operator_bridge",
                 arguments=bridge_args,
                 parameters=[op_params],
+                # SIGINT holds the page until the goal servers exit. SIGTERM is this
+                # window, the same one the quad server uses to finish LAND.
+                sigterm_timeout="50",
             ),
             field_node(
                 package="evader_operator",
@@ -311,6 +314,7 @@ def generate_launch_description() -> LaunchDescription:
                     params,
                     {"down_reliable": context.launch_configurations["fpv_reliable"] == "true"},
                 ],
+                sigterm_timeout="50",
             ),
         ]
 

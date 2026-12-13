@@ -1,10 +1,13 @@
 #!/usr/bin/env python
 """Car goal server: one DriveTrajectory at a time.
 
-Startup cancels a pending disarm and arms through MAVROS. The run loop plays
-the playback schedule on latched ``/ugv/drive_ff``. Teardown publishes neutral
-drive immediately and disarms after a short delay unless a new goal is accepted
-first. A disconnected ``/ugv/mavros`` link fails the arm or disarm and returns.
+Startup cancels a pending disarm and arms through MAVROS. The same arm runs when
+the operator holds Rover's rudder-arm corner (throttle in the trim dead zone,
+steering full right), because the sim car leaves stick arming off. The run loop
+plays the playback schedule on latched ``/ugv/drive_ff``. Teardown publishes
+neutral drive immediately and disarms after a short delay unless a new goal is
+accepted first. A disconnected ``/ugv/mavros`` link fails the arm or disarm and
+returns. The left stick corner does not disarm.
 """
 
 from __future__ import annotations
@@ -13,6 +16,7 @@ import contextlib
 from typing import Any
 
 import rclpy
+from mavros_msgs.msg import RCIn
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.parameter import Parameter
@@ -23,6 +27,7 @@ from evader_guidance.goal_server_base import Outcome, Step, Stop, finish_action
 from evader_guidance.mavros_core import VehicleMavrosClient
 from evader_interfaces.action import DriveTrajectory
 from evader_interfaces.msg import RoverDriveCommand
+from evader_py.estimation.rc_mapping import RUDDER_ARM_HOLD_S, RcChannel, rudder_arm_corner
 from evader_py.guidance.playback import DriveSegment, playback_schedule
 
 _LATCH = QoSProfile(
@@ -46,6 +51,11 @@ class UgvGoalServer(_Base):
         self.declare_parameter("battery_low_fraction", Parameter.Type.DOUBLE)
         # Bring-up placeholder. Not a measured post-goal disarm delay.
         self.declare_parameter("disarm_delay_s", 2.0)
+        # No defaults: the field car's RC calibration is unmeasured. Sim sets the SITL map.
+        self.declare_parameter("steer_channel", Parameter.Type.INTEGER)
+        self.declare_parameter("throttle_channel", Parameter.Type.INTEGER)
+        self.declare_parameter("steer_rc", Parameter.Type.INTEGER_ARRAY)
+        self.declare_parameter("throttle_rc", Parameter.Type.INTEGER_ARRAY)
         cb = self.callback_group
         arm_s = float(self.get_parameter("arm_timeout_s").value)
         mode_s = float(self.get_parameter("mode_timeout_s").value)
@@ -73,6 +83,11 @@ class UgvGoalServer(_Base):
         self._disarm_timer = None
         self._disarm_gen = 0
         self._driving = False
+        self._arm_hold_t0: float | None = None
+        self._rc: tuple[int, int, RcChannel, RcChannel] | None = None
+        self.create_subscription(
+            RCIn, f"{self.ugv.namespace}/rc/in", self._on_rc, 10, callback_group=cb
+        )
         ActionServer(
             self,
             DriveTrajectory,
@@ -83,6 +98,59 @@ class UgvGoalServer(_Base):
             callback_group=cb,
         )
         self._publish(False, 0.0, 0.0)
+
+    def _on_rc(self, msg: RCIn) -> None:
+        """Arm when the rudder-arm corner has been held. The left corner does not disarm."""
+        channels = self._rc_channels()
+        if channels is None:
+            return
+        steer_ch, throttle_ch, steer, throttle = channels
+        if len(msg.channels) < max(steer_ch, throttle_ch):
+            return
+        corner = rudder_arm_corner(
+            msg.channels[steer_ch - 1], msg.channels[throttle_ch - 1], steer, throttle
+        )
+        if not corner:
+            self._arm_hold_t0 = None
+            return
+        if self.ugv.is_armed() or not self.ugv.is_connected():
+            self._arm_hold_t0 = None
+            return
+        now = self.now_s()
+        if self._arm_hold_t0 is None:
+            self._arm_hold_t0 = now
+            return
+        if now - self._arm_hold_t0 < RUDDER_ARM_HOLD_S:
+            return
+        self.ugv.command_arm(True)
+
+    def _rc_channels(self) -> tuple[int, int, RcChannel, RcChannel] | None:
+        """Steer and throttle calibration, or None until those parameters are set."""
+        if self._rc is not None:
+            return self._rc
+        from rclpy.exceptions import ParameterUninitializedException
+
+        try:
+            steer_ch = int(self.get_parameter("steer_channel").value)
+            throttle_ch = int(self.get_parameter("throttle_channel").value)
+            steer_rc = [int(value) for value in self.get_parameter("steer_rc").value]
+            throttle_rc = [int(value) for value in self.get_parameter("throttle_rc").value]
+        except (ParameterUninitializedException, TypeError, ValueError):
+            return None
+        if len(steer_rc) != 4 or len(throttle_rc) != 4:
+            return None
+        if steer_ch < 1 or throttle_ch < 1:
+            return None
+        try:
+            self._rc = (
+                steer_ch,
+                throttle_ch,
+                RcChannel(*steer_rc),
+                RcChannel(*throttle_rc),
+            )
+        except (TypeError, ValueError):
+            return None
+        return self._rc
 
     def on_admit(self) -> None:
         """Drop a post-goal disarm so the new trajectory can arm."""

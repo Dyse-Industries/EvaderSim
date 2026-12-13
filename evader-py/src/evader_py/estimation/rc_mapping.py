@@ -53,6 +53,30 @@ def channel_angle(pwm: float, channel: RcChannel) -> float:
     return 0.0
 
 
+# Rover rudder arm (Rover-4.5 ``rudder_arm_disarm_check``): steering ``get_control_in``
+# above 4000 centidegrees, throttle inside the trim dead zone, held for 3 s. An angle
+# channel's full scale is 4500 centidegrees. The left corner is not an arm request.
+RUDDER_ARM_CENTIDEGREES = 4000
+RUDDER_ARM_FULL_SCALE = 4500
+RUDDER_ARM_HOLD_S = 3.0
+
+
+def rudder_arm_corner(
+    steer_pwm: float, throttle_pwm: float, steer: RcChannel, throttle: RcChannel
+) -> bool:
+    """True when the sticks are in Rover's right-rudder arm corner.
+
+    Throttle is inside the trim dead zone and steering is past 4000 centidegrees
+    to the right. A missing pulse (0) is not a stick. The left corner is not an
+    arm request: stick disarm stays off so a full-left drive command does not disarm.
+    """
+    if steer_pwm <= 0.0 or throttle_pwm <= 0.0:
+        return False
+    if channel_angle(throttle_pwm, throttle) != 0.0:
+        return False
+    return channel_angle(steer_pwm, steer) * RUDDER_ARM_FULL_SCALE > RUDDER_ARM_CENTIDEGREES
+
+
 def manual_command(
     steer_pwm: float,
     throttle_pwm: float,

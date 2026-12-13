@@ -33,6 +33,27 @@ _LATCH_QOS = QoSProfile(
     durability=DurabilityPolicy.TRANSIENT_LOCAL,
 )
 
+# mavros_node sets the UAS url to /uas{tgt_system} and the diagnostic hardware
+# id to uas:// plus that url. The quad is system 1, the car is system 2
+# (config/mavros/uav.yaml, ugv.yaml).
+_UAS_HARDWARE_ID = {"uav": "uas:///uas1", "ugv": "uas:///uas2"}
+
+
+def diagnostic_hardware_id(namespace: str, node_name: str = "") -> str:
+    """MAVROS UAS hardware id for this vehicle. ``none`` when it is not one."""
+    vehicle = namespace.strip("/").split("/")[0]
+    if vehicle in _UAS_HARDWARE_ID:
+        return _UAS_HARDWARE_ID[vehicle]
+    for key, hwid in _UAS_HARDWARE_ID.items():
+        if node_name == key or node_name.startswith(f"{key}_"):
+            return hwid
+    return "none"
+
+
+def diagnostic_status_name(fqn: str, task: str) -> str:
+    """``diagnostic_updater`` status name: ``<fully qualified node>: <task>``."""
+    return f"{fqn}: {task}"
+
 
 class Outcome(Enum):
     """How a goal ended."""
@@ -181,9 +202,9 @@ class GoalServerBase(Node):
         status = DiagnosticStatus()
         # These constants are one-byte values. int() rejects them.
         status.level = level if isinstance(level, (bytes, bytearray)) else bytes([int(level)])
-        status.name = self.get_fully_qualified_name()
+        status.name = diagnostic_status_name(self.get_fully_qualified_name(), "goal")
         status.message = message
-        status.hardware_id = self.get_namespace().strip("/") or self.get_name()
+        status.hardware_id = diagnostic_hardware_id(self.get_namespace(), self.get_name())
         status.values = [KeyValue(key=str(key), value=str(value)) for key, value in values.items()]
         array = DiagnosticArray()
         array.header.stamp = self.get_clock().now().to_msg()
