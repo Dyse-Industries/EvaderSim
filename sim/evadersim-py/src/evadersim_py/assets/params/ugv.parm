@@ -1,4 +1,4 @@
-# Car (ArduRover) vehicle configuration: the same settings go on the field flight controller.
+# Rover (ArduRover) vehicle configuration: the same settings go on the field flight controller.
 # No GPS and no compass: position and heading come from the drone's overhead view.
 SYSID_THISMAV 2
 GPS_TYPE 0

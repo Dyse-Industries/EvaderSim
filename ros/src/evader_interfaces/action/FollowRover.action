@@ -1,0 +1,14 @@
+# Arm, take off clear of the ground, follow the rover, then hold or land.
+# The goal server arms and takes off through mavros. The setpoint controller climbs
+# to the follow height and streams the velocity command while the phase is follow.
+# If the UAV leaves GUIDED (the trainee takes the sticks), the goal ends without landing.
+float64 duration_s             # seconds on the ROS clock to follow after takeoff; 0 follows until canceled
+---
+bool success
+string message                 # phase reached and why it stopped
+---
+string phase                   # CONNECT, ARM, TAKEOFF, FOLLOW, HOLD, LAND
+float64 distance_m             # horizontal distance from the UAV to the rover
+bool track_lost
+bool uav_battery_low
+bool ugv_battery_low

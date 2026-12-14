@@ -10,10 +10,10 @@ Custom messages and actions for the companion, plus the shared ROS message helpe
 | `msg/FlightPhase` | Goal server → setpoint controller. `mode` is `idle`, `pose`, `velocity`, or `follow`. `phase` is the goal's own name |
 | `msg/ModelParam` | `/companion/run_stats`. Also defined for `/ugv/model_param` (not published yet) |
 | `msg/RoverReprojection` | Estimator → bore debug view, on `/ugv/ugv_estimator/reprojection` |
-| `msg/RoverDriveCommand` | `ugv_goal_server` → operator car RC mux, on `/ugv/drive_ff` |
+| `msg/RoverDriveCommand` | `ugv_goal_server` → operator rover RC mux, on `/ugv/drive_ff` |
 | `action/HoverAt` | Quad goal server |
-| `action/FollowCar` | Quad goal server |
-| `action/DriveTrajectory` | Car goal server |
+| `action/FollowRover` | Quad goal server |
+| `action/DriveTrajectory` | Rover goal server |
 | `evader_msg_io/` | Publishers and conversions at the ROS edge |
 
 Operator control latches are `std_msgs/Bool` on `/operator/uav_control_latch` and

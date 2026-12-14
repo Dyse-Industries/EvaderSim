@@ -1,10 +1,10 @@
 # evader_estimation
 
-The car filter on the companion.
+The rover filter on the companion.
 
 | File | Does |
 | :--- | :--- |
-| `evader_estimation/ugv_estimator.py` | Pairs each beacon observation with the camera pose, predicts on the car's RC command, updates from associated centroids, publishes `/ugv/odom` and `/ugv/track_status`. |
+| `evader_estimation/ugv_estimator.py` | Pairs each beacon observation with the camera pose, predicts on the rover's RC command, updates from associated centroids, publishes `/ugv/odom` and `/ugv/track_status`. |
 
 The filter is `evader_py.estimation.ekf`. This package does not copy it. What the node does and does not do (no `/ugv/model_param`, height from the pose fix only) is [`ros/ARCHITECTURE.md`](../../ARCHITECTURE.md). The process and the pixel update are in [`estimator.ipynb`](../../../analysis/notebooks/estimator.ipynb).
 

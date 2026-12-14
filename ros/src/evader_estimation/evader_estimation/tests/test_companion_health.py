@@ -12,7 +12,7 @@ def _rates_ok() -> dict[str, float]:
 
 
 def test_required_nodes_are_both_goal_servers() -> None:
-    """Health requires the quad and car goal servers, and not a mission node."""
+    """Health requires the quad and rover goal servers, and not a mission node."""
     names = set(REQUIRED_NODES)
     assert ("goal_server", "/uav") in names
     assert ("goal_server", "/ugv") in names

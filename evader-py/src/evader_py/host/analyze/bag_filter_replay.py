@@ -50,13 +50,13 @@ def _platform_from_params(params: dict) -> RoverPlatform:
 
 
 def _car_record(params: dict) -> dict:
-    """The companion's car descriptor, carried into params.json when the bag recorded one."""
+    """The companion's rover descriptor, carried into params.json when the bag recorded one."""
     car = params.get("car_descriptor")
     return {} if car is None else {"car_descriptor": car}
 
 
 def _car_parameters(params: dict) -> Parameters:
-    """The car the companion ran (its resolved-config record), else the registry entry."""
+    """The rover the companion ran (its resolved-config record), else the registry entry."""
     if params.get("car_descriptor") is not None:
         return car_from_descriptor(params["car_descriptor"])[0]
     return _platform_from_params(params).parameters()
@@ -235,31 +235,31 @@ def replay_consistency(data: dict, params: dict) -> dict:
 
 
 def replay_tracking(data: dict, params: dict) -> dict:
-    """``follow_command`` on each car estimate and the quad pose interpolated from TF."""
+    """``follow_command`` on each rover estimate and the quad pose interpolated from TF."""
     gains = _gains(params)
     rows = []
     samples = data["tf"]
-    for car in data["odom"]:
-        pose = _base_at(samples, car["t_ns"])
+    for rover in data["odom"]:
+        pose = _base_at(samples, rover["t_ns"])
         if pose is None:
             continue
         previous = rows[-1]["given_position"] if rows else None
         previous_t = rows[-1]["t"] if rows else None
-        quad = _quad_from_pose(pose, previous, previous_t, car["t_ns"] * 1e-9)
-        estimate = follow.CarEstimate(
-            car["xyz"][0], car["xyz"][1], car["yaw"], car.get("speed", math.nan)
+        quad = _quad_from_pose(pose, previous, previous_t, rover["t_ns"] * 1e-9)
+        estimate = follow.RoverEstimate(
+            rover["xyz"][0], rover["xyz"][1], rover["yaw"], rover.get("speed", math.nan)
         )
         command = follow.follow_command(estimate, quad, gains)
         setpoint = follow.viewing_setpoint(estimate, gains)
         rows.append(
             {
-                "t": car["t_ns"] * 1e-9,
-                "t_ns": car["t_ns"],
+                "t": rover["t_ns"] * 1e-9,
+                "t_ns": rover["t_ns"],
                 "command": [command.vx, command.vy, command.vz, command.yaw_rate],
                 "setpoint": [setpoint[0], setpoint[1], gains.height_m],
                 "given_position": [quad.x, quad.y, quad.z],
                 "given_yaw": quad.heading,
-                "car": [estimate.x, estimate.y, estimate.heading, estimate.speed],
+                "rover": [estimate.x, estimate.y, estimate.heading, estimate.speed],
                 "speed_capped": math.hypot(command.vx, command.vy) >= gains.v_max - 1e-9,
                 "vertical_capped": abs(command.vz) >= gains.vz_max - 1e-9,
             }
@@ -429,13 +429,13 @@ def _truth_image_rate(truth: dict, index: int, fx: float, fy: float) -> tuple[fl
     dt = float(t[index] - t[index - 1])
     if dt <= 0.0:
         return 0.0, 0.0
-    v_car_e = float(truth["X"][index] - truth["X"][index - 1]) / dt
-    v_car_n = float(truth["Y"][index] - truth["Y"][index - 1]) / dt
+    v_rover_e = float(truth["X"][index] - truth["X"][index - 1]) / dt
+    v_rover_n = float(truth["Y"][index] - truth["Y"][index - 1]) / dt
     v_quad_e = float(truth["quad_e"][index] - truth["quad_e"][index - 1]) / dt
     v_quad_n = float(truth["quad_n"][index] - truth["quad_n"][index - 1]) / dt
     height = float(truth["quad_z"][index])
     yaw = float(truth["yaw_enu"][index])
-    return image_rate_from_rel_enu(v_car_e - v_quad_e, v_car_n - v_quad_n, yaw, height, fx, fy)
+    return image_rate_from_rel_enu(v_rover_e - v_quad_e, v_rover_n - v_quad_n, yaw, height, fx, fy)
 
 
 def _filter_rows(
@@ -572,12 +572,12 @@ def _tracking_row(row: dict, truth: dict | None, gains: follow.FollowGains) -> d
     command = np.asarray(row["command"], float)
     plant = [math.nan, math.nan, math.nan]
     if truth is not None and truth["t"][0] <= row["t"] <= truth["t"][-1]:
-        car = follow.CarEstimate(
+        rover = follow.RoverEstimate(
             float(_at(truth, row["t"], "X")),
             float(_at(truth, row["t"], "Y")),
             float(_at(truth, row["t"], "phi")),
         )
-        aim = follow.viewing_setpoint(car, gains)
+        aim = follow.viewing_setpoint(rover, gains)
         quad = [
             float(_at(truth, row["t"], "quad_e")),
             float(_at(truth, row["t"], "quad_n")),

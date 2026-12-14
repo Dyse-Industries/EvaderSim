@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Quad and car goal servers, and the quad setpoint controller."""
+"""Quad and rover goal servers, and the quad setpoint controller."""
 
 from setuptools import setup
 

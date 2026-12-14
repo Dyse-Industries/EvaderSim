@@ -23,7 +23,7 @@ def image_rate_from_rel_enu(
     fx: float,
     fy: float,
 ) -> tuple[float, float]:
-    """Pixel rates (du/dt, dv/dt) for a nadir Gazebo camera from ENU ``v_car - v_quad``.
+    """Pixel rates (du/dt, dv/dt) for a nadir Gazebo camera from ENU ``v_rover - v_quad``.
 
     Assumes a body-fixed downward camera (Gazebo pitch +90 deg: optical +X down,
     +Y left, +Z forward) and a ground target near the optical axis.
@@ -45,7 +45,7 @@ class ZoomCenter:
     """EMA zoom centre with relative-velocity lead.
 
     Fresh CoM measurements blend with a small alpha. The optional image-plane
-    rate from ``v_car - v_quad`` advances the returned centre by ``lead_s`` so
+    rate from ``v_rover - v_quad`` advances the returned centre by ``lead_s`` so
     the crop leads like a PD follower. A miss holds the last centre for
     ``hold_s``, then clears (wide view).
     """

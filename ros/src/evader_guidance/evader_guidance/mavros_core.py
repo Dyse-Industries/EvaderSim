@@ -2,7 +2,7 @@
 
 One client per vehicle namespace (``/uav/mavros`` or ``/ugv/mavros``). The quad
 subclass adds the local pose and takeoff/land commands. Arm and disarm fail
-immediately when that vehicle's MAVROS link is down, so a missing car radio
+immediately when that vehicle's MAVROS link is down, so a missing rover radio
 does not block the caller.
 """
 
@@ -15,7 +15,7 @@ from typing import Any
 
 import rclpy
 from geometry_msgs.msg import PoseStamped
-from mavros_msgs.msg import State
+from mavros_msgs.msg import ExtendedState, State
 from mavros_msgs.srv import CommandBool, CommandTOL, MessageInterval, SetMode
 from rclpy.duration import Duration
 from rclpy.node import Node
@@ -24,6 +24,9 @@ from sensor_msgs.msg import BatteryState
 
 LOCAL_POSITION_NED = 32
 ATTITUDE_QUATERNION = 31
+
+# constants, next to ATTITUDE_QUATERNION = 31
+EXTENDED_SYS_STATE = 245
 
 
 def battery_is_low(percentage: float, fraction: float) -> bool:
@@ -270,6 +273,14 @@ class UavMavrosClient(VehicleMavrosClient):
             qos_profile_sensor_data,
             callback_group=callback_group,
         )
+        self._landed_state: int | None = None
+        node.create_subscription(
+            ExtendedState,
+            f"{namespace}/extended_state",
+            self._on_extended,
+            10,
+            callback_group=callback_group,
+        )
 
     def pose(self) -> PoseStamped | None:
         """Latest local pose, or None before the first sample."""
@@ -297,7 +308,7 @@ class UavMavrosClient(VehicleMavrosClient):
             if self._rates_set:
                 return True
         ok = True
-        for message_id in (LOCAL_POSITION_NED, ATTITUDE_QUATERNION):
+        for message_id in (LOCAL_POSITION_NED, ATTITUDE_QUATERNION, EXTENDED_SYS_STATE):
             resp = self._call(
                 self._interval_cli,
                 MessageInterval.Request(message_id=message_id, message_rate=float(hz)),
@@ -338,3 +349,12 @@ class UavMavrosClient(VehicleMavrosClient):
     def _on_pose(self, msg: PoseStamped) -> None:
         with self._lock:
             self._pose = msg
+
+    def in_air(self) -> bool:
+        """Copter reports IN_AIR: its own takeoff has finished, or it is flying."""
+        with self._lock:
+            return self._landed_state == ExtendedState.LANDED_STATE_IN_AIR
+
+    def _on_extended(self, msg: ExtendedState) -> None:
+        with self._lock:
+            self._landed_state = int(msg.landed_state)

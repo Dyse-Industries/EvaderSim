@@ -2,7 +2,7 @@
 <package format="3">
   <name>evader_operator</name>
   <version>0.1.0</version>
-  <description>Companion operator console: browser car control, cameras, and FPV.</description>
+  <description>Companion operator console: browser rover control, cameras, and FPV.</description>
   <maintainer email="noreply@example.com">EvaderSim</maintainer>
   <license>Proprietary</license>
 

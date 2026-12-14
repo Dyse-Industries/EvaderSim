@@ -15,9 +15,9 @@ Run commands from this `sim/` directory.
 | `EVADER_SKIP_BUILD=1` | Skip the image rebuild before a procedure |
 | `evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
 | `evadersim play BAG` | Replay that MCAP in a one-off companion container (ROS domain 12). `--replace slot:package/executable` swaps a node. |
-| `evadersim sweep` | Closed-path track grid. Each run is a new `results/runs/<id>/`. The scan writes `results/replay/runs/<id>.h5` for each closed bag, then `evader score` runs once (`--no-score` skips the score; `--overnight` runs every rover model and world) |
+| `evadersim sweep` | Closed-path track grid. Each run is a new `results/runs/<id>/`. The scan writes `results/replay/runs/<id>.h5` for each closed bag (`--overnight` runs every rover model and world) |
 | `evadersim extract` | Scan `results/runs` again and write a replay file for each closed bag that does not have one yet |
-| `evadersim stop` / `down` | Stop containers; then `evader analyze` on the last run |
+| `evadersim stop` / `down` | Stop the containers |
 | `evadersim build && evadersim sim && evadersim rqt` | Chain commands with `&&`; the shell stops at the first failure |
 | `evadersim notebook {start,stop,export}` | Start/stop Jupyter notebooks or export them via `nbconvert` (default HTML) |
 
@@ -29,8 +29,6 @@ flowchart LR
     orch -- "scenario.json" --> runner["runner\nscenario_runner"]
     runner -- "goals" --> stack
     orch -- "bag" --> extract["extract → HDF5"]
-    extract --> analyze["evader analyze"]
-    sweep --> score["evader score"]
 ```
 
 Analysis, scoring and pruning without the sim are evader-py's `evader` command ([`../evader-py/README.md`](../evader-py/README.md#the-evader-command)).
@@ -65,13 +63,13 @@ flowchart LR
     MG -- "RC channels" --> UE
     UE -- "/ugv/odom, /ugv/track_status" --> GS
     UE -- "/ugv/odom, /ugv/track_status" --> SP
-    RUNS["test: scenario_runner"] -- "HoverAt, FollowCar, land" --> GS
+    RUNS["test: scenario_runner"] -- "HoverAt, FollowRover, land" --> GS
     RUNS -- "DriveTrajectory" --> UGS
-    UI -- "HoverAt, FollowCar, land" --> GS
+    UI -- "HoverAt, FollowRover, land" --> GS
     UGS -- "/ugv/drive_ff" --> UI
     UI -- "/operator/uav_control_latch" --> GS
     UI -- "/operator/ugv_control_latch" --> UGS
-    UI -- "muxed car RC / UDP 5511" --> GZ
+    UI -- "muxed rover RC / UDP 5511" --> GZ
     GS -- "mode, arm, takeoff, land, lifecycle" --> SP
     GS -- "lifecycle" --> BD
     SP -- "position and velocity setpoints" --> MU
@@ -87,7 +85,7 @@ Node behavior is [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md). A run passe
 | :--- | :--- | :--- |
 | `evader_py.scenario`, `evader_py.goals` | The `Scenario` type, the sweep axes, and the goal tuples. A mission is a named goal tuple (`smoke`, `guidance`, `launch_land`, `latch`). | Import ROS, Gazebo, or compose |
 | Orchestrator | Build the sweep, prepare each run directory, start and stop compose, hand one scenario to the runner, extract the bag | Talk to a vehicle |
-| Runner | Read one `scenario.json`, wait until companion health is ok, send each goal at its timestamp, write `run.json` | Arm, take off, land, change mode, or drive the car RC port |
+| Runner | Read one `scenario.json`, wait until companion health is ok, send each goal at its timestamp, write `run.json` | Arm, take off, land, change mode, or drive the rover RC port |
 | Goal servers | Each vehicle's start-up and tear-down for each action ([`../ros/src/evader_guidance/README.md`](../ros/src/evader_guidance/README.md)) | Know about scenarios, sweeps, or truth |
 | Operator console | The same actions as the runner, from the browser | Hold its own vehicle policy |
 | Extract | Bag to HDF5 replay files | Run the sim |
@@ -96,7 +94,7 @@ Node behavior is [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md). A run passe
 
 - One scenario per run. Missions are hard-coded goal tuples in `evader_py.goals` (`smoke`, `guidance`, `launch_land`, `latch`).
 - Entrypoint: `python3 -m evadersim_py.scenario_runner`. Reads `results/runs/<EVADER_ORCHESTRATOR_RUN_ID>/scenario.json` and writes `run.json` in that directory.
-- The runner sends goals (`HoverAt`, `FollowCar`, `land`, `DriveTrajectory`) at their timestamps and drives the simulated operator. Arming, mode, takeoff and landing stay on the goal servers.
+- The runner sends goals (`HoverAt`, `FollowRover`, `land`, `DriveTrajectory`) at their timestamps and drives the simulated operator. Arming, mode, takeoff and landing stay on the goal servers.
 - No scoring in the runner. `run.json` is the pass/fail record.
 - Launch, latch, and track record `rtf` from `truth.jsonl` sim span over the procedure wall clock.
   Set `MIN_EXPECTED_RTF` (e.g. `0.8`) to fail the run when RTF is below that floor.
@@ -110,9 +108,7 @@ Node behavior is [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md). A run passe
 | `--rover-north`, `--rover-east`, `--rover-heading` | 3 m north, 0 east, heading 0 |
 | `--rover-model NAME` / `--heavy` | `evadersim_rover` (`--heavy` sets `evadersim_rover_heavy`) |
 | `--world FILE` / `--off-road` | Installed `air_ground` (`--off-road` sets `offroad_drive`) |
-| `--rc FILE` | none; track only |
 | `--battery-low-fraction F` | `1.0` in tests |
-| `--alt METERS` or `--alt TRACK COAST` | One value sets track and coast. Two values set track, then coast. Omitted: config `follow.height_m` (20 m). A sweep with no `--alt` records 20 m for both. `--alts` repeats the one-value form and is ignored when `--alt` is set |
 | `--lighting {cave,normal,ultra-bright}` | world SDF default (applied by world controls in every sim) |
 
 `--world` is an installed world, or a file under `sim/` whose stem matches `<world name>`. The container runs the copy in the image.
@@ -124,13 +120,13 @@ Node behavior is [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md). A run passe
 | `smoke` | Clock, both MAVROS links, GUIDED, and arm | `results/runs/<id>/run.json` |
 | `launch` | Send one `HoverAt`. The quad server launches and the goal ends in a hold | `results/runs/<id>/run.json` |
 | `latch` | Hold each vehicle's operator latch and check that it blocks only that vehicle | `results/runs/<id>/run.json` |
-| `track` | Send `FollowCar` and `DriveTrajectory`, drive the path, then cancel the follow | `results/runs/<id>/run.json` |
+| `track` | Send `FollowRover` and `DriveTrajectory`, drive the path, then cancel the follow | `results/runs/<id>/run.json` |
 
 The test container always exits `0`. The host reads `run.json` and prints the verdict. Stops and the cases each procedure is there to catch are below.
 
 ## Validation edge cases
 
-`evadersim validate` runs one of `smoke`, `launch`, `latch`, or `track`. `all` runs them in that order, each on a fresh stack, and stops at the first failure. Bags stay in the run directory. Validate does not scan. `evadersim stop` analyzes `results/.last_run`, which is the run just prepared. A sweep scans `results/runs` once after the grid.
+`evadersim validate` runs one of `smoke`, `launch`, `latch`, or `track`. `all` runs them in that order, each on a fresh stack, and stops at the first failure. Bags stay in the run directory. Validate does not scan. A sweep scans `results/runs` once after the grid.
 
 Goals run in timestamp order. Equal timestamps keep the order in `scenario.json`, which is why latch and track are unambiguous at timestamp 0. A missing or negative timestamp is 0. A `link` goal in that loop is a no-op. Smoke does not enter the loop.
 
@@ -140,7 +136,7 @@ Waits use the sim clock. A clock that does not advance for 30 s of wall time end
 
 Launch, latch, and track also stop at `boot` when the Gazebo world, rover plugin port 9012, or either MAVLink TCP port does not come up, and at `health` when `/companion/health` is not ok within 180 s. An unrecognized goal name stops at `unknown_goal:<name>`. An exception is stored in `error` and the run fails. These three procedures record `rtf`, `sim_span_s`, and `wall_span_s` from `truth.jsonl` over the procedure wall clock. A short or non-positive span stores `rtf_error` and leaves the result unchanged. `MIN_EXPECTED_RTF` sets `rtf_fail` when `rtf` is below that floor, including when `stage` is `done`.
 
-A procedure that omits altitude, lighting, or a sweep path clears `EVADER_ORCHESTRATOR_QUAD_ALT_M`, `EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M`, `EVADER_ORCHESTRATOR_WORLD_LIGHTING`, and the `EVADER_ORCHESTRATOR_SWEEP_*` variables, so the next procedure in the same process does not inherit them. Each prepare writes a new directory `results/runs/<id>/`. The bag directory and `truth_<id>.jsonl` use that id. The follow law uses the track altitude. The coast altitude is stored on the quad goal server and the setpoint controller.
+A procedure that omits lighting clears `EVADER_ORCHESTRATOR_WORLD_LIGHTING`, so the next procedure in the same process does not inherit it. Each prepare writes a new directory `results/runs/<id>/`. The bag directory and `truth_<id>.jsonl` use that id. Follow height, coast height, and trail are the setpoint controller's parameters in `ros/src/evader_companion/config/companion.yaml`. The quad model is `evadersim_quad`.
 
 ### smoke
 
@@ -148,42 +144,42 @@ Separate check, 120 s budget. Stops at `clock`, at `health`, at `fcu_connect` wh
 
 ### launch
 
-One `HoverAt` at the track altitude from `--alt`, or at 2 m. Each `--alt` value has to be finite and positive. Stops at `uav_not_ready` when the quad is not connected or has no pose within 60 s, at `hover_at_rejected` when the server refuses the goal, and at `hover_at` when the goal is still open after 120 s. The timeout cancels the goal.
+One `HoverAt` at 2 m. Stops at `uav_not_ready` when the quad is not connected or has no pose within 60 s, at `hover_at_rejected` when the server refuses the goal, and at `hover_at` when the goal is still open after 120 s. The timeout cancels the goal.
 
 ### latch
 
-The car latch and the quad latch each block only that vehicle. The other vehicle's goal is admitted. A latch publish has to name `uav` or `ugv`, and 0.5 s of sim time has to pass within 2 s, or the run stops at `set_latch`.
+The rover latch and the quad latch each block only that vehicle. The other vehicle's goal is admitted. A latch publish has to name `uav` or `ugv`, and 0.5 s of sim time has to pass within 2 s, or the run stops at `set_latch`.
 
 | Step | Check | Failure stop |
 | :--- | :--- | :--- |
-| Hold the car latch | Publish settles | `set_latch` |
-| `DriveTrajectory` with `expect: reject` | The car server refuses | `drive_rejected` when it accepts |
+| Hold the rover latch | Publish settles | `set_latch` |
+| `DriveTrajectory` with `expect: reject` | The rover server refuses | `drive_rejected` when it accepts |
 | `HoverAt` at 2 m with `expect: accept` | The quad server accepts, and the hover finishes | `hover_at_rejected`, `uav_not_ready`, or `hover_at` |
-| Release the car latch | Publish settles | `set_latch` |
+| Release the rover latch | Publish settles | `set_latch` |
 | Hold the quad latch | Publish settles | `set_latch` |
 | `HoverAt` with `expect: reject` | The quad server refuses a new goal after the previous hover has finished | `hover_at_rejected` when it accepts |
-| `DriveTrajectory` with `expect: accept` and `until: accept` | The car server admits the goal. The runner returns at admission | `drive_start` when it refuses |
+| `DriveTrajectory` with `expect: accept` and `until: accept` | The rover server admits the goal. The runner returns at admission | `drive_start` when it refuses |
 | Release the quad latch | Publish settles | `set_latch` |
 
 The drive leg is one point, 10 m north of the spawn, at 1 m/s. `until: accept` is what keeps that leg from having to finish while the quad latch is the subject.
 
 ### track
 
-`FollowCar`, then a small rectangle `DriveTrajectory` (4 m at 1.5 m/s). Both are timestamp 0, so the follow is sent first and stays active while the car drives. A later drive is still sent when the follow has already finished. The car server admits it when the latch is clear and the trajectory is valid, then arms the car and enables the drive. That goal passes only when its own result is succeeded.
+`FollowRover`, then a small rectangle `DriveTrajectory` (4 m at 1.5 m/s). Both are timestamp 0, so the follow is sent first and stays active while the rover drives. A later drive is still sent when the follow has already finished. The rover server admits it when the latch is clear and the trajectory is valid, then arms the rover and enables the drive. That goal passes only when its own result is succeeded.
 
-Stops at `follow_start` when `FollowCar` is refused, at `arm_wait` when the quad is not armed within 120 s, and at `follow_ended` when the follow finishes during the 60 s lock-acquire wait. The loop continues after `follow_ended` and still sends the drive. An earlier `stopped_at` stays if the drive then fails.
+Stops at `follow_start` when `FollowRover` is refused, at `arm_wait` when the quad is not armed within 120 s, and at `follow_ended` when the follow finishes during the 60 s lock-acquire wait. The loop continues after `follow_ended` and still sends the drive. An earlier `stopped_at` stays if the drive then fails.
 
-The drive has to be accepted (`drive_start` when it is refused). The wait is at least 240 s, and at least the path length divided by speed plus 210 s when the goal carries a trajectory. The car server fails its own arm at 30 s (`arm_timeout_s`). The wait ends when the drive result arrives. A missing result or a result other than succeeded stops at `drive`.
+The drive has to be accepted (`drive_start` when it is refused). The wait is at least 240 s, and at least the path length divided by speed plus 210 s when the goal carries a trajectory. The rover server fails its own arm at 30 s (`arm_timeout_s`). The wait ends when the drive result arrives. A missing result or a result other than succeeded stops at `drive`.
 
 The runner then cancels the follow. The cancel has to finish within 180 s (`release` otherwise). The lock record is written as `lock_acquired`, `lock_losses`, and `locked_frac`. `LOCKED` acquires the lock. `COASTING` leaves the loss count unchanged. `LOST` after `LOCKED` or `COASTING` increments it. `LOST` before the first `LOCKED` leaves it unchanged. `lock_fail` is set when the lock was never acquired or a loss was counted, and the host status is 3. On a track run whose last stage is the drive, that failure is recorded as `stopped_at=drive`. The verdict line carries that name. `lock_fail` itself is only in `run.json`. An earlier `stopped_at`, such as `follow_ended`, stays.
 
 ## Operator services
 
-The browser session is the companion operator console ([`../ros/src/evader_operator/README.md`](../ros/src/evader_operator/README.md)). The page controls the car. Car sticks go through the quad-mounted RC radio abstraction, remapped in sim to SITL UDP `5511` so the car's receiver path still sees normal RC. Losing the car controller is a simulator error: the bridge pauses Gazebo via `gz_controls`. The console does not open a MAVLink client. Channel maps ship in the package.
+The browser session is the companion operator console ([`../ros/src/evader_operator/README.md`](../ros/src/evader_operator/README.md)). The page controls the rover. Rover sticks go through the quad-mounted RC radio abstraction, remapped in sim to SITL UDP `5511` so the rover's receiver path still sees normal RC. Losing the rover controller is a simulator error: the bridge pauses Gazebo via `gz_controls`. The console does not open a MAVLink client. Channel maps ship in the package.
 
 ## The mount boundary
 
-The companion mounts `ros/src` at `/ws/src` and the run directory under `sim/results`. The image install follows `/ws/src`, so a node edit is what the next start runs. It does not mount `sim/` and it does not import truth state. It sees camera images, MAVLink, and the `evader-py` installed in the image. The test container mounts the results directory and speaks ROS. Serial 0 stays in the Gazebo container.
+The companion mounts `ros/src` at `/ws/src` and the run directory under `sim/results`. The workspace install follows `/ws/src`, so a node edit is what the next start of that process runs. It does not mount `sim/` and it does not import truth state. It sees camera images, MAVLink, and the `evader-py` installed in the image. The test container mounts the results directory and speaks ROS. Serial 0 stays in the Gazebo container.
 
 ## Layout
 

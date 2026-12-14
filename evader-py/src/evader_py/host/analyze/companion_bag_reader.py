@@ -29,7 +29,7 @@ CONSISTENCY_TOPICS = (
 TRACKING_TOPICS = ("/ugv/odom", "/tf")
 TRACK_STATUS_TOPIC = "/ugv/track_status"
 RUN_STATS_TOPIC = "/companion/run_stats"
-# Latched JSON records of the car configuration each node resolved (evader_py.estimation.rover_config).
+# Latched JSON records of the rover configuration each node resolved (evader_py.estimation.rover_config).
 ESTIMATOR_CONFIG_TOPIC = "/ugv/ugv_estimator/resolved_config"
 DETECTOR_CONFIG_TOPIC = "/uav/beacon_detector/resolved_config"
 RESOLVED_CONFIG_TOPICS = (ESTIMATOR_CONFIG_TOPIC, DETECTOR_CONFIG_TOPIC)

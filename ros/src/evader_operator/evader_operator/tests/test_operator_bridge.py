@@ -9,10 +9,10 @@ from pathlib import Path
 
 from evader_operator.bridge_test_client import connect, send
 from evader_operator.browser_websocket import accept_key, read_frame
-from evader_operator.car_radio import UdpCarRcRadio
 from evader_operator.channel_map import ChannelMap
 from evader_operator.gz_client import WorldControl
 from evader_operator.operator_bridge import OperatorConsole
+from evader_operator.rover_radio import UdpRoverRcRadio
 
 MAPS = Path(__file__).resolve().parent.parent / "maps"
 
@@ -86,12 +86,12 @@ class ConsoleFlow(unittest.IsolatedAsyncioTestCase):
         self.sitl = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sitl.bind(("127.0.0.1", 0))
         self.sitl.setblocking(False)
-        car = ChannelMap.load(MAPS / "car.toml")
+        rover = ChannelMap.load(MAPS / "rover.toml")
         port = self.sitl.getsockname()[1]
-        car.sitl_rc_port = port
+        rover.sitl_rc_port = port
         self.world = FakeWorld()
         self.console = OperatorConsole(
-            car, self.world, timeout=0.2, car_radio=UdpCarRcRadio("127.0.0.1", port)
+            rover, self.world, timeout=0.2, rover_radio=UdpRoverRcRadio("127.0.0.1", port)
         )
         self.server = await asyncio.start_server(self.console.handle_connection, "127.0.0.1", 0)
         self.port = self.server.sockets[0].getsockname()[1]
@@ -123,7 +123,7 @@ class ConsoleFlow(unittest.IsolatedAsyncioTestCase):
     async def test_input_reaches_sitl_port(self) -> None:
         """Input reaches sitl port."""
         _, writer = await connect("127.0.0.1", self.port)
-        send(writer, {"type": "hello", "vehicle": "car"})
+        send(writer, {"type": "hello", "vehicle": "rover"})
         await self.drive(writer, 0.3, source="gamepad", axes={"right_trigger": 1.0}, buttons={})
         pkts = self.packets()
         self.assertGreater(len(pkts), 5)
@@ -134,72 +134,72 @@ class ConsoleFlow(unittest.IsolatedAsyncioTestCase):
     async def test_disconnect_pauses_and_reconnect_resumes(self) -> None:
         """Disconnect pauses and reconnect resumes."""
         _, writer = await connect("127.0.0.1", self.port)
-        send(writer, {"type": "hello", "vehicle": "car"})
+        send(writer, {"type": "hello", "vehicle": "rover"})
         await self.drive(writer, 0.1, source="gamepad", axes={}, buttons={})
         writer.close()
         await asyncio.sleep(0.1)
         self.assertEqual(self.world.calls, [True])
-        self.assertIsNotNone(self.console.car.error)
+        self.assertIsNotNone(self.console.rover.error)
         self.packets()
         await asyncio.sleep(0.1)
         idle = self.packets()
         self.assertGreater(len(idle), 0)
         self.assertEqual(idle[-1][2], 1500)
         _, writer = await connect("127.0.0.1", self.port)
-        send(writer, {"type": "hello", "vehicle": "car"})
+        send(writer, {"type": "hello", "vehicle": "rover"})
         await self.drive(writer, 0.1, source="gamepad", axes={}, buttons={})
         self.assertEqual(self.world.calls, [True, False])
-        self.assertIsNone(self.console.car.error)
+        self.assertIsNone(self.console.rover.error)
         writer.close()
 
     async def test_release_holds_neutral_and_does_not_pause(self) -> None:
         """Release holds neutral and does not pause."""
         _, writer = await connect("127.0.0.1", self.port)
-        send(writer, {"type": "hello", "vehicle": "car"})
+        send(writer, {"type": "hello", "vehicle": "rover"})
         await self.drive(writer, 0.1, source="gamepad", axes={"right_trigger": 1.0}, buttons={})
         send(writer, {"type": "release"})
         await writer.drain()
         writer.close()
         await asyncio.sleep(0.12)
-        car = self.console.car
-        self.assertTrue(car.released)
-        self.assertIsNone(car.error)
+        rover = self.console.rover
+        self.assertTrue(rover.released)
+        self.assertIsNone(rover.error)
         self.assertEqual(self.world.calls, [])
         pkts = self.packets()
         self.assertGreater(len(pkts), 0)
         self.assertEqual(pkts[-1][2], 1500)
 
-    async def test_retaking_a_released_car_is_not_an_error(self) -> None:
-        """Retaking a released car is not an error."""
+    async def test_retaking_a_released_rover_is_not_an_error(self) -> None:
+        """Retaking a released rover is not an error."""
         _, writer = await connect("127.0.0.1", self.port)
-        send(writer, {"type": "hello", "vehicle": "car"})
+        send(writer, {"type": "hello", "vehicle": "rover"})
         await self.drive(writer, 0.1, source="gamepad", axes={}, buttons={})
         send(writer, {"type": "release"})
         await writer.drain()
         writer.close()
         await asyncio.sleep(0.4)
         _, again = await connect("127.0.0.1", self.port)
-        send(again, {"type": "hello", "vehicle": "car"})
+        send(again, {"type": "hello", "vehicle": "rover"})
         await again.drain()
         await asyncio.sleep(0.05)
-        self.assertIsNone(self.console.car.error)
+        self.assertIsNone(self.console.rover.error)
         self.assertEqual(self.world.calls, [])
         again.close()
 
     async def test_silence_is_an_error(self) -> None:
         """Silence is an error."""
         _, writer = await connect("127.0.0.1", self.port)
-        send(writer, {"type": "hello", "vehicle": "car"})
+        send(writer, {"type": "hello", "vehicle": "rover"})
         await self.drive(writer, 0.1, source="gamepad", axes={}, buttons={})
         await asyncio.sleep(0.4)
         self.assertEqual(self.world.calls, [True])
-        self.assertIn("no input", self.console.car.error)
+        self.assertIn("no input", self.console.rover.error)
         writer.close()
 
     async def test_gamepad_unplugged_is_an_error(self) -> None:
         """Gamepad unplugged is an error."""
         _, writer = await connect("127.0.0.1", self.port)
-        send(writer, {"type": "hello", "vehicle": "car"})
+        send(writer, {"type": "hello", "vehicle": "rover"})
         await self.drive(writer, 0.1, source="gamepad", axes={}, buttons={})
         send(writer, {"type": "input", "connected": False})
         await writer.drain()
@@ -210,19 +210,19 @@ class ConsoleFlow(unittest.IsolatedAsyncioTestCase):
     async def test_second_controller_refused(self) -> None:
         """Second controller refused."""
         _, w1 = await connect("127.0.0.1", self.port)
-        send(w1, {"type": "hello", "vehicle": "car"})
+        send(w1, {"type": "hello", "vehicle": "rover"})
         await self.drive(w1, 0.05, source="gamepad", axes={}, buttons={})
         r2, w2 = await connect("127.0.0.1", self.port)
-        send(w2, {"type": "hello", "vehicle": "car"})
+        send(w2, {"type": "hello", "vehicle": "rover"})
         await w2.drain()
         _, payload = await asyncio.wait_for(read_frame(r2), 1)
         self.assertEqual(json.loads(payload)["type"], "refused")
-        self.assertIsNone(self.console.car.error)
+        self.assertIsNone(self.console.rover.error)
         w1.close()
         w2.close()
 
     async def test_no_input_before_first_controller(self) -> None:
-        """Before a controller, the car radio idles steer and throttle."""
+        """Before a controller, the rover radio idles steer and throttle."""
         await asyncio.sleep(0.3)
         pkts = self.packets()
         self.assertGreater(len(pkts), 0)
@@ -233,11 +233,11 @@ class ConsoleFlow(unittest.IsolatedAsyncioTestCase):
     async def test_status_reports_session_and_goal(self) -> None:
         """Status reports the controller session plus latched track, phase, and health."""
         snap = self.console.status()
-        car = snap["car"]
-        self.assertFalse(car["connected"])
-        self.assertIsNone(car["error"])
-        self.assertNotIn("armed", car)
-        self.assertNotIn("mode", car)
+        rover = snap["rover"]
+        self.assertFalse(rover["connected"])
+        self.assertIsNone(rover["error"])
+        self.assertNotIn("armed", rover)
+        self.assertNotIn("mode", rover)
         self.assertEqual(snap["latches"], {"uav": False, "ugv": False})
         self.assertIsNone(snap["vehicles"]["rover"]["armed"])
         self.assertIsNone(snap["vehicles"]["quad"]["connected"])
@@ -246,7 +246,7 @@ class ConsoleFlow(unittest.IsolatedAsyncioTestCase):
         snap = self.console.status()
         self.assertEqual(snap["vehicles"]["quad"], {"armed": True, "connected": True})
         self.assertEqual(snap["vehicles"]["rover"], {"armed": False, "connected": True})
-        self.assertNotIn("armed", snap["car"])
+        self.assertNotIn("armed", snap["rover"])
         self.assertEqual(snap["health"]["level"], "ok")
         self.assertIsNone(snap["track"])
         self.assertIsNone(snap["phase"])
@@ -278,7 +278,7 @@ class ConsoleFlow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snap["phase"], "follow")
         self.assertEqual(snap["health"]["level"], "warn")
         cfg = self.console.config()
-        mode = cfg["car"]["mode"]
+        mode = cfg["rover"]["mode"]
         self.assertEqual(mode["channel"], 8)
         self.assertEqual(mode["positions"], [1165, 1295, 1425, 1555, 1685, 1815])
         self.assertEqual(mode["keys"], ["1", "2", "3", "4", "5", "6"])
@@ -309,7 +309,7 @@ class ConsoleFlow(unittest.IsolatedAsyncioTestCase):
 
 
 class MissionActions(unittest.IsolatedAsyncioTestCase):
-    """Operator mission controls dispatch start_follow_car, hover, cancel, and land."""
+    """Operator mission controls dispatch start_follow_rover, hover, cancel, and land."""
 
     async def test_hover_and_follow_and_cancel_dispatch_to_mission_link(self) -> None:
         """Hover, follow, cancel, and land each call the matching mission link method."""
@@ -323,20 +323,20 @@ class MissionActions(unittest.IsolatedAsyncioTestCase):
                 calls.append(action)
                 return True, "ok"
 
-        car = ChannelMap.load(MAPS / "car.toml")
-        car.sitl_rc_port = 9
-        console = OperatorConsole(car, FakeWorld(), timeout=0.2, mission=FakeMission())
-        for act in ("start_follow_car", "hover", "cancel", "land"):
+        rover = ChannelMap.load(MAPS / "rover.toml")
+        rover.sitl_rc_port = 9
+        console = OperatorConsole(rover, FakeWorld(), timeout=0.2, mission=FakeMission())
+        for act in ("start_follow_rover", "hover", "cancel", "land"):
             ok, reason = await console.run_control(act)
             self.assertTrue(ok)
             self.assertEqual(reason, "")
-        self.assertEqual(calls, ["start_follow_car", "hover", "cancel", "land"])
+        self.assertEqual(calls, ["start_follow_rover", "hover", "cancel", "land"])
 
     async def test_quad_actions_clear_the_quad_latch(self) -> None:
         """Follow, hover, cancel, and land drop the quad latch. Pause does not."""
-        car = ChannelMap.load(MAPS / "car.toml")
-        car.sitl_rc_port = 9
-        console = OperatorConsole(car, FakeWorld(), timeout=0.2, mission=None)
+        rover = ChannelMap.load(MAPS / "rover.toml")
+        rover.sitl_rc_port = 9
+        console = OperatorConsole(rover, FakeWorld(), timeout=0.2, mission=None)
         console._explicit_latch["uav"] = True
         console._explicit_latch["ugv"] = True
         ok, reason = await console.run_control("pause")
@@ -350,25 +350,25 @@ class MissionActions(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(console.control_latches()["ugv"])
 
     async def test_rover_latch_follows_the_session_and_an_explicit_hold(self) -> None:
-        """The car session holds the rover latch. Releasing it clears an explicit hold too."""
-        car = ChannelMap.load(MAPS / "car.toml")
-        car.sitl_rc_port = 9
-        console = OperatorConsole(car, FakeWorld(), timeout=0.2)
+        """The rover session holds the rover latch. Releasing it clears an explicit hold too."""
+        rover = ChannelMap.load(MAPS / "rover.toml")
+        rover.sitl_rc_port = 9
+        console = OperatorConsole(rover, FakeWorld(), timeout=0.2)
         self.assertIsNone(await console.set_latch("nope", True))
         self.assertEqual(await console.set_latch("quad", True), "uav")
         self.assertTrue(console.control_latches()["uav"])
         self.assertEqual(await console.set_latch("rover", True), "ugv")
         self.assertTrue(console.control_latches()["ugv"])
-        console.car.client = object()
+        console.rover.client = object()
         self.assertTrue(console.control_latches()["ugv"])
-        await console.release(console.car)
-        self.assertTrue(console.car.released)
+        await console.release(console.rover)
+        self.assertTrue(console.rover.released)
         self.assertFalse(console.control_latches()["ugv"])
         self.assertTrue(console.control_latches()["uav"])
-        console.car.released = False
+        console.rover.released = False
         console._explicit_latch["ugv"] = True
         self.assertEqual(await console.set_latch("ugv", False), "ugv")
-        self.assertTrue(console.car.released)
+        self.assertTrue(console.rover.released)
         self.assertFalse(console.control_latches()["ugv"])
 
 

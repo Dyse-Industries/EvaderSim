@@ -4,7 +4,7 @@ from evader_operator.shutdown_hold import goal_servers_present, hold_until_goal_
 
 
 def test_either_goal_server_counts() -> None:
-    """The quad server alone, or the car server alone, keeps the hold."""
+    """The quad server alone, or the rover server alone, keeps the hold."""
     assert goal_servers_present([("goal_server", "/uav")])
     assert goal_servers_present([("goal_server", "/ugv"), ("fpv", "/")])
     assert not goal_servers_present([("fpv", "/"), ("operator_bridge", "/")])

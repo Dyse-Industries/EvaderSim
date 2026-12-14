@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Car estimator: the evader-py car filter, fed by beacon frames, the camera pose and the car's RC input.
+"""Rover estimator: the evader-py rover filter, fed by beacon frames, the camera pose and the rover's RC input.
 
 Each beacon frame is paired with the camera pose at its capture stamp (tf2 interpolates
 between the mavros poses). Callbacks never block: frames wait in a short queue until the
@@ -11,7 +11,7 @@ For each paired frame, in stamp order:
 2. Otherwise predict with the held RC command up to the frame stamp, then a pixel update
    on the centroids (ekf.pixel_draft, ekf.pixel_innovation, ekf.apply) inside gate_px.
    Quad tilt is handled directly through the full 3D camera pose from TF.
-3. Publish /ugv/odom with the filter's covariance, and the TF map -> car.
+3. Publish /ugv/odom with the filter's covariance, and the TF map -> rover.
 
 Between frames a timer predicts on the same RC command at process_dt_s and publishes
 odometry so the estimate coasts when detections are sparse. /ugv/track_status reports
@@ -25,10 +25,10 @@ Predict adds PROCESS_NOISE_STD (evader_py.estimation.ekf), a guess, so the publi
 the filter's as it stands, not a measured uncertainty. Height comes from the PnP range alone (baro
 fusion is deferred) and goes on /ugv/track_status only.
 
-The process command is the car's manual command: its steering and throttle RC
-channels as the car's flight controller reports them on /ugv/mavros/rc/in
+The process command is the rover's manual command: its steering and throttle RC
+channels as the rover's flight controller reports them on /ugv/mavros/rc/in
 (RC_CHANNELS, which carries an active RC override too), converted as ArduRover's
-Manual mode converts them (evader_py.estimation.rc_mapping). The RC_CHANNELS rate is the car's
+Manual mode converts them (evader_py.estimation.rc_mapping). The RC_CHANNELS rate is the rover's
 SR1_RC_CHAN parameter (ugv.parm). Until the first message the command is (0, 0).
 """
 
@@ -152,13 +152,13 @@ def _diag_level(
 
 
 class UgvEstimator(Node):
-    """ROS node that estimates the car pose in the map frame."""
+    """ROS node that estimates the rover pose in the map frame."""
 
     def _declare_parameters(self) -> None:
         """Declare the filter parameters."""
         self.declare_parameter("map_frame", "map")
         self.declare_parameter("uav_frame", "uav/base_link")
-        self.declare_parameter("car_frame", "ugv/base_link")
+        self.declare_parameter("ugv_frame", "ugv/base_link")
         self.declare_parameter("camera_info_topic", "/uav/bore_ir/camera_info")
         self.declare_parameter(
             "tf_wait_s", 0.2
@@ -170,9 +170,9 @@ class UgvEstimator(Node):
         self.declare_parameter("locked_hold_s", 1.5)
         self.declare_parameter("status_rate_hz", 10.0)
         self.declare_parameter("pair_rate_hz", 100.0)  # how often waiting observations are retried
-        # The car's RC input: channel numbers and RCn_MIN, RCn_TRIM, RCn_MAX, RCn_DZ as set on the
-        # car's flight controller. No default: the field values are unmeasured, so the field config
-        # must set them. config/sim.yaml carries the sim car's (ArduRover defaults).
+        # The rover's RC input: channel numbers and RCn_MIN, RCn_TRIM, RCn_MAX, RCn_DZ as set on the
+        # rover's flight controller. No default: the field values are unmeasured, so the field config
+        # must set them. config/companion.yaml carries the sim rover's (ArduRover defaults).
         self.declare_parameter("steer_channel", Parameter.Type.INTEGER)
         self.declare_parameter("throttle_channel", Parameter.Type.INTEGER)
         self.declare_parameter("steer_rc", Parameter.Type.INTEGER_ARRAY)
@@ -181,9 +181,9 @@ class UgvEstimator(Node):
         # Filter. No default where the value is a property of the vehicle or the camera.
         # process_dt_s: the process step (the camera frame period in the sim).
         self.declare_parameter("process_dt_s", Parameter.Type.DOUBLE)
-        # Which car: a rover registry name (evader_py.estimation.defaults). It sets the LED
-        # layout, the beacon frame origin height above the map's z = 0, and the car
-        # coefficients. No default: the field car has no registry entry yet.
+        # Which rover: a rover registry name (evader_py.estimation.defaults). It sets the LED
+        # layout, the beacon frame origin height above the map's z = 0, and the rover
+        # coefficients. No default: the field rover has no registry entry yet.
         self.declare_parameter("rover_model", Parameter.Type.STRING)
         # Optional overrides of the registry's beacon height and LED layout (same layout
         # parameter as the beacon detector; the two must agree).
@@ -209,7 +209,7 @@ class UgvEstimator(Node):
         self.steer_ch, self.throttle_ch = p("steer_channel"), p("throttle_channel")
         self.steer_rc, self.throttle_rc = RcChannel(*p("steer_rc")), RcChannel(*p("throttle_rc"))
         self.reverse_steer = p("steering_reversed_when_reversing")
-        self.map, self.uav, self.car = p("map_frame"), p("uav_frame"), p("car_frame")
+        self.map, self.uav, self.ugv = p("map_frame"), p("uav_frame"), p("ugv_frame")
         self.tf_wait_ns = int(p("tf_wait_s") * 1e9)
         rover = resolve_rover(
             p("rover_model"),
@@ -240,7 +240,7 @@ class UgvEstimator(Node):
                 camera_pose_sigma_per_rad_px=cam_pose_sigma[1],
             ),
         )
-        # Latched once, so every bag records the car, layout and beacon height this filter ran.
+        # Latched once, so every bag records the rover, layout and beacon height this filter ran.
         latched = QoSProfile(
             depth=1,
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
@@ -254,7 +254,7 @@ class UgvEstimator(Node):
         self.tf = Buffer(cache_time=Duration(seconds=10.0))
         self.listener = TransformListener(self.tf, self, spin_thread=True)
         self.odom = Ros2OdomPub(
-            self, "/ugv/odom", frame_id=self.map, child_frame_id=self.car, broadcast_tf=True
+            self, "/ugv/odom", frame_id=self.map, child_frame_id=self.ugv, broadcast_tf=True
         )
         self.status = Ros2TrackStatusPub(self, "/ugv/track_status", frame_id=self.map)
         self.reprojection_pub = self.create_publisher(RoverReprojection, "~/reprojection", 10)
@@ -281,7 +281,7 @@ class UgvEstimator(Node):
         self.create_timer(1.0 / p("pair_rate_hz"), self.pair)
 
     def on_rc(self, msg: RCIn) -> None:
-        """Store the manual steer and throttle command from the car's RC input."""
+        """Store the manual steer and throttle command from the rover's RC input."""
         n = max(self.steer_ch, self.throttle_ch)
         if len(msg.channels) < n:
             return
@@ -497,7 +497,7 @@ class UgvEstimator(Node):
         self.reprojection_pub.publish(msg)
 
     def publish(self, stamp: TimeMsg, e: ekf.Estimate) -> None:
-        """Publish the car odometry and the map-to-car transform."""
+        """Publish the rover odometry and the map-to-rover transform."""
         i = [e.index(n) for n in POSE_NAMES]
         X, Y, phi, v = (float(a) for a in e.mean[i])
         P = e.covariance[np.ix_(i, i)]
@@ -536,7 +536,7 @@ class UgvEstimator(Node):
 
 
 def main() -> None:
-    """Run the car estimator until the process is interrupted."""
+    """Run the rover estimator until the process is interrupted."""
     rclpy.init()
     node = UgvEstimator()
     try:

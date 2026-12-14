@@ -128,6 +128,6 @@ Recommended baseline parameters:
 
 ## Screenshots
 
-**Figure 3 — placeholder.** Overhead of a sim or run: the closed area, the quad, the car, and one or two pursuing agents. Place the file at `documentation/conops/images/evasion-overhead.png`.
+**Figure 3 — placeholder.** Overhead of a sim or run: the closed area, the quad, the rover, and one or two pursuing agents. Place the file at `documentation/conops/images/evasion-overhead.png`.
 
-**Figure 4 — placeholder.** The car evading, clear of the corners, with the agents still in pursuit. Place the file at `documentation/conops/images/evasion-clear-of-corner.png`.
+**Figure 4 — placeholder.** The rover evading, clear of the corners, with the agents still in pursuit. Place the file at `documentation/conops/images/evasion-clear-of-corner.png`.

@@ -1,6 +1,6 @@
-# Car, simulation only. Never load these on the field flight controller.
+# Rover, simulation only. Never load these on the field flight controller.
 SIM_GPS_DISABLE 1
-# Arming checks off so the sim car arms without sensors the no-GPS setup lacks.
+# Arming checks off so the sim rover arms without sensors the no-GPS setup lacks.
 ARMING_CHECK 0
 # Stick-corner disarm (full steer + idle throttle) fights the waypoint driver.
 ARMING_RUDDER 0

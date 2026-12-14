@@ -43,7 +43,7 @@ SIM_LED_SOURCE = (
 )
 
 # The 4-LED layout camera-localization-sizing.md was written for. Its figures
-# are checked against this layout, not the one on the car.
+# are checked against this layout, not the one on the rover.
 SIZING_NOTE_LAYOUT_BODY = np.array(
     [
         [0.18, 0.0, 0.12],
@@ -91,7 +91,7 @@ HEAVY_LED_SOURCE = (
 
 @dataclass(frozen=True)
 class RoverPlatform:
-    """Declared LED layout and car coefficients for one Gazebo rover model name."""
+    """Declared LED layout and rover coefficients for one Gazebo rover model name."""
 
     model: str
     sdf_relpath: str
@@ -169,7 +169,7 @@ _HEAVY_PROVENANCE = (
 
 @dataclass(frozen=True)
 class ExampleParameters(Parameters):
-    """The car coefficients.
+    """The rover coefficients.
 
     Round numbers fill every coefficient the sim model does not set. Mass,
     yaw inertia, and the axle distances are the sim model's placeholders.
@@ -206,7 +206,7 @@ class ExampleParameters(Parameters):
 
 @dataclass(frozen=True)
 class HeavyParameters(ExampleParameters):
-    """Car coefficients for ``evadersim_rover_heavy`` (heavier, longer wheelbase, lower gains)."""
+    """Rover coefficients for ``evadersim_rover_heavy`` (heavier, longer wheelbase, lower gains)."""
 
     mass: float = _HEAVY_MASS
     yaw_inertia: float = _HEAVY_IZZ

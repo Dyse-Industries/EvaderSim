@@ -123,6 +123,6 @@ Baseline parameters:
 
 ## Screenshots
 
-**Figure 3 — placeholder.** Overhead of a sim or run: the quad above the car, the nominal path, and the destination. Place the file at `documentation/conops/images/traversal-overhead.png`.
+**Figure 3 — placeholder.** Overhead of a sim or run: the quad above the rover, the nominal path, and the destination. Place the file at `documentation/conops/images/traversal-overhead.png`.
 
-**Figure 4 — placeholder.** The car clear of a dynamic obstacle, with adverse terrain in the same view. Place the file at `documentation/conops/images/traversal-obstacle.png`.
+**Figure 4 — placeholder.** The rover clear of a dynamic obstacle, with adverse terrain in the same view. Place the file at `documentation/conops/images/traversal-obstacle.png`.

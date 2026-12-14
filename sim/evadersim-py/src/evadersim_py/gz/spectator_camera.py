@@ -1,4 +1,4 @@
-"""Keep the Gazebo sim camera framed on the quad and car.
+"""Keep the Gazebo sim camera framed on the quad and rover.
 
 Sim-only. Subscribes to /world/<world>/pose/info, computes a look-at pose that
 fits both models, and updates the simcam model through a persistent
@@ -42,7 +42,7 @@ def rpy_to_quat(roll: float, pitch: float, yaw: float) -> tuple[float, float, fl
 
 def framing_pose(  # noqa: PLR0913
     quad: Vec3 | None,
-    car: Vec3 | None,
+    rover: Vec3 | None,
     *,
     min_span_m: float = 5.0,
     height_above_m: float = 12.0,
@@ -54,10 +54,10 @@ def framing_pose(  # noqa: PLR0913
 ) -> tuple[float, float, float, float, float, float]:
     """Return simcam pose (x, y, z, roll, pitch, yaw) in ENU that frames the models.
 
-    The camera sits above and to the left of the quad (west of the quad→car line when
+    The camera sits above and to the left of the quad (west of the quad→rover line when
     both are present), looking down at their midpoint. Gazebo cameras look along +X.
     """
-    pts = [p for p in (quad, car) if p is not None]
+    pts = [p for p in (quad, rover) if p is not None]
     if not pts:
         # Above and west of the origin, pitched down toward the pad.
         # Gazebo RPY: positive pitch aims +X toward -Z (down); see iris_downcam.
@@ -69,8 +69,8 @@ def framing_pose(  # noqa: PLR0913
     span = max(span, min_span_m)
     # Anchor on the quad when present so the view stays above it as it climbs.
     ax, ay, _az = quad if quad is not None else pts[0]
-    if quad is not None and car is not None:
-        fx, fy = car[0] - quad[0], car[1] - quad[1]
+    if quad is not None and rover is not None:
+        fx, fy = rover[0] - quad[0], rover[1] - quad[1]
     else:
         fx, fy = 0.0, 1.0
     flen = math.hypot(fx, fy)
@@ -181,10 +181,10 @@ def main() -> None:
             if now - last_send < args.period:
                 continue
             last_send = now
-            quad, car = latest[args.quad], latest[args.rover]
-            if quad is None and car is None:
+            quad, rover = latest[args.quad], latest[args.rover]
+            if quad is None and rover is None:
                 continue
-            if set_model_pose(node, args.world, args.model, framing_pose(quad, car)):
+            if set_model_pose(node, args.world, args.model, framing_pose(quad, rover)):
                 failures = 0
                 continue
             failures += 1

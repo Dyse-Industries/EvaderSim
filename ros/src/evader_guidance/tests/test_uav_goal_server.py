@@ -1,4 +1,4 @@
-"""HoverAt and FollowCar admission, phase changes, and teardown."""
+"""HoverAt and FollowRover admission, phase changes, and teardown."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ pytest.importorskip("rclpy")
 
 import rclpy
 from geometry_msgs.msg import PoseStamped
+from mavros_msgs.msg import ExtendedState
 from rclpy.action import GoalResponse
 from rclpy.parameter import Parameter
 from std_msgs.msg import Bool
@@ -19,9 +20,16 @@ from std_srvs.srv import Trigger
 
 from evader_guidance.goal_server_base import Outcome, Stop
 from evader_guidance.mavros_core import VehicleMavrosClient
-from evader_guidance.uav_goal_server import UavGoalServer
-from evader_interfaces.action import FollowCar, HoverAt
+from evader_guidance.uav_goal_server import TAKEOFF_CLEARANCE_M, UavGoalServer
+from evader_interfaces.action import FollowRover, HoverAt
 from evader_interfaces.msg import TrackStatus
+
+IN_AIR = ExtendedState.LANDED_STATE_IN_AIR
+
+
+def _air(node: UavGoalServer, state: int | None) -> None:
+    with node.uav._lock:
+        node.uav._landed_state = state
 
 
 def _link(client: VehicleMavrosClient, *, connected: bool, armed: bool, mode: str) -> None:
@@ -40,15 +48,6 @@ def _pose(node: UavGoalServer, x: float, y: float, z: float) -> None:
     msg.pose.orientation.w = 1.0
     with node.uav._lock:
         node.uav._pose = msg
-
-
-class _Handle:
-    def __init__(self, request: object) -> None:
-        self.request, self.terminal = request, ""
-
-    def abort(self) -> None:
-        """Record the abort transition."""
-        self.terminal = "abort"
 
 
 class UavGoalTest(unittest.TestCase):
@@ -87,54 +86,41 @@ class UavGoalTest(unittest.TestCase):
         node._land_now = lambda: self.landed.append(True) or True
         _link(node.uav, connected=False, armed=False, mode="")
         _link(node.ugv, connected=False, armed=False, mode="")
-        self._params(0.2, 20.0, [0.0, 5.0])
+        self._params(0.2)
         node._apply_fraction()
 
     def _refuse_sleep(self, _seconds: float) -> None:
         raise AssertionError("goal wait slept")
 
-    def _params(self, fraction: float, height: float, trail: list[float]) -> None:
+    def _params(self, fraction: float) -> None:
         results = self.node.set_parameters(
-            [
-                Parameter("battery_low_fraction", Parameter.Type.DOUBLE, fraction),
-                Parameter("follow.height_m", Parameter.Type.DOUBLE, height),
-                Parameter("follow.trail_m", Parameter.Type.DOUBLE_ARRAY, trail),
-            ]
+            [Parameter("battery_low_fraction", Parameter.Type.DOUBLE, fraction)]
         )
         self.assertTrue(all(item.successful for item in results))
 
-    def test_rejects_a_bad_fraction_or_follow_gains(self) -> None:
-        """HoverAt and FollowCar need a battery limit. FollowCar also needs a trail and a height."""
+    def test_rejects_a_bad_fraction(self) -> None:
+        """HoverAt and FollowRover need a battery limit."""
         node = self.node
-        self._params(0.0, 20.0, [0.0, 5.0])
+        self._params(0.0)
         self.assertEqual(node._on_hover(HoverAt.Goal()), GoalResponse.REJECT)
-        self.assertEqual(node._on_follow(FollowCar.Goal()), GoalResponse.REJECT)
+        self.assertEqual(node._on_follow(FollowRover.Goal()), GoalResponse.REJECT)
         self.assertFalse(node.is_busy())
-        self._params(0.2, 0.0, [1.0])
-        self.assertEqual(node._on_follow(FollowCar.Goal()), GoalResponse.REJECT)
-        self._params(0.2, 20.0, [0.0, 5.0])
-        self.assertEqual(node._on_follow(FollowCar.Goal()), GoalResponse.ACCEPT)
-        self._params(0.2, -1.0, [0.0, 5.0])
-        handle = _Handle(FollowCar.Goal())
-        result = node._execute_follow(handle)
-        self.assertEqual(handle.terminal, "abort")
-        self.assertFalse(result.success)
-        self.assertIn("follow.height_m", result.message)
-        self.assertFalse(node.is_busy())
+        self._params(0.2)
+        self.assertEqual(node._on_follow(FollowRover.Goal()), GoalResponse.ACCEPT)
 
     def test_rejects_the_latch_and_a_second_goal(self) -> None:
         """The latch blocks both goals. Either goal holds the slot against the other."""
         node = self.node
         node._on_latch(Bool(data=True))
         self.assertEqual(node._on_hover(HoverAt.Goal()), GoalResponse.REJECT)
-        self.assertEqual(node._on_follow(FollowCar.Goal()), GoalResponse.REJECT)
+        self.assertEqual(node._on_follow(FollowRover.Goal()), GoalResponse.REJECT)
         node._on_latch(Bool(data=False))
         self.assertEqual(node._on_hover(HoverAt.Goal()), GoalResponse.ACCEPT)
         self.assertEqual(node.goal_name(), "HoverAt")
-        self.assertEqual(node._on_follow(FollowCar.Goal()), GoalResponse.REJECT)
+        self.assertEqual(node._on_follow(FollowRover.Goal()), GoalResponse.REJECT)
         node.release()
-        self.assertEqual(node._on_follow(FollowCar.Goal()), GoalResponse.ACCEPT)
-        self.assertEqual(node.goal_name(), "FollowCar")
+        self.assertEqual(node._on_follow(FollowRover.Goal()), GoalResponse.ACCEPT)
+        self.assertEqual(node.goal_name(), "FollowRover")
         self.assertEqual(node._on_hover(HoverAt.Goal()), GoalResponse.REJECT)
         response = Trigger.Response()
         node._on_land(Trigger.Request(), response)
@@ -183,8 +169,7 @@ class UavGoalTest(unittest.TestCase):
     def test_follow_runs_until_its_duration_and_cancel_stops_it(self) -> None:
         """A zero duration follows until cancel. A positive duration ends the step."""
         node = self.node
-        self.assertIsNone(node._load_gains())
-        request = FollowCar.Goal()
+        request = FollowRover.Goal()
         request.duration_s = 0.0
         node._arm_follow(request)
         node._phase, node._phase_t0 = "FOLLOW", node.now_s()
@@ -237,7 +222,7 @@ class UavGoalTest(unittest.TestCase):
         )
 
     def test_startup_begins_in_the_air_or_aborts(self) -> None:
-        """An airborne GUIDED quad skips takeoff. Takeoff, lifecycle, battery, or a FollowCar cancel ends it."""
+        """An airborne GUIDED quad skips takeoff. Takeoff, lifecycle, battery, or a FollowRover cancel ends it."""
         node = self.node
         goal = SimpleNamespace(is_cancel_requested=False)
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
@@ -246,8 +231,7 @@ class UavGoalTest(unittest.TestCase):
         self.assertIsNone(node._startup(goal))
         self.assertEqual(node._phase, "GOTO")
         self.assertTrue(node._airborne)
-        self.assertIsNone(node._load_gains())
-        node._arm_follow(FollowCar.Goal())
+        node._arm_follow(FollowRover.Goal())
         self.assertIsNone(node._startup(goal))
         self.assertEqual(node._phase, "FOLLOW")
         _pose(node, 0.0, 0.0, 0.0)
@@ -264,7 +248,7 @@ class UavGoalTest(unittest.TestCase):
         self.assertEqual(node._startup(goal), Stop(Outcome.ABORT, "battery low: uav"))
         with node.uav._lock:
             node.uav._percentage, node.uav._connected = None, False
-        node._arm_follow(FollowCar.Goal())
+        node._arm_follow(FollowRover.Goal())
         goal.is_cancel_requested = True
         self.assertEqual(node._startup(goal), Stop(Outcome.CANCEL, "canceled"))
         node.release()
@@ -321,11 +305,22 @@ class UavGoalTest(unittest.TestCase):
             self.assertEqual(self.down, [True])
             self.assertFalse(node._airborne)
 
+    def test_follow_takeoff_clears_the_ground(self) -> None:
+        """Follow takes off to the clearance. Copter's IN_AIR ends TAKEOFF."""
+        node = self.node
+        calls: list[float] = []
+        node.uav.takeoff = lambda h: calls.append(float(h)) or _air(node, IN_AIR) or True
+        _link(node.uav, connected=True, armed=True, mode="GUIDED")
+        node._arm_follow(FollowRover.Goal())
+        self.assertIsNone(node._startup(SimpleNamespace(is_cancel_requested=False)))
+        self.assertEqual(calls, [TAKEOFF_CLEARANCE_M])
+        self.assertEqual(node._phase, "FOLLOW")
+
     def test_low_altitude_still_takes_off_to_the_target(self) -> None:
         """A pose just above arrive_radius_m still takes off when the target is much higher."""
         node = self.node
         calls: list[float] = []
-        node.uav.takeoff = lambda height: calls.append(float(height)) or True
+        node.uav.takeoff = lambda h: calls.append(float(h)) or _air(node, IN_AIR) or True
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
         _pose(node, 0.0, 0.0, 0.51)
         hover = HoverAt.Goal()
@@ -388,21 +383,21 @@ class UavGoalTest(unittest.TestCase):
     def test_follow_rejects_a_non_finite_duration_and_keeps_zero(self) -> None:
         """Zero duration follows until cancel. A negative or NaN duration is rejected."""
         node = self.node
-        zero = FollowCar.Goal()
+        zero = FollowRover.Goal()
         zero.duration_s = 0.0
         self.assertEqual(node._on_follow(zero), GoalResponse.ACCEPT)
         node.release()
         for duration in (-1.0, math.nan):
-            goal = FollowCar.Goal()
+            goal = FollowRover.Goal()
             goal.duration_s = duration
             self.assertEqual(node._on_follow(goal), GoalResponse.REJECT)
             self.assertFalse(node.is_busy())
 
     def test_track_loss_does_not_end_follow_and_cancel_holds(self) -> None:
-        """LOST leaves FollowCar running. Cancel holds and does not land."""
+        """LOST leaves FollowRover running. Cancel holds and does not land."""
         node = self.node
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
-        request = FollowCar.Goal()
+        request = FollowRover.Goal()
         request.duration_s = 0.0
         node._arm_follow(request)
         node._phase = "FOLLOW"

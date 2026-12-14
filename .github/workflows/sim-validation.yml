@@ -149,7 +149,6 @@ jobs:
             --sizes small medium \
             --speeds nominal fast \
             --seeds 1 \
-            --no-score \
             2>&1 | tee sim/results/sweep.log
 
       - name: Check replay extracts

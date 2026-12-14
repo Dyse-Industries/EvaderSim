@@ -2,7 +2,7 @@
 <!-- Ackermann rover with a 4-LED roof beacon, for Gazebo (through libsdformat's URDF
      conversion), robot_state_publisher, RViz, Foxglove and the companion nodes.
 
-     Frames. base_link is the beacon frame: the LED positions are in it, and the car
+     Frames. base_link is the beacon frame: the LED positions are in it, and the rover
      estimator publishes map -> ugv/base_link. base_footprint is the ground point under it,
      so the beacon height is the base_link -> base_footprint distance. Each LED is a link
      led_<i>; i is the LED index the detector and filter use.

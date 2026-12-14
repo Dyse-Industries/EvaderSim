@@ -50,12 +50,13 @@ def test_resolve_world_rejects_mismatched_stem(tmp_path: Path) -> None:
 def test_sim_presets_export_env_and_default_clears_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Heavy, off-road, alt, and lighting land in the scenario; a default run clears them."""
+    """Heavy, off-road, and lighting land in the scenario. Altitude is not an input."""
     sim_dir = _make_sim_dir(tmp_path)
     for key in (
         "EVADER_ORCHESTRATOR_RUN_ID",
         "EVADER_ORCHESTRATOR_QUAD_ALT_M",
         "EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M",
+        "EVADER_ORCHESTRATOR_QUAD_MODEL",
         "EVADER_ORCHESTRATOR_WORLD_LIGHTING",
         "EVADER_ORCHESTRATOR_ROVER_MODEL",
         "EVADER_ORCHESTRATOR_WORLD_NAME",
@@ -67,17 +68,19 @@ def test_sim_presets_export_env_and_default_clears_them(
         "STAMP",
     ):
         monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("EVADER_ORCHESTRATOR_QUAD_MODEL", "other_quad")
     parser = cli.build_parser()
     preset = cli._scenario_from_args(
         sim_dir,
-        parser.parse_args(["sim", "--heavy", "--off-road", "--alt", "14.0", "--lighting", "cave"]),
+        parser.parse_args(["sim", "--heavy", "--off-road", "--lighting", "cave"]),
         "sim",
     )
     env = prepare_scenario(sim_dir, preset)
     assert env["EVADER_ORCHESTRATOR_ROVER_MODEL"] == "evadersim_rover_heavy"
     assert env["EVADER_ORCHESTRATOR_WORLD_NAME"] == "offroad_drive"
-    assert env["EVADER_ORCHESTRATOR_QUAD_ALT_M"] == "14.0"
-    assert env["EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M"] == "14.0"
+    assert env["EVADER_ORCHESTRATOR_QUAD_MODEL"] == "evadersim_quad"
+    assert "EVADER_ORCHESTRATOR_QUAD_ALT_M" not in env
+    assert "EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M" not in env
     assert env["EVADER_ORCHESTRATOR_WORLD_LIGHTING"] == "cave"
     assert "STAMP" not in env and "ROVER_MODEL" not in env and "WORLD_NAME" not in env
     saved = json.loads(
@@ -88,21 +91,18 @@ def test_sim_presets_export_env_and_default_clears_them(
     assert saved["rover"] == "evadersim_rover_heavy"
     assert saved["world"] == "offroad_drive"
     assert saved["lighting"] == "cave"
-    assert saved["quad_alt_setpoint_track"] == 14.0
-    assert saved["quad_alt_setpoint_coast"] == 14.0
+    assert saved["quad_alt_setpoint_track"] == 0.0
+    assert saved["quad_alt_setpoint_coast"] == 0.0
+    launch = cli._scenario_from_args(sim_dir, parser.parse_args(["validate", "launch"]), "launch")
+    assert launch.goals[0]["content"]["z"] == 2.0
 
     monkeypatch.delenv("EVADER_ORCHESTRATOR_RUN_ID", raising=False)
-    pair = cli._scenario_from_args(sim_dir, parser.parse_args(["sim", "--alt", "14", "18"]), "sim")
-    pair_env = prepare_scenario(sim_dir, pair)
-    assert pair.quad_alt_setpoint_track == 14.0
-    assert pair.quad_alt_setpoint_coast == 18.0
-    assert pair_env["EVADER_ORCHESTRATOR_QUAD_ALT_M"] == "14.0"
-    assert pair_env["EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M"] == "18.0"
-
-    monkeypatch.delenv("EVADER_ORCHESTRATOR_RUN_ID", raising=False)
+    monkeypatch.setenv("EVADER_ORCHESTRATOR_QUAD_ALT_M", "14.0")
+    monkeypatch.setenv("EVADER_ORCHESTRATOR_SWEEP_SHAPE", "asterisk")
     prepare_scenario(sim_dir, cli._scenario_from_args(sim_dir, parser.parse_args(["sim"]), "sim"))
     assert "EVADER_ORCHESTRATOR_QUAD_ALT_M" not in os.environ
     assert "EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M" not in os.environ
+    assert "EVADER_ORCHESTRATOR_SWEEP_SHAPE" not in os.environ
     assert "EVADER_ORCHESTRATOR_WORLD_LIGHTING" not in os.environ
     assert "QUAD_ALT_M" not in os.environ
     assert "STAMP" not in os.environ
@@ -125,7 +125,7 @@ def test_procedure_scenarios_name_their_goals(tmp_path: Path) -> None:
     sim_dir = _make_sim_dir(tmp_path)
     parser = cli.build_parser()
     expected = {
-        "smoke": ["link"],
+        "smoke": ["link", "drive_path", "cancel"],
         "launch": ["hover_at"],
         "latch": [
             "set_latch",
@@ -147,11 +147,11 @@ def test_procedure_scenarios_name_their_goals(tmp_path: Path) -> None:
 
     track = cli._scenario_from_args(
         sim_dir,
-        parser.parse_args(["validate", "track", "--alt", "15", "--lighting", "ultra-bright"]),
+        parser.parse_args(["validate", "track", "--lighting", "ultra-bright"]),
         "track",
     )
-    assert track.quad_alt_setpoint_track == 15.0
-    assert track.quad_alt_setpoint_coast == 15.0
+    assert track.quad_alt_setpoint_track == 0.0
+    assert track.quad_alt_setpoint_coast == 0.0
     assert track.lighting == "ultra-bright"
     assert [goal["name"] for goal in track.goals] == ["follow", "drive_path"]
 
@@ -189,7 +189,7 @@ def test_sweep_builder_counts() -> None:
     assert len(narrowed) == 2 * 2 * 2 * 1 * 1
     assert {case.name for case in narrowed} == {"track"}
     assert {(case.quad_alt_setpoint_track, case.quad_alt_setpoint_coast) for case in narrowed} == {
-        (20.0, 20.0)
+        (0.0, 0.0)
     }
     # Worlds, then rovers, then paths. Rectangle has 4 points; asterisk has 12.
     assert [(case.rover, case.world, _drive_points(case)) for case in narrowed] == [
@@ -279,10 +279,11 @@ def test_prepare_scenario_writes_a_run_directory(
     )
     heavy_env = prepare_scenario(tmp_path, heavy)
     assert heavy_env["EVADER_ORCHESTRATOR_RUN_ID"] != env["EVADER_ORCHESTRATOR_RUN_ID"]
-    assert heavy_env["EVADER_ORCHESTRATOR_QUAD_ALT_M"] == "14.0"
+    assert heavy_env["EVADER_ORCHESTRATOR_QUAD_MODEL"] == "evadersim_quad"
+    assert "EVADER_ORCHESTRATOR_QUAD_ALT_M" not in heavy_env
     assert "EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M" not in heavy_env
+    assert "EVADER_ORCHESTRATOR_SWEEP_SHAPE" not in heavy_env
     assert heavy_env["EVADER_ORCHESTRATOR_WORLD_LIGHTING"] == "cave"
-    assert heavy_env["EVADER_ORCHESTRATOR_SWEEP_SHAPE"] == "asterisk"
     assert (
         heavy_env["EVADER_ORCHESTRATOR_BAG_DIR"]
         == f"/sim/results/runs/{heavy_env['EVADER_ORCHESTRATOR_RUN_ID']}"
@@ -309,41 +310,65 @@ def test_prepare_scenario_writes_a_run_directory(
     ).exists()
 
 
-def test_format_verdict_is_the_line_after_compose() -> None:
+def test_format_verdict_is_json_after_compose() -> None:
     """PASS, FAIL, and ERROR name the procedure, the stop, and the run file."""
-    fail = format_verdict(
-        "latch",
-        3,
-        {"stage": "uav_not_ready", "stopped_at": "uav_not_ready", "status_code": 3},
-        "results/latch/case/run.json",
+    fail = json.loads(
+        format_verdict(
+            "latch",
+            3,
+            {"stage": "uav_not_ready", "stopped_at": "uav_not_ready", "status_code": 3},
+            "results/latch/case/run.json",
+        )
     )
-    assert fail.startswith("verdict: FAIL  latch  stopped_at=uav_not_ready")
-    assert fail.endswith("results/latch/case/run.json\n")
+    assert fail == {
+        "verdict": "FAIL",
+        "test": "latch",
+        "stopped_at": "uav_not_ready",
+        "status_code": 3,
+        "run": "results/latch/case/run.json",
+    }
 
-    passed = format_verdict(
-        "smoke",
-        0,
-        {"stage": "done", "status_code": 0},
-        "results/smoke/case/run.json",
+    passed = json.loads(
+        format_verdict(
+            "smoke",
+            0,
+            {"stage": "done", "status_code": 0},
+            "results/smoke/case/run.json",
+        )
     )
-    assert passed.startswith("verdict: PASS  smoke  stage=done  status_code=0\n")
+    assert passed == {
+        "verdict": "PASS",
+        "test": "smoke",
+        "stage": "done",
+        "status_code": 0,
+        "run": "results/smoke/case/run.json",
+    }
 
-    missing = format_verdict("track", 3, None, "results/track/case/run.json", compose_code=1)
-    assert "verdict: ERROR  track  run.json missing" in missing
-    assert "compose_exit=1" in missing
-
-    crashed = format_verdict(
-        "track",
-        3,
-        {
-            "stage": "drive",
-            "stopped_at": "drive",
-            "error": "RuntimeError('boom')",
-            "status_code": 3,
-        },
-        "results/track/case/run.json",
+    missing = json.loads(
+        format_verdict("track", 3, None, "results/track/case/run.json", compose_code=1)
     )
-    assert crashed.startswith("verdict: ERROR  track  stopped_at=drive  error=RuntimeError('boom')")
+    assert missing["verdict"] == "ERROR"
+    assert missing["test"] == "track"
+    assert missing["error"] == "run.json missing"
+    assert missing["compose_exit"] == 1
+
+    crashed = json.loads(
+        format_verdict(
+            "track",
+            3,
+            {
+                "stage": "drive",
+                "stopped_at": "drive",
+                "error": "RuntimeError('boom')",
+                "status_code": 3,
+            },
+            "results/track/case/run.json",
+        )
+    )
+    assert crashed["verdict"] == "ERROR"
+    assert crashed["stopped_at"] == "drive"
+    assert crashed["error"] == "RuntimeError('boom')"
+    assert "stage" not in crashed
 
 
 def test_procedure_status_reads_run_json(tmp_path: Path) -> None:

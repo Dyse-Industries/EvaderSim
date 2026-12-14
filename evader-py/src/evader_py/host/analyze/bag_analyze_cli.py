@@ -322,7 +322,7 @@ def live_estimate_rows(data: dict) -> list[dict[str, Any]]:
 def _apply_resolved_config(
     params: dict[str, Any], origins: dict[str, str], data: dict, env_sw: dict | None
 ) -> list[str]:
-    """Fill rover model, LED layout, beacon height and car from what the companion ran.
+    """Fill rover model, LED layout, beacon height and rover from what the companion ran.
 
     The estimator's latched resolved-config record wins. A ``--params`` overlay key still
     replaces it. A bag without the record (recorded before the record existed) falls back to

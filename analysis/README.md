@@ -8,7 +8,7 @@ Parameter studies belong in the notebook for that model. Do not fit them anywher
 
 Start Jupyter with `evadersim notebook start`, then open http://127.0.0.1:8888/ (see [`../documentation/compose.md`](../documentation/compose.md)).
 
-Recorded-run cells use `evader_py.host.replay_io`: `describe_runs()` lists analyzed runs, `pick_run()` takes the newest (or a given stamp), `describe_stats()` prints that model's stats, `describe_config()` prints the companion `sim.yaml` blocks, and `describe_bag()` prints the bag `source.json` names.
+Recorded-run cells use `evader_py.host.replay_io`: `describe_runs()` lists analyzed runs, `pick_run()` takes the newest (or a given stamp), `describe_stats()` prints that model's stats, `describe_config()` prints the companion `companion.yaml` blocks, and `describe_bag()` prints the bag `source.json` names.
 
 | Notebook | Steps |
 | :--- | :--- |

@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import datetime
 import getpass
-import math
 import os
 import re
 import shutil
@@ -23,7 +22,6 @@ from evader_py.scenario import (
 )
 from evadersim_py.paths import CONTAINER_ASSETS, assets_dir
 from evadersim_py.scenario_orchestrator import (
-    analyze_last_run,
     build_sweep_scenarios,
     prepare_scenario,
     run_sweep,
@@ -37,43 +35,12 @@ _ALL_PROFILES = (
     "--profile",
     "test",
     "--profile",
-    "analyze",
-    "--profile",
     "notebook",
 )
 
 
 def _err(msg: str) -> None:
     sys.stderr.write(f"{msg}\n")
-
-
-def _positive_float(raw: str) -> float:
-    try:
-        val = float(raw)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(f"invalid float: {raw!r}") from exc
-    if not math.isfinite(val) or val <= 0.0:
-        raise argparse.ArgumentTypeError(f"must be finite and positive: {raw!r}")
-    return val
-
-
-class _AltPairAction(argparse.Action):
-    """``--alt METERS`` sets both setpoints. ``--alt TRACK COAST`` sets each one."""
-
-    def __call__(
-        self,
-        parser: argparse.ArgumentParser,
-        namespace: argparse.Namespace,
-        values: list[float],
-        option_string: str | None = None,
-    ) -> None:
-        if len(values) > 2:
-            raise argparse.ArgumentError(
-                self, "pass one altitude (both setpoints) or two (track, coast)"
-            )
-        track = values[0]
-        coast = track if len(values) == 1 else values[1]
-        setattr(namespace, self.dest, (track, coast))
 
 
 def _resolve_sim_dir() -> Path:
@@ -153,19 +120,15 @@ def _docker_ps(*filters: str) -> list[tuple[str, str]]:
 def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Scenario:
     world_arg = "assets/worlds/offroad_drive.sdf" if ns.off_road and ns.world is None else ns.world
     _world_file, world_name = _resolve_world(sim_dir, world_arg or "assets/worlds/air_ground.sdf")
-    if ns.rc is not None:
-        _err("an RC file is not a goal; the car runs DriveTrajectory")
-        raise SystemExit(2)
-
     pose = {
         "n": float(ns.rover_north),
         "e": float(ns.rover_east),
         "yaw_deg": float(ns.rover_heading),
     }
     if name == "smoke":
-        goals: tuple[dict[str, object], ...] = GoalBuilder.smoke()
+        goals: tuple[dict[str, object], ...] = GoalBuilder.smoke(pose)
     elif name == "launch":
-        goals = GoalBuilder.launch_land(z_m=2.0 if ns.alt is None else float(ns.alt[0]))
+        goals = GoalBuilder.launch_land(z_m=2.0)
     elif name == "latch":
         goals = GoalBuilder.latch(pose)
     elif name == "sim":
@@ -178,8 +141,6 @@ def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Sce
         world=world_name,
         pose=pose,
         rover="evadersim_rover_heavy" if ns.heavy else (ns.rover_model or "evadersim_rover"),
-        quad_alt_setpoint_track=0.0 if ns.alt is None else float(ns.alt[0]),
-        quad_alt_setpoint_coast=0.0 if ns.alt is None else float(ns.alt[1]),
         lighting=ns.lighting or "",
         goals=goals,
     )
@@ -226,9 +187,7 @@ def _cmd_extract(sim_dir: Path, _ns: argparse.Namespace) -> None:
 
 
 def _cmd_sweep(sim_dir: Path, ns: argparse.Namespace) -> None:
-    raise SystemExit(
-        run_sweep(sim_dir, build_sweep_scenarios(ns), dry_run=ns.dry_run, no_score=ns.no_score)
-    )
+    raise SystemExit(run_sweep(sim_dir, build_sweep_scenarios(ns), dry_run=ns.dry_run))
 
 
 def _cmd_rqt(sim_dir: Path, _ns: argparse.Namespace) -> None:
@@ -424,11 +383,7 @@ def _cmd_notebook(sim_dir: Path, ns: argparse.Namespace) -> None:
     )
 
 
-def _cmd_stop(sim_dir: Path, ns: argparse.Namespace) -> None:
-    if ns.no_analysis:
-        os.environ["EVADER_SKIP_ANALYSIS"] = "1"
-    if ns.strict:
-        os.environ["EVADER_ANALYSIS_STRICT"] = "1"
+def _cmd_stop(sim_dir: Path, _ns: argparse.Namespace) -> None:
     subprocess.run(
         ["docker", "compose", "-p", "sim", "stop", "companion"], cwd=sim_dir, check=False
     )
@@ -437,7 +392,6 @@ def _cmd_stop(sim_dir: Path, ns: argparse.Namespace) -> None:
         cwd=sim_dir,
         check=True,
     )
-    raise SystemExit(analyze_last_run(sim_dir))
 
 
 def _add_pin_flags(p: argparse.ArgumentParser) -> None:
@@ -451,15 +405,6 @@ def _add_pin_flags(p: argparse.ArgumentParser) -> None:
     )
     p.add_argument("--off-road", action="store_true", help="Use offroad_drive world.")
     p.add_argument(
-        "--alt",
-        nargs="+",
-        type=_positive_float,
-        default=None,
-        metavar="METERS",
-        action=_AltPairAction,
-        help="Track and coast altitudes (m). One value sets both; two are track, then coast.",
-    )
-    p.add_argument(
         "--lighting", choices=LIGHTING_PRESETS, default=None, help="World lighting preset."
     )
 
@@ -469,15 +414,9 @@ def _add_start_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--rover-north", default="3", help="Initial rover north position (m).")
     p.add_argument("--rover-east", default="0", help="Initial rover east position (m).")
     p.add_argument("--rover-heading", default="0", help="Initial rover heading (deg).")
-    p.add_argument(
-        "--rc",
-        default=None,
-        metavar="FILE",
-        help="Removed. The car runs DriveTrajectory from the scenario.",
-    )
 
 
-def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
+def build_parser() -> argparse.ArgumentParser:
     """Build the ``evadersim`` argument parser."""
     parser = argparse.ArgumentParser(
         prog="evadersim", description="Drive the Gazebo SITL simulation stack."
@@ -524,19 +463,11 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         "--rover-models", nargs="+", default=[SWEEP_ROVER_MODELS[0]], choices=SWEEP_ROVER_MODELS
     )
     p.add_argument("--worlds", nargs="+", default=[SWEEP_WORLDS[0]], choices=SWEEP_WORLDS)
-    p.add_argument(
-        "--alts",
-        nargs="+",
-        type=_positive_float,
-        default=None,
-        help="Sweep altitudes (m). Each value sets track and coast to that altitude. Ignored when --alt is set.",
-    )
     p.add_argument("--lightings", nargs="+", choices=LIGHTING_PRESETS, default=None)
     p.add_argument("--overnight", action="store_true")
     p.add_argument("--shuffle", action="store_true")
     p.add_argument("--shuffle-seed", type=int, default=None)
     p.add_argument("--dry-run", action="store_true")
-    p.add_argument("--no-score", action="store_true")
     p.set_defaults(func=_cmd_sweep)
 
     p = sub.add_parser(
@@ -579,9 +510,7 @@ def build_parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     nb_exp.add_argument("notebooks", nargs="*")
     nb.set_defaults(func=_cmd_notebook)
 
-    p = sub.add_parser("stop", aliases=["down"], help="Stop the stack and run evader analyze.")
-    p.add_argument("--no-analysis", action="store_true")
-    p.add_argument("--strict", action="store_true")
+    p = sub.add_parser("stop", aliases=["down"], help="Stop the stack.")
     p.set_defaults(func=_cmd_stop)
     return parser
 

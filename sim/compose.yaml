@@ -1,7 +1,7 @@
 # evadersim is the runner. From sim/: evadersim sim, evadersim validate, evadersim stop.
 # sim (evader:gazebo) is Gazebo, both SITL binaries, truth, controls, and serial 0.
 # companion (evader:ros) shares that network and runs the companion launch.
-# test (evader:ros, profile test) runs one procedure. analyze and notebook use evader:py.
+# test (evader:ros, profile test) runs one procedure. notebook uses evader:py.
 
 name: sim
 
@@ -24,12 +24,8 @@ x-gz: &gz
 x-ros-env: &ros-env
   EVADER_ROS_BAG_DIR: ${EVADER_ORCHESTRATOR_BAG_DIR:-}
   EVADER_ROS_RECORD: ${EVADER_ORCHESTRATOR_RECORD:-true}
-  EVADER_ROS_FOLLOW_DURATION_S: ${EVADER_ORCHESTRATOR_FOLLOW_DURATION_S:-3600.0}
-  EVADER_ROS_FPV_RELIABLE: ${EVADER_ORCHESTRATOR_FPV_RELIABLE:-false}
   EVADER_ROS_ROVER_MODEL: ${EVADER_ORCHESTRATOR_ROVER_MODEL:-}
   EVADER_ROS_QUAD_MODEL: ${EVADER_ORCHESTRATOR_QUAD_MODEL:-}
-  EVADER_ROS_QUAD_ALT_M: ${EVADER_ORCHESTRATOR_QUAD_ALT_M:-}
-  EVADER_ROS_QUAD_ALT_COAST_M: ${EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M:-}
 
 x-ros-build: &ros-build
   context: ..
@@ -43,6 +39,7 @@ x-ros-build: &ros-build
 services:
   sim:
     image: evader:gazebo
+    container_name: sim
     build:
       context: ..
       dockerfile: sim/docker/Dockerfile
@@ -63,6 +60,7 @@ services:
 
   companion:
     image: evader:ros
+    container_name: companion
     build: *ros-build
     user: "0:0"
     init: true
@@ -88,6 +86,7 @@ services:
 
   test:
     image: evader:ros
+    container_name: test
     build: *ros-build
     profiles: [test]
     init: true
@@ -102,20 +101,6 @@ services:
       ROS_DOMAIN_ID: "11"
       FASTDDS_BUILTIN_TRANSPORTS: UDPv4
     command: ["python", "-m", "evadersim_py.scenario_runner"]
-
-  analyze:
-    image: evader:py
-    profiles: [analyze]
-    build:
-      context: ..
-      dockerfile: evader-py/docker/Dockerfile
-      target: notebook
-    entrypoint: ["evader"]
-    init: true
-    volumes:
-      - "./results:/sim/results"
-      - "../ros/src/evader_companion/config/sim.yaml:/opt/sim.yaml:ro"
-    working_dir: /sim
 
   notebook:
     image: evader:py

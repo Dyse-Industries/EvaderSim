@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""NEES and NIS consistency statistics for the car filter.
+"""NEES and NIS consistency statistics for the rover filter.
 
 NEES is ``eᵀ P⁻¹ e`` with ``e`` the estimate minus the true state, on chosen
 state names. NIS is ``νᵀ S⁻¹ ν`` with ``ν`` the innovation and ``S`` its

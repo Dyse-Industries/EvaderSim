@@ -4,7 +4,7 @@
     evader scenario-page RESULTS/analysis_slalom_<stamp>
 
 The page has no external scripts, so it opens offline. It shows the truth
-car and the filter's estimate with its 2-sigma position ellipse, the quad
+rover and the filter's estimate with its 2-sigma position ellipse, the quad
 plant and the commanded velocity, the viewing setpoint, the reported camera
 and its footprint, the camera image with measured and predicted LEDs, and
 the NEES and NIS traces against the 95% band. The plant comes from the
@@ -134,7 +134,7 @@ def write_replay(folder: str, out: str | None = None) -> str:
 _PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Car filter replay</title>
+<title>Rover filter replay</title>
 <style>
 :root{--bg:#f7f7f5;--panel:#ffffff;--ink:#1d1d1b;--muted:#6b6b66;--rule:#d9d8d3;--grid:#e4e3de;
 --truth:#2f7d4f;--est:#c4621a;--quad:#3b5bab;--band:rgba(59,91,171,.14);--bad:#b3261e}
@@ -160,18 +160,18 @@ button,select{font:inherit;color:var(--ink);background:var(--panel);border:1px s
 #readout{font-variant-numeric:tabular-nums;font-size:12px;color:var(--muted)}
 .side{display:flex;flex-direction:column;gap:12px}
 </style></head><body>
-<header><h1>Car filter replay</h1><div class="sub" id="meta"></div></header>
+<header><h1>Rover filter replay</h1><div class="sub" id="meta"></div></header>
 <div class="controls">
 <button id="back" aria-label="Step back">◀</button><button id="play">Play</button><button id="fwd" aria-label="Step forward">▶</button>
 <select id="seed" aria-label="Seed"></select>
 <select id="speed" aria-label="Speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
-<label><input type="checkbox" id="follow" checked> Follow car</label>
+<label><input type="checkbox" id="follow" checked> Follow rover</label>
 <input type="range" id="slider" min="0" value="0" aria-label="Time">
 <span id="readout"></span>
 </div>
 <main>
 <div class="card"><h2>3D view (drag to orbit, scroll to zoom)</h2><canvas id="view"></canvas>
-<div class="legend"><span><i class="sw" style="background:var(--truth)"></i>Truth car</span>
+<div class="legend"><span><i class="sw" style="background:var(--truth)"></i>Truth rover</span>
 <span><i class="sw" style="background:var(--est)"></i>Estimate and 2σ ellipse</span>
 <span><i class="sw" style="background:var(--quad)"></i><span id="quadlegend">Quad plant, command, setpoint</span></span>
 <span><i class="sw" style="background:var(--quad)"></i>Reported camera and footprint</span>
@@ -192,7 +192,7 @@ button,select{font:inherit;color:var(--ink);background:var(--panel);border:1px s
 <span><i class="sw" style="background:var(--bad)"></i>Lock lost</span></div></div>
 </div>
 <div class="card wide"><h2>Tracking path</h2><canvas id="path"></canvas>
-<div class="legend"><span><i class="sw" style="background:var(--truth)"></i>Truth car</span>
+<div class="legend"><span><i class="sw" style="background:var(--truth)"></i>Truth rover</span>
 <span><i class="sw" style="background:var(--est)"></i>Estimate</span>
 <span><i class="sw" style="background:var(--quad)"></i>Quad and viewing setpoint</span>
 <span><i class="sw" style="background:var(--bad)"></i>Lock lost</span></div></div>
@@ -257,11 +257,11 @@ function draw3d(){const [g,w,h]=fit($("view"));const st=S()[k];const [tx,ty,tp]=
  for(let i=0;i<=48;i++){const th=i/48*2*Math.PI,u=m*Math.cos(th),v=n2*Math.sin(th);
   const p=proj([ex+u*Math.cos(ang)-v*Math.sin(ang),ey+u*Math.sin(ang)+v*Math.cos(ang),0.02],w,h);if(!p)continue;pp?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]);pp=p}g.stroke();
  box(g,tx,ty,tp,w,h,css("--truth"));
- if(k>0&&st.started)lostCar(g,ex,ey,w,h);else box(g,ex,ey,ep,w,h,css("--est"));
+ if(k>0&&st.started)lostRover(g,ex,ey,w,h);else box(g,ex,ey,ep,w,h,css("--est"));
  S().forEach((s,i)=>{if(i<=0||!s.started)return;const [x,y]=pose(s.mean);const p=proj([x,y,0.04],w,h);
   if(!p)return;g.strokeStyle=css("--bad");g.lineWidth=1.5;g.beginPath();
   g.moveTo(p[0]-4,p[1]-4);g.lineTo(p[0]+4,p[1]+4);g.moveTo(p[0]+4,p[1]-4);g.lineTo(p[0]-4,p[1]+4);g.stroke()});}
-function lostCar(g,x,y,w,h){const p=proj([x,y,0.2],w,h);if(!p)return;
+function lostRover(g,x,y,w,h){const p=proj([x,y,0.2],w,h);if(!p)return;
  g.strokeStyle=css("--bad");g.lineWidth=2;g.beginPath();g.arc(p[0],p[1],11,0,7);g.stroke();
  g.beginPath();g.moveTo(p[0]-5,p[1]-5);g.lineTo(p[0]+5,p[1]+5);g.moveTo(p[0]+5,p[1]-5);g.lineTo(p[0]-5,p[1]+5);g.stroke()}
 function drawImg(){const [g,w,h]=fit($("img"));const st=S()[k],C=D.camera,s=Math.min(w/C.w,h/C.h);

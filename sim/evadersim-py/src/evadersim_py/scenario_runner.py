@@ -23,7 +23,6 @@ from evadersim_py.ros_flight import (
     close_node,
     create_sim_node,
     enu_drive,
-    link,
     wait_clock,
     wait_companion_health,
 )
@@ -152,8 +151,8 @@ def _run_goals(
             name = str(goal.get("name") or "")
             content = goal.get("content") or {}
             if name == "link":
-                continue
-            if name == "set_latch":
+                failed = not _link(flight, run)
+            elif name == "set_latch":
                 failed = not _set_latch(node, flight, content, run)
             elif name == "cancel":
                 failed = not _cancel(node, flight, content, run)
@@ -177,6 +176,15 @@ def _run_goals(
     finally:
         close_node(executor, node)
         rclpy.try_shutdown()
+
+
+def _link(flight: Flight, run: dict[str, Any]) -> bool:
+    """The quad FCU link is up and both goal servers offer their actions."""
+    run["stage"] = "link"
+    if not flight.wait_servers(30.0):
+        run["stopped_at"] = "link"
+        return False
+    return True
 
 
 def _set_latch(node: Any, flight: Flight, content: dict[str, Any], run: dict[str, Any]) -> bool:
@@ -249,7 +257,7 @@ def _hover(node: Any, flight: Flight, content: dict[str, Any], run: dict[str, An
 
 
 def _follow(flight: Flight, run: dict[str, Any]) -> bool:
-    """Start FollowCar, then wait until the quad is armed and the lock window has elapsed."""
+    """Start FollowRover, then wait until the quad is armed and the lock window has elapsed."""
     run["stage"] = "follow_start"
     if not flight.start():
         run["stopped_at"] = "follow_start"
@@ -362,9 +370,6 @@ def main() -> int:
                 ),
             )
 
-    if scenario.name == "smoke":
-        link(run_dir / "run.json")
-        return 0
     tru = str(run_dir / "truth.jsonl")
     run: dict[str, Any] = {"stage": "start", "spawn": pose}
     t0 = time.monotonic()

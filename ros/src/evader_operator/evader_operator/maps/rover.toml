@@ -1,6 +1,6 @@
-# Car (ArduRover SITL, instance 1). Channel layout follows ArduPilot's defaults
+# Rover (ArduRover SITL, instance 1). Channel layout follows ArduPilot's defaults
 # until the field transmitter's layout is known.
-vehicle = "car"
+vehicle = "rover"
 sitl_rc_port = 5511          # 5501 + 10 x instance
 # MODE1..6 labels for the mode switch (ArduRover SITL defaults).
 mode_slots = ["Manual", "Acro", "Steering", "Hold", "Loiter", "Auto"]
@@ -13,7 +13,7 @@ mode_slots = ["Manual", "Acro", "Steering", "Hold", "Loiter", "Auto"]
 channel = 8                  # Rover's default mode channel
 start = 1165                 # mode-switch position 1 at start-up
 # Button -> mode-switch position pulse width. Which mode each position selects
-# is set on the vehicle (MODE1..MODE6), as on the field car.
+# is set on the vehicle (MODE1..MODE6), as on the field rover.
 buttons = { a = 1165, b = 1295, x = 1425, y = 1555, left_bumper = 1685, right_bumper = 1815 }
 
 [keyboard]

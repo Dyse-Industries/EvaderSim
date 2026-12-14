@@ -1,9 +1,9 @@
 #!/usr/bin/env python
-"""Quad follow controller: where the quad should be to view the car, and the
+"""Quad follow controller: where the quad should be to view the rover, and the
 velocity and yaw-rate command that takes it there.
 
-Pure functions, no ROS. The ROS goal server imports this module and calls
-``follow_command`` once per new car estimate, so the controller never runs
+Pure functions, no ROS. The ROS setpoint controller imports this module and
+calls ``follow_command`` once per new rover estimate, so the command never runs
 faster than the estimator (Mr Scott, 2026-12-03).
 
 Frames: the map is ENU (x east, y north, z up), the frame of ``/ugv/odom`` and
@@ -13,11 +13,11 @@ takes.
 
 The law, from ``Proposal: quad follow controller``:
 
-- viewing setpoint: the car's position, moved back along its direction of
+- viewing setpoint: the rover's position, moved back along its direction of
   travel by ``trail(speed)``, a table the caller supplies (the curve is open);
-- horizontal velocity = kp (setpoint - quad) + kff (car velocity), capped;
+- horizontal velocity = kp (setpoint - quad) + kff (rover velocity), capped;
 - vertical velocity = kz (height_m - quad z), capped. The height is above the
-  map origin, not above the car's PnP height, because the PnP range is the
+  map origin, not above the rover's PnP height, because the PnP range is the
   noisy part of a fix (about 1.4 m at the 95th percentile at 20 m in the host
   study of the dual triangle);
 - yaw rate = k_yaw x quad ground speed x wrap(course - heading), capped.
@@ -39,17 +39,17 @@ RELEASE = "release"
 
 @dataclass(frozen=True)
 class FollowGains:
-    """Gains, speed caps, and the trail table of car speed against distance."""
+    """Gains, speed caps, and the trail table of rover speed against distance."""
 
     kp: float  # 1/s, horizontal position gain
-    kff: float  # car-velocity feed-forward, 0..1
+    kff: float  # rover-velocity feed-forward, 0..1
     kz: float  # 1/s, height gain
     height_m: float  # follow height above the map origin
     v_max: float  # m/s, horizontal speed cap
     vz_max: float  # m/s, vertical speed cap
     k_yaw: float  # 1/m, yaw rate per (m/s of ground speed x rad of course error)
     yaw_rate_max: float  # rad/s
-    trail: tuple[tuple[float, float], ...]  # (car speed m/s, trail distance m), speeds ascending
+    trail: tuple[tuple[float, float], ...]  # (rover speed m/s, trail distance m), speeds ascending
 
     def __post_init__(self) -> None:
         """Require positive finite gains and caps, feed-forward in 0..1, and an ascending trail."""
@@ -65,8 +65,8 @@ class FollowGains:
 
 
 @dataclass(frozen=True)
-class CarEstimate:
-    """Car position and heading in the map. ``speed`` is signed along the heading; nan when the
+class RoverEstimate:
+    """Rover position and heading in the map. ``speed`` is signed along the heading; nan when the
     estimator gives none (it publishes no velocity until the filter is wired).
     """
 
@@ -130,27 +130,29 @@ def trail_distance(speed: float, table: Sequence[tuple[float, float]]) -> float:
     return table[-1][1]
 
 
-def viewing_point(car: CarEstimate, trail: Sequence[tuple[float, float]]) -> tuple[float, float]:
-    """Horizontal point behind the car along its direction of travel. Unknown speed counts as zero."""
-    speed = car.speed if math.isfinite(car.speed) else 0.0
-    travel = car.heading + (math.pi if speed < 0.0 else 0.0)
+def viewing_point(
+    rover: RoverEstimate, trail: Sequence[tuple[float, float]]
+) -> tuple[float, float]:
+    """Horizontal point behind the rover along its direction of travel. Unknown speed counts as zero."""
+    speed = rover.speed if math.isfinite(rover.speed) else 0.0
+    travel = rover.heading + (math.pi if speed < 0.0 else 0.0)
     distance = trail_distance(speed, trail)
-    return car.x - distance * math.cos(travel), car.y - distance * math.sin(travel)
+    return rover.x - distance * math.cos(travel), rover.y - distance * math.sin(travel)
 
 
-def viewing_setpoint(car: CarEstimate, gains: FollowGains) -> tuple[float, float]:
+def viewing_setpoint(rover: RoverEstimate, gains: FollowGains) -> tuple[float, float]:
     """``viewing_point`` for a command that already carries a trail table."""
-    return viewing_point(car, gains.trail)
+    return viewing_point(rover, gains.trail)
 
 
-def follow_command(car: CarEstimate, quad: QuadState, gains: FollowGains) -> Command:
+def follow_command(rover: RoverEstimate, quad: QuadState, gains: FollowGains) -> Command:
     """Velocity and yaw-rate command that takes the quad to the viewing setpoint."""
-    sx, sy = viewing_setpoint(car, gains)
+    sx, sy = viewing_setpoint(rover, gains)
     vx = gains.kp * (sx - quad.x)
     vy = gains.kp * (sy - quad.y)
-    if math.isfinite(car.speed):
-        vx += gains.kff * car.speed * math.cos(car.heading)
-        vy += gains.kff * car.speed * math.sin(car.heading)
+    if math.isfinite(rover.speed):
+        vx += gains.kff * rover.speed * math.cos(rover.heading)
+        vy += gains.kff * rover.speed * math.sin(rover.heading)
     norm = math.hypot(vx, vy)
     if norm > gains.v_max:
         vx, vy = vx * gains.v_max / norm, vy * gains.v_max / norm
@@ -171,7 +173,7 @@ def decide(
     guided: bool, armed: bool, track_locked: bool, estimate_age_s: float, stale_s: float
 ) -> str:
     """RELEASE when the quad is not armed in GUIDED (the trainee or a failsafe has it); HOLD
-    when the last car estimate is older than ``stale_s``; else FOLLOW.
+    when the last rover estimate is older than ``stale_s``; else FOLLOW.
 
     ``track_locked`` is accepted for callers that still publish lock state, but a brief
     vision gap must not zero the velocity command while a fresh ``/ugv/odom`` remains.

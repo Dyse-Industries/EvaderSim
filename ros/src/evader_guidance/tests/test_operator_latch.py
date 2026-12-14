@@ -1,4 +1,4 @@
-"""Operator latch and stop rules shared by the quad and car goal servers."""
+"""Operator latch and stop rules shared by the quad and rover goal servers."""
 
 from __future__ import annotations
 

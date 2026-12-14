@@ -17,7 +17,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/FlightPhase.msg"
   "msg/RoverReprojection.msg"
   "action/HoverAt.action"
-  "action/FollowCar.action"
+  "action/FollowRover.action"
   "action/DriveTrajectory.action"
   DEPENDENCIES action_msgs builtin_interfaces geometry_msgs std_msgs
 )

@@ -43,7 +43,7 @@ def play(context: LaunchContext) -> list:
     """Live slot nodes, lifecycle bring-up, and the bag player."""
     cfg = context.launch_configurations
     share = Path(get_package_share_directory("evader_companion"))
-    yaml_path = share / "config" / f"{cfg['config']}.yaml"
+    yaml_path = share / "config" / "companion.yaml"
     slots = [s for s in cfg["nodes"].split(",") if s]
     replace = dict(r.split(":", 1) for r in cfg["replace"].split(",") if r)
     bad = (set(slots) - set(companion.SLOTS)) | (set(replace) - set(slots))

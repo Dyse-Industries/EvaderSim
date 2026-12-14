@@ -69,9 +69,20 @@ class GoalBuilder:
     """Factory methods for scenario goal tuples."""
 
     @staticmethod
-    def smoke() -> tuple[dict[str, Any], ...]:
-        """Link-only smoke check."""
-        return ({"name": "link", "timestamp": 0.0, "content": {}},)
+    def smoke(pose: dict[str, float] | None = None) -> tuple[dict[str, Any], ...]:
+        """Link, then a rover drive the server accepts, then cancel it."""
+        origin_n = float((pose or {}).get("n", 3.0))
+        origin_e = float((pose or {}).get("e", 0.0))
+        leg = [[origin_n + 10.0, origin_e, 1.0]]
+        return (
+            {"name": "link", "timestamp": 0.0, "content": {}},
+            {
+                "name": "drive_path",
+                "timestamp": 0.0,
+                "content": {"expect": "accept", "until": "accept", "trajectory": leg},
+            },
+            {"name": "cancel", "timestamp": 0.0, "content": {"goal": "drive"}},
+        )
 
     @staticmethod
     def guidance(

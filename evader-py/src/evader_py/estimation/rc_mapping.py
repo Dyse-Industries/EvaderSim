@@ -1,9 +1,9 @@
 #!/usr/bin/env python
-"""The car's manual command, from the RC channels its flight controller reports.
+"""The rover's manual command, from the RC channels its flight controller reports.
 
 In Manual, ArduRover drives the steering and throttle outputs from the pilot's
 RC input. This module repeats that conversion so the filter reads the command
-the car acted on. Source: ArduPilot Rover-4.5.7, ``RC_Channel::pwm_to_angle_dz_trim``
+the rover acted on. Source: ArduPilot Rover-4.5.7, ``RC_Channel::pwm_to_angle_dz_trim``
 (libraries/RC_Channel/RC_Channel.cpp) and ``Mode::get_pilot_input``
 (Rover/mode.cpp). Both channels are angle type in Rover (``Rover/radio.cpp``).
 
@@ -13,8 +13,8 @@ Rover's own float maths is integer centidegrees and percent; the difference
 here is under one count.
 
 Rover's defaults (RCn_MIN 1100, RCn_TRIM 1500, RCn_MAX 1900, dead zone 30 on
-steering and throttle) are what the sim car uses: ugv.parm sets none of them.
-The field car's RC calibration is unmeasured.
+steering and throttle) are what the sim rover uses: ugv.parm sets none of them.
+The field rover's RC calibration is unmeasured.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class RcChannel:
-    """One RC input channel's calibration, the car's RCn_MIN, RCn_TRIM, RCn_MAX, RCn_DZ, RCn_REVERSED."""
+    """One RC input channel's calibration, the rover's RCn_MIN, RCn_TRIM, RCn_MAX, RCn_DZ, RCn_REVERSED."""
 
     minimum: int
     trim: int
@@ -89,7 +89,7 @@ def manual_command(
     ``steering_reversed_when_reversing`` is Rover's default pilot steer type
     (PILOT_STEER_TYPE 0): with negative throttle the steering sign flips.
 
-    The returned steer is in the car model's sign: positive turns left
+    The returned steer is in the rover model's sign: positive turns left
     (counter-clockwise seen from above, the map's positive yaw). Rover's
     steering input is the opposite: above trim turns right. Verified on the
     2026-12-07 sweep truth: RC 2000 turned the sim rover clockwise.

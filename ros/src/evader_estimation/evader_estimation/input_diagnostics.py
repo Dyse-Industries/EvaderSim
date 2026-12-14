@@ -14,7 +14,7 @@ from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from rclpy.publisher import Publisher
 
 # mavros_node sets the UAS url to /uas{tgt_system} and the diagnostic hardware
-# id to uas:// plus that url. The quad is system 1, the car is system 2
+# id to uas:// plus that url. The quad is system 1, the rover is system 2
 # (config/mavros/uav.yaml, ugv.yaml).
 _UAS_HARDWARE_ID = {"uav": "uas:///uas1", "ugv": "uas:///uas2"}
 

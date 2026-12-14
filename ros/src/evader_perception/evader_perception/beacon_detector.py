@@ -61,8 +61,8 @@ class BeaconDetector(LifecycleNode):
         self.declare_parameter("threshold", 200)
         self.declare_parameter("min_blob_area_px", 1)
         self.declare_parameter("max_blob_area_px", 400)
-        # Which car the camera is looking at: a rover registry name (evader_py.estimation.defaults).
-        # No default: the field car has no registry entry yet, so the node refuses to start.
+        # Which rover the camera is looking at: a rover registry name (evader_py.estimation.defaults).
+        # No default: the field rover has no registry entry yet, so the node refuses to start.
         self.declare_parameter("rover_model", Parameter.Type.STRING)
         # Optional override of the registry's LED layout (x, y, z per LED, metres, flattened).
         self.declare_parameter("led_layout_m", Parameter.Type.DOUBLE_ARRAY)

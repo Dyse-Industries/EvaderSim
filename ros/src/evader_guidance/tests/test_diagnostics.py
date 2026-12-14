@@ -8,7 +8,7 @@ from evader_guidance.goal_server_base import diagnostic_hardware_id, diagnostic_
 
 
 def test_hardware_id_is_the_mavros_uas() -> None:
-    """The quad is uas:///uas1 and the car is uas:///uas2."""
+    """The quad is uas:///uas1 and the rover is uas:///uas2."""
     assert diagnostic_hardware_id("/uav") == "uas:///uas1"
     assert diagnostic_hardware_id("/ugv") == "uas:///uas2"
     assert diagnostic_hardware_id("/", "uav_goal_server") == "uas:///uas1"

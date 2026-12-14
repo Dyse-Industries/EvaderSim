@@ -8,7 +8,7 @@ from typing import Any
 
 
 class MissionLink:
-    """Sends FollowCar and HoverAt on /uav/goal_server. Cancel ends the goal. Land calls ``~/land``."""
+    """Sends FollowRover and HoverAt on /uav/goal_server. Cancel ends the goal. Land calls ``~/land``."""
 
     def __init__(self, node: Any) -> None:
         """Create the action clients and remember the latest quad pose."""
@@ -16,12 +16,11 @@ class MissionLink:
         from rclpy.action import ActionClient
         from std_srvs.srv import Trigger
 
-        from evader_interfaces.action import FollowCar, HoverAt
+        from evader_interfaces.action import FollowRover, HoverAt
 
-        node.declare_parameter("follow_car.duration_s", 3600.0)
-        node.declare_parameter("follow.height_m", 20.0)
+        node.declare_parameter("follow_rover.duration_s", 3600.0)
         self._node = node
-        self._FollowCar = FollowCar
+        self._FollowRover = FollowRover
         self._HoverAt = HoverAt
         self._PoseStamped = PoseStamped
         self._Trigger = Trigger
@@ -32,7 +31,7 @@ class MissionLink:
         self._done = True
         self._gen = 0
         self._lock = threading.Lock()
-        self._follow = ActionClient(node, FollowCar, "/uav/goal_server/follow_car")
+        self._follow = ActionClient(node, FollowRover, "/uav/goal_server/follow_rover")
         self._hover = ActionClient(node, HoverAt, "/uav/goal_server/hover_at")
         self._land = node.create_client(Trigger, "/uav/goal_server/land")
         node.create_subscription(PoseStamped, "/uav/mavros/local_position/pose", self._on_pose, 10)
@@ -43,16 +42,19 @@ class MissionLink:
 
     async def call(self, action: str) -> tuple[bool, str]:
         """Start follow, start hover, cancel the active goal, or land. Returns (ok, message)."""
-        if action == "start_follow_car":
+        if action == "start_follow_rover":
             await self._finish_active()
-            duration = float(self._node.get_parameter("follow_car.duration_s").value)
-            goal = self._FollowCar.Goal(duration_s=duration)
+            duration = float(self._node.get_parameter("follow_rover.duration_s").value)
+            goal = self._FollowRover.Goal(duration_s=duration)
             return await self._send(self._follow, goal, "follow")
         if action == "hover":
-            # The car latch is not this server's latch. End the running goal first so
+            # The rover latch is not this server's latch. End the running goal first so
             # hover is not rejected, and do not leave that cancel to start a land.
             await self._finish_active()
-            return await self._send(self._hover, self._hover_goal(), "hover")
+            goal = self._hover_goal()
+            if goal is None:
+                return False, "hover needs an airborne pose"
+            return await self._send(self._hover, goal, "hover")
         if action == "cancel":
             return await self._cancel()
         if action == "land":
@@ -60,19 +62,16 @@ class MissionLink:
         return False, f"unknown mission action {action!r}"
 
     def _hover_goal(self) -> Any:
+        """Hold the current airborne pose."""
         with self._lock:
             pose = self._pose
+        if pose is None or pose.pose.position.z < 1.0:
+            return None
         target = self._PoseStamped()
-        target.header.frame_id = "map"
-        height = float(self._node.get_parameter("follow.height_m").value)
-        if pose is not None:
-            target.header = pose.header
-            target.pose = pose.pose
-            if target.pose.position.z < 1.0:
-                target.pose.position.z = height
-        else:
-            target.pose.position.z = height
-        hold = float(self._node.get_parameter("follow_car.duration_s").value)
+        target.header = pose.header
+        target.header.frame_id = target.header.frame_id or "map"
+        target.pose = pose.pose
+        hold = float(self._node.get_parameter("follow_rover.duration_s").value)
         return self._HoverAt.Goal(target=target, hold_s=hold)
 
     async def _send(self, client: Any, goal: Any, kind: str) -> tuple[bool, str]:

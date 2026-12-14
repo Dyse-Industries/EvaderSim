@@ -1,6 +1,6 @@
 # evader-py
 
-Import name: `evader_py`. **Flight and analysis algorithms** for the companion: beacon detection math, car EKF, follow guidance, and host bag tools. No module here imports ROS or Gazebo. The ROS nodes import this package, so the sim and the field run the same code. The image installs this package; a node edit under `ros/src` is picked up from the `/ws/src` mount, and an edit here is picked up on the next image build.
+Import name: `evader_py`. **Flight and analysis algorithms** for the companion: beacon detection math, rover EKF, follow guidance, and host bag tools. No module here imports ROS or Gazebo. The ROS nodes import this package, so the sim and the field run the same code. The image installs this package. A node edit under `ros/src` is picked up from the `/ws/src` mount when that process starts again, and an edit here waits for the next image build.
 
 The other Python package, [`evadersim-py`](../sim/evadersim-py/README.md) (`evadersim_py`), is **sim-only harness** (SITL procedures, truth/estimate recorders, Gazebo helpers). It drives and records a run; it does not implement the filter or guidance the vehicle flies. Prefer this package for anything that should ship on the Pi.
 
@@ -13,7 +13,7 @@ Nodes import `estimation` and `guidance`. Everything under `host` stays off the 
 | Module | Called by | Does | Notebook |
 | :--- | :--- | :--- | :--- |
 | `estimation.defaults` | `beacon_detector`, `ugv_estimator` | Coefficient set, sim cameras, beacon layouts. Nothing measured | |
-| `estimation.car_dynamics` | `ugv_estimator` | Planar car: delay, scale, lag, kinematic or single-track chassis | [`estimator.ipynb`](../analysis/notebooks/estimator.ipynb) |
+| `estimation.car_dynamics` | `ugv_estimator` | Planar rover: delay, scale, lag, kinematic or single-track chassis | [`estimator.ipynb`](../analysis/notebooks/estimator.ipynb) |
 | `estimation.ekf` | `ugv_estimator` | Predict, then pixel update on associated centroids | [`estimator.ipynb`](../analysis/notebooks/estimator.ipynb) |
 | `estimation.ekf_measurement` | `ekf` | Predicted beacon pixels, pose measurement, association | [`estimator.ipynb`](../analysis/notebooks/estimator.ipynb) |
 | `estimation.rc_mapping` | `ugv_estimator` | Manual command from RC channels (ArduRover Manual) | |
@@ -24,7 +24,7 @@ Nodes import `estimation` and `guidance`. Everything under `host` stays off the 
 | `guidance.playback` | `ugv_goal_server` | Open-loop steer/throttle schedule for a map-frame `[x, y, v]` polyline | |
 | `guidance.fpv_zoom_center` | `evader_operator` / host replay | FPV zoom centre | |
 
-`geom.pinhole_frames` and `geom.param_provenance` are used by car dynamics and example coefficients.
+`geom.pinhole_frames` and `geom.param_provenance` are used by rover dynamics and example coefficients.
 
 ## Vehicle models
 

@@ -97,7 +97,7 @@ def _compute_run_stats_from_bag(
     return {k: float(v) for k, v in estimands.items() if math.isfinite(float(v))}
 
 
-CAR_HORIZON_S = 0.5  # prediction horizon for the car residual, measured on truth time
+CAR_HORIZON_S = 0.5  # prediction horizon for the rover residual, measured on truth time
 ACTUATOR_STATES = ("delta", "duty")
 SETTLE_STEPS = 120  # model steps to settle the actuator lags on a held command
 
@@ -184,7 +184,7 @@ def analyze_car(
     car_model: Model | None = None,
     horizon_s: float = CAR_HORIZON_S,
 ) -> dict[str, Any]:
-    """Compute car operating envelope and the prediction residual over a fixed horizon."""
+    """Compute rover operating envelope and the prediction residual over a fixed horizon."""
     speeds: list[float] = []
     turn_rates: list[float] = []
     step_res_m: list[float] = []

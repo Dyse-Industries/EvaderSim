@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Quad goal server: one HoverAt or FollowCar goal at a time.
+"""Quad goal server: one HoverAt or FollowRover goal at a time.
 
 Startup waits for MAVROS and a local pose, activates the beacon detector and
 the setpoint controller, then sets GUIDED, arms, and takes off. The run loop
@@ -37,13 +37,14 @@ from evader_guidance.goal_server_base import (
 )
 from evader_guidance.goal_server_base import Outcome, Step, Stop, finish_action
 from evader_guidance.mavros_core import UavMavrosClient, VehicleMavrosClient
-from evader_interfaces.action import FollowCar, HoverAt
+from evader_interfaces.action import FollowRover, HoverAt
 from evader_interfaces.msg import FlightPhase, TrackStatus
-from evader_msg_io import Ros2FlightPhasePub, car_estimate_from_odom
-from evader_py.guidance import viewing_follow as law
+from evader_msg_io import Ros2FlightPhasePub, rover_estimate_from_odom
 
 MANAGED = ("/uav/beacon_detector", "/uav/setpoint_controller")
 SHUTDOWN_LAND_S = 45.0
+# next to MANAGED
+TAKEOFF_CLEARANCE_M = 1.0  # follow takeoff only leaves the ground; the follow command climbs
 
 
 def land_on_exit(reason: str, armed: bool, mode: str) -> bool:
@@ -118,7 +119,7 @@ class _Managed:
 
 
 class UavGoalServer(_Base):
-    """MAVROS server for one HoverAt or FollowCar goal at a time."""
+    """MAVROS server for one HoverAt or FollowRover goal at a time."""
 
     def __init__(self) -> None:
         """Declare parameters and connect MAVROS, lifecycle, and the two actions."""
@@ -193,10 +194,6 @@ class UavGoalServer(_Base):
         self.declare_parameter("arm_timeout_s", 300.0)
         self.declare_parameter("mode_timeout_s", 10.0)
         self.declare_parameter("phase_timeout_s", 120.0)
-        self.declare_parameter("follow.height_m", Parameter.Type.DOUBLE)
-        # Stored for a later coast altitude. Takeoff and follow use follow.height_m.
-        self.declare_parameter("follow.coast_height_m", Parameter.Type.DOUBLE)
-        self.declare_parameter("follow.trail_m", Parameter.Type.DOUBLE_ARRAY)
         self.declare_parameter("battery_low_fraction", Parameter.Type.DOUBLE)
         self._airborne = False
         self._logged = ""
@@ -209,16 +206,14 @@ class UavGoalServer(_Base):
         self._phase_t0 = 0.0
         self._fb_type: type = HoverAt.Feedback
         self._track_lost = False
-        self._car = None
-        self._trail: tuple[tuple[float, float], ...] = ()
-        self._height_m = 0.0
+        self._rover = None
         self._shutdown_done = False
         self._landing = False
         self._next_cmd = 0.0
 
     def _bind_flight(self, cb: ReentrantCallbackGroup) -> None:
         self.phase_pub = Ros2FlightPhasePub(self, "/uav/flight_phase")
-        self.create_subscription(Odometry, "/ugv/odom", self._on_car, 10, callback_group=cb)
+        self.create_subscription(Odometry, "/ugv/odom", self._on_rover, 10, callback_group=cb)
         self.create_subscription(
             TrackStatus, "/ugv/track_status", self._on_track, 10, callback_group=cb
         )
@@ -236,8 +231,8 @@ class UavGoalServer(_Base):
         )
         ActionServer(
             self,
-            FollowCar,
-            "~/follow_car",
+            FollowRover,
+            "~/follow_rover",
             execute_callback=self._execute_follow,
             goal_callback=self._on_follow,
             cancel_callback=lambda _goal: CancelResponse.ACCEPT,
@@ -248,13 +243,13 @@ class UavGoalServer(_Base):
         why = self._apply_fraction()
         return self.respond(why is None, why or "", goal="HoverAt")
 
-    def _on_follow(self, goal: FollowCar.Goal) -> GoalResponse:
-        why = self._apply_fraction() or self._load_gains()
-        return self.respond(why is None, why or "", goal="FollowCar")
+    def _on_follow(self, goal: FollowRover.Goal) -> GoalResponse:
+        why = self._apply_fraction()
+        return self.respond(why is None, why or "", goal="FollowRover")
 
-    def _on_car(self, msg: Odometry) -> None:
+    def _on_rover(self, msg: Odometry) -> None:
         with self._lock:
-            self._car = car_estimate_from_odom(msg)
+            self._rover = rover_estimate_from_odom(msg)
 
     def _on_track(self, msg: TrackStatus) -> None:
         lost = msg.state == TrackStatus.LOST
@@ -294,14 +289,7 @@ class UavGoalServer(_Base):
         )
         return finish_action(goal, HoverAt.Result(), stop.outcome, stop.reason)
 
-    def _execute_follow(self, goal: Any) -> FollowCar.Result:
-        why = self._load_gains()
-        if why:
-            result = FollowCar.Result()
-            result.success, result.message = False, why
-            goal.abort()
-            self.release()
-            return result
+    def _execute_follow(self, goal: Any) -> FollowRover.Result:
         self._arm_follow(goal.request)
         stop = self.run(
             goal,
@@ -310,7 +298,7 @@ class UavGoalServer(_Base):
             teardown=self._teardown,
             feedback=self._feedback,
         )
-        return finish_action(goal, FollowCar.Result(), stop.outcome, stop.reason)
+        return finish_action(goal, FollowRover.Result(), stop.outcome, stop.reason)
 
     def _arm_hover(self, request: HoverAt.Goal) -> None:
         target = request.target
@@ -325,12 +313,13 @@ class UavGoalServer(_Base):
         self._run_phase = "GOTO"
         self._fb_type = HoverAt.Feedback
 
-    def _arm_follow(self, request: FollowCar.Goal) -> None:
+    def _arm_follow(self, request: FollowRover.Goal) -> None:
         self._target = None
         self._duration_s = float(request.duration_s)
-        self._climb_m = self._height_m
+        # Clear the ground. The setpoint controller climbs to the follow height.
+        self._climb_m = float(self.get_parameter("arrive_radius_m").value)
         self._run_phase = "FOLLOW"
-        self._fb_type = FollowCar.Feedback
+        self._fb_type = FollowRover.Feedback
 
     def _startup(self, goal: Any) -> Stop | None:
         self._airborne = False
@@ -351,15 +340,16 @@ class UavGoalServer(_Base):
         stop = self._arm_guided(goal)
         if stop:
             return stop
-        self._airborne = True
         if self._already_high():
+            self._airborne = True
             self._begin_run()
             return None
         if not self.uav.takeoff(self._climb_m):
             return Stop(Outcome.ABORT, "TAKEOFF: rejected")
-        stop = self._wait_phase(goal, "TAKEOFF", self._at_climb, limit, self._distance)
+        stop = self._wait_phase(goal, "TAKEOFF", self.uav.in_air, limit, self._distance)
         if stop:
             return stop
+        self._airborne = True
         self._begin_run()
         return None
 
@@ -514,20 +504,15 @@ class UavGoalServer(_Base):
             self.sleep(0.5)
         return not self.uav.is_armed()
 
-    def _already_high(self) -> bool:
-        pose = self.uav.pose()
-        radius = float(self.get_parameter("arrive_radius_m").value)
-        return bool(
-            self.uav.is_armed()
-            and self.uav.mode() == "GUIDED"
-            and pose is not None
-            and pose.pose.position.z > radius
-        )
+    def _arm_follow(self, request: FollowRover.Goal) -> None:
+        self._target = None
+        self._duration_s = float(request.duration_s)
+        self._climb_m = TAKEOFF_CLEARANCE_M
+        self._run_phase = "FOLLOW"
+        self._fb_type = FollowRover.Feedback
 
-    def _at_climb(self) -> bool:
-        pose = self.uav.pose()
-        radius = float(self.get_parameter("arrive_radius_m").value)
-        return pose is not None and pose.pose.position.z > self._climb_m - radius
+    def _already_high(self) -> bool:
+        return self.uav.is_armed() and self.uav.mode() == "GUIDED" and self.uav.in_air()
 
     def _distance(self) -> float:
         if self._run_phase == "FOLLOW":
@@ -542,13 +527,13 @@ class UavGoalServer(_Base):
         return math.dist((a.x, a.y, a.z), (b.x, b.y, b.z))
 
     def _follow_distance(self) -> float:
+        """Horizontal distance to the rover. The viewing offset is the controller's trail."""
         with self._lock:
-            car, trail = self._car, self._trail
+            rover = self._rover
         pose = self.uav.pose()
-        if pose is None or car is None or not trail:
+        if pose is None or rover is None:
             return math.nan
-        sx, sy = law.viewing_point(car[0], trail)
-        return math.hypot(sx - pose.pose.position.x, sy - pose.pose.position.y)
+        return math.hypot(rover[0].x - pose.pose.position.x, rover[0].y - pose.pose.position.y)
 
     def _feedback(self, goal: Any, sample: Step) -> None:
         fb = self._fb_type(phase=sample.phase, distance_m=sample.distance_m)
@@ -579,14 +564,6 @@ class UavGoalServer(_Base):
             client.set_battery_fraction(fraction)
         return None
 
-    def _load_gains(self) -> str | None:
-        try:
-            self._trail = _trail(self)
-            self._height_m = _height(self)
-        except (ValueError, TypeError) as exc:
-            return str(exc)
-        return None
-
 
 def _fraction(node: UavGoalServer) -> float | None:
     from rclpy.exceptions import ParameterUninitializedException
@@ -598,22 +575,6 @@ def _fraction(node: UavGoalServer) -> float | None:
     if value is None or not math.isfinite(value) or not (0.0 < float(value) <= 1.0):
         return None
     return float(value)
-
-
-def _trail(node: UavGoalServer) -> tuple[tuple[float, float], ...]:
-    """Trail table for the feedback distance. The command gains live on the setpoint controller."""
-    raw = list(node.get_parameter("follow.trail_m").value or [])
-    if not raw or len(raw) % 2:
-        raise ValueError("follow.trail_m must hold (speed, distance) pairs")
-    return law.require_trail(tuple(zip(raw[0::2], raw[1::2], strict=False)))
-
-
-def _height(node: UavGoalServer) -> float:
-    """Follow height above the map origin."""
-    height = node.get_parameter("follow.height_m").value
-    if height is None or not math.isfinite(float(height)) or float(height) <= 0.0:
-        raise ValueError("follow.height_m must be finite and positive")
-    return float(height)
 
 
 def main() -> None:

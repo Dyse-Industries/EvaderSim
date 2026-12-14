@@ -130,7 +130,7 @@ def _read_json_if(path: Path) -> dict[str, Any] | None:
 def _load_replay_models(
     replay_dir: Path,
 ) -> tuple[CameraGeometry, np.ndarray, Parameters, list[str]]:
-    """Load camera, beacon, and car configs via their owning modules; list any legacy assumptions."""
+    """Load camera, beacon, and rover configs via their owning modules; list any legacy assumptions."""
     assumptions: list[str] = []
     legacy_params: dict[str, Any] | None = None
 

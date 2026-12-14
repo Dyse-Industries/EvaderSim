@@ -330,7 +330,7 @@ def generate_launch_description() -> LaunchDescription:
         )
 
     def operator_ui(context: LaunchContext) -> list:
-        """Browser operator console and FPV publisher. Sim remaps car RC to SITL UDP."""
+        """Browser operator console and FPV publisher. Sim remaps rover RC to SITL UDP."""
         cfg = context.launch_configurations["config"]
         bridge_args = ["--host", "0.0.0.0", "--port", "8090"]
         if cfg == "sim":
@@ -340,17 +340,17 @@ def generate_launch_description() -> LaunchDescription:
                 "127.0.0.1",
                 "--gz-controls-port",
                 "8091",
-                "--car-rc-backend",
+                "--rover-rc-backend",
                 "udp",
-                "--car-rc-udp-host",
+                "--rover-rc-udp-host",
                 "127.0.0.1",
-                "--car-rc-udp-port",
+                "--rover-rc-udp-port",
                 "5511",
             ]
         else:
-            bridge_args += ["--car-rc-backend", "radio", "--car-rc-device", ""]
+            bridge_args += ["--rover-rc-backend", "radio", "--rover-rc-device", ""]
         op_params = {
-            "follow_car.duration_s": float(context.launch_configurations["follow_duration_s"]),
+            "follow_rover.duration_s": float(context.launch_configurations["follow_duration_s"]),
         }
         return [
             field_node(
@@ -375,8 +375,8 @@ def generate_launch_description() -> LaunchDescription:
             ),
         ]
 
-    def car_view_nodes(context: LaunchContext) -> list:
-        """Beacon detector and car estimator. A non-empty rover_model argument replaces the yaml's."""
+    def rover_view_nodes(context: LaunchContext) -> list:
+        """Beacon detector and rover estimator. A non-empty rover_model argument replaces the yaml's."""
         rover = context.launch_configurations["rover_model"]
         node_params: list = [params]
         if rover:
@@ -433,10 +433,9 @@ def generate_launch_description() -> LaunchDescription:
         return out
 
     def guidance_nodes(_context: LaunchContext) -> list:
-        """UAV setpoint controller and the quad and car goal servers.
+        """UAV setpoint controller and the quad and rover goal servers.
 
-        Follow height, coast, and trail are the quad goal server's parameters.
-        The controller reads height and trail from that server.
+        Follow height, coast, and trail are the setpoint controller's parameters.
         """
         return [
             slot_node("setpoint_controller", [params]),
@@ -513,7 +512,7 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument(
                 "follow_duration_s",
                 default_value="3600.0",
-                description="FollowCar duration_s for operator-started follows",
+                description="FollowRover duration_s for operator-started follows",
             ),
             LogInfo(msg=["companion: config ", config, " params ", params]),
             OpaqueFunction(function=gz_bridge),
@@ -529,7 +528,7 @@ def generate_launch_description() -> LaunchDescription:
             OpaqueFunction(function=mounts),
             OpaqueFunction(function=recorder),
             OpaqueFunction(function=operator_ui),
-            OpaqueFunction(function=car_view_nodes),
+            OpaqueFunction(function=rover_view_nodes),
             OpaqueFunction(function=rover_description),
             OpaqueFunction(function=quad_description),
             OpaqueFunction(function=debug_view),

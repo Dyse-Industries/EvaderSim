@@ -2,7 +2,7 @@
 
 Holds the given keys (or gamepad axes) for a while, then lets go:
 
-    python3 -m evader_operator.bridge_test_client --vehicle car --keys w d --seconds 2
+    python3 -m evader_operator.bridge_test_client --vehicle rover --keys w d --seconds 2
 
 Without --hold-open the client closes the connection at the end, which the
 bridge reports as a controller error.
@@ -65,7 +65,7 @@ async def run(args: argparse.Namespace) -> None:
             if msg.get("type") == "refused":
                 log.info(f"refused: {msg['reason']}")
                 return
-            v = msg["car"]
+            v = msg["rover"]
             log.info(f"paused={msg['paused']} error={v['error']} pwm={v['pwm'][:8]}")
 
     status_task = asyncio.create_task(show_status())

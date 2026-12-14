@@ -28,7 +28,7 @@ from rclpy.time import Time as RclTime
 from tf2_ros import TransformBroadcaster
 
 from evader_interfaces.msg import BeaconObservation, FlightPhase, TrackStatus
-from evader_py.guidance.viewing_follow import CarEstimate
+from evader_py.guidance.viewing_follow import RoverEstimate
 
 PHASE = QoSProfile(
     history=HistoryPolicy.KEEP_LAST,
@@ -54,14 +54,14 @@ def stamp_to_s(stamp: TimeMsg) -> float:
     return RclTime.from_msg(stamp).nanoseconds * 1e-9
 
 
-def car_estimate_from_odom(msg: Odometry) -> tuple[CarEstimate, float]:
-    """Map-frame car estimate and stamp in seconds.
+def rover_estimate_from_odom(msg: Odometry) -> tuple[RoverEstimate, float]:
+    """Map-frame rover estimate and stamp in seconds.
 
     Speed is NaN when ``twist.covariance[0] < 0`` (estimator marks velocity unknown).
     """
     p, q = msg.pose.pose.position, msg.pose.pose.orientation
     speed = msg.twist.twist.linear.x if msg.twist.covariance[0] >= 0.0 else math.nan
-    return CarEstimate(p.x, p.y, yaw_of(q), speed), stamp_to_s(msg.header.stamp)
+    return RoverEstimate(p.x, p.y, yaw_of(q), speed), stamp_to_s(msg.header.stamp)
 
 
 @dataclass(frozen=True)
@@ -205,7 +205,7 @@ class Ros2TwistPub:
 
 
 class Ros2TrackStatusPub:
-    """Publishes car track status."""
+    """Publishes rover track status."""
 
     def __init__(
         self,
@@ -324,8 +324,8 @@ __all__ = [
     "YawOdom",
     "build_odom_tf",
     "build_odometry",
-    "car_estimate_from_odom",
     "quat_from_yaw",
+    "rover_estimate_from_odom",
     "stamp_to_s",
     "yaw_of",
 ]

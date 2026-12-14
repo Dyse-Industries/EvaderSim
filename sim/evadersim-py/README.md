@@ -18,13 +18,13 @@ python -m evadersim_py.scenario_runner
 | `scenario_orchestrator.py` | Host: build the sweep, prepare run directories, start and stop compose, hand one scenario to the runner, extract |
 | `scenario_runner.py` | Container: one `scenario.json` in, goals out in timestamp order, `run.json` out |
 | `ros_flight.py` | Runner's goal client and vehicle-state monitor |
-| `mock_operator.py` | `path_length_m` and `rover_state` from `truth.jsonl`. The runner does not send car RC |
+| `mock_operator.py` | `path_length_m` and `rover_state` from `truth.jsonl`. The runner does not send rover RC |
 | `extract.py` | Bag to HDF5 replay store (`evader_py.replay`) |
 | `status.py` | Run status report |
 | `gz/stack.py` | Gazebo, both SITL binaries, truth, controls, spectator camera, serial 0 |
 | `gz/startup.py` | Wait for Gazebo and spawn models |
 | `gz/truth_logger.py` | Gazebo poses to `truth.jsonl` |
 | `gz/world_controls.py` | Pause, play, step, lighting |
-| `gz/spectator_camera.py` | Spectator camera framed on quad and car |
+| `gz/spectator_camera.py` | Spectator camera framed on quad and rover |
 
 Worlds, models, and SITL params ship in `src/evadersim_py/assets/` (`params`, `worlds`, `models`). The images expose that directory at `/opt/evadersim/assets`. Compose and CLI: [`../README.md`](../README.md).

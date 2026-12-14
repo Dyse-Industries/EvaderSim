@@ -110,7 +110,7 @@ class Scenario:
                 )
             elif name:
                 parts.append(name)
-        return "__".join(parts) or self.name
+        return "-".join(parts) or self.name
 
     @classmethod
     def sweep_walr(
@@ -118,37 +118,31 @@ class Scenario:
         rovers: list[str],
         worlds: list[str],
         lighting: list[str],
-        alt_setpoints: list[tuple[float, float]] | None = None,
         shapes: Sequence[str] | None = None,
         sizes: Sequence[str] | None = None,
         speeds: Sequence[str] | None = None,
         seeds: int = 1,
     ) -> Iterator[Scenario]:
-        """Worlds, altitude pairs, lighting, rovers, then closed paths.
+        """Worlds, lighting, rovers, then closed paths.
 
         Each case is ``track``, spawned at the sweep pose, with that path's goals.
+        Follow height stays on the setpoint controller.
         """
-        alt_setpoints = alt_setpoints or [(20.0, 20.0)]
         pose = {"n": 3.0, "e": 0.0, "yaw_deg": 0.0}
         path_shapes = SWEEP_SHAPES if shapes is None else tuple(shapes)
         path_sizes = tuple(SWEEP_SIZES) if sizes is None else tuple(sizes)
         path_speeds = tuple(SWEEP_SPEEDS) if speeds is None else tuple(speeds)
         for world in worlds:
-            for track_alt, coast_alt in alt_setpoints:
-                for light in lighting:
-                    for rover in rovers:
-                        for shape, size, speed, seed in product(
-                            path_shapes, path_sizes, path_speeds, range(seeds)
-                        ):
-                            yield cls(
-                                name="track",
-                                rover=rover,
-                                world=world,
-                                lighting=light,
-                                pose=pose,
-                                quad_alt_setpoint_track=track_alt,
-                                quad_alt_setpoint_coast=coast_alt,
-                                goals=GoalBuilder.guidance(
-                                    shape, size, speed, pose=pose, seed=seed
-                                ),
-                            )
+            for light in lighting:
+                for rover in rovers:
+                    for shape, size, speed, seed in product(
+                        path_shapes, path_sizes, path_speeds, range(seeds)
+                    ):
+                        yield cls(
+                            name="track",
+                            rover=rover,
+                            world=world,
+                            lighting=light,
+                            pose=pose,
+                            goals=GoalBuilder.guidance(shape, size, speed, pose=pose, seed=seed),
+                        )

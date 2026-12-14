@@ -1,6 +1,6 @@
-"""Resolve which car the companion is looking at, and the record of what it resolved.
+"""Resolve which rover the companion is looking at, and the record of what it resolved.
 
-The beacon detector and the car estimator both call :func:`resolve_rover` with the
+The beacon detector and the rover estimator both call :func:`resolve_rover` with the
 ``rover_model`` node parameter and, when the ``evader_description`` package is installed,
 that rover's URDF. The URDF gives the LED layout and the beacon height
 (:func:`rover_geometry_from_urdf`); it is the same file Gazebo spawns and
@@ -13,8 +13,8 @@ Each node publishes :func:`resolved_config_record` once, latched, so every bag c
 configuration the companion actually ran. Bag replay reads that record instead of
 rebuilding the configuration from the run's environment.
 
-There is no default model: the field car has no registry entry yet, so a node without
-``rover_model`` refuses to start rather than run on a sim car's numbers.
+There is no default model: the field rover has no registry entry yet, so a node without
+``rover_model`` refuses to start rather than run on a sim rover's numbers.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ def description_relpath(model: str) -> str:
 
 @dataclass(frozen=True)
 class ResolvedRover:
-    """The car a node runs with: registry values, unless a parameter replaced them."""
+    """The rover a node runs with: registry values, unless a parameter replaced them."""
 
     model: str
     led_layout_body: np.ndarray
@@ -72,7 +72,7 @@ def resolve_rover(
     if model is None or str(model).strip() == "":
         raise ValueError(
             "rover_model is not set; set it to a rover registry name "
-            "(the field car has no registry entry yet)"
+            "(the field rover has no registry entry yet)"
         )
     try:
         platform = rover_platform(str(model))
@@ -113,7 +113,7 @@ def resolve_rover(
 def resolved_config_record(
     rover: ResolvedRover, *, node: str, process_dt_s: float | None = None
 ) -> dict:
-    """The JSON-ready record a node publishes. The car descriptor rides only with a process step."""
+    """The JSON-ready record a node publishes. The rover descriptor rides only with a process step."""
     record: dict = {
         "version": RECORD_VERSION,
         "node": node,

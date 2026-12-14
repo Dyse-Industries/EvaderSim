@@ -42,24 +42,24 @@ Inside the companion shell:
 
 ```bash
 ros2 topic list
-ros2 topic echo /ugv/odom             # car position and heading from the drone
+ros2 topic echo /ugv/odom             # rover position and heading from the drone
 ros2 topic echo /ugv/track_status     # 0 acquiring, 1 locked, 2 coasting (RC predict), 3 lost
 ros2 topic echo /uav/beacon/observation --no-arr   # beacon detections, without the pixel lists
 ros2 topic hz /uav/bore_ir/image_raw  # downward IR camera frame rate
-ros2 topic echo /ugv/mavros/state     # car autopilot: armed flag and mode
+ros2 topic echo /ugv/mavros/state     # rover autopilot: armed flag and mode
 ```
 
 You can also run one command without opening a shell, for example `evadersim attach ros2 topic list`.
 
 ## 5. Open the browser controller
 
-Open http://localhost:8090/. The page drives the car with the keyboard. Optionally pick a **Driver view** camera, then click **Take control**.
+Open http://localhost:8090/. The page drives the rover with the keyboard. Optionally pick a **Driver view** camera, then click **Take control**.
 
-## 6. Arm the car
+## 6. Arm the rover
 
-Hold throttle at zero and steering right: hold **D** and don't press W or S. The goal server arms the car for a drive.
+Hold throttle at zero and steering right: hold **D** and don't press W or S. The goal server arms the rover for a drive.
 
-## 7. Drive the car
+## 7. Drive the rover
 
 | Action | Key |
 | :--- | :--- |
@@ -68,7 +68,7 @@ Hold throttle at zero and steering right: hold **D** and don't press W or S. The
 | Reverse | S |
 | Mode switch positions 1 to 6 | 1 to 6 |
 
-Keep the page in the foreground. If the page loses input for 2 seconds (for example the tab closes), the sim pauses until input comes back. **Release control** sets the car's sticks to neutral and keeps the sim running.
+Keep the page in the foreground. If the page loses input for 2 seconds (for example the tab closes), the sim pauses until input comes back. **Release control** sets the rover's sticks to neutral and keeps the sim running.
 
 ## 8. Open the rqt viewer
 
@@ -88,7 +88,7 @@ The saved layout, `ros/src/evader_companion/perspectives/evadersim.perspective`,
 | :--- | :--- |
 | Console (left) | Node log messages (INFO: wiring/lifecycle edges; raise `--log-level debug` for rates/idle). Highlights companion nodes (`beacon_detector`, `ugv_estimator`, `goal_server`, `operator_bridge`, …) |
 | Image View ×4 (left, top→bottom) | Bore IR, bore RGB, forward IR, forward RGB (`/uav/bore_ir`, `/uav/bore_rgb`, `/uav/fwd_ir`, `/uav/fwd_rgb` `image_raw`) |
-| Plot 1 (top right, half width) | Car position from `/ugv/odom` and quad position from `/uav/mavros/local_position/pose` (x and y) |
+| Plot 1 (top right, half width) | Rover position from `/ugv/odom` and quad position from `/uav/mavros/local_position/pose` (x and y) |
 | Plot 2 (bottom right, half width) | Tracking state, number of beacon blobs, and beacon reprojection error |
 | Node Graph | Starts hidden; open it from Plugins. Nodes and topics — press refresh if it opens empty. |
 | Topic Monitor | Starts hidden; open it from Plugins. Every topic with its type. Tick a topic to see its rate and bandwidth. |

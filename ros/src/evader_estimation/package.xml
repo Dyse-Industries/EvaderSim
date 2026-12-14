@@ -2,7 +2,7 @@
 <package format="3">
   <name>evader_estimation</name>
   <version>0.1.0</version>
-  <description>Car estimator: beacon observations and UAV pose to car pose in the map frame.</description>
+  <description>Rover estimator: beacon observations and UAV pose to rover pose in the map frame.</description>
   <maintainer email="noreply@example.com">EvaderSim</maintainer>
   <license>Proprietary</license>
 

@@ -41,7 +41,7 @@ _PARAMS: dict[str, Any] = {
     "out_bore_topic": "/uav/fpv/bore_rgb",
     "out_mux_topic": "/uav/fpv/mux_rgb",
     "quad_odom_topic": "/uav/mavros/local_position/odom",
-    "car_odom_topic": "/ugv/odom",
+    "rover_odom_topic": "/ugv/odom",
     "crop_frac": 0.75,
     "led_threshold": 220,
     "led_min_area": 1,
@@ -217,18 +217,18 @@ class OdomRates:
             return None if rotation is None else rotation.copy()
 
     def rel_image_rate(
-        self, quad: str, car: str, fx: float, fy: float
+        self, quad: str, rover: str, fx: float, fy: float
     ) -> tuple[float, float] | None:
-        """Car-relative image rate in the quad frame, or None when either odom is missing."""
+        """Rover-relative image rate in the quad frame, or None when either odom is missing."""
         with self._lock:
             quad_pose = self.pose.get(quad)
             quad_vel = self.vel.get(quad)
-            car_vel = self.vel.get(car)
-        if quad_pose is None or quad_vel is None or car_vel is None:
+            rover_vel = self.vel.get(rover)
+        if quad_pose is None or quad_vel is None or rover_vel is None:
             return None
         return image_rate_from_rel_enu(
-            car_vel[0] - quad_vel[0],
-            car_vel[1] - quad_vel[1],
+            rover_vel[0] - quad_vel[0],
+            rover_vel[1] - quad_vel[1],
             quad_pose[3],
             quad_pose[2],
             fx,
@@ -331,8 +331,8 @@ class Fpv:
         )
         node.create_subscription(
             Odometry,
-            str(get("car_odom_topic").value),
-            lambda msg: self.rates.on_odom("car", msg),
+            str(get("rover_odom_topic").value),
+            lambda msg: self.rates.on_odom("rover", msg),
             10,
         )
         node.get_logger().info(
@@ -388,7 +388,7 @@ class Fpv:
         )
         center = self.zoom.update(
             led_com(frame, threshold=self.led_threshold, min_area=self.led_min_area),
-            uv_rate=self.rates.rel_image_rate("quad", "car", fx, fy),
+            uv_rate=self.rates.rel_image_rate("quad", "rover", fx, fy),
         )
         cropped = center_crop(frame, center, self.crop_frac)
         mark = None

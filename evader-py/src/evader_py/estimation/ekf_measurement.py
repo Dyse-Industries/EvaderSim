@@ -3,10 +3,10 @@
 
 One camera frame is one measurement. The pixel measurement is the pinhole
 image of the LEDs. The pose measurement is the beacon pose in the optical
-frame, from the same car pose and the same camera pose. The camera pose at
+frame, from the same rover pose and the same camera pose. The camera pose at
 the capture stamp is an input.
 
-The car state that enters the projection is ``X``, ``Y``, and ``phi``.
+The rover state that enters the projection is ``X``, ``Y``, and ``phi``.
 ``cg_height`` is an argument unless the state has a column of that name.
 Velocity, steer, and throttle do not move this frame's pixels.
 

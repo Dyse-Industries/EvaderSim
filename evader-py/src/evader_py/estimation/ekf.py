@@ -1,10 +1,10 @@
 #!/usr/bin/env python
-"""Discrete extended Kalman filter for the car.
+"""Discrete extended Kalman filter for the rover.
 
 The process is ``evader_py.estimation.car_dynamics.Model``. A predict adds no process
 noise. A pixel update uses the centroids that associate, with independent
 centroid noise. A pose update uses one 6×6 measurement covariance. The
-bring-up values are guesses. None of them is a measurement of this car.
+bring-up values are guesses. None of them is a measurement of this rover.
 
 The ROS node lives in ``evader_estimation``. This module does not import it.
 """
@@ -65,7 +65,7 @@ _PRIOR_STD = {
 
 # Process noise: white noise std per square-root second on these motion names, added on
 # every predict as std² · dt. Small on purpose (Mr Scott, 2026-12-04: "only a little"), so the
-# covariance does not collapse to a millimetre. Guesses, not a measurement of this car.
+# covariance does not collapse to a millimetre. Guesses, not a measurement of this rover.
 # phi raised 0.02 -> 0.1 on 2026-12-08 (estimator.ipynb section 6, 11:37 sim bag): fewer coast
 # errors and jumps in replay; more v or X/Y noise made coasts worse.
 PROCESS_NOISE_STD = {
@@ -75,7 +75,7 @@ PROCESS_NOISE_STD = {
     "v": 0.2,  # (m/s)/√s
 }
 
-# Speed disturbance: a first-order Gauss-Markov speed along the heading that the car model
+# Speed disturbance: a first-order Gauss-Markov speed along the heading that the rover model
 # does not know about (creep at zero throttle, slope, trim). Filter only; the plant never has it.
 # It moves X, Y and decays with SPEED_DISTURBANCE_TIME_S, so on a long coast the position std
 # grows roughly linearly instead of being held near zero by the braking model's stiff damping.
@@ -187,7 +187,7 @@ def predict(
 ) -> Estimate:
     """Time update. A raised ``Model.step`` leaves the estimate as it stands.
 
-    ``command`` is the car's manual command, ``evader_py.estimation.rc_mapping.manual_command``. The covariance
+    ``command`` is the rover's manual command, ``evader_py.estimation.rc_mapping.manual_command``. The covariance
     is propagated with the Jacobian, then ``process_noise(...)`` is added. ``process_noise_std``
     defaults to ``PROCESS_NOISE_STD``; pass ``{}`` for none.
     """

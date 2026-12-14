@@ -1,7 +1,7 @@
 <?xml version="1.0" ?>
 <sdf version="1.9">
   <world name="offroad_drive">
-    <!-- Flat outdoor practice field for car operators: grass texture, mud patches,
+    <!-- Flat outdoor practice field for rover operators: grass texture, mud patches,
          and trees as visual landmarks. No heightmap. Same sim hooks as air_ground. -->
     <physics name="1ms" type="ignore">
       <max_step_size>0.001</max_step_size>
@@ -60,7 +60,7 @@
       <pose>18 -10 0.01 0 0 1.1</pose>
     </include>
 
-    <!-- Tree ring / corridor: keep ~8 m clear around the origin for car and iris. -->
+    <!-- Tree ring / corridor: keep ~8 m clear around the origin for rover and iris. -->
     <include>
       <uri>model://Oak tree</uri>
       <name>oak_ne</name>

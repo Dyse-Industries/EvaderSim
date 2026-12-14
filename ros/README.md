@@ -1,6 +1,6 @@
 # Companion ROS 2 workspace
 
-ROS 2 Jazzy workspace for the UAV companion computer. One image, `evader:ros`, runs in the simulation and on the Raspberry Pi 5; the two differ only by the config file passed at launch (`config:=sim` or `config:=field`). Node by node: [`ARCHITECTURE.md`](ARCHITECTURE.md).
+ROS 2 Jazzy workspace for the UAV companion computer. One image, `evader:ros`, runs in the simulation and on the Raspberry Pi 5. Both load `config/companion.yaml`. `config:=sim` or `config:=field` selects the mavlink router, the Gazebo bridge, the operator transport, and the clock. Node by node: [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## Layout
 
@@ -8,13 +8,13 @@ Each package under `src/` has its own short guide:
 
 | Path | Contents |
 | :--- | :--- |
-| `src/evader_interfaces/` | Messages `BeaconObservation`, `TrackStatus`, `FlightPhase`, `ModelParam`, `RoverReprojection`, `RoverDriveCommand`; actions `HoverAt`, `FollowCar`, `DriveTrajectory`. `ModelParam` is published on `/companion/run_stats` |
-| `src/evader_companion/` | `launch/companion.launch.py`, `launch/rqt.launch.py`, `launch/play.launch.py`, `perspectives/evadersim.perspective`, `config/{sim,field}.yaml`, `config/mavros/`, `config/mavlink-router/`, `config/mounts/sim.yaml` (field mounts unmeasured) |
+| `src/evader_interfaces/` | Messages `BeaconObservation`, `TrackStatus`, `FlightPhase`, `ModelParam`, `RoverReprojection`, `RoverDriveCommand`; actions `HoverAt`, `FollowRover`, `DriveTrajectory`. `ModelParam` is published on `/companion/run_stats` |
+| `src/evader_companion/` | `launch/companion.launch.py`, `launch/rqt.launch.py`, `launch/play.launch.py`, `perspectives/evadersim.perspective`, `config/companion.yaml`, `config/mavros/`, `config/mavlink-router/`, `config/mounts/sim.yaml` (field mounts unmeasured) |
 | `src/evader_description/` | Rover and quad URDFs. See [`src/evader_description/README.md`](src/evader_description/README.md) |
 | `src/evader_perception/` | `beacon_detector` and `bore_debug_view`. The solver is `evader_py.estimation.beacon_detector` |
-| `src/evader_estimation/` | `ugv_estimator`: the car filter on `/ugv/odom`, and `/ugv/track_status` |
+| `src/evader_estimation/` | `ugv_estimator`: the rover filter on `/ugv/odom`, and `/ugv/track_status` |
 | `src/evader_guidance/` | `uav_goal_server` and `ugv_goal_server`: one goal at a time per vehicle. `uav_setpoint_controller`: sole setpoint publisher |
-| `src/evader_operator/` | Operator console, control latches, and the car RC mux. See [`src/evader_operator/README.md`](src/evader_operator/README.md) |
+| `src/evader_operator/` | Operator console, control latches, and the rover RC mux. See [`src/evader_operator/README.md`](src/evader_operator/README.md) |
 | `docker/Dockerfile` | `companion` target, tagged `evader:ros`: ROS 2 Jazzy base, mavros, mavlink-router (pinned), ros_gz_bridge, the built workspace in `/opt/evader`, and `evader-py` plus `evadersim-py` in `/opt/.venv` |
 | `compose.yaml` | `companion` and `dev`; see [`../documentation/compose.md`](../documentation/compose.md) |
 

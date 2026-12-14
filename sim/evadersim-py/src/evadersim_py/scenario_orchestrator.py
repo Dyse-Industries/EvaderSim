@@ -20,11 +20,7 @@ from evader_py.scenario import (
 from evadersim_py.paths import (
     BAG_DIR,
     CONTAINER_ASSETS,
-    FOLLOW_DURATION_S,
-    FPV_RELIABLE,
     PROC_ID,
-    QUAD_ALT_COAST_M,
-    QUAD_ALT_M,
     QUAD_MODEL,
     RECORD,
     ROVER_EAST,
@@ -32,14 +28,22 @@ from evadersim_py.paths import (
     ROVER_MODEL,
     ROVER_NORTH,
     RUN_ID,
-    SWEEP_SEED,
-    SWEEP_SHAPE,
-    SWEEP_SIZE_M,
-    SWEEP_SPEED_MPS,
     WORLD_FILE,
     WORLD_LIGHTING,
     WORLD_NAME,
     run_directory,
+)
+
+# Prefixed names this process used to write. A later prepare drops them.
+_RETIRED_ENV = (
+    "EVADER_ORCHESTRATOR_QUAD_ALT_M",
+    "EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M",
+    "EVADER_ORCHESTRATOR_FOLLOW_DURATION_S",
+    "EVADER_ORCHESTRATOR_FPV_RELIABLE",
+    "EVADER_ORCHESTRATOR_SWEEP_SHAPE",
+    "EVADER_ORCHESTRATOR_SWEEP_SIZE_M",
+    "EVADER_ORCHESTRATOR_SWEEP_SPEED_MPS",
+    "EVADER_ORCHESTRATOR_SWEEP_SEED",
 )
 
 _LEAKED_ENV = (
@@ -67,22 +71,6 @@ _LEAKED_ENV = (
     "SWEEP_SEED",
 )
 
-# Results as the analysis container sees them (sim/results is mounted at /sim/results).
-ANALYSIS_ROOT = "/sim/results/analysis"
-
-_COMPOSE_RUN = (
-    "docker",
-    "compose",
-    "-p",
-    "sim",
-    "--profile",
-    "analyze",
-    "run",
-    "--rm",
-    "--no-deps",
-)
-
-
 DEFAULT_WORLDS_DIR = f"{CONTAINER_ASSETS}/worlds"
 
 
@@ -98,6 +86,14 @@ def _world_name(world: str) -> str:
     return Path(world).stem if world else ""
 
 
+def _drive_path(scenario: Scenario) -> dict[str, Any]:
+    """Content of the scenario's drive_path goal, or an empty dict."""
+    for goal in scenario.goals:
+        if goal["name"] == "drive_path":
+            return dict(goal.get("content") or {})
+    return {}
+
+
 def save_last_run(sim_dir: Path) -> None:
     """Write ``results/.last_run`` from the run id and the procedure id."""
     run_id = os.environ[RUN_ID]
@@ -106,18 +102,6 @@ def save_last_run(sim_dir: Path) -> None:
         f"{RUN_ID}={run_id}\n{PROC_ID}={proc}\n",
         encoding="utf-8",
     )
-
-
-def load_last_run(sim_dir: Path) -> bool:
-    """Load ``results/.last_run`` into the environment. Returns False when missing."""
-    last_run = sim_dir / "results" / ".last_run"
-    if not last_run.is_file():
-        return False
-    for line in last_run.read_text(encoding="utf-8").splitlines():
-        if "=" in line:
-            key, val = line.split("=", 1)
-            os.environ[key.strip()] = val.strip()
-    return True
 
 
 def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
@@ -129,18 +113,11 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
     east = f"{float(scenario.pose.get('e', 0.0)):g}"
     heading = f"{float(scenario.pose.get('yaw_deg', 0.0)):g}"
 
-    path_params: dict[str, Any] = {}
-    for goal in scenario.goals:
-        if goal["name"] == "drive_path":
-            path_params = dict(goal.get("content", {}))
-
     world_name = _world_name(scenario.world)
     world_file = _world_file(scenario.world)
     run_id = uuid.uuid4().hex
     proc = scenario.name or "track"
-    follow_s = os.environ.get(FOLLOW_DURATION_S, "3600.0")
-    quad_model = os.environ.get(QUAD_MODEL, "evadersim_quad")
-    for key in _LEAKED_ENV:
+    for key in (*_LEAKED_ENV, *_RETIRED_ENV):
         os.environ.pop(key, None)
 
     env = {
@@ -152,39 +129,17 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
         ROVER_EAST: east,
         ROVER_HEADING: heading,
         ROVER_MODEL: scenario.rover,
-        QUAD_MODEL: quad_model,
+        QUAD_MODEL: "evadersim_quad",
         RECORD: "true",
-        FOLLOW_DURATION_S: follow_s,
-        FPV_RELIABLE: "true" if proc == "sim" else "false",
         BAG_DIR: f"/sim/results/runs/{run_id}",
     }
     os.environ.update(env)
 
-    track_alt = str(scenario.quad_alt_setpoint_track) if scenario.quad_alt_setpoint_track else ""
-    coast_alt = str(scenario.quad_alt_setpoint_coast) if scenario.quad_alt_setpoint_coast else ""
-    for env_key, value in (
-        (QUAD_ALT_M, track_alt),
-        (QUAD_ALT_COAST_M, coast_alt),
-        (WORLD_LIGHTING, scenario.lighting),
-    ):
-        if value:
-            os.environ[env_key] = value
-            env[env_key] = value
-        else:
-            os.environ.pop(env_key, None)
-
-    if path_params and "shape" in path_params:
-        sweep_env = {
-            SWEEP_SHAPE: str(path_params["shape"]),
-            SWEEP_SIZE_M: str(path_params["size_m"]),
-            SWEEP_SPEED_MPS: str(path_params["speed_mps"]),
-            SWEEP_SEED: str(path_params.get("seed", 0)),
-        }
-        os.environ.update(sweep_env)
-        env.update(sweep_env)
+    if scenario.lighting:
+        os.environ[WORLD_LIGHTING] = scenario.lighting
+        env[WORLD_LIGHTING] = scenario.lighting
     else:
-        for key in (SWEEP_SHAPE, SWEEP_SIZE_M, SWEEP_SPEED_MPS, SWEEP_SEED):
-            os.environ.pop(key, None)
+        os.environ.pop(WORLD_LIGHTING, None)
 
     run_dir = run_directory(sim_dir / "results", run_id)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -221,57 +176,6 @@ def write_env_manifest(sim_dir: Path) -> None:
         out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     except Exception as exc:
         sys.stderr.write(f"env_manifest: skipped ({exc})\n")
-
-
-def run_evader(sim_dir: Path, *args: str) -> int:
-    """Run evader-py's ``evader`` command in the analysis container; returns its exit code."""
-    if (
-        subprocess.run(
-            ["docker", "image", "inspect", "evader:py"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        ).returncode
-        != 0
-    ):
-        subprocess.run(
-            ["docker", "compose", "-p", "sim", "--profile", "analyze", "build", "analyze"],
-            cwd=sim_dir,
-            check=False,
-            stdout=subprocess.DEVNULL,
-        )
-    return subprocess.run([*_COMPOSE_RUN, "analyze", *args], cwd=sim_dir, check=False).returncode
-
-
-def analyze_last_run(sim_dir: Path) -> int:
-    """``evader analyze`` on ``results/.last_run``; non-zero only with EVADER_ANALYSIS_STRICT=1."""
-    if os.environ.get("EVADER_SKIP_ANALYSIS", "0") in ("1", "true"):
-        sys.stdout.write("analysis: skipped (EVADER_SKIP_ANALYSIS)\n")
-        return 0
-    if not load_last_run(sim_dir):
-        sys.stderr.write("analysis: no results/.last_run; skipped\n")
-        return 0
-    run_id = os.environ.get(RUN_ID, "")
-    if not run_id:
-        sys.stderr.write(f"analysis: results/.last_run has no {RUN_ID}; skipped\n")
-        return 0
-    status = run_evader(
-        sim_dir,
-        "analyze",
-        "--root",
-        ANALYSIS_ROOT,
-        "--run",
-        f"/sim/results/runs/{run_id}",
-        "--stamp",
-        run_id,
-        "--params",
-        "/opt/sim.yaml",
-    )
-    if status != 0:
-        sys.stderr.write(f"analysis: evader analyze exited {status}\n")
-        if os.environ.get("EVADER_ANALYSIS_STRICT", "0") == "1":
-            return status
-    return 0
 
 
 def procedure_status(sim_dir: Path, run_id: str | None = None) -> int:
@@ -328,23 +232,23 @@ def format_verdict(
     compose_code: int = 0,
 ) -> str:
     """The procedure result, printed after compose releases the terminal."""
-    fields = [f"verdict: {_verdict_kind(status, run, compose_code)}", test]
+    out: dict[str, Any] = {"verdict": _verdict_kind(status, run, compose_code), "test": test}
     if not run:
-        fields.append("run.json missing")
-        fields.append(f"status_code={status}")
+        out["error"] = "run.json missing"
+        out["status_code"] = status
     else:
-        stopped = run.get("stopped_at")
         stage = _run_stage(run)
-        if stopped:
-            fields.append(f"stopped_at={stopped}")
-        if stage and stage != stopped:
-            fields.append(f"stage={stage}")
+        if run.get("stopped_at"):
+            out["stopped_at"] = run["stopped_at"]
+        if stage and stage != run.get("stopped_at"):
+            out["stage"] = stage
         if run.get("error"):
-            fields.append(f"error={run['error']}")
-        fields.append(f"status_code={run.get('status_code', status)}")
+            out["error"] = run["error"]
+        out["status_code"] = run.get("status_code", status)
     if compose_code:
-        fields.append(f"compose_exit={compose_code}")
-    return "  ".join(str(part) for part in fields) + f"\n  {rel}\n"
+        out["compose_exit"] = compose_code
+    out["run"] = rel
+    return json.dumps(out, indent=2) + "\n"
 
 
 def _load_run(path: Path) -> dict[str, Any] | None:
@@ -420,27 +324,34 @@ def run_test(sim_dir: Path, scenario: Scenario) -> int:
         return refused
     write_env_manifest(sim_dir)
 
-    sys.stdout.write(
-        json.dumps(
-            {
-                "test": env[PROC_ID],
-                "run_id": env[RUN_ID],
-                "world": env[WORLD_NAME],
-                "rover": {
-                    "north": env[ROVER_NORTH],
-                    "east": env[ROVER_EAST],
-                    "heading": env[ROVER_HEADING],
-                    "model": env[ROVER_MODEL],
-                },
-            },
-            indent=2,
-        )
-        + "\n"
-    )
-    if env.get(SWEEP_SHAPE):
+    header: dict[str, Any] = {
+        "test": env[PROC_ID],
+        "run_id": env[RUN_ID],
+        "world": env[WORLD_NAME],
+        "rover": {
+            "north": env[ROVER_NORTH],
+            "east": env[ROVER_EAST],
+            "heading": env[ROVER_HEADING],
+            "model": env[ROVER_MODEL],
+        },
+        "logs": f"{run_directory(sim_dir / 'results', env[RUN_ID]).relative_to(sim_dir)}/",
+    }
+    path = _drive_path(scenario)
+    if "shape" in path:
+        header["path"] = {
+            "shape": path["shape"],
+            "size_m": path.get("size_m"),
+            "speed_mps": path.get("speed_mps"),
+            "seed": path.get("seed", 0),
+            "case": scenario.case_name(),
+        }
+    sys.stdout.write(json.dumps(header, indent=2) + "\n")
+
+    path = _drive_path(scenario)
+    if "shape" in path:
         sys.stdout.write(
-            f"    path: shape={env[SWEEP_SHAPE]} size_m={env[SWEEP_SIZE_M]} "
-            f"speed_mps={env[SWEEP_SPEED_MPS]} seed={env[SWEEP_SEED]} "
+            f"    path: shape={path['shape']} size_m={path.get('size_m')} "
+            f"speed_mps={path.get('speed_mps')} seed={path.get('seed', 0)} "
             f"case={scenario.case_name()}\n"
         )
     sys.stdout.write(f"    logs: sim/results/runs/{env[RUN_ID]}/\n")
@@ -530,12 +441,6 @@ def build_sweep_scenarios(ns: argparse.Namespace) -> list[Scenario]:
             else (list(SWEEP_WORLDS) if ns.overnight else list(ns.worlds))
         )
     )
-    if ns.alt is not None:
-        alt_setpoints = [tuple(ns.alt)]
-    elif ns.alts:
-        alt_setpoints = [(float(alt), float(alt)) for alt in ns.alts]
-    else:
-        alt_setpoints = None
     lights = (
         [ns.lighting] if ns.lighting is not None else (list(ns.lightings) if ns.lightings else [""])
     )
@@ -545,7 +450,6 @@ def build_sweep_scenarios(ns: argparse.Namespace) -> list[Scenario]:
             rovers,
             worlds,
             lights,
-            alt_setpoints,
             shapes=ns.shapes,
             sizes=ns.sizes,
             speeds=ns.speeds,
@@ -562,9 +466,8 @@ def run_sweep(
     scenarios: list[Scenario],
     *,
     dry_run: bool = False,
-    no_score: bool = False,
 ) -> int:
-    """Run a sequence of sweep scenarios, write ``sweep.status``, and optionally score."""
+    """Run a sequence of sweep scenarios and write ``sweep.status``."""
     import logging
 
     from evadersim_py.drive_check import scenario_drive_faults
@@ -608,17 +511,5 @@ def run_sweep(
         scan_finished_runs(sim_dir)
     case_status = 1 if failed else 0
     summary = f"{len(failed)} failed" if failed else "all passed"
-    if dry_run:
-        append(f"{n}/{n} done ({summary})" if failed else f"{n}/{n} done")
-        return case_status
-    if no_score:
-        append(f"{n}/{n} done ({summary}; score skipped)")
-        return case_status
-    append(f"{n}/{n} running evader score ({summary})")
-    score_code = run_evader(sim_dir, "score", "--root", ANALYSIS_ROOT)
-    append(
-        f"{n}/{n} failed score status_code={score_code}"
-        if score_code
-        else f"{n}/{n} done ({summary})"
-    )
-    return score_code or case_status
+    append(f"{n}/{n} done ({summary})" if failed else f"{n}/{n} done")
+    return case_status

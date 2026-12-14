@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Car estimator: beacon observations and UAV pose to car pose in the map frame."""
+"""Rover estimator: beacon observations and UAV pose to rover pose in the map frame."""
 
 from setuptools import setup
 

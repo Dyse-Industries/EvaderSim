@@ -58,11 +58,11 @@ def test_build_odom_tf_matches_pose() -> None:
         TimeMsg(sec=2, nanosec=5),
         YawOdom(x=3.0, y=4.0, z=0.1, yaw=1.0),
         frame_id="map",
-        child_frame_id="car",
+        child_frame_id="rover",
     )
     tf = build_odom_tf(od)
     assert tf.header.frame_id == "map"
-    assert tf.child_frame_id == "car"
+    assert tf.child_frame_id == "rover"
     assert tf.transform.translation.x == 3.0
     assert tf.transform.translation.y == 4.0
     assert tf.transform.translation.z == 0.1

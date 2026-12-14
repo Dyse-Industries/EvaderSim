@@ -1,4 +1,4 @@
-# Car track state published by the car estimator.
+# Rover track state published by the rover estimator.
 uint8 ACQUIRING = 0
 uint8 LOCKED = 1
 uint8 COASTING = 2

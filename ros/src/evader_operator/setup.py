@@ -12,7 +12,6 @@ setup(
     name=package,
     version="0.1.0",
     packages=[package],
-    package_dir={package: package},
     data_files=[
         ("share/ament_index/resource_index/packages", [f"resource/{package}"]),
         (f"share/{package}", ["package.xml", "README.md"]),

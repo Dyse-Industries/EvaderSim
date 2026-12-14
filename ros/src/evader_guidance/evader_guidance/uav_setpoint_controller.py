@@ -8,18 +8,20 @@ It does not arm, change mode, take off, or land.
 """
 
 import math
+from dataclasses import replace
 
 import rclpy
 from geometry_msgs.msg import PoseStamped, TwistStamped
 from mavros_msgs.msg import State
 from nav_msgs.msg import Odometry
+from rcl_interfaces.msg import SetParametersResult
 from rclpy.executors import ExternalShutdownException
 from rclpy.lifecycle import LifecycleNode, LifecycleState, TransitionCallbackReturn
 from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
 
 from evader_interfaces.msg import FlightPhase, TrackStatus
-from evader_msg_io import PHASE, Ros2PosePub, Ros2TwistPub, car_estimate_from_odom, yaw_of
+from evader_msg_io import PHASE, Ros2PosePub, Ros2TwistPub, rover_estimate_from_odom, yaw_of
 from evader_py.guidance import viewing_follow as law
 
 FOLLOW_GAINS = ("kp", "kff", "kz", "height_m", "v_max", "vz_max", "k_yaw", "yaw_rate_max")
@@ -33,20 +35,21 @@ class UavSetpointController(LifecycleNode):
         super().__init__("uav_setpoint_controller")
         self.declare_parameter("mavros_ns", "/uav/mavros")
         self.declare_parameter("setpoint_rate_hz", 10.0)
-        for name in (*FOLLOW_GAINS, "stale_s", "max_command_rate_hz"):
+        for name in (*FOLLOW_GAINS, "coast_height_m", "stale_s", "max_command_rate_hz"):
             self.declare_parameter(f"follow.{name}", Parameter.Type.DOUBLE)
-        # Stored for a later coast altitude. The velocity command uses follow.height_m.
-        self.declare_parameter("follow.coast_height_m", Parameter.Type.DOUBLE)
         self.declare_parameter("follow.trail_m", Parameter.Type.DOUBLE_ARRAY)
+        self.add_on_set_parameters_callback(self._check_follow_params)
+        self.add_post_set_parameters_callback(self._apply_follow_params)
         self.active = False
         self.configured = False
         self.gains = None
+        self.coast_height_m = 0.0
         self.stale_s = 0.0
         self.max_rate_hz = 0.0
         self.state = None
         self.pose = None
         self.velocity = None
-        self.car = None
+        self.rover = None
         self.track = None
         self.mode = FlightPhase.IDLE
         self.phase = FlightPhase.IDLE
@@ -90,7 +93,7 @@ class UavSetpointController(LifecycleNode):
             self._on_velocity,
             qos_profile_sensor_data,
         )
-        self.create_subscription(Odometry, "/ugv/odom", self._on_car, 10)
+        self.create_subscription(Odometry, "/ugv/odom", self._on_rover, 10)
         self.create_subscription(TrackStatus, "/ugv/track_status", self._on_track, 10)
         self.create_subscription(FlightPhase, "/uav/flight_phase", self._on_phase, PHASE)
         self.pose_pub = Ros2PosePub(self, f"{ns}/setpoint_position/local")
@@ -121,14 +124,54 @@ class UavSetpointController(LifecycleNode):
         return super().on_deactivate(state)
 
     def _gains(self) -> law.FollowGains:
-        p = lambda n: self.get_parameter(f"follow.{n}").value  # noqa: E731
-        trail = list(p("trail_m") or [])
-        if len(trail) % 2:
+        coast = float(self.get_parameter("follow.coast_height_m").value)
+        if not math.isfinite(coast) or coast <= 0.0:
+            raise ValueError("coast_height_m must be finite and positive")
+        self.coast_height_m = coast
+        raw = list(self.get_parameter("follow.trail_m").value or [])
+        if len(raw) % 2:
             raise ValueError("follow.trail_m must hold (speed, distance) pairs")
         return law.FollowGains(
-            **{n: float(p(n)) for n in FOLLOW_GAINS},
-            trail=tuple(zip(trail[0::2], trail[1::2], strict=False)),
+            **{name: float(self.get_parameter(f"follow.{name}").value) for name in FOLLOW_GAINS},
+            trail=tuple(zip(raw[0::2], raw[1::2], strict=False)),
         )
+
+    def _check_follow_params(self, params: list[Parameter]) -> SetParametersResult:
+        """Reject a follow height, coast, or trail that the law cannot use."""
+        for param in params:
+            if param.name in ("follow.height_m", "follow.coast_height_m"):
+                value = float(param.value)
+                if not math.isfinite(value) or value <= 0.0:
+                    return SetParametersResult(
+                        successful=False, reason=f"{param.name} must be finite and positive"
+                    )
+            elif param.name == "follow.trail_m":
+                raw = list(param.value or [])
+                if len(raw) % 2:
+                    return SetParametersResult(
+                        successful=False, reason="follow.trail_m must hold (speed, distance) pairs"
+                    )
+                try:
+                    law.require_trail(tuple(zip(raw[0::2], raw[1::2], strict=False)))
+                except ValueError as exc:
+                    return SetParametersResult(successful=False, reason=str(exc))
+        return SetParametersResult(successful=True)
+
+    def _apply_follow_params(self, params: list[Parameter]) -> None:
+        """A change on this node is what the next follow command uses."""
+        if self.gains is None:
+            return
+        updates: dict = {}
+        for param in params:
+            if param.name == "follow.coast_height_m":
+                self.coast_height_m = float(param.value)
+            elif param.name == "follow.trail_m":
+                raw = list(param.value or [])
+                updates["trail"] = tuple(zip(raw[0::2], raw[1::2], strict=False))
+            elif param.name == "follow.height_m":
+                updates["height_m"] = float(param.value)
+        if updates:
+            self.gains = replace(self.gains, **updates)
 
     def _now_s(self) -> float:
         return self.get_clock().now().nanoseconds * 1e-9
@@ -151,8 +194,8 @@ class UavSetpointController(LifecycleNode):
         self.target = msg.target
         self.velocity_cmd = msg.velocity
 
-    def _on_car(self, msg: Odometry) -> None:
-        self.car = car_estimate_from_odom(msg)
+    def _on_rover(self, msg: Odometry) -> None:
+        self.rover = rover_estimate_from_odom(msg)
         if self.mode == FlightPhase.FOLLOW:
             self._command_follow()
 
@@ -161,8 +204,8 @@ class UavSetpointController(LifecycleNode):
         return bool(st and st.connected and st.armed and st.mode == "GUIDED")
 
     def _decision(self) -> str:
-        car = self.car
-        age = self._now_s() - car[1] if car is not None else math.inf
+        rover = self.rover
+        age = self._now_s() - rover[1] if rover is not None else math.inf
         locked = self.track is not None and self.track.state == TrackStatus.LOCKED
         return law.decide(self._guided(), True, locked, age, self.stale_s)
 
@@ -186,7 +229,7 @@ class UavSetpointController(LifecycleNode):
         )
 
     def _command_follow(self) -> None:
-        """One follow command per new car estimate, at most follow.max_command_rate_hz."""
+        """One follow command per new rover estimate, at most follow.max_command_rate_hz."""
         if not self.active or not self._guided() or self.gains is None:
             return
         if self._decision() != law.FOLLOW:
@@ -194,22 +237,22 @@ class UavSetpointController(LifecycleNode):
         now = self._now_s()
         if now - self.last_command_s < 1.0 / self.max_rate_hz:
             return
-        pose, vel, car = self.pose, self.velocity, self.car
-        if pose is None or vel is None or car is None:
+        pose, vel, rover = self.pose, self.velocity, self.rover
+        if pose is None or vel is None or rover is None:
             return
         self.last_command_s = now
         p = pose.pose.position
         quad = law.QuadState(
             p.x, p.y, p.z, yaw_of(pose.pose.orientation), vel.twist.linear.x, vel.twist.linear.y
         )
-        self._publish_velocity(law.follow_command(car[0], quad, self.gains))
+        self._publish_velocity(law.follow_command(rover[0], quad, self.gains))
 
     def _log_idle(self, reason: str) -> None:
         """DEBUG when the timer runs but does not stream."""
         self.get_logger().debug(reason, throttle_duration_sec=5.0)
 
     def _tick(self) -> None:
-        """Repeat a pose, re-issue follow on the last car estimate, or stop when stale."""
+        """Repeat a pose, re-issue follow on the last rover estimate, or stop when stale."""
         if not self.active:
             return
         if not self._guided():
@@ -234,7 +277,7 @@ class UavSetpointController(LifecycleNode):
         elif self.mode == FlightPhase.FOLLOW:
             decision = self._decision()
             if decision == law.FOLLOW:
-                if self.pose is None or self.velocity is None or self.car is None:
+                if self.pose is None or self.velocity is None or self.rover is None:
                     self._log_idle("missing_pose")
                     return
                 # Odom may pause during a vision gap; keep streaming so GUIDED does not time out.

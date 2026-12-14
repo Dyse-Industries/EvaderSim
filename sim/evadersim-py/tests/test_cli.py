@@ -61,27 +61,31 @@ def test_sim_rejects_unknown_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert exc.value.code == 2
 
 
-def test_sim_rejects_non_positive_alt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Non-positive --alt is rejected at parse time."""
+@pytest.mark.parametrize(
+    "argv",
+    [["sim", "--alt", "0"], ["sim", "--rc", "sticks.toml"], ["sweep", "--alts", "12"]],
+)
+def test_removed_flags_are_rejected(
+    argv: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Altitude and RC flags are not launch arguments."""
     sim_dir = _make_sim_dir(tmp_path)
     monkeypatch.setenv("EVADERSIM_SIM_DIR", str(sim_dir))
     with pytest.raises(SystemExit) as exc:
-        cli.main(["sim", "--alt", "0"])
+        cli.main(argv)
     assert exc.value.code == 2
 
 
 def test_sweep_build_cases_pins_and_shuffle() -> None:
     """Quick-start flags pin constant columns and --shuffle reorders deterministically."""
     parser = cli.build_parser()
-    ns = parser.parse_args(
-        ["sweep", "--heavy", "--off-road", "--alt", "14.0", "--lighting", "cave", "--seeds", "2"]
-    )
+    ns = parser.parse_args(["sweep", "--heavy", "--off-road", "--lighting", "cave", "--seeds", "2"])
     cases = cli.build_sweep_scenarios(ns)
     assert len(cases) == 3 * 3 * 3 * 2
     assert {c.rover for c in cases} == {"evadersim_rover_heavy"}
     assert {c.world for c in cases} == {"offroad_drive"}
-    assert {c.quad_alt_setpoint_track for c in cases} == {14.0}
-    assert {c.quad_alt_setpoint_coast for c in cases} == {14.0}
+    assert {c.quad_alt_setpoint_track for c in cases} == {0.0}
+    assert {c.quad_alt_setpoint_coast for c in cases} == {0.0}
     assert {c.lighting for c in cases} == {"cave"}
 
     ns_shuf = parser.parse_args(
@@ -94,8 +98,8 @@ def test_sweep_build_cases_pins_and_shuffle() -> None:
     )
 
 
-def test_sweep_case_name_includes_alt_and_lighting() -> None:
-    """Sweep case names stay stable by default and distinguish alt/lighting variants."""
+def test_sweep_case_name_includes_the_path_and_lighting() -> None:
+    """Sweep case names name the path. A zero altitude is omitted. Lighting stays."""
     parser = cli.build_parser()
     base = cli.build_sweep_scenarios(
         parser.parse_args(
@@ -103,9 +107,9 @@ def test_sweep_case_name_includes_alt_and_lighting() -> None:
         )
     )[0]
     assert "air_ground" in base.case_name()
-    assert base.quad_alt_setpoint_track == 20.0
-    assert base.quad_alt_setpoint_coast == 20.0
-    assert "alt20" in base.case_name()
+    assert base.quad_alt_setpoint_track == 0.0
+    assert base.quad_alt_setpoint_coast == 0.0
+    assert "alt" not in base.case_name()
     assert "rectangle_medium_nominal" in base.case_name()
     varied = cli.build_sweep_scenarios(
         parser.parse_args(
@@ -117,39 +121,26 @@ def test_sweep_case_name_includes_alt_and_lighting() -> None:
                 "medium",
                 "--speeds",
                 "nominal",
-                "--alt",
-                "14.0",
                 "--lighting",
                 "ultra-bright",
             ]
         )
     )[0]
-    assert "alt14" in varied.case_name()
-    assert varied.quad_alt_setpoint_coast == 14.0
+    assert "alt" not in varied.case_name()
+    assert varied.quad_alt_setpoint_track == 0.0
     assert "ultra-bright" in varied.case_name()
 
 
-def test_alt_pair_and_equal_grid() -> None:
-    """One --alt value sets both setpoints. Two values set track, then coast. --alts sets both equal."""
-    parser = cli.build_parser()
-    narrow = ["--shapes", "rectangle", "--sizes", "small", "--speeds", "slow"]
-    pair = cli.build_sweep_scenarios(parser.parse_args(["sweep", "--alt", "14", "18", *narrow]))
-    assert {(c.quad_alt_setpoint_track, c.quad_alt_setpoint_coast) for c in pair} == {(14.0, 18.0)}
-    assert "alt14c18" in pair[0].case_name()
-    grid = cli.build_sweep_scenarios(parser.parse_args(["sweep", "--alts", "12", "16", *narrow]))
-    assert {(c.quad_alt_setpoint_track, c.quad_alt_setpoint_coast) for c in grid} == {
-        (12.0, 12.0),
-        (16.0, 16.0),
-    }
+def test_old_scenario_file_still_loads_altitude_keys() -> None:
+    """An old file's altitude keys load. A new sweep does not write them into the name."""
+    from evader_py.scenario import Scenario
 
-
-def test_alt_rejects_three_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """--alt accepts one altitude or a track/coast pair."""
-    sim_dir = _make_sim_dir(tmp_path)
-    monkeypatch.setenv("EVADERSIM_SIM_DIR", str(sim_dir))
-    with pytest.raises(SystemExit) as exc:
-        cli.main(["sim", "--alt", "14", "18", "20"])
-    assert exc.value.code == 2
+    loaded = Scenario.from_json(
+        {"name": "track", "quad_alt_m": 14.0, "quad_alt_setpoint_coast": 18.0}
+    )
+    assert loaded.quad_alt_setpoint_track == 14.0
+    assert loaded.quad_alt_setpoint_coast == 18.0
+    assert "alt14c18" in loaded.case_name()
 
 
 def test_sweep_worlds_exist() -> None:
@@ -167,7 +158,10 @@ def test_compose_service_invariants() -> None:
     assert services["sim"]["image"] == "evader:gazebo"
     assert services["companion"]["image"] == "evader:ros"
     assert services["test"]["image"] == "evader:ros"
-    assert services["analyze"]["image"] == "evader:py"
+    assert services["sim"]["container_name"] == "sim"
+    assert services["companion"]["container_name"] == "companion"
+    assert services["test"]["container_name"] == "test"
+    assert "analyze" not in services
     assert "profiles" not in services["sim"]
     assert "profiles" not in services["companion"]
     source = Path(runtime.__file__).read_text(encoding="utf-8")

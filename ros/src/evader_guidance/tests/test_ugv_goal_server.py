@@ -148,7 +148,7 @@ class UgvGoalTest(unittest.TestCase):
         self.assertFalse(node._driving)
 
     def test_startup_arms_when_the_link_is_up(self) -> None:
-        """A down link aborts. Cancel during the arm wait ends the goal. An armed car starts DRIVE."""
+        """A down link aborts. Cancel during the arm wait ends the goal. An armed rover starts DRIVE."""
         node = self.node
         cancel = SimpleNamespace(is_cancel_requested=True)
         self.assertEqual(node._startup(cancel), Stop(Outcome.ABORT, "ugv arm failed"))
@@ -215,7 +215,7 @@ class UgvGoalTest(unittest.TestCase):
         self.assertGreater(node._disarm_timer.timer_period_ns, 0)
         node._cancel_disarm_timer()
 
-    def test_a_disarmed_car_aborts_the_running_segment(self) -> None:
+    def test_a_disarmed_rover_aborts_the_running_segment(self) -> None:
         """Loss of arming matters only while a segment is playing."""
         node = self.node
         self.assertIsNone(node.vehicle_lost())

@@ -1,9 +1,9 @@
 #!/usr/bin/env python
-"""Car goal server: one DriveTrajectory at a time.
+"""Rover goal server: one DriveTrajectory at a time.
 
 Startup cancels a pending disarm and arms through MAVROS. The same arm runs when
 the operator holds Rover's rudder-arm corner (throttle in the trim dead zone,
-steering full right), because the sim car leaves stick arming off. The run loop
+steering full right), because the sim rover leaves stick arming off. The run loop
 plays the playback schedule on latched ``/ugv/drive_ff``. Teardown publishes
 neutral drive immediately and disarms after a short delay unless a new goal is
 accepted first. A disconnected ``/ugv/mavros`` link fails the arm or disarm and
@@ -51,7 +51,7 @@ class UgvGoalServer(_Base):
         self.declare_parameter("battery_low_fraction", Parameter.Type.DOUBLE)
         # Bring-up placeholder. Not a measured post-goal disarm delay.
         self.declare_parameter("disarm_delay_s", 2.0)
-        # No defaults: the field car's RC calibration is unmeasured. Sim sets the SITL map.
+        # No defaults: the field rover's RC calibration is unmeasured. Sim sets the SITL map.
         self.declare_parameter("steer_channel", Parameter.Type.INTEGER)
         self.declare_parameter("throttle_channel", Parameter.Type.INTEGER)
         self.declare_parameter("steer_rc", Parameter.Type.INTEGER_ARRAY)
@@ -158,13 +158,13 @@ class UgvGoalServer(_Base):
         self._cancel_disarm_timer()
 
     def vehicle_lost(self) -> str | None:
-        """The car disarmed while a segment was playing."""
+        """The rover disarmed while a segment was playing."""
         if self._driving and not self.ugv.is_armed():
             return "ugv disarmed"
         return None
 
     def vehicle_connected(self) -> bool:
-        """The car MAVROS link."""
+        """The rover MAVROS link."""
         return self.ugv.is_connected()
 
     def goal_phase(self) -> str:
@@ -172,7 +172,7 @@ class UgvGoalServer(_Base):
         return "DRIVE" if self._driving else "idle"
 
     def health_status(self) -> tuple[bytes, str, dict[str, object]]:
-        """Car arming on top of connection, goal status, and goal phase."""
+        """Rover arming on top of connection, goal status, and goal phase."""
         level, message, values = super().health_status()
         values["armed"] = self.ugv.is_armed()
         return level, message, values

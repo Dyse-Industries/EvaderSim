@@ -164,16 +164,16 @@ class LockHold:
 
 
 class Flight:
-    """Monitor ``FollowCar`` action + ``/uav/mavros/state`` and ``/uav/mavros/extended_state``."""
+    """Monitor ``FollowRover`` action + ``/uav/mavros/state`` and ``/uav/mavros/extended_state``."""
 
     def __init__(self, node: Any, duration_s: float = 240.0) -> None:
-        """Initialize FollowCar action client and MAVROS/track subscriptions."""
+        """Initialize FollowRover action client and MAVROS/track subscriptions."""
         from action_msgs.msg import GoalStatus
         from geometry_msgs.msg import PoseStamped
         from mavros_msgs.msg import ExtendedState, State
         from rclpy.action import ActionClient
 
-        from evader_interfaces.action import DriveTrajectory, FollowCar, HoverAt
+        from evader_interfaces.action import DriveTrajectory, FollowRover, HoverAt
         from evader_interfaces.msg import FlightPhase, TrackStatus
         from evader_msg_io import PHASE
 
@@ -189,7 +189,7 @@ class Flight:
         self.goal_status: int | None = None
         self.lock = LockHold()
         self._GoalStatus = GoalStatus
-        self._FollowCar = FollowCar
+        self._FollowRover = FollowRover
         self._HoverAt = HoverAt
         self._DriveTrajectory = DriveTrajectory
         self._PoseStamped = PoseStamped
@@ -224,7 +224,7 @@ class Flight:
             for name in ("uav", "ugv")
         }
 
-        self._client = ActionClient(node, FollowCar, "/uav/goal_server/follow_car")
+        self._client = ActionClient(node, FollowRover, "/uav/goal_server/follow_rover")
         self._hover_client = ActionClient(node, HoverAt, "/uav/goal_server/hover_at")
         node.create_subscription(State, "/uav/mavros/state", self._on_uav_state, 10)
         node.create_subscription(ExtendedState, "/uav/mavros/extended_state", self._on_ext, 10)
@@ -259,10 +259,10 @@ class Flight:
         self.flight_phase = str(msg.phase)
 
     def start(self, timeout_s: float = 30.0) -> bool:
-        """Send ``FollowCar`` goal and wait for acceptance."""
+        """Send ``FollowRover`` goal and wait for acceptance."""
         if not self._client.wait_for_server(timeout_sec=timeout_s):
             return False
-        fut = self._client.send_goal_async(self._FollowCar.Goal(duration_s=self.duration_s))
+        fut = self._client.send_goal_async(self._FollowRover.Goal(duration_s=self.duration_s))
         if not wait_clock(self.node, fut.done, timeout_s):
             return False
         gh = fut.result()
@@ -362,15 +362,12 @@ class Flight:
         if self._drive_handle is not None and not self.drive_done:
             self._drive_handle.cancel_goal_async()
 
-
-def _mavros_call(cli: Any, req: Any, timeout_s: float = 10.0) -> Any:
-    if not cli.wait_for_service(timeout_sec=timeout_s):
-        return None
-    fut = cli.call_async(req)
-    end = time.monotonic() + timeout_s
-    while not fut.done() and time.monotonic() < end:
-        time.sleep(0.05)
-    return fut.result() if fut.done() else None
+    def wait_servers(self, timeout_s: float) -> bool:
+        """Quad FCU connected and FollowRover, HoverAt, DriveTrajectory servers up."""
+        clients = (self._client, self._hover_client, self._drive_client)
+        return wait_clock(self.node, lambda: self.connected, timeout_s) and all(
+            c.wait_for_server(timeout_sec=timeout_s) for c in clients
+        )
 
 
 def arm_start(flight: Flight, timeout_s: float = 120.0) -> bool:
@@ -428,62 +425,3 @@ def wait_companion_health(
         return state["level"] == "ok"
 
     return wait_clock(node, ready, timeout_s)
-
-
-def link(run_json: Path, timeout_s: float = 120.0) -> dict[str, Any]:
-    """Smoke check: wait for companion health, then both MAVROS links, and write ``run.json``."""
-    import rclpy
-    from mavros_msgs.msg import State
-    from mavros_msgs.srv import CommandBool, SetMode
-    from rclpy.executors import MultiThreadedExecutor
-
-    rclpy.init()
-    node = create_sim_node("smoke_link")
-    state: dict[str, Any] = {"uav": None, "ugv": None}
-    node.create_subscription(State, "/uav/mavros/state", lambda m: state.__setitem__("uav", m), 10)
-    node.create_subscription(State, "/ugv/mavros/state", lambda m: state.__setitem__("ugv", m), 10)
-    executor = MultiThreadedExecutor()
-    executor.add_node(node)
-    spin = threading.Thread(target=executor.spin, daemon=True)
-    spin.start()
-    run: dict[str, Any] = {"stage": "health"}
-    try:
-        if not clock_is_running(node):
-            run["stopped_at"] = "clock"
-            _write_json(run_json, run)
-            return run
-        if not wait_companion_health(node, timeout_s):
-            run["stopped_at"] = "health"
-            _write_json(run_json, run)
-            return run
-        run["stage"] = "link"
-        if not wait_clock(
-            node,
-            lambda: (
-                state["uav"] is not None
-                and state["uav"].connected
-                and state["ugv"] is not None
-                and state["ugv"].connected
-            ),
-            timeout_s,
-        ):
-            run["stopped_at"] = "fcu_connect"
-            _write_json(run_json, run)
-            return run
-        mode_cli = node.create_client(SetMode, "/uav/mavros/set_mode")
-        arm_cli = node.create_client(CommandBool, "/uav/mavros/cmd/arming")
-        _mavros_call(mode_cli, SetMode.Request(custom_mode="GUIDED"))
-        _mavros_call(arm_cli, CommandBool.Request(value=True))
-        if not wait_clock(node, lambda: state["uav"] is not None and state["uav"].armed, 30.0):
-            run["stopped_at"] = "arm"
-            _write_json(run_json, run)
-            return run
-        _mavros_call(arm_cli, CommandBool.Request(value=False))
-        wait_clock(node, lambda: state["uav"] is not None and not state["uav"].armed, 15.0)
-        run["stage"] = "done"
-        run["status_code"] = 0
-        _write_json(run_json, run)
-        return run
-    finally:
-        close_node(executor, node)
-        rclpy.try_shutdown()

@@ -71,29 +71,39 @@ RUN geographiclib-get-geoids egm96-5
 
 COPY --from=mavlink-router /usr/local/bin/mavlink-routerd /usr/local/bin/mavlink-routerd
 
-# Debian marks the system Python as externally managed. Node entry points use
-# `env python`, which is this venv. rclpy comes from the ROS setup the entrypoint sources.
+# Debian marks the system Python as externally managed. The companion
+# interpreter is this venv. rclpy comes from the ROS setup the entrypoint
+# sources. --system-site-packages keeps the apt modules on the path; the
+# venv's numpy and cv2 come first.
+# OpenCV comes from pip, not apt: Ubuntu 24.04 ships 4.6, whose solveP3P misses
+# the beacon points (4.13 or newer is needed).
 ENV RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
     PIP_BREAK_SYSTEM_PACKAGES=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    GZ_PARTITION=evader
+    GZ_PARTITION=evader \
+    VIRTUAL_ENV=/opt/.venv \
+    PATH="/opt/.venv/bin:${PATH}" \
+    COLCON_DEFAULTS_FILE=/etc/colcon/defaults.yaml
 
-COPY ros/src /ws/src
-RUN . /opt/ros/jazzy/setup.sh \
- && cd /ws \
- && pip3 install --no-cache-dir 'xacro==2.1.2' \
- && colcon build --merge-install --symlink-install --install-base /opt/evader \
-        --cmake-args -DCMAKE_BUILD_TYPE=Release \
- && rm -rf /ws/build /ws/log
-
-# Companion interpreter: evader-py, evadersim-py, and their pinned numpy and OpenCV.
-# OpenCV comes from pip, not apt: Ubuntu 24.04 ships 4.6, whose solveP3P misses the
-# beacon points (4.13 or newer is needed). --system-site-packages keeps the apt
-# modules on the path; the venv's numpy and cv2 come first.
+# colcon has no venv flag. It stamps console scripts with sys.executable of
+# the process that runs it, and /usr/bin/colcon is system Python. The shim
+# makes `colcon` on PATH run as this venv, so those scripts are
+# #!/opt/.venv/bin/python. COLCON_DEFAULTS_FILE passes that interpreter to
+# CMake packages as Python3_EXECUTABLE.
 COPY evader-py /tmp/evader-py
 COPY sim/evadersim-py /tmp/evadersim-py
 RUN python3 -m venv --system-site-packages /opt/.venv \
- && /opt/.venv/bin/pip install --no-cache-dir '/tmp/evader-py[test]' /tmp/evadersim-py \
+ && /opt/.venv/bin/pip install --no-cache-dir \
+        '/tmp/evader-py[test]' /tmp/evadersim-py 'xacro==2.1.2' \
+ && printf '%s\n' '#!/bin/sh' 'exec /opt/.venv/bin/python -m colcon "$@"' \
+        > /opt/.venv/bin/colcon \
+ && chmod 755 /opt/.venv/bin/colcon \
+ && mkdir -p /etc/colcon \
+ && printf '%s\n' \
+        'build:' \
+        '  cmake-args:' \
+        '    - -DPython3_EXECUTABLE=/opt/.venv/bin/python' \
+        > /etc/colcon/defaults.yaml \
  && /opt/.venv/bin/python - <<'PY'
 import os
 from pathlib import Path
@@ -107,9 +117,16 @@ link.symlink_to(src, target_is_directory=True)
 PY
 RUN rm -rf /tmp/evader-py /tmp/evadersim-py
 
-# Default interpreter. #!/usr/bin/env python follows PATH.
-ENV VIRTUAL_ENV=/opt/.venv \
-    PATH="/opt/.venv/bin:${PATH}"
+# Symlink install: a node imports /ws/build, which links at /ws/src. The sim
+# mounts the host tree on /ws/src, so the next start of that process imports
+# the edit. Generated interfaces stay in /ws/build until the next image build.
+COPY ros/src /ws/src
+RUN . /opt/ros/jazzy/setup.sh \
+ && cd /ws \
+ && colcon build --merge-install --symlink-install --install-base /opt/evader \
+        --cmake-args -DCMAKE_BUILD_TYPE=Release \
+        -DPython3_EXECUTABLE=/opt/.venv/bin/python \
+ && rm -rf /ws/log
 
 # Host uid and gid, from the sim build. Unset stays root, which is the field image.
 ARG USERNAME=root

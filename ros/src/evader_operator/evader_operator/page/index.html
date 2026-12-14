@@ -75,7 +75,7 @@
     </div>
     <h2>Mode switch</h2>
     <div id="modes"></div>
-    <h2>What the car receives</h2>
+    <h2>What the rover receives</h2>
     <div id="channels"></div>
     <h2>Controls</h2>
     <div id="help"></div>
@@ -105,7 +105,7 @@ fetch("/config.json").then(r => r.json()).then(c => {
 });
 
 function modeMeta() {
-  const v = config && config.car;
+  const v = config && config.rover;
   if (!v) return null;
   if (v.mode) return v.mode;
   const buttons = Object.keys(v.mode_keys || {});
@@ -117,7 +117,7 @@ function showHelp() {
   const help = $("help");
   const arm = "<dt>Arm</dt><dd>throttle at zero, steering held right</dd>";
   if (!config) return;
-  const c = config.car, rows = [];
+  const c = config.rover, rows = [];
   for (const [axis, k] of Object.entries(c.keys)) {
     const keyText = [k.negative, k.positive].filter(Boolean).map(x => x.toUpperCase()).join(" / ");
     rows.push(`<dt>${keyText}</dt><dd>${AXIS_LABELS[axis] || axis}</dd>`);
@@ -129,7 +129,7 @@ function showHelp() {
 function modeList(msg) {
   const meta = modeMeta();
   if (!meta) return "";
-  const v = msg && msg.car;
+  const v = msg && msg.rover;
   const slots = meta.slots || [];
   const pwm = v && v.pwm;
   const live = !!(v && v.connected);
@@ -173,9 +173,9 @@ function showArmed(id, vehicle) {
   if (vehicle.armed) el.classList.add("ok");
 }
 
-function sticksLabel(car) {
-  if (!car || !car.connected) return "No controller";
-  if (car.error) return car.error;
+function sticksLabel(rover) {
+  if (!rover || !rover.connected) return "No controller";
+  if (rover.error) return rover.error;
   return "Controller held";
 }
 
@@ -275,7 +275,7 @@ async function sendMission(action) {
       cancel: "Cancel requested",
       hover: "Hover requested",
       land: "Land requested",
-      start_follow_car: "Follow rover started",
+      start_follow_rover: "Follow rover started",
       pause: "Gazebo paused",
       resume: "Gazebo resumed",
     };
@@ -306,11 +306,11 @@ function connect() {
   greeted = false;
   ws = new WebSocket(`ws://${location.host}/`);
   ws.onopen = () => {
-    ws.send(JSON.stringify({ type: "hello", vehicle: "car" }));
+    ws.send(JSON.stringify({ type: "hello", vehicle: "rover" }));
     greeted = true;
     timer = setInterval(send, 20);
     $("connect").textContent = "Release control";
-    setState("Controlling the car", true);
+    setState("Controlling the rover", true);
     updateActionButtons();
   };
   ws.onmessage = (ev) => {
@@ -322,7 +322,7 @@ function connect() {
         setState(`Action failed: ${msg.reason || msg.action}`, false);
         return;
       }
-      setState("Controlling the car", true);
+      setState("Controlling the rover", true);
       return;
     }
     if (msg.type === "status") showStatus(msg);
@@ -354,7 +354,7 @@ function healthBanner(health) {
 function showStatus(msg) {
   lastStatus = msg;
   updateActionButtons();
-  const info = msg.car;
+  const info = msg.rover;
   const banner = $("banner");
   const health = healthBanner(msg.health);
   if (info && info.error) {
@@ -454,7 +454,7 @@ $("uav_latch").onclick = () => setLatch("uav", !latchHeld("uav"));
 $("pause_toggle_btn").onclick = () => {
   sendMission(lastStatus && lastStatus.paused ? "resume" : "pause");
 };
-$("follow_btn").onclick = () => sendMission("start_follow_car");
+$("follow_btn").onclick = () => sendMission("start_follow_rover");
 $("hover_btn").onclick = () => sendMission("hover");
 $("cancel_land_btn").onclick = () => sendMission("cancel");
 $("land_btn").onclick = () => sendMission("land");

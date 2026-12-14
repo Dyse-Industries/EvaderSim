@@ -25,8 +25,8 @@ from evader_py.estimation.rover_config import (
 )
 
 
-def test_heavy_model_resolves_heavy_layout_height_and_car() -> None:
-    """Naming the heavy rover gives its layout, beacon height and car, not the nominal ones."""
+def test_heavy_model_resolves_heavy_layout_height_and_rover() -> None:
+    """Naming the heavy rover gives its layout, beacon height and rover, not the nominal ones."""
     rover = resolve_rover(HEAVY_ROVER_MODEL)
     assert rover.model == HEAVY_ROVER_MODEL
     np.testing.assert_array_equal(rover.led_layout_body, HEAVY_LED_LAYOUT_BODY)
@@ -47,13 +47,13 @@ def test_nominal_model_resolves_nominal_values() -> None:
 
 @pytest.mark.parametrize("model", [None, "", "  "])
 def test_missing_model_refuses(model: str | None) -> None:
-    """No rover_model means no car numbers: the node must not fall back to a sim car."""
+    """No rover_model means no rover numbers: the node must not fall back to a sim rover."""
     with pytest.raises(ValueError, match="rover_model is not set"):
         resolve_rover(model)
 
 
 def test_unknown_model_refuses() -> None:
-    """A name outside the registry is an error, not the nominal car."""
+    """A name outside the registry is an error, not the nominal rover."""
     with pytest.raises(ValueError, match="unknown rover model"):
         resolve_rover("no_such_rover")
 
@@ -81,8 +81,8 @@ def test_layout_parameter_must_be_whole_points() -> None:
         resolve_rover(DEFAULT_ROVER_MODEL, led_layout_m=[0.0, 0.1])
 
 
-def test_record_round_trips_the_car_and_layout() -> None:
-    """The estimator's record carries a car descriptor that rebuilds the same coefficients."""
+def test_record_round_trips_the_rover_and_layout() -> None:
+    """The estimator's record carries a rover descriptor that rebuilds the same coefficients."""
     rover = resolve_rover(HEAVY_ROVER_MODEL)
     record = json.loads(
         encode_record(resolved_config_record(rover, node="/ugv/ugv_estimator", process_dt_s=0.05))
@@ -96,7 +96,7 @@ def test_record_round_trips_the_car_and_layout() -> None:
     assert params.lf == pytest.approx(HeavyParameters().lf)
 
 
-def test_detector_record_has_no_car() -> None:
+def test_detector_record_has_no_rover() -> None:
     """Without a process step (the detector) the record carries layout and height only."""
     record = resolved_config_record(resolve_rover(DEFAULT_ROVER_MODEL), node="/uav/beacon_detector")
     assert "car" not in record
