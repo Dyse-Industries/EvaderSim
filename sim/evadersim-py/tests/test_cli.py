@@ -84,8 +84,6 @@ def test_sweep_build_cases_pins_and_shuffle() -> None:
     assert len(cases) == 3 * 3 * 3 * 2
     assert {c.rover for c in cases} == {"evadersim_rover_heavy"}
     assert {c.world for c in cases} == {"offroad_drive"}
-    assert {c.quad_alt_setpoint_track for c in cases} == {0.0}
-    assert {c.quad_alt_setpoint_coast for c in cases} == {0.0}
     assert {c.lighting for c in cases} == {"cave"}
 
     ns_shuf = parser.parse_args(
@@ -99,7 +97,7 @@ def test_sweep_build_cases_pins_and_shuffle() -> None:
 
 
 def test_sweep_case_name_includes_the_path_and_lighting() -> None:
-    """Sweep case names name the path. A zero altitude is omitted. Lighting stays."""
+    """Sweep case names name the path and lighting, and carry no altitude."""
     parser = cli.build_parser()
     base = cli.build_sweep_scenarios(
         parser.parse_args(
@@ -107,8 +105,6 @@ def test_sweep_case_name_includes_the_path_and_lighting() -> None:
         )
     )[0]
     assert "air_ground" in base.case_name()
-    assert base.quad_alt_setpoint_track == 0.0
-    assert base.quad_alt_setpoint_coast == 0.0
     assert "alt" not in base.case_name()
     assert "rectangle_medium_nominal" in base.case_name()
     varied = cli.build_sweep_scenarios(
@@ -127,20 +123,7 @@ def test_sweep_case_name_includes_the_path_and_lighting() -> None:
         )
     )[0]
     assert "alt" not in varied.case_name()
-    assert varied.quad_alt_setpoint_track == 0.0
     assert "ultra-bright" in varied.case_name()
-
-
-def test_old_scenario_file_still_loads_altitude_keys() -> None:
-    """An old file's altitude keys load. A new sweep does not write them into the name."""
-    from evader_py.scenario import Scenario
-
-    loaded = Scenario.from_json(
-        {"name": "track", "quad_alt_m": 14.0, "quad_alt_setpoint_coast": 18.0}
-    )
-    assert loaded.quad_alt_setpoint_track == 14.0
-    assert loaded.quad_alt_setpoint_coast == 18.0
-    assert "alt14c18" in loaded.case_name()
 
 
 def test_sweep_worlds_exist() -> None:

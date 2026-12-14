@@ -1,4 +1,4 @@
-# Launch the UAV and hold it at a pose, then land.
+# Launch the UAV and hold it at a pose.
 # target: map frame (ENU, EKF origin); position.z is height above the origin. Orientation
 # sets the hold yaw; an all-zero quaternion holds the yaw at launch.
 geometry_msgs/PoseStamped target

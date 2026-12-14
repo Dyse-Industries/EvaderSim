@@ -122,7 +122,6 @@ class GoalServerBase(Node):
         self._lock = threading.Lock()
         self._busy = False
         self._goal_name = ""
-        self._land_requested = False
         self._latch = False
         self._batteries: list[tuple[str, VehicleMavrosClient]] = []
         self.callback_group = ReentrantCallbackGroup()
@@ -233,25 +232,11 @@ class GoalServerBase(Node):
         with self._lock:
             return self._goal_name if self._busy else "idle"
 
-    def is_land_requested(self) -> bool:
-        """True after the land service asks the active goal to end."""
-        with self._lock:
-            return self._land_requested
-
-    def request_land(self) -> bool:
-        """Ask the active goal to end. False when the slot is free."""
-        with self._lock:
-            if not self._busy:
-                return False
-            self._land_requested = True
-            return True
-
     def release(self) -> None:
         """Drop the slot when execute rejects the goal before ``run``."""
         with self._lock:
             self._busy = False
             self._goal_name = ""
-            self._land_requested = False
 
     def respond(self, valid: bool, why: str = "", goal: str = "") -> GoalResponse:
         """Accept one goal, or reject it. An accept claims the single slot.
@@ -263,7 +248,6 @@ class GoalServerBase(Node):
             if error is None:
                 self._busy = True
                 self._goal_name = goal
-                self._land_requested = False
         if error is not None:
             # Separate lines: rclpy records severity per call site and rejects a change.
             message = f"goal rejected: {error}"
@@ -280,7 +264,6 @@ class GoalServerBase(Node):
         return [
             lambda _: Stop(Outcome.PREEMPT, "operator latch") if self.operator_latch() else None,
             lambda goal: Stop(Outcome.CANCEL, "canceled") if goal.is_cancel_requested else None,
-            lambda _: Stop(Outcome.ABORT, "land requested") if self.is_land_requested() else None,
             lambda _: (
                 Stop(Outcome.ABORT, f"battery low: {which}")
                 if (which := self.battery_which())
@@ -296,6 +279,23 @@ class GoalServerBase(Node):
             if stop is not None:
                 return stop
         return None
+
+    def apply_battery_fraction(self) -> str | None:
+        """Push ``battery_low_fraction`` to every battery client. A reason when it is not in (0, 1]."""
+        from rclpy.exceptions import ParameterUninitializedException
+
+        try:
+            value = self.get_parameter("battery_low_fraction").value
+        except ParameterUninitializedException:
+            value = None
+        if value is None or not math.isfinite(value) or not (0.0 < float(value) <= 1.0):
+            return "battery_low_fraction must be in (0, 1]"
+        for _name, client in self._batteries:
+            client.set_battery_fraction(float(value))
+        return None
+
+    def on_latch_changed(self, held: bool) -> None:
+        """Hook after the operator latch changes. The quad server stops an idle hover here."""
 
     def battery_which(self) -> str | None:
         """``uav``, ``ugv``, ``both``, or None. Unknown percentages are not low."""
@@ -367,3 +367,4 @@ class GoalServerBase(Node):
             self._latch = held
         if changed:
             self.get_logger().info("operator latch asserted" if held else "operator latch cleared")
+            self.on_latch_changed(held)

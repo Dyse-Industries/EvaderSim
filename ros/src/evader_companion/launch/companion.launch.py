@@ -47,15 +47,16 @@ def gz_bridge(context: LaunchContext) -> list:
         return []
     name = (
         "bridge_operator.yaml"
-        if os.environ.get("EVADER_ORCHESTRATOR_PROC_ID", "sim") == "sim"
+        if os.environ.get("EVADER_ROS_PROC_ID", "sim") == "sim"
         else "bridge.yaml"
     )
-    cfg = f"/opt/evadersim/assets/{name}"
+    bridge_dir = Path(get_package_share_directory("evader_companion")) / "config" / "gz_bridge"
+    cfg = str(bridge_dir / name)
     env = {
         "GZ_PARTITION": os.environ.get("GZ_PARTITION", "evader"),
         "RMW_FASTRTPS_PUBLICATION_MODE": "ASYNCHRONOUS",
     }
-    profile = "/opt/evadersim/assets/fastdds_bridge_images.xml"
+    profile = str(bridge_dir / "fastdds_bridge_images.xml")
     if Path(profile).is_file():
         env["FASTRTPS_DEFAULT_PROFILES_FILE"] = profile
     return [
@@ -217,7 +218,7 @@ _BAG_EXCLUDE = (
 
 
 def recorder(context: LaunchContext) -> list:
-    """MCAP+zstd bag of all topics except RGB streams, sim model poses and generated views.
+    """MCAP bag (zstd chunks) of all topics except RGB streams, sim model poses and generated views.
 
     Bore IR stays full rate for detector replay. Same in sim and field.
     """
@@ -234,10 +235,8 @@ def recorder(context: LaunchContext) -> list:
         "mcap",
         "--output",
         out,
-        "--compression-mode",
-        "file",
-        "--compression-format",
-        "zstd",
+        "--storage-preset-profile",
+        "zstd_fast",
         "--all-topics",
         "--exclude-topics",
         *_BAG_EXCLUDE,
@@ -246,7 +245,8 @@ def recorder(context: LaunchContext) -> list:
         cmd.append("--use-sim-time")
     return [
         LogInfo(msg=[f"companion: bag {out}"]),
-        ExecuteProcess(cmd=cmd, output="screen"),
+        # Outlives the goal servers' 50 s window so the bag closes with its footer.
+        ExecuteProcess(cmd=cmd, output="screen", sigterm_timeout="60"),
     ]
 
 
@@ -476,7 +476,7 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument(
                 "bag_stamp",
-                default_value=_env("EVADER_ORCHESTRATOR_RUN_ID", ""),
+                default_value=_env("EVADER_ROS_RUN_ID", ""),
                 description="Run id in the bag name; empty uses the time at launch",
             ),
             DeclareLaunchArgument(
@@ -499,7 +499,7 @@ def generate_launch_description() -> LaunchDescription:
             DeclareLaunchArgument(
                 "fpv_reliable",
                 default_value="true"
-                if os.environ.get("EVADER_ORCHESTRATOR_PROC_ID", "") == "sim"
+                if os.environ.get("EVADER_ROS_PROC_ID", "") == "sim"
                 else "false",
                 description="Reliable bore camera feed into the FPV node (operator sim session)",
             ),

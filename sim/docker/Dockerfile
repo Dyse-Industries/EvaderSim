@@ -6,7 +6,7 @@
 FROM ubuntu:24.04 AS sitl
 
 ARG DEBIAN_FRONTEND=noninteractive
-# Commit of the local ~/ardupilot checkout (Rover 4.5.7 / Plane-4.5).
+# Rover 4.5.7 / Plane-4.5.
 ARG ARDUPILOT_REPO=https://github.com/ArduPilot/ardupilot.git
 ARG ARDUPILOT_REF=5ddc3da537c569fbffc91fb2e70260e1ee7f61cd
 
@@ -25,8 +25,7 @@ RUN apt-get update \
         rsync \
  && rm -rf /var/lib/apt/lists/*
 
-# waf does not run on Ubuntu 24.04's Python without these.
-# Same interpreter path as the ROS image.
+# waf does not run on Ubuntu 24.04's Python without these. The sim runs this venv's python.
 RUN python3 -m venv --system-site-packages /opt/.venv
 ENV VIRTUAL_ENV=/opt/.venv \
     PATH=/opt/.venv/bin:$PATH
@@ -97,40 +96,18 @@ RUN git init /opt/ardupilot_gazebo \
  && git -C /opt/ardupilot_gazebo checkout FETCH_HEAD \
  && cmake -S /opt/ardupilot_gazebo -B /opt/ardupilot_gazebo/build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
  && cmake --build /opt/ardupilot_gazebo/build -j"$(nproc)"
-
-COPY evader-py /tmp/evader-py
-COPY sim/evadersim-py /tmp/evadersim-py
-COPY ros/src/evader_guidance /tmp/evader_guidance
-COPY ros/src/evader_estimation /tmp/evader_estimation
-COPY ros/src/evader_perception /tmp/evader_perception
-COPY ros/src/evader_operator /tmp/evader_operator
-COPY ros/src/evader_interfaces /tmp/evader_interfaces
+# Rover and quad models: Gazebo spawns the same files the companion's robot_description reads.
 COPY ros/src/evader_description/models /opt/evader/share/evader_description/models
-RUN pip install --no-cache-dir \
-        /tmp/evader-py \
-        /tmp/evadersim-py \
-        /tmp/evader_guidance \
-        /tmp/evader_estimation \
-        /tmp/evader_perception \
-        /tmp/evader_operator \
-        /tmp/evader_interfaces \
- && python - <<'PY'
-import os
-from pathlib import Path
-import evadersim_py
-src = Path(evadersim_py.__file__).resolve().parent / "assets"
-os.makedirs("/opt/evadersim", exist_ok=True)
-link = Path("/opt/evadersim/assets")
-if link.is_symlink() or link.exists():
-    link.unlink()
-link.symlink_to(src, target_is_directory=True)
-PY
-RUN rm -rf /tmp/evader-py /tmp/evadersim-py /tmp/evader_guidance /tmp/evader_estimation \
-        /tmp/evader_perception /tmp/evader_operator /tmp/evader_interfaces
+
+# The sim runs only evadersim_py.gz. Editable from /src, like the ROS image; compose mounts
+# the host tree there, so assets resolve under /src/evadersim-py.
+COPY sim/evadersim-py /src/evadersim-py
+RUN chmod -R a+rX /src \
+ && pip install --no-cache-dir -e /src/evadersim-py
 
 ENV GZ_VERSION=harmonic \
     GZ_SIM_SYSTEM_PLUGIN_PATH=/opt/ardupilot_gazebo/build \
     GZ_PARTITION=evader \
     ROVER_DESCRIPTION_MODELS=/opt/evader/share/evader_description/models \
-    GZ_SIM_RESOURCE_PATH=/opt/evadersim/assets/models:/opt/evader/share/evader_description/models:/opt/evadersim/assets/worlds:/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds \
+    GZ_SIM_RESOURCE_PATH=/src/evadersim-py/src/evadersim_py/assets/models:/opt/evader/share/evader_description/models:/src/evadersim-py/src/evadersim_py/assets/worlds:/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds \
     PYTHONUNBUFFERED=1

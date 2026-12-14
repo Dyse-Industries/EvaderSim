@@ -1,13 +1,12 @@
 #!/usr/bin/env python
 """Rover goal server: one DriveTrajectory at a time.
 
-Startup cancels a pending disarm and arms through MAVROS. The same arm runs when
-the operator holds Rover's rudder-arm corner (throttle in the trim dead zone,
-steering full right), because the sim rover leaves stick arming off. The run loop
-plays the playback schedule on latched ``/ugv/drive_ff``. Teardown publishes
-neutral drive immediately and disarms after a short delay unless a new goal is
-accepted first. A disconnected ``/ugv/mavros`` link fails the arm or disarm and
-returns. The left stick corner does not disarm.
+Startup cancels a pending disarm and arms through MAVROS. Taking the operator
+control latch also arms a connected, healthy rover (and retries on health ticks).
+The run loop plays the playback schedule on latched ``/ugv/drive_ff``. Teardown
+resets to neutral drive and disarms after a short delay unless a new goal is
+accepted or the operator holds the latch. A disconnected ``/ugv/mavros`` link
+fails the arm or disarm and returns.
 """
 
 from __future__ import annotations
@@ -16,19 +15,19 @@ import contextlib
 from typing import Any
 
 import rclpy
-from mavros_msgs.msg import RCIn
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
+from std_msgs.msg import String
 
 from evader_guidance.goal_server_base import GoalServerBase as _Base
 from evader_guidance.goal_server_base import Outcome, Step, Stop, finish_action
 from evader_guidance.mavros_core import VehicleMavrosClient
 from evader_interfaces.action import DriveTrajectory
 from evader_interfaces.msg import RoverDriveCommand
-from evader_py.estimation.rc_mapping import RUDDER_ARM_HOLD_S, RcChannel, rudder_arm_corner
-from evader_py.guidance.playback import DriveSegment, playback_schedule
+from evader_py.guidance.playback import DriveSegment, playback_params, playback_schedule
+from evader_py.vehicles.rover import RoverParams
 
 _LATCH = QoSProfile(
     history=HistoryPolicy.KEEP_LAST,
@@ -51,11 +50,6 @@ class UgvGoalServer(_Base):
         self.declare_parameter("battery_low_fraction", Parameter.Type.DOUBLE)
         # Bring-up placeholder. Not a measured post-goal disarm delay.
         self.declare_parameter("disarm_delay_s", 2.0)
-        # No defaults: the field rover's RC calibration is unmeasured. Sim sets the SITL map.
-        self.declare_parameter("steer_channel", Parameter.Type.INTEGER)
-        self.declare_parameter("throttle_channel", Parameter.Type.INTEGER)
-        self.declare_parameter("steer_rc", Parameter.Type.INTEGER_ARRAY)
-        self.declare_parameter("throttle_rc", Parameter.Type.INTEGER_ARRAY)
         cb = self.callback_group
         arm_s = float(self.get_parameter("arm_timeout_s").value)
         mode_s = float(self.get_parameter("mode_timeout_s").value)
@@ -83,10 +77,9 @@ class UgvGoalServer(_Base):
         self._disarm_timer = None
         self._disarm_gen = 0
         self._driving = False
-        self._arm_hold_t0: float | None = None
-        self._rc: tuple[int, int, RcChannel, RcChannel] | None = None
+        self._drive_params: RoverParams | None = None
         self.create_subscription(
-            RCIn, f"{self.ugv.namespace}/rc/in", self._on_rc, 10, callback_group=cb
+            String, "/ugv/robot_description", self._on_description, _LATCH, callback_group=cb
         )
         ActionServer(
             self,
@@ -98,59 +91,50 @@ class UgvGoalServer(_Base):
             callback_group=cb,
         )
         self._publish(False, 0.0, 0.0)
+        why = self.apply_battery_fraction()
+        if why:
+            self.get_logger().warning(f"{why}; goals are rejected until it is set")
 
-    def _on_rc(self, msg: RCIn) -> None:
-        """Arm when the rudder-arm corner has been held. The left corner does not disarm."""
-        channels = self._rc_channels()
-        if channels is None:
+    def _on_description(self, msg: String) -> None:
+        """Take the schedule's top speed and steer limit from the active rover's URDF."""
+        try:
+            params = playback_params(msg.data)
+        except (ValueError, KeyError) as exc:
+            self._drive_params = None
+            self.get_logger().error(f"/ugv/robot_description has no drive limits: {exc}")
             return
-        steer_ch, throttle_ch, steer, throttle = channels
-        if len(msg.channels) < max(steer_ch, throttle_ch):
-            return
-        corner = rudder_arm_corner(
-            msg.channels[steer_ch - 1], msg.channels[throttle_ch - 1], steer, throttle
+        self._drive_params = params
+        self.get_logger().info(
+            f"drive limits top_speed_mps={params.top_speed_mps:g} "
+            f"max_steer_rad={params.max_steer_rad:g}"
         )
-        if not corner:
-            self._arm_hold_t0 = None
-            return
-        if self.ugv.is_armed() or not self.ugv.is_connected():
-            self._arm_hold_t0 = None
-            return
-        now = self.now_s()
-        if self._arm_hold_t0 is None:
-            self._arm_hold_t0 = now
-            return
-        if now - self._arm_hold_t0 < RUDDER_ARM_HOLD_S:
-            return
-        self.ugv.command_arm(True)
 
-    def _rc_channels(self) -> tuple[int, int, RcChannel, RcChannel] | None:
-        """Steer and throttle calibration, or None until those parameters are set."""
-        if self._rc is not None:
-            return self._rc
-        from rclpy.exceptions import ParameterUninitializedException
+    def reset(self) -> None:
+        """Return to a clean, neutral drive state and cancel any pending disarm."""
+        self._driving = False
+        self._publish(False, 0.0, 0.0)
+        self._disarm_gen += 1
+        self._cancel_disarm_timer()
 
-        try:
-            steer_ch = int(self.get_parameter("steer_channel").value)
-            throttle_ch = int(self.get_parameter("throttle_channel").value)
-            steer_rc = [int(value) for value in self.get_parameter("steer_rc").value]
-            throttle_rc = [int(value) for value in self.get_parameter("throttle_rc").value]
-        except (ParameterUninitializedException, TypeError, ValueError):
-            return None
-        if len(steer_rc) != 4 or len(throttle_rc) != 4:
-            return None
-        if steer_ch < 1 or throttle_ch < 1:
-            return None
-        try:
-            self._rc = (
-                steer_ch,
-                throttle_ch,
-                RcChannel(*steer_rc),
-                RcChannel(*throttle_rc),
-            )
-        except (TypeError, ValueError):
-            return None
-        return self._rc
+    def on_latch_changed(self, held: bool) -> None:
+        """Arm on operator latch when healthy; schedule disarm on release when idle."""
+        if held:
+            self._disarm_gen += 1
+            self._cancel_disarm_timer()
+            if self.ugv.is_connected() and not self.ugv.is_armed() and self.battery_which() is None:
+                self.ugv.command_arm(True)
+        elif not self.is_busy():
+            self._schedule_disarm()
+
+    def on_health_tick(self) -> None:
+        """Retry arming while the operator holds the latch and the rover is healthy."""
+        if (
+            self.operator_latch()
+            and self.ugv.is_connected()
+            and not self.ugv.is_armed()
+            and self.battery_which() is None
+        ):
+            self.ugv.command_arm(True)
 
     def on_admit(self) -> None:
         """Drop a post-goal disarm so the new trajectory can arm."""
@@ -178,10 +162,14 @@ class UgvGoalServer(_Base):
         return level, message, values
 
     def _on_goal(self, goal: DriveTrajectory.Goal) -> GoalResponse:
-        why = self._apply_fraction()
+        why = self.apply_battery_fraction()
+        if why is None and self._drive_params is None:
+            why = "no rover drive limits: /ugv/robot_description not received"
         if why is None:
             try:
-                playback_schedule(goal.x, goal.y, goal.v, goal.initial_course_rad)
+                playback_schedule(
+                    goal.x, goal.y, goal.v, goal.initial_course_rad, self._drive_params
+                )
             except ValueError as exc:
                 why = str(exc)
         return self.respond(why is None, why or "", goal="DriveTrajectory")
@@ -193,6 +181,7 @@ class UgvGoalServer(_Base):
                 goal.request.y,
                 goal.request.v,
                 goal.request.initial_course_rad,
+                self._drive_params,
             )
         except ValueError as exc:
             result = DriveTrajectory.Result()
@@ -248,10 +237,10 @@ class UgvGoalServer(_Base):
         done = self._index >= len(self._segments)
         return Step(done=done, phase="DRIVE")
 
-    def _teardown(self, _outcome: Any, reason: str) -> str:
-        self._driving = False
-        self._publish(False, 0.0, 0.0)
-        self._schedule_disarm()
+    def _teardown(self, outcome: Any, reason: str) -> str:
+        self.reset()
+        if outcome is not Outcome.PREEMPT and not self.operator_latch():
+            self._schedule_disarm()
         return reason
 
     def _feedback(self, goal: Any, _sample: Step) -> None:
@@ -284,7 +273,7 @@ class UgvGoalServer(_Base):
         self._cancel_disarm_timer()
         with self._lock:
             # The lock is not reentrant, so this reads the slot directly.
-            if gen != self._disarm_gen or self._busy:
+            if gen != self._disarm_gen or self._busy or self._latch:
                 return
         if not self.ugv.disarm():
             self.get_logger().warning("ugv disarm did not complete")
@@ -304,20 +293,6 @@ class UgvGoalServer(_Base):
         msg.steer = float(steer)
         msg.throttle = float(throttle)
         self._pub.publish(msg)
-
-    def _apply_fraction(self) -> str | None:
-        from rclpy.exceptions import ParameterUninitializedException
-
-        try:
-            value = self.get_parameter("battery_low_fraction").value
-        except ParameterUninitializedException:
-            return "battery_low_fraction must be in (0, 1]"
-        if value is None or not (0.0 < float(value) <= 1.0):
-            return "battery_low_fraction must be in (0, 1]"
-        fraction = float(value)
-        for _name, client in self._batteries:
-            client.set_battery_fraction(fraction)
-        return None
 
     def destroy_node(self) -> bool:
         """Neutral the drive command and drop a pending disarm before the node exits."""

@@ -49,10 +49,10 @@ jobs:
 
       - name: Check image package installs
         run: |
-          docker run --rm evader:gazebo python -m evader_py.env_check
-          docker run --rm evader:gazebo python -m evadersim_py.env_check
-          docker run --rm evader:ros python -m evader_py.env_check
-          docker run --rm evader:ros python -m evadersim_py.env_check
+          docker run --rm evader:gazebo python3 -m evadersim_py.env_check
+          docker run --rm evader:ros python3 -m evader_py.env_check
+          docker run --rm evader:ros python3 -m evadersim_py.env_check
+          docker run --rm evader:ros ros2 run evader_companion env_check
 
   validate:
     name: Validate ${{ matrix.procedure }}

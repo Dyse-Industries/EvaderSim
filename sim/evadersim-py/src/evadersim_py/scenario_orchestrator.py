@@ -106,8 +106,8 @@ def save_last_run(sim_dir: Path) -> None:
 
 def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
     """Export compose env from ``scenario``, write ``scenario.json``, and save ``.last_run``."""
-    if scenario.name not in ("sim", "smoke", "launch", "latch", "track"):
-        raise ValueError(f"unknown scenario {scenario.name!r}")
+    if not scenario.name.strip():
+        raise ValueError("scenario name is empty")
 
     north = f"{float(scenario.pose.get('n', 3.0)):g}"
     east = f"{float(scenario.pose.get('e', 0.0)):g}"
@@ -116,13 +116,12 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
     world_name = _world_name(scenario.world)
     world_file = _world_file(scenario.world)
     run_id = uuid.uuid4().hex
-    proc = scenario.name or "track"
     for key in (*_LEAKED_ENV, *_RETIRED_ENV):
         os.environ.pop(key, None)
 
     env = {
         RUN_ID: run_id,
-        PROC_ID: proc,
+        PROC_ID: scenario.name,
         WORLD_FILE: world_file,
         WORLD_NAME: world_name,
         ROVER_NORTH: north,
@@ -312,8 +311,8 @@ def refuse_inadmissible_drive(sim_dir: Path, scenario: Scenario, env: dict[str, 
     return 3
 
 
-def run_test(sim_dir: Path, scenario: Scenario) -> int:
-    """Build (unless skipped), run one compose test scenario, and return ``run.json`` status.
+def run_test(sim_dir: Path, scenario: Scenario, no_cache: bool = False) -> int:
+    """Build (``--no-cache`` when asked), run one compose test scenario, and return its status.
 
     An inadmissible ``drive_path`` is failed here, before compose starts.
     Analysis runs from ``evadersim stop``. Replay files are written by a scan, not here.
@@ -347,22 +346,11 @@ def run_test(sim_dir: Path, scenario: Scenario) -> int:
         }
     sys.stdout.write(json.dumps(header, indent=2) + "\n")
 
-    path = _drive_path(scenario)
-    if "shape" in path:
-        sys.stdout.write(
-            f"    path: shape={path['shape']} size_m={path.get('size_m')} "
-            f"speed_mps={path.get('speed_mps')} seed={path.get('seed', 0)} "
-            f"case={scenario.case_name()}\n"
-        )
-    sys.stdout.write(f"    logs: sim/results/runs/{env[RUN_ID]}/\n")
-
-    if os.environ.get("EVADER_SKIP_BUILD", "0") not in ("1", "true"):
-        for svc in ("sim", "companion", "test"):
-            subprocess.run(
-                ["docker", "compose", "-p", "sim", "--profile", "test", "build", svc],
-                cwd=sim_dir,
-                check=True,
-            )
+    build = ["docker", "compose", "-p", "sim", "--profile", "test", "build"]
+    if no_cache:
+        build.append("--no-cache")
+    for svc in ("sim", "companion", "test"):
+        subprocess.run([*build, svc], cwd=sim_dir, check=True)
 
     up = subprocess.Popen(
         [

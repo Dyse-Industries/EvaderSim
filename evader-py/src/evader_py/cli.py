@@ -1,19 +1,13 @@
 """evader: the modelling pipeline, run on bags and result folders. No sim needed.
 
     evader analyze (--root DIR | --out DIR) --run RUN_DIR [--stamp STAMP] [--params PATH]
-    evader score --root DIR [--draws N] [--seed N] [--world ideal|realistic] [--jobs N]
-    evader pool --root DIR
-    evader sample --root DIR [--draws N] [--seed N] [--world ideal|realistic] [--jobs N]
-    evader grade --root DIR
     evader design CONFIG --out DIR [--jobs N]
     evader scenario [runner flags]
     evader scenario-page FOLDER [--out PATH]
     evader prune bags --results DIR [--open] [--yes]
     evader prune stale --root DIR [--yes]
 
-``--root`` is the analysis root: ``runs/<stamp>/`` per analyzed bag, ``groups/<id>/``
-per group of runs that share model, environment and software hashes.
-``score`` is pool, then sample, then grade, over every valid folder in ``runs/``.
+``--root`` is the analysis root: ``runs/<stamp>/`` per analyzed bag.
 """
 
 from __future__ import annotations
@@ -24,21 +18,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from evader_py.host.sample import WORLDS
-
 log = logging.getLogger("evader")
-
-
-def _add_sample_flags(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--draws", type=int, default=20, help="Latin hypercube draws (default 20)")
-    p.add_argument("--seed", type=int, default=0, help="base seed (default 0)")
-    p.add_argument(
-        "--world",
-        choices=WORLDS,
-        default="ideal",
-        help="ideal: truth restarts, recorded LED ids, exact camera pose; realistic: none of those",
-    )
-    p.add_argument("--jobs", type=int, default=None, help="parallel draws (default: CPU count)")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -62,18 +42,6 @@ def _parser() -> argparse.ArgumentParser:
         help="also compare each bore IR frame with its reproduction (ir_compare.jsonl) "
         "and write the reproduction at every camera_info stamp (ir_reproduction.mcap)",
     )
-
-    p = sub.add_parser("score", help="pool, sample and grade every analyzed run")
-    p.add_argument("--root", type=Path, required=True, help="analysis root")
-    _add_sample_flags(p)
-
-    p = sub.add_parser("pool", help="pool analyzed runs into groups/<id>/")
-    p.add_argument("--root", type=Path, required=True, help="analysis root")
-    p = sub.add_parser("sample", help="replay draws from each group's pooled parameters")
-    p.add_argument("--root", type=Path, required=True, help="analysis root")
-    _add_sample_flags(p)
-    p = sub.add_parser("grade", help="grade each group's draws against truth")
-    p.add_argument("--root", type=Path, required=True, help="analysis root")
 
     p = sub.add_parser("design", help="pre-run declare, fit, synthesize")
     p.add_argument("config", type=Path, help="design configuration JSON")
@@ -115,34 +83,6 @@ def _analyze(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     return execute(inputs.bag, args.params, inputs.truth, out=out, ir=args.ir)
 
 
-def _runs(root: Path) -> list[Path]:
-    from evader_py.host.replay_io import list_valid_replays
-
-    runs = list_valid_replays(root.resolve() / "runs")
-    if not runs:
-        raise ValueError(f"no analyzed runs under {root / 'runs'}")
-    return runs
-
-
-def _stages(args: argparse.Namespace) -> int:
-    from evader_py.host.grade import grade_mc
-    from evader_py.host.pool import pool_replays
-    from evader_py.host.sample import run_sample
-
-    runs = _runs(args.root)
-    groups = args.root.resolve() / "groups"
-    steps = ("pool", "sample", "grade") if args.cmd == "score" else (args.cmd,)
-    for step in steps:
-        log.info("%s: %d runs -> %s", step, len(runs), groups)
-        if step == "pool":
-            pool_replays(runs, groups)
-        elif step == "sample":
-            run_sample(runs, groups, args.draws, seed=args.seed, jobs=args.jobs, world=args.world)
-        else:
-            grade_mc(runs, groups)
-    return 0
-
-
 def _prune(args: argparse.Namespace) -> int:
     from evader_py.host import prune
 
@@ -169,8 +109,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.cmd == "analyze":
             return _analyze(args, parser)
-        if args.cmd in ("score", "pool", "sample", "grade"):
-            return _stages(args)
         if args.cmd == "design":
             from evader_py.host.design import run_design
 

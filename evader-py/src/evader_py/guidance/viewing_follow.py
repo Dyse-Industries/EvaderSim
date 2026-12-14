@@ -223,24 +223,3 @@ def follow_from_descriptor(desc: dict) -> FollowGains:
         yaw_rate_max=float(p["yaw_rate_max_radps"]),
         trail=trail,
     )
-
-
-def save_follow(gains: FollowGains, path: object, *, base: str = FOLLOW_DEFAULT_BASE) -> dict:
-    """Write ``models/follow.json`` to ``path``."""
-    from pathlib import Path
-
-    from evader_py.host.descriptors import write_descriptor
-
-    desc = follow_descriptor(gains, base=base)
-    write_descriptor(desc, Path(path))
-    return desc
-
-
-def load_follow(path: object) -> tuple[FollowGains, dict]:
-    """Read and validate ``(FollowGains, descriptor)`` from ``models/follow.json``."""
-    from pathlib import Path
-
-    from evader_py.host.descriptors import read_descriptor
-
-    desc = read_descriptor(Path(path))
-    return follow_from_descriptor(desc), desc

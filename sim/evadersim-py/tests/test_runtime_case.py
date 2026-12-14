@@ -47,6 +47,18 @@ def test_resolve_world_rejects_mismatched_stem(tmp_path: Path) -> None:
     assert exc.value.code == 2
 
 
+def test_prepare_scenario_takes_any_named_scenario(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scenario name outside the built-in procedures runs. An empty name is refused."""
+    sim_dir = _make_sim_dir(tmp_path)
+    monkeypatch.setattr(os, "environ", os.environ.copy())
+    env = prepare_scenario(sim_dir, Scenario(name="custom_bt", world="air_ground"))
+    assert env["EVADER_ORCHESTRATOR_PROC_ID"] == "custom_bt"
+    with pytest.raises(ValueError):
+        prepare_scenario(sim_dir, Scenario(name=" ", world="air_ground"))
+
+
 def test_sim_presets_export_env_and_default_clears_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -91,8 +103,8 @@ def test_sim_presets_export_env_and_default_clears_them(
     assert saved["rover"] == "evadersim_rover_heavy"
     assert saved["world"] == "offroad_drive"
     assert saved["lighting"] == "cave"
-    assert saved["quad_alt_setpoint_track"] == 0.0
-    assert saved["quad_alt_setpoint_coast"] == 0.0
+    assert "quad_alt_setpoint_track" not in saved
+    assert "quad_alt_setpoint_coast" not in saved
     launch = cli._scenario_from_args(sim_dir, parser.parse_args(["validate", "launch"]), "launch")
     assert launch.goals[0]["content"]["z"] == 2.0
 
@@ -150,15 +162,13 @@ def test_procedure_scenarios_name_their_goals(tmp_path: Path) -> None:
         parser.parse_args(["validate", "track", "--lighting", "ultra-bright"]),
         "track",
     )
-    assert track.quad_alt_setpoint_track == 0.0
-    assert track.quad_alt_setpoint_coast == 0.0
     assert track.lighting == "ultra-bright"
     assert [goal["name"] for goal in track.goals] == ["follow", "drive_path"]
 
     latch = cli._scenario_from_args(sim_dir, parser.parse_args(["validate", "latch"]), "latch")
     expects = [goal["content"].get("expect") for goal in latch.goals]
     assert expects == [None, "reject", "accept", None, None, "reject", "accept", None, None]
-    assert latch.goals[4]["content"]["expect_phase"] == "HOLD"
+    assert latch.goals[4]["content"]["expect_phase"] == "idle"
     assert latch.goals[6]["content"]["until"] == "accept"
     assert latch.goals[8]["content"]["goal"] == "drive"
 
@@ -188,9 +198,6 @@ def test_sweep_builder_counts() -> None:
     narrowed = build_sweep_scenarios(parser.parse_args(_NARROWED_OVERNIGHT))
     assert len(narrowed) == 2 * 2 * 2 * 1 * 1
     assert {case.name for case in narrowed} == {"track"}
-    assert {(case.quad_alt_setpoint_track, case.quad_alt_setpoint_coast) for case in narrowed} == {
-        (0.0, 0.0)
-    }
     # Worlds, then rovers, then paths. Rectangle has 4 points; asterisk has 12.
     assert [(case.rover, case.world, _drive_points(case)) for case in narrowed] == [
         (rover, world, points)
@@ -274,7 +281,6 @@ def test_prepare_scenario_writes_a_run_directory(
                 "content": {"shape": "asterisk", "size_m": 8.0, "speed_mps": 1.5, "seed": 2},
             },
         ),
-        quad_alt_setpoint_track=14.0,
         lighting="cave",
     )
     heavy_env = prepare_scenario(tmp_path, heavy)
@@ -303,7 +309,6 @@ def test_prepare_scenario_writes_a_run_directory(
     )
     assert saved["name"] == "track"
     assert saved["lighting"] == "cave"
-    assert saved["quad_alt_setpoint_track"] == 14.0
     assert [g["name"] for g in saved["goals"]] == ["follow", "drive_path"]
     assert not (
         tmp_path / "results" / "runs" / heavy_env["EVADER_ORCHESTRATOR_RUN_ID"] / "companion"

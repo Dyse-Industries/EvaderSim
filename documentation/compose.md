@@ -15,7 +15,7 @@ flowchart LR
   companion --> test
 ```
 
-`sim` is one process: Gazebo, both SITL binaries, the truth logger, world controls, the spectator camera, and the serial-0 hold. `companion` shares that container's network and runs `companion.launch.py config:=sim`, including `ros_gz_bridge` for `/clock`. `test` is the same ROS image and runs `python -m evadersim_py.scenario_runner`. `notebook` uses `evader:py` and does not start the sim.
+`sim` is one process: Gazebo, both SITL binaries, the truth logger, world controls, the spectator camera, and the serial-0 hold. `companion` shares that container's network and runs `companion.launch.py config:=sim`, including `ros_gz_bridge` for `/clock`. `test` is the same ROS image and runs `python3 -m evadersim_py.scenario_runner`. `notebook` uses `evader:py` and does not start the sim.
 
 ## Images
 
@@ -25,9 +25,9 @@ flowchart LR
 | `evader:ros` | `ros/docker/Dockerfile` | `companion` | `companion`, `test` |
 | `evader:py` | `evader-py/docker/Dockerfile` | `notebook` | `notebook` |
 
-Each image has `evader-py`, `evadersim-py`, and the ROS Python packages installed. There is no `PYTHONPATH`. Worlds, Gazebo models, and SITL params ship in `evadersim-py` at `/opt/evadersim/assets`. Rover and quad URDFs are copied into the Gazebo image.
+`evader:ros` and `evader:py` install `evader-py` and `evadersim-py` editable from `/src`; `evader:gazebo` installs only `evadersim-py`. In `evader:ros` the ROS packages come from the colcon workspace in `/opt/evader`; `evader:py` installs their Python packages editable from `/ws/src`. Worlds, Gazebo models, and SITL params ship in `evadersim-py` at `/src/evadersim-py/src/evadersim_py/assets`. Rover and quad URDFs are copied into the Gazebo image.
 
-`ros/compose.yaml` is the field and dev file. It uses the same `evader:ros` image. Build the sim's copy from `sim/` so `USERNAME`, `USER_UID`, and `USER_GID` match the host. The field file leaves those unset and runs as root. The sim companion runs as root so Gazebo transport can reach `sim`. The test container keeps the image user and writes `run.json` as you.
+`ros/compose.yaml` is the field file. It uses the same `evader:ros` image. Build the sim's copy from `sim/` so `USERNAME`, `USER_UID`, and `USER_GID` match the host. The field file leaves those unset and runs as root. The sim companion runs as root so Gazebo transport can reach `sim`. The test container keeps the image user and writes `run.json` as you.
 
 ## What evadersim runs
 
@@ -48,4 +48,4 @@ Ports that stay inside the `sim` network: 8091 (pause and play), 9002 and 9012 (
 
 ## Mounts
 
-`sim` mounts `sim/results` at `/sim/results`. `companion` mounts that directory and `ros/src` at `/ws/src` (read-only). The workspace install follows `/ws/src`, so a node edit is what the next start of that process imports. `evader-py` is the copy in the image. `test` mounts only the results directory. It does not see truth state except the truth file the Gazebo process writes under the run directory.
+Every service mounts the editable sources read-only: `evader-py` and `evadersim-py` at `/src` (`sim` only `evadersim-py`), and `ros/src` at `/ws/src` for `companion` and `notebook`. An edit is what the next start of that process imports. `sim`, `companion`, and `test` mount `sim/results` at `/sim/results`; `notebook` mounts it read-only at `/workspace/sim/results`. Compose stops the companion with SIGINT, which runs the launch shutdown (SIGTERM ends `ros2 launch` at once and leaves the bag open), and waits 90 s, longer than the launch's 60 s recorder window. `test` does not mount `ros/src`. It does not see truth state except the truth file the Gazebo process writes under the run directory.

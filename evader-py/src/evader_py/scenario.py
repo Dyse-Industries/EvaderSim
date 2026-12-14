@@ -27,15 +27,13 @@ def _normalize_goal(item: Any) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class Scenario:
-    """name, rover, world, lighting, pose, alt setpoints, and goals for one run."""
+    """name, rover, world, lighting, pose, and goals for one run."""
 
     name: str = ""
     rover: str = ""
     world: str = ""
     lighting: str = ""
     pose: dict[str, float] = field(default_factory=dict)
-    quad_alt_setpoint_track: float = 0.0
-    quad_alt_setpoint_coast: float = 0.0
     goals: tuple[dict[str, Any], ...] = ()
 
     def to_json(self) -> dict[str, Any]:
@@ -51,10 +49,6 @@ class Scenario:
             from pathlib import Path
 
             raw_world = Path(raw_world).stem
-        raw_track = data.get("quad_alt_setpoint_track")
-        if raw_track in (None, ""):
-            raw_track = data.get("quad_alt_m")
-        raw_coast = data.get("quad_alt_setpoint_coast")
         raw_goals = data.get("goals")
         if raw_goals is None and "steps" in data:
             raw_goals = [
@@ -68,8 +62,6 @@ class Scenario:
             world=raw_world,
             lighting=str(data.get("lighting") or ""),
             pose={str(k): float(v) for k, v in raw_pose.items()},
-            quad_alt_setpoint_track=float(raw_track or 0.0),
-            quad_alt_setpoint_coast=float(raw_coast or 0.0),
             goals=tuple(_normalize_goal(g) for g in (raw_goals or ())),
         )
 
@@ -89,16 +81,8 @@ class Scenario:
         return tuple(part for part in (self.name, self.rover, self.world, self.lighting) if part)
 
     def case_name(self) -> str:
-        """Build a descriptive case identifier from rover, world, lighting, alt, and goals."""
+        """Build a descriptive case identifier from rover, world, lighting, and goals."""
         parts = [p for p in (self.rover, self.world, self.lighting) if p]
-        track = self.quad_alt_setpoint_track
-        coast = self.quad_alt_setpoint_coast
-        if track and coast and coast != track:
-            parts.append(f"alt{track:g}c{coast:g}")
-        elif track:
-            parts.append(f"alt{track:g}")
-        elif coast:
-            parts.append(f"coast{coast:g}")
         for g in self.goals:
             name = g.get("name", "")
             content = g.get("content") or {}

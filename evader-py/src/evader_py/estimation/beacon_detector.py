@@ -186,34 +186,3 @@ def detector_descriptor(
             },
         },
     }
-
-
-def save_detector(
-    path: object,
-    *,
-    min_matched: int,
-    centroid_std_px: float,
-    pose_std: list[float] | np.ndarray,
-    base: str = DETECTOR_DEFAULT_BASE,
-) -> dict:
-    """Write ``models/detector.json`` to ``path``."""
-    from pathlib import Path
-
-    from evader_py.host.descriptors import write_descriptor
-
-    desc = detector_descriptor(
-        min_matched=min_matched, centroid_std_px=centroid_std_px, pose_std=pose_std, base=base
-    )
-    write_descriptor(desc, Path(path))
-    return desc
-
-
-def load_detector(path: object) -> dict:
-    """Read and validate the ``detector`` descriptor from ``models/detector.json``."""
-    from pathlib import Path
-
-    from evader_py.host.descriptors import read_descriptor
-
-    desc = read_descriptor(Path(path))
-    _ = int(desc["params"]["min_matched"])
-    return desc

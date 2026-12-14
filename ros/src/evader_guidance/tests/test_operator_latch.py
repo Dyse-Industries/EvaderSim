@@ -16,7 +16,7 @@ from evader_guidance.goal_server_base import (
 )
 from evader_guidance.goal_server_base import Outcome, Stop, admission_error, finish_action
 from evader_guidance.mavros_core import battery_is_low
-from evader_guidance.uav_goal_server import land_on_exit
+from evader_guidance.uav_goal_server import UavGoalServer, land_on_exit
 
 
 class _Flags:
@@ -52,9 +52,9 @@ class _Flags:
         return self._lost
 
 
-def _first(flags: _Flags, *, cancel: bool) -> Stop | None:
+def _first(flags: _Flags, *, cancel: bool, server: type = UavGoalServer) -> Stop | None:
     goal = SimpleNamespace(is_cancel_requested=cancel)
-    for guard in _Base.stop_guards(flags):
+    for guard in server.stop_guards(flags):
         stop = guard(goal)
         if stop is not None:
             return stop
@@ -114,6 +114,14 @@ class StopGuardTest(unittest.TestCase):
         self.assertEqual(
             _first(_Flags(land=True, battery="uav"), cancel=False),
             Stop(Outcome.ABORT, "land requested"),
+        )
+
+    def test_rover_has_no_land_guard(self) -> None:
+        """The shared guards carry no land request. Only the quad server adds it."""
+        self.assertIsNone(_first(_Flags(land=True), cancel=False, server=_Base))
+        self.assertEqual(
+            _first(_Flags(land=True, battery="uav"), cancel=False, server=_Base),
+            Stop(Outcome.ABORT, "battery low: uav"),
         )
 
     def test_battery_beats_mode_loss(self) -> None:

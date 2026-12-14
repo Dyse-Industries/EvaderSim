@@ -339,23 +339,6 @@ def camera_from_descriptor(desc: dict) -> CameraGeometry:
     )
 
 
-def save_camera(
-    geometry: CameraGeometry,
-    path: object,
-    *,
-    base: str = CAMERA_DEFAULT_BASE,
-    noise: dict | None = None,
-) -> dict:
-    """Write ``models/camera.json`` to ``path``."""
-    from pathlib import Path
-
-    from evader_py.host.descriptors import write_descriptor
-
-    desc = camera_descriptor(geometry, base=base, noise=noise)
-    write_descriptor(desc, Path(path))
-    return desc
-
-
 def load_camera(path: object) -> tuple[CameraGeometry, dict]:
     """Read and validate ``(CameraGeometry, descriptor)`` from ``models/camera.json``."""
     from pathlib import Path
@@ -397,31 +380,3 @@ def beacon_from_descriptor(desc: dict) -> tuple[float, np.ndarray]:
         [[float(pt["x_m"]), float(pt["y_m"]), float(pt["z_m"])] for pt in ordered], float
     )
     return float(p["beacon_height_m"]), layout
-
-
-def save_beacon(
-    path: object,
-    *,
-    beacon_height_m: float,
-    led_positions_body_m: np.ndarray | list[list[float]],
-    base: str = BEACON_DEFAULT_BASE,
-) -> dict:
-    """Write ``models/beacon.json`` to ``path``."""
-    from pathlib import Path
-
-    from evader_py.host.descriptors import write_descriptor
-
-    desc = beacon_descriptor(beacon_height_m, led_positions_body_m, base=base)
-    write_descriptor(desc, Path(path))
-    return desc
-
-
-def load_beacon(path: object) -> tuple[float, np.ndarray, dict]:
-    """Read and validate ``(beacon_height_m, led_layout_m, descriptor)`` from ``models/beacon.json``."""
-    from pathlib import Path
-
-    from evader_py.host.descriptors import read_descriptor
-
-    desc = read_descriptor(Path(path))
-    height, layout = beacon_from_descriptor(desc)
-    return height, layout, desc

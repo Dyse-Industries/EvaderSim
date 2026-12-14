@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from typing import Any
 
 SWEEP_SHAPES = ("rectangle", "triangle", "asterisk")
 SWEEP_SIZES = {"small": 4.0, "medium": 8.0, "large": 12.0}
@@ -69,7 +68,20 @@ class GoalBuilder:
     """Factory methods for scenario goal tuples."""
 
     @staticmethod
-    def smoke(pose: dict[str, float] | None = None) -> tuple[dict[str, Any], ...]:
+    def build(name: str, pose: dict[str, float] | None = None) -> tuple:
+        """String based constructor for Goals."""
+        if name == "smoke":
+            return GoalBuilder.smoke(pose)
+        elif name == "launch":
+            return GoalBuilder.launch_land(z_m=2.0)
+        elif name == "latch":
+            return GoalBuilder.latch(pose)
+        elif name == "sim":
+            return ()  # The operator starts the follow from the operator page.
+        return GoalBuilder.guidance("rectangle", "small", "nominal", pose=pose, seed=0)
+
+    @staticmethod
+    def smoke(pose: dict[str, float] | None = None) -> tuple:
         """Link, then a rover drive the server accepts, then cancel it."""
         origin_n = float((pose or {}).get("n", 3.0))
         origin_e = float((pose or {}).get("e", 0.0))
@@ -92,7 +104,7 @@ class GoalBuilder:
         *,
         pose: dict[str, float] | None = None,
         seed: int = 0,
-    ) -> tuple[dict[str, Any], ...]:
+    ) -> tuple:
         """Build the (follow, drive_path) goal tuple with a feasible [x, y, v] trajectory."""
         size_m = SWEEP_SIZES[size_label]
         speed_mps = SWEEP_SPEEDS[speed_label]
@@ -118,7 +130,7 @@ class GoalBuilder:
         )
 
     @staticmethod
-    def launch_land(*, z_m: float, hold_s: float = 0.0) -> tuple[dict[str, Any], ...]:
+    def launch_land(*, z_m: float, hold_s: float = 0.0) -> tuple:
         """One HoverAt. The quad server launches and leaves the quad hovering."""
         if not math.isfinite(z_m) or z_m <= 0.0:
             raise ValueError(f"launch height must be positive, got {z_m}")
@@ -133,11 +145,11 @@ class GoalBuilder:
         )
 
     @staticmethod
-    def latch(pose: dict[str, float] | None = None) -> tuple[dict[str, Any], ...]:
+    def latch(pose: dict[str, float] | None = None) -> tuple:
         """Each latch blocks only that vehicle. The other vehicle's goal is admitted.
 
         After the hover finishes, the quad latch is asserted and ``expect_phase``
-        is HOLD: the finished hover leaves the stream up. The open drive is then
+        is idle: the latch stops the hold stream the finished hover left up. The open drive is then
         canceled so the run does not end with the rover still driving.
         """
         origin_n = float((pose or {}).get("n", 3.0))
@@ -159,7 +171,7 @@ class GoalBuilder:
             {
                 "name": "set_latch",
                 "timestamp": 0.0,
-                "content": {"vehicle": "uav", "held": True, "expect_phase": "HOLD"},
+                "content": {"vehicle": "uav", "held": True, "expect_phase": "idle"},
             },
             {
                 "name": "hover_at",

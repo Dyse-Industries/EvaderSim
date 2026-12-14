@@ -14,7 +14,7 @@ evadersim build
 
 That builds every image ([list](compose.md)). The first build takes a while because it compiles ArduPilot.
 
-After you edit the companion code, `evadersim build companion` rebuilds just the companion.
+A node or `evader-py` edit needs no rebuild: the next start of that process imports it. A new file, entry point, or message needs `evadersim build companion`.
 
 ## 2. Start the containers
 
@@ -80,7 +80,7 @@ Each time, with XQuartz open and the sim running, from `sim/`:
 evadersim rqt
 ```
 
-The viewer joins the Gazebo container's network, so it is on the same ROS network as the companion. It uses UDP only, the same setting as the clock bridge, because the viewer runs as root and the companion does not.
+The viewer joins the Gazebo container's network, so it is on the same ROS network as the companion. It uses UDP only, the same setting as the clock bridge, because the viewer runs as the image user and the companion runs as root.
 
 The saved layout, `ros/src/evader_companion/perspectives/evadersim.perspective`, opens maximized with a locked 50/50 split: plots on the right half; the console and four cameras share the left half:
 

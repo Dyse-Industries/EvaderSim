@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<module type="PYTHON_MODULE" version="4">
+  <component name="NewModuleRootManager">
+    <content url="file://$MODULE_DIR$">
+      <sourceFolder url="file://$MODULE_DIR$/ros/src/evader_guidance" isTestSource="false" />
+      <excludeFolder url="file://$MODULE_DIR$/.agent" />
+      <excludeFolder url="file://$MODULE_DIR$/.venv" />
+      <excludeFolder url="file://$MODULE_DIR$/analysis/notebooks/.ipynb_checkpoints" />
+      <excludeFolder url="file://$MODULE_DIR$/ros/src/evader_estimation/evader_estimation.egg-info" />
+      <excludeFolder url="file://$MODULE_DIR$/ros/src/evader_guidance/evader_guidance.egg-info" />
+      <excludeFolder url="file://$MODULE_DIR$/ros/src/evader_operator/evader_operator.egg-info" />
+      <excludeFolder url="file://$MODULE_DIR$/ros/src/evader_perception/evader_perception.egg-info" />
+      <excludeFolder url="file://$MODULE_DIR$/sim/results" />
+      <excludeFolder url="file://$MODULE_DIR$/target" />
+    </content>
+    <orderEntry type="jdk" jdkName="~/Desktop/EvaderSim/.venv" jdkType="Python SDK" />
+    <orderEntry type="sourceFolder" forTests="false" />
+  </component>
+  <component name="PyDocumentationSettings">
+    <option name="format" value="PLAIN" />
+  </component>
+  <component name="TestRunnerService">
+    <option name="PROJECT_TEST_RUNNER" value="py.test" />
+  </component>
+</module>

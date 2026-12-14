@@ -115,14 +115,12 @@ function modeMeta() {
 
 function showHelp() {
   const help = $("help");
-  const arm = "<dt>Arm</dt><dd>throttle at zero, steering held right</dd>";
   if (!config) return;
   const c = config.rover, rows = [];
   for (const [axis, k] of Object.entries(c.keys)) {
     const keyText = [k.negative, k.positive].filter(Boolean).map(x => x.toUpperCase()).join(" / ");
     rows.push(`<dt>${keyText}</dt><dd>${AXIS_LABELS[axis] || axis}</dd>`);
   }
-  rows.push(arm);
   help.innerHTML = `<dl>${rows.join("")}</dl>`;
 }
 

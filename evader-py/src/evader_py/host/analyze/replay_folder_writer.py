@@ -24,14 +24,6 @@ def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
             handle.write(json.dumps(row) + "\n")
 
 
-def series_file(run_dir: Path, filename: str) -> Path:
-    """Resolve ``series/<filename>`` first, falling back to legacy ``<filename>``."""
-    nested = run_dir / "series" / filename
-    if nested.is_file():
-        return nested
-    return run_dir / filename
-
-
 def write_replay_folder(  # noqa: PLR0913
     dest: Path,
     *,

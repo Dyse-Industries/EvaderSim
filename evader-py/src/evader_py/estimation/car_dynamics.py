@@ -756,33 +756,3 @@ def car_from_descriptor(desc: dict) -> tuple[Parameters, float]:
     kwargs["status"] = str(p["status"])
     kwargs["source"] = str(p["source"])
     return Parameters(**kwargs), float(p["process_dt_s"])
-
-
-def save_car(
-    params: Parameters,
-    path: object,
-    *,
-    dt_s: float = 0.0333333333,
-    base: str = CAR_DEFAULT_BASE,
-    noise: dict | None = None,
-    weights: dict | None = None,
-) -> dict:
-    """Write ``models/car.json`` to ``path``."""
-    from pathlib import Path
-
-    from evader_py.host.descriptors import write_descriptor
-
-    desc = car_descriptor(params, dt_s=dt_s, base=base, noise=noise, weights=weights)
-    write_descriptor(desc, Path(path))
-    return desc
-
-
-def load_car(path: object) -> tuple[Parameters, float, dict]:
-    """Read and validate ``(Parameters, dt_s, descriptor)`` from ``models/car.json``."""
-    from pathlib import Path
-
-    from evader_py.host.descriptors import read_descriptor
-
-    desc = read_descriptor(Path(path))
-    params, dt_s = car_from_descriptor(desc)
-    return params, dt_s, desc

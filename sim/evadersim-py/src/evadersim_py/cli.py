@@ -87,17 +87,8 @@ def _resolve_relpath(sim_dir: Path, raw: str, label: str) -> tuple[str, Path]:
 
 
 def _resolve_world(sim_dir: Path, raw: str) -> tuple[str, str]:
-    if raw.startswith("/sim/"):
-        host_path = sim_dir / raw[5:]
-    elif raw.startswith("/"):
-        _err(f"world file must be under sim/ or an installed world: {raw}")
-        raise SystemExit(2)
-    elif (sim_dir / raw).is_file():
-        host_path = sim_dir / raw
-    else:
-        host_path = assets_dir() / raw.removeprefix("assets/")
-        if not host_path.is_file():
-            host_path = sim_dir / raw
+    host_path = assets_dir() / raw.removeprefix("assets/")
+
     if not host_path.is_file():
         _err(f"world file not found: {host_path}")
         raise SystemExit(2)
@@ -125,16 +116,7 @@ def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Sce
         "e": float(ns.rover_east),
         "yaw_deg": float(ns.rover_heading),
     }
-    if name == "smoke":
-        goals: tuple[dict[str, object], ...] = GoalBuilder.smoke(pose)
-    elif name == "launch":
-        goals = GoalBuilder.launch_land(z_m=2.0)
-    elif name == "latch":
-        goals = GoalBuilder.latch(pose)
-    elif name == "sim":
-        goals = ()  # The operator starts the follow from the operator page.
-    else:
-        goals = GoalBuilder.guidance("rectangle", "small", "nominal", pose=pose, seed=0)
+    goals = GoalBuilder.build(name, pose=pose)
 
     return Scenario(
         name=name,
@@ -169,7 +151,7 @@ def _cmd_status(sim_dir: Path, ns: argparse.Namespace) -> None:
 def _cmd_validate(sim_dir: Path, ns: argparse.Namespace) -> None:
     names = _VALIDATE_PROCEDURES if ns.procedure == "all" else (ns.procedure,)
     for name in names:
-        status = run_test(sim_dir, _scenario_from_args(sim_dir, ns, name))
+        status = run_test(sim_dir, _scenario_from_args(sim_dir, ns, name), no_cache=ns.no_cache)
         if status != 0:
             raise SystemExit(status)
     raise SystemExit(0)
@@ -394,6 +376,11 @@ def _cmd_stop(sim_dir: Path, _ns: argparse.Namespace) -> None:
     )
 
 
+def _add_validate_flags(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--no-cache", action="store_true", help="Build the images without the cache.")
+    _add_start_flags(p)
+
+
 def _add_pin_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--rover-model", default=None, metavar="NAME", help="Rover URDF/model name.")
     p.add_argument("--heavy", action="store_true", help="Use evadersim_rover_heavy.")
@@ -401,7 +388,7 @@ def _add_pin_flags(p: argparse.ArgumentParser) -> None:
         "--world",
         default=None,
         metavar="FILE",
-        help="World SDF path under sim/ (or name in sweep).",
+        help="Installed world SDF, e.g. assets/worlds/air_ground.sdf (or name in sweep).",
     )
     p.add_argument("--off-road", action="store_true", help="Use offroad_drive world.")
     p.add_argument(
@@ -444,7 +431,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("validate", help="Run one validation procedure on a fresh stack.")
     p.add_argument("procedure", choices=(*_VALIDATE_PROCEDURES, "all"), help="Procedure to run.")
-    _add_start_flags(p)
+    _add_validate_flags(p)
     p.set_defaults(func=_cmd_validate)
 
     p = sub.add_parser(

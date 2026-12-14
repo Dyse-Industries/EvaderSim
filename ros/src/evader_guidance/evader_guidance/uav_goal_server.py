@@ -139,7 +139,47 @@ class UavGoalServer(_Base):
         self._managed = _Managed(self, self.uav._call, cb)
         self._bind_flight(cb)
         self._bind_actions(cb)
+        self._land_requested = False
+        why = self.apply_battery_fraction()
+        if why:
+            self.get_logger().warning(f"{why}; goals are rejected until it is set")
         self.get_logger().info(f"mavros_ns={ns} managed={list(MANAGED)}")
+
+    def is_land_requested(self) -> bool:
+        """True after the land service asks the active goal to end."""
+        with self._lock:
+            return self._land_requested
+
+    def request_land(self) -> bool:
+        """Ask the active goal to end. False when the slot is free."""
+        with self._lock:
+            if not self._busy:
+                return False
+            self._land_requested = True
+            return True
+
+    def release(self) -> None:
+        """Drop the slot and any land request with it."""
+        super().release()
+        with self._lock:
+            self._land_requested = False
+
+    def stop_guards(self) -> list[Callable[[object], Stop | None]]:
+        """The shared guards with the land request between cancel and battery."""
+        guards = _Base.stop_guards(self)
+        guards.insert(
+            2,
+            lambda _: Stop(Outcome.ABORT, "land requested") if self.is_land_requested() else None,
+        )
+        return guards
+
+    def on_latch_changed(self, held: bool) -> None:
+        """A latch asserted with no goal running stops the hold stream, as a preempt does."""
+        if not held or self.is_busy() or self._phase in ("", "idle"):
+            return
+        self._set_idle()
+        self._managed.down()
+        self._airborne = False
 
     def vehicle_lost(self) -> str | None:
         """The quad left GUIDED or disarmed after it was airborne."""
@@ -206,6 +246,7 @@ class UavGoalServer(_Base):
         self._phase_t0 = 0.0
         self._fb_type: type = HoverAt.Feedback
         self._track_lost = False
+        self._track_state = TrackStatus.ACQUIRING
         self._rover = None
         self._shutdown_done = False
         self._landing = False
@@ -240,11 +281,22 @@ class UavGoalServer(_Base):
         )
 
     def _on_hover(self, goal: HoverAt.Goal) -> GoalResponse:
-        why = self._apply_fraction()
+        why = self.apply_battery_fraction()
+        if why is None:
+            z = float(goal.target.pose.position.z)
+            hold = float(goal.hold_s)
+            if not math.isfinite(z) or z <= 0.0:
+                why = "hover height must be finite and positive"
+            elif not math.isfinite(hold) or hold < 0.0:
+                why = "hold_s must be finite and non-negative"
         return self.respond(why is None, why or "", goal="HoverAt")
 
     def _on_follow(self, goal: FollowRover.Goal) -> GoalResponse:
-        why = self._apply_fraction()
+        why = self.apply_battery_fraction()
+        if why is None:
+            dur = float(goal.duration_s)
+            if not math.isfinite(dur) or dur < 0.0:
+                why = "duration_s must be finite and non-negative"
         return self.respond(why is None, why or "", goal="FollowRover")
 
     def _on_rover(self, msg: Odometry) -> None:
@@ -256,6 +308,7 @@ class UavGoalServer(_Base):
         with self._lock:
             changed = lost != self._track_lost
             self._track_lost = lost
+            self._track_state = int(msg.state)
         if changed:
             self.get_logger().info("track lost" if lost else "track held")
 
@@ -264,7 +317,9 @@ class UavGoalServer(_Base):
         if self.request_land():
             res.success, res.message = True, "land requested"
             return res
-        if not self.uav.is_armed():
+        pose = self.uav.pose()
+        at_alt = self.uav.in_air() or (pose is not None and pose.pose.position.z >= 0.5)
+        if not self.uav.is_armed() and not at_alt:
             res.success, res.message = True, "already on ground"
             return res
         if not self._claim_landing():
@@ -316,8 +371,7 @@ class UavGoalServer(_Base):
     def _arm_follow(self, request: FollowRover.Goal) -> None:
         self._target = None
         self._duration_s = float(request.duration_s)
-        # Clear the ground. The setpoint controller climbs to the follow height.
-        self._climb_m = float(self.get_parameter("arrive_radius_m").value)
+        self._climb_m = TAKEOFF_CLEARANCE_M
         self._run_phase = "FOLLOW"
         self._fb_type = FollowRover.Feedback
 
@@ -504,13 +558,6 @@ class UavGoalServer(_Base):
             self.sleep(0.5)
         return not self.uav.is_armed()
 
-    def _arm_follow(self, request: FollowRover.Goal) -> None:
-        self._target = None
-        self._duration_s = float(request.duration_s)
-        self._climb_m = TAKEOFF_CLEARANCE_M
-        self._run_phase = "FOLLOW"
-        self._fb_type = FollowRover.Feedback
-
     def _already_high(self) -> bool:
         return self.uav.is_armed() and self.uav.mode() == "GUIDED" and self.uav.in_air()
 
@@ -539,6 +586,8 @@ class UavGoalServer(_Base):
         fb = self._fb_type(phase=sample.phase, distance_m=sample.distance_m)
         with self._lock:
             fb.track_lost = self._track_lost
+            if isinstance(fb, FollowRover.Feedback):
+                fb.track_state = self._track_state
         fb.uav_battery_low = self.uav.is_battery_low()
         fb.ugv_battery_low = self.ugv.is_battery_low()
         goal.publish_feedback(fb)
@@ -555,26 +604,6 @@ class UavGoalServer(_Base):
         if phase != self._logged:
             self._logged = phase
             self.get_logger().info(f"phase {phase}")
-
-    def _apply_fraction(self) -> str | None:
-        fraction = _fraction(self)
-        if fraction is None:
-            return "battery_low_fraction must be in (0, 1]"
-        for _name, client in self._batteries:
-            client.set_battery_fraction(fraction)
-        return None
-
-
-def _fraction(node: UavGoalServer) -> float | None:
-    from rclpy.exceptions import ParameterUninitializedException
-
-    try:
-        value = node.get_parameter("battery_low_fraction").value
-    except ParameterUninitializedException:
-        return None
-    if value is None or not math.isfinite(value) or not (0.0 < float(value) <= 1.0):
-        return None
-    return float(value)
 
 
 def main() -> None:

@@ -18,7 +18,7 @@ from rclpy.parameter import Parameter
 from std_msgs.msg import Bool
 from std_srvs.srv import Trigger
 
-from evader_guidance.goal_server_base import Outcome, Stop
+from evader_guidance.goal_server_base import Outcome, Step, Stop
 from evader_guidance.mavros_core import VehicleMavrosClient
 from evader_guidance.uav_goal_server import TAKEOFF_CLEARANCE_M, UavGoalServer
 from evader_interfaces.action import FollowRover, HoverAt
@@ -75,6 +75,7 @@ class UavGoalTest(unittest.TestCase):
         node._on_latch(Bool(data=False))
         node._shutdown_done = False
         node._airborne = False
+        _air(node, None)
         node._phase = node._run_phase = ""
         node._landing = False
         node.sleep = self._refuse_sleep
@@ -87,7 +88,7 @@ class UavGoalTest(unittest.TestCase):
         _link(node.uav, connected=False, armed=False, mode="")
         _link(node.ugv, connected=False, armed=False, mode="")
         self._params(0.2)
-        node._apply_fraction()
+        node.apply_battery_fraction()
 
     def _refuse_sleep(self, _seconds: float) -> None:
         raise AssertionError("goal wait slept")
@@ -227,6 +228,7 @@ class UavGoalTest(unittest.TestCase):
         goal = SimpleNamespace(is_cancel_requested=False)
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
         _pose(node, 0.0, 0.0, 5.0)
+        _air(node, IN_AIR)
         node._arm_hover(HoverAt.Goal())
         self.assertIsNone(node._startup(goal))
         self.assertEqual(node._phase, "GOTO")
@@ -235,6 +237,7 @@ class UavGoalTest(unittest.TestCase):
         self.assertIsNone(node._startup(goal))
         self.assertEqual(node._phase, "FOLLOW")
         _pose(node, 0.0, 0.0, 0.0)
+        _air(node, None)
         node._arm_hover(HoverAt.Goal())
         node.uav.takeoff = lambda _h: False
         self.assertEqual(node._startup(goal), Stop(Outcome.ABORT, "TAKEOFF: rejected"))
@@ -349,6 +352,7 @@ class UavGoalTest(unittest.TestCase):
         node = self.node
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
         _pose(node, 0.0, 0.0, 2.0)
+        _air(node, IN_AIR)
         hover = HoverAt.Goal()
         hover.target.pose.position.x = 0.5
         hover.target.pose.position.z = 2.0
@@ -405,6 +409,10 @@ class UavGoalTest(unittest.TestCase):
         lost = TrackStatus()
         lost.state = TrackStatus.LOST
         node._on_track(lost)
+        sent: list = []
+        node._feedback(SimpleNamespace(publish_feedback=sent.append), Step(phase="FOLLOW"))
+        self.assertTrue(sent[0].track_lost)
+        self.assertEqual(sent[0].track_state, TrackStatus.LOST)
         self.assertFalse(node._step_follow(SimpleNamespace(is_cancel_requested=False)).done)
         stop = node.poll(SimpleNamespace(is_cancel_requested=True))
         self.assertEqual(stop, Stop(Outcome.CANCEL, "canceled"))
@@ -464,11 +472,12 @@ class UavGoalTest(unittest.TestCase):
         self.assertEqual(order, ["LAND", "down"])
         self.assertEqual(armed_at_down, [False])
 
-    def test_operator_latch_after_a_finished_hover_leaves_the_stream(self) -> None:
-        """A hover that has already finished stays in HOLD when the latch is asserted."""
+    def test_operator_latch_after_a_finished_hover_stops_the_stream(self) -> None:
+        """A latch asserted over a finished hover goes idle and deactivates, as a preempt does."""
         node = self.node
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
         _pose(node, 0.0, 0.0, 2.0)
+        _air(node, IN_AIR)
         hover = HoverAt.Goal()
         hover.target.pose.position.z = 2.0
         hover.hold_s = 0.0
@@ -479,6 +488,7 @@ class UavGoalTest(unittest.TestCase):
         self.assertEqual(node._teardown(Outcome.SUCCESS, "complete"), "complete")
         self.assertEqual(node._phase, "HOLD")
         node._on_latch(Bool(data=True))
-        self.assertEqual(node._phase, "HOLD")
-        self.assertEqual(self.down, [])
+        self.assertEqual(node._phase, "idle")
+        self.assertEqual(self.down, [True])
+        self.assertFalse(node._airborne)
         self.assertEqual(node.health_status()[1], "operator latch")

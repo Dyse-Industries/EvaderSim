@@ -12,24 +12,24 @@ RUN apt-get update \
         python3-venv \
  && rm -rf /var/lib/apt/lists/*
 
-COPY evader-py /tmp/evader-py
-COPY sim/evadersim-py /tmp/evadersim-py
-COPY ros/src/evader_guidance /tmp/evader_guidance
-COPY ros/src/evader_estimation /tmp/evader_estimation
-COPY ros/src/evader_perception /tmp/evader_perception
-COPY ros/src/evader_operator /tmp/evader_operator
-COPY ros/src/evader_interfaces /tmp/evader_interfaces
-RUN python3 -m venv /opt/.venv \
+# Editable installs. /src and /ws/src hold the image's copy; compose mounts the host trees there.
+COPY evader-py /src/evader-py
+COPY sim/evadersim-py /src/evadersim-py
+COPY ros/src/evader_guidance /ws/src/evader_guidance
+COPY ros/src/evader_estimation /ws/src/evader_estimation
+COPY ros/src/evader_perception /ws/src/evader_perception
+COPY ros/src/evader_operator /ws/src/evader_operator
+COPY ros/src/evader_interfaces /ws/src/evader_interfaces
+RUN chmod -R a+rX /src /ws/src \
+ && python3 -m venv /opt/.venv \
  && /opt/.venv/bin/pip install --no-cache-dir \
-      "/tmp/evader-py[analyze]" \
-      /tmp/evadersim-py \
-      /tmp/evader_guidance \
-      /tmp/evader_estimation \
-      /tmp/evader_perception \
-      /tmp/evader_operator \
-      /tmp/evader_interfaces \
- && rm -rf /tmp/evader-py /tmp/evadersim-py /tmp/evader_guidance /tmp/evader_estimation \
-      /tmp/evader_perception /tmp/evader_operator /tmp/evader_interfaces
+      -e "/src/evader-py[analyze]" \
+      -e /src/evadersim-py \
+      -e /ws/src/evader_guidance \
+      -e /ws/src/evader_estimation \
+      -e /ws/src/evader_perception \
+      -e /ws/src/evader_operator \
+      -e /ws/src/evader_interfaces
 
 ENV VIRTUAL_ENV=/opt/.venv \
     PATH="/opt/.venv/bin:${PATH}" \

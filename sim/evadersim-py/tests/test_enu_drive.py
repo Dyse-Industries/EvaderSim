@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from evadersim_py.ros_flight import enu_drive
+from evader_py.goals import enu_drive
 
 
 def test_north_leg_matches_spawn_course() -> None:

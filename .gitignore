@@ -1,5 +1,6 @@
 # Agent instructions and local tooling
 /.agent/
+/.cursor/
 /AGENTS.md
 /CLAUDE.md
 /GEMINI.md
@@ -11,6 +12,7 @@
 /research/
 
 # Generated runs and session scratch
+log/
 /sim/results/
 /target/
 evader-py/notebooks/data/

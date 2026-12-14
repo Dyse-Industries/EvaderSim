@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="ProjectModuleManager">
+    <modules>
+      <module fileurl="file://$PROJECT_DIR$/.idea/EvaderSim.iml" filepath="$PROJECT_DIR$/.idea/EvaderSim.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/evader-interfaces.iml" filepath="$PROJECT_DIR$/.idea/evader-interfaces.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/evader-py.iml" filepath="$PROJECT_DIR$/.idea/evader-py.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/evadersim-py.iml" filepath="$PROJECT_DIR$/.idea/evadersim-py.iml" />
+    </modules>
+  </component>
+</project>

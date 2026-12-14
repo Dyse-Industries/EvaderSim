@@ -9,10 +9,9 @@ The companion is the software that runs on the quad's Raspberry Pi 5. In the sim
 `ros/docker/Dockerfile`, target `companion`, context the repository root, linux/amd64 and linux/arm64.
 
 - ROS 2 Jazzy base (pinned digest), mavros, mavlink-router (pinned v4 commit), cv_bridge, tf2, foxglove bridge, rosbag2 MCAP.
-- The `ros/src` workspace built into `/opt/evader` by `colcon` under `/opt/.venv/bin/python`. CMake packages get that same interpreter as `Python3_EXECUTABLE`. Console scripts are stamped with it.
-- `evader-py` installed into `/opt/.venv`, with its pinned NumPy (2.5.5) and `opencv-python-headless` (5.1.0.95). OpenCV comes from pip because Ubuntu's 4.6 `solveP3P` misses the beacon points; 4.13 or newer is needed.
-- The build runs the `evader-py` tests and fails if any fails.
-- The entrypoint sources ROS and `/opt/evader`. The workspace install symlinks that prefix at `/ws/src` and `/ws/build`, and both stay in the image. Compose mounts `ros/src` at `/ws/src` (read-only) and the run directory, not `evader-py`. A node edit is what the next start of that process imports. An `evader-py` edit is the copy in the image and waits for the next image build. Generated interfaces stay in `/ws/build` until the next image build.
+- The `ros/src` workspace built into `/opt/evader` by `colcon --symlink-install` with the system python3.
+- `evader-py` and `evadersim-py` installed editable (`pip install -e`) from `/src` into the system Python, with `evader-py`'s pinned NumPy (2.5.5) and `opencv-python-headless` (5.1.0.95) ahead of apt's. OpenCV comes from pip because Ubuntu's 4.6 `solveP3P` misses the beacon points; 4.13 or newer is needed.
+- The entrypoint sources ROS and `/opt/evader`. The workspace install symlinks that prefix at `/ws/src` and `/ws/build`, and both stay in the image. Compose mounts `ros/src` at `/ws/src`, `evader-py` and `evadersim-py` at `/src` (all read-only), and the run directory. A node or `evader-py` edit is what the next start of that process imports. Generated interfaces stay in `/ws/build` until the next image build.
 
 ## Launch
 
@@ -84,12 +83,12 @@ In: `/uav/bore_ir/image_raw`, `/uav/bore_ir/camera_info`. Out: `/uav/beacon/obse
 First-class within-run estimand accumulator for cross-run pooling on the host. Not debug instrumentation.
 
 - Subscribes to `/uav/beacon/observation`, `/ugv/track_status`, and `map`→`uav/base_link` on `/tf`.
-- Publishes cumulative `/companion/run_stats` (`ModelParam`: estimand ID, value, status, source note) at `publish_rate_hz` (1 Hz). Host `evader_py.host.stats.param_stats` takes the last sample in each bag and pools across runs.
+- Publishes cumulative `/companion/run_stats` (`ModelParam`: estimand ID, value, status, source note) at `publish_rate_hz` (1 Hz). Host `evader analyze` reads the last sample in each bag.
 - Phase-2 IDs: A2, A3, A8, A10, C1, C2, C5, C8. Tilt and height come from TF (and track height when finite), not from sim truth.
 
 ## ugv_goal_server
 
-The rover's goal server. Serves `/ugv/goal_server/drive_trajectory` (`DriveTrajectory`). It rejects the goal when the rover operator latch is held, another goal is running, or `playback_schedule` (`evader_py.guidance.playback`) cannot build the trajectory. Startup cancels a pending disarm and arms through `/ugv/mavros/cmd/arming`, and fails immediately if `/ugv/mavros` is disconnected. The same arm runs when throttle sits in the trim dead zone and steering is held full right: the sim rover has stick arming disabled, so the server sends the command. The left corner does not disarm. It plays each segment as latched `/ugv/drive_ff` (`RoverDriveCommand`). Tear-down publishes neutral drive, then disarms after `disarm_delay_s` unless a new goal is accepted first. A low battery on either vehicle aborts the goal.
+The rover's goal server. Serves `/ugv/goal_server/drive_trajectory` (`DriveTrajectory`). It rejects the goal when the rover operator latch is held, another goal is running, or `playback_schedule` (`evader_py.guidance.playback`) cannot build the trajectory. The schedule's top speed and steer limit come from the active rover's URDF on latched `/ugv/robot_description` (`evader_py.estimation.description.rover_drive_limits`: the ArduPilotPlugin wheel and steering command at full stick, times the wheel radius, steer capped at the joint limit). Until that description arrives, or when it has no such controls, every trajectory is rejected. Startup cancels a pending disarm and arms through `/ugv/mavros/cmd/arming`, and fails immediately if `/ugv/mavros` is disconnected. The same arm runs when throttle sits in the trim dead zone and steering is held full right: the sim rover has stick arming disabled, so the server sends the command. The left corner does not disarm. It plays each segment as latched `/ugv/drive_ff` (`RoverDriveCommand`). Tear-down publishes neutral drive, then disarms after `disarm_delay_s` unless a new goal is accepted first. A low battery on either vehicle aborts the goal.
 
 There is no mission node. Goal clients are the runner and the operator console; the policy for each action lives in its goal server ([`src/evader_guidance/README.md`](src/evader_guidance/README.md#vehicle-policies)).
 
@@ -101,9 +100,9 @@ On goal accept it waits for CONNECT (UAV mavros connected and a local pose), the
 
 `/uav/flight_phase` is latched `FlightPhase`. `mode` is the setpoint primitive. `phase` is the goal's own name. Hover streams `mode=pose` with `phase` `GOTO`, then `HOLD`, and the pose in `target`. Follow streams `mode=follow` with `phase` `FOLLOW`. Connect, arm, takeoff, land, and tear-down stream `mode=idle`. The setpoint controller reads `mode`.
 
-It subscribes to `/ugv/track_status` and to `/uav/mavros/battery` and `/ugv/mavros/battery`. A lost track is recorded on the action feedback and the goal continues. A finite battery percentage below `battery_low_fraction` aborts the goal and lands if the quad is armed in GUIDED. The same land runs when no goal is active. `companion.yaml` sets the fraction to 0.2 (MAVROS `BatteryState.percentage`, 0..1); no fraction is measured. A missing or negative percentage is not low.
+It subscribes to `/ugv/track_status` and to `/uav/mavros/battery` and `/ugv/mavros/battery`. A lost track is recorded on the action feedback and the goal continues. `FollowRover` feedback also carries the latest `TrackStatus` state in `track_state`. A finite battery percentage below `battery_low_fraction` aborts the goal and lands if the quad is armed in GUIDED. The same land runs when no goal is active. `companion.yaml` sets the fraction to 0.2 (MAVROS `BatteryState.percentage`, 0..1); no fraction is measured. A missing or negative percentage is not low.
 
-It subscribes to `/operator/uav_control_latch`. A goal is rejected while the operator holds that latch or while another goal is running. If the operator asserts the latch during a goal, the goal is preempted: the server publishes `idle` and deactivates the controller and does not land.
+It subscribes to `/operator/uav_control_latch`. A goal is rejected while the operator holds that latch or while another goal is running. If the operator asserts the latch during a goal, the goal is preempted: the server publishes `idle` and deactivates the controller and does not land. Asserting it with no goal running while a finished goal's hold is streaming does the same.
 
 Both goal servers publish `diagnostic_msgs/DiagnosticArray` on `/diagnostics` once a second. The status name is `<fully qualified node>: goal` (`/uav/goal_server: goal`), the same form MAVROS `diagnostic_updater` uses. The hardware id is that vehicle's MAVROS UAS id (`uas:///uas1` for the quad, `uas:///uas2` for the rover). MAVROS runs with `diagnostic_updater.use_fqn`, so its statuses are `/uav/mavros: MAVROS UAS` and `/ugv/mavros: MAVROS UAS`. Values include `connected`, `goal_status` (the active goal's name: `HoverAt`, `FollowRover`, or `DriveTrajectory`, otherwise `idle`), and `goal_phase` (quad: `CONNECT`, `ARM`, `TAKEOFF`, `GOTO`, `HOLD`, `FOLLOW`, or `idle`; rover: `DRIVE` or `idle`).
 

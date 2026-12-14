@@ -13,9 +13,8 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 GOAL_WAIT_S = 180.0
-LAND_LIMIT_S = 240.0
-TAKEOFF_Z_M = 1.5
-TAKEOFF_CLIMB_S = 30.0
+UAV_GOAL_DIAGNOSTIC = "/uav/goal_server: goal"
+FOLLOW_ARMED_PHASES = ("TAKEOFF", "FOLLOW")
 CLOCK_START_S = 30.0
 TRACK_ACQUIRING = 0
 TRACK_LOCKED = 1
@@ -112,7 +111,7 @@ def close_node(executor: Any, node: Any) -> None:
 
 
 class LockHold:
-    """Track whether ``/ugv/track_status`` holds ``LOCKED`` without dropping to ``LOST``."""
+    """Track whether ``FollowRover`` feedback ``track_state`` holds ``LOCKED`` without dropping to ``LOST``."""
 
     def __init__(self) -> None:
         """Initialize lock-hold state."""
@@ -164,26 +163,23 @@ class LockHold:
 
 
 class Flight:
-    """Monitor ``FollowRover`` action + ``/uav/mavros/state`` and ``/uav/mavros/extended_state``."""
+    """Goal clients, ``FollowRover`` feedback, and the quad goal server's ``/diagnostics`` phase."""
 
-    def __init__(self, node: Any, duration_s: float = 240.0) -> None:
-        """Initialize FollowRover action client and MAVROS/track subscriptions."""
+    def __init__(self, node: Any) -> None:
+        """Initialize the action clients and subscriptions."""
         from action_msgs.msg import GoalStatus
+        from diagnostic_msgs.msg import DiagnosticArray
         from geometry_msgs.msg import PoseStamped
-        from mavros_msgs.msg import ExtendedState, State
+        from mavros_msgs.msg import State
         from rclpy.action import ActionClient
 
         from evader_interfaces.action import DriveTrajectory, FollowRover, HoverAt
-        from evader_interfaces.msg import FlightPhase, TrackStatus
-        from evader_msg_io import PHASE
 
         self.node = node
-        self.duration_s = float(duration_s)
         self.connected = False
-        self.armed = False
-        self.mode = ""
-        self.landed_state = 0
-        self.rover_armed = False
+        self.follow_phase = ""
+        self.uav_goal_phase = ""
+        self.uav_goal_phase_s = -1.0
         self.goal_active = False
         self.done = False
         self.goal_status: int | None = None
@@ -194,7 +190,6 @@ class Flight:
         self._DriveTrajectory = DriveTrajectory
         self._PoseStamped = PoseStamped
         self.uav_pose: Any = None
-        self.flight_phase = ""
         self._goal_handle: Any = None
 
         self._drive_handle: Any = None
@@ -227,42 +222,44 @@ class Flight:
         self._client = ActionClient(node, FollowRover, "/uav/goal_server/follow_rover")
         self._hover_client = ActionClient(node, HoverAt, "/uav/goal_server/hover_at")
         node.create_subscription(State, "/uav/mavros/state", self._on_uav_state, 10)
-        node.create_subscription(ExtendedState, "/uav/mavros/extended_state", self._on_ext, 10)
         node.create_subscription(
             PoseStamped,
             "/uav/mavros/local_position/pose",
             self._on_uav_pose,
             qos_profile_sensor_data,
         )
-        node.create_subscription(State, "/ugv/mavros/state", self._on_ugv_state, 10)
-        node.create_subscription(TrackStatus, "/ugv/track_status", self._on_track, 10)
-        node.create_subscription(FlightPhase, "/uav/flight_phase", self._on_phase, PHASE)
+        node.create_subscription(DiagnosticArray, "/diagnostics", self._on_diagnostics, 10)
 
     def _on_uav_state(self, msg: Any) -> None:
         self.connected = bool(msg.connected)
-        self.armed = bool(msg.armed)
-        self.mode = str(msg.mode)
-
-    def _on_ext(self, msg: Any) -> None:
-        self.landed_state = int(msg.landed_state)
 
     def _on_uav_pose(self, msg: Any) -> None:
         self.uav_pose = msg
 
-    def _on_ugv_state(self, msg: Any) -> None:
-        self.rover_armed = bool(msg.armed)
+    def _on_diagnostics(self, msg: Any) -> None:
+        for status in msg.status:
+            if status.name != UAV_GOAL_DIAGNOSTIC:
+                continue
+            for kv in status.values:
+                if kv.key == "goal_phase":
+                    self.uav_goal_phase = str(kv.value)
+                    self.uav_goal_phase_s = clock_s(self.node)
 
-    def _on_track(self, msg: Any) -> None:
-        self.lock.observe(int(msg.state))
+    def _on_follow_feedback(self, msg: Any) -> None:
+        self.follow_phase = str(msg.feedback.phase)
+        self.lock.observe(int(msg.feedback.track_state))
 
-    def _on_phase(self, msg: Any) -> None:
-        self.flight_phase = str(msg.phase)
-
-    def start(self, timeout_s: float = 30.0) -> bool:
-        """Send ``FollowRover`` goal and wait for acceptance."""
+    def start(self, duration_s: float = 0.0, timeout_s: float = 30.0) -> bool:
+        """Send ``FollowRover`` and wait for acceptance. ``duration_s`` 0 follows until canceled."""
         if not self._client.wait_for_server(timeout_sec=timeout_s):
             return False
-        fut = self._client.send_goal_async(self._FollowRover.Goal(duration_s=self.duration_s))
+        self.follow_phase = ""
+        self.done = False
+        self.goal_status = None
+        fut = self._client.send_goal_async(
+            self._FollowRover.Goal(duration_s=float(duration_s)),
+            feedback_callback=self._on_follow_feedback,
+        )
         if not wait_clock(self.node, fut.done, timeout_s):
             return False
         gh = fut.result()
@@ -304,6 +301,8 @@ class Flight:
         target.pose.orientation.z = float(orientation.z)
         target.pose.orientation.w = float(orientation.w)
         goal = self._HoverAt.Goal(target=target, hold_s=float(hold_s))
+        self.done = False
+        self.goal_status = None
         fut = self._hover_client.send_goal_async(goal)
         if not wait_clock(self.node, fut.done, timeout_s):
             return False
@@ -312,7 +311,6 @@ class Flight:
             return False
         self._goal_handle = gh
         self.goal_active = True
-        self.done = False
         res_fut = gh.get_result_async()
         res_fut.add_done_callback(self._on_result)
         return True
@@ -333,6 +331,8 @@ class Flight:
         goal.y = [float(value) for value in y]
         goal.v = [float(value) for value in v]
         goal.initial_course_rad = float(initial_course_rad)
+        self.drive_done = False
+        self.drive_status = None
         fut = self._drive_client.send_goal_async(goal)
         if not wait_clock(self.node, fut.done, timeout_s):
             return False
@@ -340,7 +340,6 @@ class Flight:
         if gh is None or not gh.accepted:
             return False
         self._drive_handle = gh
-        self.drive_done = False
         gh.get_result_async().add_done_callback(self._on_drive_result)
         return True
 
@@ -355,10 +354,22 @@ class Flight:
         """True when the drive result is ``STATUS_SUCCEEDED``."""
         return self.drive_status == int(self._GoalStatus.STATUS_SUCCEEDED)
 
-    def cancel_goals(self) -> None:
-        """Cancel the active follow, hover, and drive goals. The servers keep the vehicles."""
+    @property
+    def has_drive(self) -> bool:
+        """True once a ``DriveTrajectory`` goal has been accepted."""
+        return self._drive_handle is not None
+
+    def drive_canceled(self) -> bool:
+        """True when the drive result is ``STATUS_CANCELED``."""
+        return self.drive_status == int(self._GoalStatus.STATUS_CANCELED)
+
+    def cancel_uav(self) -> None:
+        """Cancel the active follow or hover goal. The server keeps the quad."""
         if self._goal_handle is not None and self.goal_active:
             self._goal_handle.cancel_goal_async()
+
+    def cancel_drive(self) -> None:
+        """Cancel the active drive goal. The server keeps the rover."""
         if self._drive_handle is not None and not self.drive_done:
             self._drive_handle.cancel_goal_async()
 
@@ -371,25 +382,8 @@ class Flight:
 
 
 def arm_start(flight: Flight, timeout_s: float = 120.0) -> bool:
-    """Wait until the quad is connected and armed."""
-    return wait_clock(flight.node, lambda: flight.connected and flight.armed, timeout_s)
-
-
-def wait_disarm(flight: Flight, limit_s: float = LAND_LIMIT_S) -> bool:
-    """Wait until the quad disarms."""
-    return wait_clock(flight.node, lambda: not flight.armed, limit_s)
-
-
-def enu_drive(
-    pose: dict[str, float],
-    trajectory: Sequence[Sequence[float]],
-    speed_mps: float,
-    distance_m: float = 4.0,
-) -> tuple[list[float], list[float], list[float], float]:
-    """Map north/east samples to a DriveTrajectory in ENU. See ``evader_py.goals.enu_drive``."""
-    from evader_py.goals import enu_drive as _enu_drive
-
-    return _enu_drive(pose, trajectory, speed_mps, distance_m)
+    """Wait until ``FollowRover`` feedback reports a phase that follows arming."""
+    return wait_clock(flight.node, lambda: flight.follow_phase in FOLLOW_ARMED_PHASES, timeout_s)
 
 
 def wait_companion_health(

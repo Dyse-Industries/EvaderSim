@@ -9,8 +9,12 @@ import pytest
 
 from evader_py.goals import SWEEP_SIZES, SWEEP_SPEEDS, GoalBuilder
 from evader_py.scenario import Scenario
-from evader_py.vehicles.rover import RoverParams
-from evadersim_py.drive_check import drive_fault, scenario_drive_faults, schedule_basis
+from evadersim_py.drive_check import (
+    drive_fault,
+    rover_playback_params,
+    scenario_drive_faults,
+    schedule_basis,
+)
 from evadersim_py.scenario_orchestrator import run_sweep, run_test
 
 POSE = {"n": 3.0, "e": 0.0, "yaw_deg": 0.0}
@@ -20,7 +24,7 @@ def _fault(shape: str, size: str, speed: str, seed: int, yaw: float) -> str | No
     pose = {"n": 3.0, "e": 0.0, "yaw_deg": yaw}
     goals = GoalBuilder.guidance(shape, size, speed, pose=pose, seed=seed)
     content = next(goal["content"] for goal in goals if goal["name"] == "drive_path")
-    return drive_fault(pose, content)
+    return drive_fault(pose, content, rover_playback_params("evadersim_rover"))
 
 
 def _track(shape: str, size: str, speed: str, seed: int = 0, yaw: float = 0.0) -> Scenario:
@@ -79,20 +83,17 @@ def test_latch_leg_is_playable() -> None:
     assert scenario_drive_faults(scenario) == []
 
 
-def test_heavy_schedule_uses_the_nominal_wheelbase() -> None:
-    """The goal server schedules with RoverParams. The heavy platform wheelbase is longer.
-
-    The server has no rover input, so a heavy sweep gets the nominal stick schedule.
-    """
+def test_schedule_limits_follow_the_rover_urdf() -> None:
+    """Each rover schedules with the speed and steer its URDF actuator mapping gives."""
     nominal = schedule_basis("evadersim_rover")
     heavy = schedule_basis("evadersim_rover_heavy")
-    assert (
-        nominal["schedule_wheelbase_m"]
-        == heavy["schedule_wheelbase_m"]
-        == RoverParams().wheelbase_m
+    # 0.5 * 100 rad/s * 0.085 m and 0.5 * 1.04 rad (under the 0.6 rad joint limit).
+    assert nominal == pytest.approx(
+        {"schedule_top_speed_mps": 4.25, "schedule_max_steer_rad": 0.52}
     )
-    assert nominal["schedule_wheelbase_m"] == pytest.approx(nominal["platform_wheelbase_m"])
-    assert heavy["platform_wheelbase_m"] > heavy["schedule_wheelbase_m"]
+    # 0.5 * 50 rad/s * 0.09 m and 0.5 * 0.7 rad.
+    assert heavy == pytest.approx({"schedule_top_speed_mps": 2.25, "schedule_max_steer_rad": 0.35})
+    assert schedule_basis("") == nominal
 
 
 def test_bad_speed_skips_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -123,7 +124,7 @@ def test_bad_speed_skips_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert "positive" in run["error"]
     check = json.loads(runs[0].with_name("drive_check.json").read_text(encoding="utf-8"))
     assert check["faults"]
-    assert check["schedule_wheelbase_m"] == RoverParams().wheelbase_m
+    assert check["schedule_top_speed_mps"] == pytest.approx(4.25)
 
 
 def test_dry_run_keeps_a_triangle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

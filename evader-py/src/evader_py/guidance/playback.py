@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from evader_py.estimation.description import rover_drive_limits
 from evader_py.vehicles.rover import RoverParams
 
 
@@ -37,6 +38,12 @@ def _wrap_pi(angle: float) -> float:
 
 def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
+
+
+def playback_params(urdf: str) -> RoverParams:
+    """``RoverParams`` with the top speed and steer limit of the rover that ``urdf`` describes."""
+    top_speed_mps, max_steer_rad = rover_drive_limits(urdf)
+    return replace(RoverParams(), top_speed_mps=top_speed_mps, max_steer_rad=max_steer_rad)
 
 
 def playback_schedule(

@@ -2,6 +2,7 @@
 # sim (evader:gazebo) is Gazebo, both SITL binaries, truth, controls, and serial 0.
 # companion (evader:ros) shares that network and runs the companion launch.
 # test (evader:ros, profile test) runs one procedure. notebook uses evader:py.
+# Every service imports evader-py and evadersim-py editable from the /src mounts.
 
 name: sim
 
@@ -11,7 +12,7 @@ x-run: &run
   EVADER_ORCHESTRATOR_RUN_ID: ${EVADER_ORCHESTRATOR_RUN_ID:-}
 
 x-gz: &gz
-  EVADER_GZ_WORLD_FILE: ${EVADER_ORCHESTRATOR_WORLD_FILE:-/opt/evadersim/assets/worlds/air_ground.sdf}
+  EVADER_GZ_WORLD_FILE: ${EVADER_ORCHESTRATOR_WORLD_FILE:-/src/evadersim-py/src/evadersim_py/assets/worlds/air_ground.sdf}
   EVADER_GZ_WORLD_NAME: ${EVADER_ORCHESTRATOR_WORLD_NAME:-air_ground}
   EVADER_GZ_WORLD_LIGHTING: ${EVADER_ORCHESTRATOR_WORLD_LIGHTING:-}
   EVADER_GZ_ROVER_NORTH: ${EVADER_ORCHESTRATOR_ROVER_NORTH:-3}
@@ -22,6 +23,8 @@ x-gz: &gz
   GZ_PARTITION: evader
 
 x-ros-env: &ros-env
+  EVADER_ROS_PROC_ID: ${EVADER_ORCHESTRATOR_PROC_ID:-sim}
+  EVADER_ROS_RUN_ID: ${EVADER_ORCHESTRATOR_RUN_ID:-}
   EVADER_ROS_BAG_DIR: ${EVADER_ORCHESTRATOR_BAG_DIR:-}
   EVADER_ROS_RECORD: ${EVADER_ORCHESTRATOR_RECORD:-true}
   EVADER_ROS_ROVER_MODEL: ${EVADER_ORCHESTRATOR_ROVER_MODEL:-}
@@ -47,7 +50,9 @@ services:
     ipc: shareable
     init: true
     ports: ["127.0.0.1:8090:8090", "127.0.0.1:8765:8765"]
-    volumes: ["./results:/sim/results"]
+    volumes:
+      - "./evadersim-py:/src/evadersim-py:ro"
+      - "./results:/sim/results"
     environment:
       <<: [*run, *gz]
     command: ["python", "-m", "evadersim_py.gz.stack"]
@@ -68,8 +73,14 @@ services:
     ipc: service:sim
     depends_on:
       sim: { condition: service_healthy }
+    # ros2 launch exits at once on SIGTERM; SIGINT runs its shutdown, which closes the bag.
+    # The grace period outlasts the launch's 60 s recorder window.
+    stop_signal: SIGINT
+    stop_grace_period: 90s
     volumes:
       - "../ros/src:/ws/src:ro"
+      - "../evader-py:/src/evader-py:ro"
+      - "./evadersim-py:/src/evadersim-py:ro"
       - "./results:/sim/results"
     environment:
       <<: [*run, *ros-env]
@@ -95,12 +106,15 @@ services:
     depends_on:
       sim: { condition: service_healthy }
       companion: { condition: service_healthy }
-    volumes: ["./results:/sim/results"]
+    volumes:
+      - "../evader-py:/src/evader-py:ro"
+      - "./evadersim-py:/src/evadersim-py:ro"
+      - "./results:/sim/results"
     environment:
       <<: *run
       ROS_DOMAIN_ID: "11"
       FASTDDS_BUILTIN_TRANSPORTS: UDPv4
-    command: ["python", "-m", "evadersim_py.scenario_runner"]
+    command: ["python3", "-m", "evadersim_py.scenario_runner"]
 
   notebook:
     image: evader:py
@@ -111,7 +125,12 @@ services:
       target: notebook
     user: "${USER_UID:-1000}:${USER_GID:-1000}"
     ports: ["127.0.0.1:8888:8888"]
-    volumes: ["../analysis/notebooks:/workspace/analysis/notebooks"]
+    volumes:
+      - "../analysis/notebooks:/workspace/analysis/notebooks"
+      - "./results:/workspace/sim/results:ro"
+      - "../evader-py:/src/evader-py:ro"
+      - "./evadersim-py:/src/evadersim-py:ro"
+      - "../ros/src:/ws/src:ro"
     working_dir: /workspace
     read_only: true
     tmpfs: ["/tmp"]

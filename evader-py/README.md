@@ -1,6 +1,6 @@
 # evader-py
 
-Import name: `evader_py`. **Flight and analysis algorithms** for the companion: beacon detection math, rover EKF, follow guidance, and host bag tools. No module here imports ROS or Gazebo. The ROS nodes import this package, so the sim and the field run the same code. The image installs this package. A node edit under `ros/src` is picked up from the `/ws/src` mount when that process starts again, and an edit here waits for the next image build.
+Import name: `evader_py`. **Flight and analysis algorithms** for the companion: beacon detection math, rover EKF, follow guidance, and host bag tools. No module here imports ROS or Gazebo. The ROS nodes import this package, so the sim and the field run the same code. The images install this package editable from the `/src` mount, so an edit here, like a node edit under `ros/src`, is picked up when that process starts again.
 
 The other Python package, [`evadersim-py`](../sim/evadersim-py/README.md) (`evadersim_py`), is **sim-only harness** (SITL procedures, truth/estimate recorders, Gazebo helpers). It drives and records a run; it does not implement the filter or guidance the vehicle flies. Prefer this package for anything that should ship on the Pi.
 
@@ -47,12 +47,8 @@ Host-side plants. The companion filter still steps `estimation.car_dynamics`.
 | `host.plant.quad` | Host quad plant ([`quad.ipynb`](../analysis/notebooks/quad.ipynb)) |
 | `host.stats.consistency` | NEES, NIS, chi-square bands (statistics, not pass lines) |
 | `host.stats.tracking` | Viewing-setpoint error after a position loop |
-| `host.stats.param_stats` | Pool bags into one analysis folder |
 | `host.scenario` | Multi-seed runner and offline 3D replay page |
 | `host.analyze` | One bag → structured `runs/<stamp>/` replay folder; finds a sim run folder's bag and truth |
-| `host.pool` | Pooling by `group_id` into `groups/<id>/`, `run_placement.json`, sampling distributions |
-| `host.sample` | Latin hypercube draws from the pooled distributions, replayed into `groups/<id>/mc/` |
-| `host.grade` | Grade the draws against truth into `groups/<id>/grade/verdict.json` |
 | `host.prune` | Bags that fail the analyze topic gate; runs with an old manifest schema |
 
 ## Install
@@ -75,22 +71,16 @@ The formatter and the style check are host tools. Python versions and style rule
 
 ## The evader command
 
-`pip install -e "./evader-py[analyze]"` puts `evader` on the path (`python -m evader_py` is the same). It reads bags and result folders and never starts the sim; `evadersim` calls it through the analysis container (`evader-py/docker/Dockerfile`). `--root` is an analysis root: `runs/<stamp>/` per analyzed bag, `groups/<group_id>/` per group of runs with the same model, environment and software hashes.
+`pip install -e "./evader-py[analyze]"` puts `evader` on the path (`python -m evader_py` is the same). It reads bags and result folders and never starts the sim; `evadersim` calls it through the analysis container (`evader-py/docker/Dockerfile`). `--root` is an analysis root: `runs/<stamp>/` per analyzed bag.
 
 ```bash
 evader analyze (--root DIR | --out DIR) --run RUN_DIR [--stamp STAMP] [--params PATH]
-evader score --root DIR [--draws 20] [--seed 0] [--world ideal|realistic] [--jobs N]
-evader pool --root DIR          # score's steps one at a time: pool, sample, grade
-evader sample --root DIR [--draws N] [--seed N] [--world W] [--jobs N]
-evader grade --root DIR
 evader design CONFIG.json --out DIR [--jobs N]
 evader scenario --profile slalom --runs 20 --out DIR [--replay]
 evader scenario-page FOLDER
 evader prune bags --results DIR [--open] [--yes]   # dry run without --yes
 evader prune stale --root DIR [--yes]
 ```
-
-`score` is pool, then sample, then grade, over every valid folder in `runs/`.
 
 ## Tests
 

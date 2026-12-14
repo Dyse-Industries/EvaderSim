@@ -151,25 +151,3 @@ def rc_mapping_from_descriptor(desc: dict) -> tuple[RcChannel, RcChannel, bool]:
         int(t["min_pwm"]), int(t["trim_pwm"]), int(t["max_pwm"]), int(t["deadzone_pwm"])
     )
     return steer, throttle, bool(p["steering_reversed_when_reversing"])
-
-
-def save_rc_mapping(path: object, **kwargs: object) -> dict:
-    """Write ``models/rc_mapping.json`` to ``path``."""
-    from pathlib import Path
-
-    from evader_py.host.descriptors import write_descriptor
-
-    desc = rc_mapping_descriptor(**kwargs)  # type: ignore[arg-type]
-    write_descriptor(desc, Path(path))
-    return desc
-
-
-def load_rc_mapping(path: object) -> tuple[RcChannel, RcChannel, bool, dict]:
-    """Read and validate ``(steer_ch, throttle_ch, reversed, descriptor)`` from ``models/rc_mapping.json``."""
-    from pathlib import Path
-
-    from evader_py.host.descriptors import read_descriptor
-
-    desc = read_descriptor(Path(path))
-    steer, throttle, rev = rc_mapping_from_descriptor(desc)
-    return steer, throttle, rev, desc

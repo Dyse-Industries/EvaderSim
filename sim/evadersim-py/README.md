@@ -9,7 +9,7 @@ The other Python package, [`evader-py`](../../evader-py/README.md) (`evader_py`)
 evadersim validate smoke|launch|latch|track
 evadersim sweep
 # Inside the test container:
-python -m evadersim_py.scenario_runner
+python3 -m evadersim_py.scenario_runner
 ```
 
 | Module | Role |
@@ -27,4 +27,4 @@ python -m evadersim_py.scenario_runner
 | `gz/world_controls.py` | Pause, play, step, lighting |
 | `gz/spectator_camera.py` | Spectator camera framed on quad and rover |
 
-Worlds, models, and SITL params ship in `src/evadersim_py/assets/` (`params`, `worlds`, `models`). The images expose that directory at `/opt/evadersim/assets`. Compose and CLI: [`../README.md`](../README.md).
+Worlds, models, and SITL params ship in `src/evadersim_py/assets/` (`params`, `worlds`, `models`). The images install the package editable from `/src/evadersim-py`, so that directory is `/src/evadersim-py/src/evadersim_py/assets`. Compose and CLI: [`../README.md`](../README.md).

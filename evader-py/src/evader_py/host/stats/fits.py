@@ -1,12 +1,11 @@
-"""Model parameter fits for post-run analysis (P1) and group pooling (P2).
+"""Model parameter fits for post-run analysis.
 
 Each fit is a value with its standard error, the sample count and the method, so a
 reader can tell a measured parameter from a declared one by reading the result
 files. The fits here need no truth, so the same functions can run on a field bag.
 
-Warnings flag a parameter whose fit is too uncertain (one run) or that varies
-between runs much more than each run's own uncertainty (group). A warning is not
-a verdict: the fit is still written and still pooled.
+Warnings flag a parameter whose fit is too uncertain. A warning is not a verdict:
+the fit is still written.
 """
 
 from __future__ import annotations
@@ -20,9 +19,6 @@ import numpy as np
 # Deliberately loose starting values (person, 2026-12-07: "a generous threshold").
 # One run: warn when the standard error is more than this fraction of the value.
 RELATIVE_STD_WARN = 0.5
-# Group: warn when the between-run spread is more than this many times the
-# median within-run standard error.
-BETWEEN_RUN_SPREAD_WARN = 3.0
 # Contiguous batches for the batch-means standard error. Samples in a run are
 # correlated in time, so the plain std / sqrt(n) would understate the error.
 N_BATCHES = 10
@@ -118,64 +114,3 @@ def fit_estimator(estimates: Iterable[dict[str, Any]]) -> dict[str, dict[str, An
 def fit_block(fits: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """The ``fit`` and ``fit_warnings`` keys for a ``stats/models/<name>.json`` file."""
     return {"fit": fits, "fit_warnings": run_warnings(fits)}
-
-
-def pool_fits(run_docs: Sequence[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
-    """Pool each fitted parameter across runs with inverse-variance weights.
-
-    ``run_docs`` are ``(run_id, stats doc)`` pairs. Returns ``fit`` (pooled value,
-    its standard error, between-run spread, median within-run error, per-run
-    values) and ``fit_warnings`` for parameters whose between-run spread is much
-    larger than each run's own error.
-    """
-    by_param: dict[str, dict[str, dict[str, Any]]] = {}
-    for rid, doc in run_docs:
-        for name, fit in (doc.get("fit") or {}).items():
-            by_param.setdefault(name, {})[rid] = fit
-
-    pooled: dict[str, Any] = {}
-    warnings: list[dict[str, Any]] = []
-    for name, runs in sorted(by_param.items()):
-        values = np.array([float(f["value"]) for f in runs.values()])
-        stds = np.array([float(f["std"]) for f in runs.values()])
-        entry: dict[str, Any] = {
-            "n_runs": len(runs),
-            "between_run_std": float(np.std(values, ddof=1)) if len(runs) > 1 else None,
-            "median_within_run_std": float(np.median(stds)),
-            "runs": {
-                rid: {"value": f["value"], "std": f["std"]} for rid, f in sorted(runs.items())
-            },
-        }
-        if np.all(stds > 0.0):
-            weights = 1.0 / stds**2
-            entry["value"] = float(np.sum(weights * values) / np.sum(weights))
-            entry["std"] = float(1.0 / math.sqrt(float(np.sum(weights))))
-            entry["method"] = "inverse-variance weighted mean"
-        else:
-            entry["value"] = float(np.mean(values))
-            entry["std"] = None
-            entry["method"] = "plain mean (a run has zero standard error)"
-        spread = entry["between_run_std"]
-        within = entry["median_within_run_std"]
-        if spread is not None and spread > BETWEEN_RUN_SPREAD_WARN * within:
-            warnings.append(
-                {
-                    "param": name,
-                    "kind": "high_between_run_variance",
-                    "between_run_std": spread,
-                    "median_within_run_std": within,
-                    "threshold_ratio": BETWEEN_RUN_SPREAD_WARN,
-                }
-            )
-        pooled[name] = entry
-    return {"fit": pooled, "fit_warnings": warnings}
-
-
-def fit_placement_inputs(name: str, pooled: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Per-run fitted values keyed for ``run_placement.json``, one entry per parameter."""
-    return {
-        f"models.{name}.fit.{param}": {
-            "runs": {rid: run["value"] for rid, run in entry["runs"].items()}
-        }
-        for param, entry in pooled.items()
-    }

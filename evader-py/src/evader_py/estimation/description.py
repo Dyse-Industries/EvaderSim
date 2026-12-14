@@ -148,6 +148,61 @@ def rover_rigid_body(text: str) -> tuple[float, float, float, float]:
     return mass, izz, float(front_x[0]), float(abs(rear_x[0]))
 
 
+def _control_peak(control: ET.Element) -> float:
+    """Largest ``|(s + offset) * multiplier|`` over the normalized servo command s in [0, 1]."""
+    multiplier = float(control.findtext("multiplier", "1"))
+    offset = float(control.findtext("offset", "0"))
+    return abs(multiplier) * max(abs(offset), abs(1.0 + offset))
+
+
+def _agreeing(values: list[float], what: str) -> float:
+    if not values:
+        raise ValueError(f"URDF has no {what}")
+    if max(values) - min(values) > 1e-12:
+        raise ValueError(f"{what} disagree: {values}")
+    return values[0]
+
+
+def rover_drive_limits(text: str) -> tuple[float, float]:
+    """Full-command rover speed (m/s) and steer angle (rad) from the ArduPilotPlugin controls.
+
+    A control maps the normalized servo command s in [0, 1] to ``(s + offset) * multiplier``.
+    Speed is the peak of the ``VELOCITY`` wheel controls times that wheel's collision
+    cylinder radius. Steer is the peak of the ``POSITION`` steering controls, capped at the
+    steering joint limit. The torque limit (``cmd_max``) and the autopilot's servo
+    scaling are not modeled.
+    """
+    root = ET.fromstring(text)
+    joints = {joint.get("name"): joint for joint in root.findall("joint")}
+    links = {link.get("name"): link for link in root.findall("link")}
+    speeds: list[float] = []
+    steers: list[float] = []
+    for control in root.iter("control"):
+        name = control.findtext("jointName", "")
+        kind = control.findtext("type", "")
+        joint = joints.get(name)
+        if joint is None:
+            raise ValueError(f"control names joint {name!r}, which the URDF does not have")
+        if kind == "VELOCITY":
+            child = joint.find("child")
+            link = links.get(child.get("link") if child is not None else None)
+            cyl = None if link is None else link.find("collision/geometry/cylinder")
+            if cyl is None or "radius" not in cyl.attrib:
+                raise ValueError(f"{name} drives a link with no collision cylinder radius")
+            speeds.append(_control_peak(control) * float(cyl.attrib["radius"]))
+        elif kind == "POSITION":
+            limit = joint.find("limit")
+            peak = _control_peak(control)
+            if limit is not None:
+                peak = min(
+                    peak, float(limit.get("upper", "inf")), -float(limit.get("lower", "-inf"))
+                )
+            steers.append(peak)
+    return _agreeing(speeds, "wheel VELOCITY controls"), _agreeing(
+        steers, "steering POSITION controls"
+    )
+
+
 def led_disk_radius(text: str) -> float:
     """Visual cylinder radius of led_0. Every led_<i> visual must match it."""
     root = ET.fromstring(text)

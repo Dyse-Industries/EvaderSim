@@ -10,16 +10,15 @@ import pytest
 pytest.importorskip("rclpy")
 
 import rclpy
-from mavros_msgs.msg import RCIn
 from rclpy.action import GoalResponse
 from rclpy.parameter import Parameter
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, String
 
 from evader_guidance.goal_server_base import Outcome, Stop
 from evader_guidance.mavros_core import VehicleMavrosClient
 from evader_guidance.ugv_goal_server import UgvGoalServer
 from evader_interfaces.action import DriveTrajectory
-from evader_py.goals import GoalBuilder, enu_drive
+from evader_py.estimation.description import model_urdf_text
 from evader_py.guidance.playback import playback_schedule
 
 
@@ -75,6 +74,7 @@ class UgvGoalTest(unittest.TestCase):
         node._driving = False
         node._segments = []
         node._index = 0
+        node._on_description(String(data=model_urdf_text("evadersim_rover")))
         node.sleep = self._refuse_sleep
         self.drive: list[tuple[bool, float, float]] = []
         self.disarms: list[bool] = []
@@ -90,6 +90,18 @@ class UgvGoalTest(unittest.TestCase):
 
     def _refuse_sleep(self, _seconds: float) -> None:
         raise AssertionError("goal wait slept")
+
+    def test_drive_limits_follow_the_rover_description(self) -> None:
+        """The heavy URDF gives its own limits. A bad description refuses every trajectory."""
+        node = self.node
+        node._on_description(String(data=model_urdf_text("evadersim_rover_heavy")))
+        self.assertAlmostEqual(node._drive_params.top_speed_mps, 2.25)
+        self.assertAlmostEqual(node._drive_params.max_steer_rad, 0.35)
+        node._on_description(String(data="<robot name='x'/>"))
+        self.assertIsNone(node._drive_params)
+        self.assertEqual(
+            node._on_goal(_path((0.0, 0.0, 1.0), (1.0, 0.0, 1.0))), GoalResponse.REJECT
+        )
 
     def test_rejects_a_bad_trajectory_or_battery_limit(self) -> None:
         """Shape, speed, course, and the battery limit each reject before the slot is taken."""
@@ -135,11 +147,10 @@ class UgvGoalTest(unittest.TestCase):
         self.assertTrue(node.is_busy())
 
     def test_operator_latch_preempts_arm_and_a_running_trajectory(self) -> None:
-        """A held latch stops startup before DRIVE, ahead of cancel and a land request."""
+        """A held latch stops startup before DRIVE, ahead of cancel."""
         node = self.node
         goal = _path((0.0, 0.0, 1.0), (10.0, 0.0, 1.0))
         self.assertEqual(node._on_goal(goal), GoalResponse.ACCEPT)
-        self.assertTrue(node.request_land())
         node._on_latch(Bool(data=True))
         cancel = SimpleNamespace(is_cancel_requested=True)
         self.assertEqual(node.poll(cancel), Stop(Outcome.PREEMPT, "operator latch"))
@@ -166,7 +177,7 @@ class UgvGoalTest(unittest.TestCase):
         """Each step holds one segment. The last step finishes, and teardown clears the drive."""
         node = self.node
         node._segments = playback_schedule(
-            [0.0, 10.0, 10.0], [0.0, 0.0, 10.0], [1.0, 1.0, 1.0], 0.0
+            [0.0, 10.0, 10.0], [0.0, 0.0, 10.0], [1.0, 1.0, 1.0], 0.0, node._drive_params
         )
         node._index = 0
         node._seg_t0 = node.now_s()
@@ -228,58 +239,39 @@ class UgvGoalTest(unittest.TestCase):
         goal.is_cancel_requested = True
         self.assertEqual(node.poll(goal), Stop(Outcome.CANCEL, "canceled"))
 
-    def test_a_held_rudder_corner_arms_and_the_left_corner_does_not(self) -> None:
-        """Full right with throttle at trim arms after the hold. Full left does not."""
+    def test_operator_latch_arms_when_healthy_and_disarms_on_release(self) -> None:
+        """Taking the latch arms a connected, healthy rover; releasing it schedules disarm."""
         node = self.node
-        results = node.set_parameters(
-            [
-                Parameter("steer_channel", Parameter.Type.INTEGER, 1),
-                Parameter("throttle_channel", Parameter.Type.INTEGER, 3),
-                Parameter("steer_rc", Parameter.Type.INTEGER_ARRAY, [1000, 1500, 2000, 30]),
-                Parameter("throttle_rc", Parameter.Type.INTEGER_ARRAY, [1000, 1500, 2000, 30]),
-            ]
-        )
-        self.assertTrue(all(item.successful for item in results))
-        node._rc = None
-        calls: list[bool] = []
-        node.ugv.command_arm = lambda value: calls.append(bool(value))
-        _link(node.ugv, connected=True, armed=False)
-        held = _rc(2000, 1500)
-        node._arm_hold_t0 = node.now_s()
-        node._on_rc(held)
-        self.assertEqual(calls, [])
-        node._arm_hold_t0 = node.now_s() - 3.0
-        node._on_rc(held)
-        self.assertEqual(calls, [True])
-        node._on_rc(_rc(1000, 1500))
-        self.assertEqual(calls, [True])
-        self.assertIsNone(node._arm_hold_t0)
-        _link(node.ugv, connected=True, armed=True)
-        node._on_rc(held)
-        self.assertEqual(calls, [True])
+        armed_calls: list[bool] = []
+        scheduled: list[bool] = []
+        orig_cmd_arm = node.ugv.command_arm
+        orig_sched = node._schedule_disarm
+        node.ugv.command_arm = lambda v: armed_calls.append(bool(v))
+        node._schedule_disarm = lambda: scheduled.append(True)
+        try:
+            _link(node.ugv, connected=True, armed=False)
+            node._on_latch(Bool(data=True))
+            self.assertEqual(armed_calls, [True])
+            self.assertEqual(scheduled, [])
 
-    def test_track_rectangle_and_seed0_asterisk_are_accepted(self) -> None:
-        """The default track paths are commands. The shape does not have to be exact."""
+            node._on_latch(Bool(data=False))
+            self.assertEqual(scheduled, [True])
+        finally:
+            node.ugv.command_arm = orig_cmd_arm
+            node._schedule_disarm = orig_sched
+
+    def test_preempt_teardown_resets_without_disarm(self) -> None:
+        """Latch preempt resets drive state and leaves the rover armed for the operator."""
         node = self.node
-        pose = {"n": 3.0, "e": 0.0, "yaw_deg": 0.0}
-        for shape in ("rectangle", "asterisk"):
-            goals = GoalBuilder.guidance(shape, "small", "nominal", pose=pose, seed=0)
-            trajectory = next(
-                goal["content"]["trajectory"] for goal in goals if goal["name"] == "drive_path"
-            )
-            east, north, speeds, course = enu_drive(pose, trajectory, float(trajectory[0][2]))
-            goal = DriveTrajectory.Goal()
-            goal.x, goal.y, goal.v = east, north, speeds
-            goal.initial_course_rad = course
-            with self.subTest(shape=shape):
-                node.release()
-                self.assertEqual(node._on_goal(goal), GoalResponse.ACCEPT)
-                self.assertTrue(node.is_busy())
-
-
-def _rc(steer: int, throttle: int) -> RCIn:
-    msg = RCIn()
-    msg.channels = [0] * 8
-    msg.channels[0] = steer
-    msg.channels[2] = throttle
-    return msg
+        scheduled: list[bool] = []
+        orig_sched = node._schedule_disarm
+        node._schedule_disarm = lambda: scheduled.append(True)
+        try:
+            node._driving = True
+            node._on_latch(Bool(data=True))
+            reason = node._teardown(Outcome.PREEMPT, "operator latch")
+            self.assertEqual(reason, "operator latch")
+            self.assertFalse(node._driving)
+            self.assertEqual(scheduled, [])
+        finally:
+            node._schedule_disarm = orig_sched

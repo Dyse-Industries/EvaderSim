@@ -8,7 +8,8 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-CONTAINER_ASSETS = "/opt/evadersim/assets"
+# The images install this package editable from /src/evadersim-py.
+CONTAINER_ASSETS = "/src/evadersim-py/src/evadersim_py/assets"
 CONTAINER_RESULTS = Path("/sim/results")
 RUN_ID = "EVADER_ORCHESTRATOR_RUN_ID"
 PROC_ID = "EVADER_ORCHESTRATOR_PROC_ID"

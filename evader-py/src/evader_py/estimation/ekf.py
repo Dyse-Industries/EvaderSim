@@ -520,27 +520,3 @@ def estimator_descriptor(  # noqa: PLR0913
     if weights is not None:
         desc["weights"] = dict(weights)
     return desc
-
-
-def save_estimator(path: object, **kwargs: object) -> dict:
-    """Write ``models/estimator.json`` to ``path``."""
-    from pathlib import Path
-
-    from evader_py.host.descriptors import write_descriptor
-
-    desc = estimator_descriptor(**kwargs)  # type: ignore[arg-type]
-    write_descriptor(desc, Path(path))
-    return desc
-
-
-def load_estimator(path: object) -> dict:
-    """Read and validate the ``estimator`` descriptor from ``models/estimator.json``."""
-    from pathlib import Path
-
-    from evader_py.host.descriptors import read_descriptor
-
-    desc = read_descriptor(Path(path))
-    p = desc["params"]
-    _ = float(p["process_dt_s"])
-    _ = float(p["association"]["gate_px"])
-    return desc
