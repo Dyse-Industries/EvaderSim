@@ -24,9 +24,14 @@ from std_msgs.msg import String
 from evader_guidance.goal_server_base import GoalServerBase as _Base
 from evader_guidance.goal_server_base import Outcome, Step, Stop, finish_action
 from evader_guidance.mavros_core import VehicleMavrosClient
+from evader_guidance.ugv_controller import Ros2UgvController
 from evader_interfaces.action import DriveTrajectory
-from evader_interfaces.msg import RoverDriveCommand
-from evader_py.guidance.playback import DriveSegment, playback_params, playback_schedule
+from evader_py.guidance.playback import (
+    DriveSegment,
+    active_segment,
+    playback_params,
+    playback_schedule,
+)
 from evader_py.vehicles.rover import RoverParams
 
 _LATCH = QoSProfile(
@@ -70,10 +75,9 @@ class UgvGoalServer(_Base):
             callback_group=cb,
         )
         self._batteries = [("uav", self.uav), ("ugv", self.ugv)]
-        self._pub = self.create_publisher(RoverDriveCommand, "/ugv/drive_ff", _LATCH)
+        self.controller = Ros2UgvController(self)
         self._segments: list[DriveSegment] = []
-        self._index = 0
-        self._seg_t0 = 0.0
+        self._t0 = 0.0
         self._disarm_timer = None
         self._disarm_gen = 0
         self._driving = False
@@ -90,7 +94,7 @@ class UgvGoalServer(_Base):
             cancel_callback=lambda _goal: CancelResponse.ACCEPT,
             callback_group=cb,
         )
-        self._publish(False, 0.0, 0.0)
+        self.controller.publish(False, 0.0, 0.0)
         why = self.apply_battery_fraction()
         if why:
             self.get_logger().warning(f"{why}; goals are rejected until it is set")
@@ -112,7 +116,7 @@ class UgvGoalServer(_Base):
     def reset(self) -> None:
         """Return to a clean, neutral drive state and cancel any pending disarm."""
         self._driving = False
-        self._publish(False, 0.0, 0.0)
+        self.controller.publish(False, 0.0, 0.0)
         self._disarm_gen += 1
         self._cancel_disarm_timer()
 
@@ -189,12 +193,10 @@ class UgvGoalServer(_Base):
             goal.abort()
             self.release()
             return result
-        self._index = 0
-        self._seg_t0 = 0.0
         stop = self.run(
             goal,
             startup=self._startup,
-            step=self._step,
+            step=lambda: self._step(goal),
             teardown=self._teardown,
             feedback=self._feedback,
         )
@@ -222,19 +224,11 @@ class UgvGoalServer(_Base):
                 next_cmd = self.now_s() + 0.5
             self.sleep(0.2)
         self._driving = True
-        self._index = 0
-        self._seg_t0 = self.now_s()
+        self._t0 = self.now_s()
         return None
 
     def _step(self, _goal: Any) -> Step:
-        if self._index >= len(self._segments):
-            return Step(done=True, phase="DRIVE")
-        seg = self._segments[self._index]
-        self._publish(True, seg.steer, seg.throttle)
-        if self.now_s() - self._seg_t0 >= seg.duration_s:
-            self._index += 1
-            self._seg_t0 = self.now_s()
-        done = self._index >= len(self._segments)
+        done = self.controller.step_playback(self._segments, self.now_s() - self._t0)
         return Step(done=done, phase="DRIVE")
 
     def _teardown(self, outcome: Any, reason: str) -> str:
@@ -244,9 +238,9 @@ class UgvGoalServer(_Base):
         return reason
 
     def _feedback(self, goal: Any, _sample: Step) -> None:
-        if self._index >= len(self._segments):
+        seg = active_segment(self._segments, self.now_s() - self._t0)
+        if seg is None:
             return
-        seg = self._segments[self._index]
         goal.publish_feedback(
             DriveTrajectory.Feedback(
                 index=seg.index,
@@ -284,21 +278,11 @@ class UgvGoalServer(_Base):
         if timer is not None:
             timer.cancel()
 
-    def _publish(self, active: bool, steer: float, throttle: float) -> None:
-        msg = RoverDriveCommand()
-        header = getattr(msg, "header", None)
-        if header is not None:
-            header.stamp = self.get_clock().now().to_msg()
-        msg.active = active
-        msg.steer = float(steer)
-        msg.throttle = float(throttle)
-        self._pub.publish(msg)
-
     def destroy_node(self) -> bool:
         """Neutral the drive command and drop a pending disarm before the node exits."""
         self._cancel_disarm_timer()
         with contextlib.suppress(Exception):
-            self._publish(False, 0.0, 0.0)
+            self.controller.publish(False, 0.0, 0.0)
         return super().destroy_node()
 
 

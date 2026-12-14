@@ -101,7 +101,7 @@ COPY ros/src/evader_description/models /opt/evader/share/evader_description/mode
 
 # The sim runs only evadersim_py.gz. Editable from /src, like the ROS image; compose mounts
 # the host tree there, so assets resolve under /src/evadersim-py.
-COPY sim/evadersim-py /src/evadersim-py
+COPY evadersim-py /src/evadersim-py
 RUN chmod -R a+rX /src \
  && pip install --no-cache-dir -e /src/evadersim-py
 

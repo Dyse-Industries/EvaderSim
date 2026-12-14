@@ -53,7 +53,6 @@ flowchart LR
         UE["ugv_estimator"]
         GS["uav_goal_server"]
         UGS["ugv_goal_server"]
-        SP["uav_setpoint_controller"]
         UI["evader_operator operator console"]
     end
     GZ --> BR --> BD --> UE
@@ -62,7 +61,6 @@ flowchart LR
     MR <--> MG
     MG -- "RC channels" --> UE
     UE -- "/ugv/odom, /ugv/track_status" --> GS
-    UE -- "/ugv/odom, /ugv/track_status" --> SP
     RUNS["test: scenario_runner"] -- "HoverAt, FollowRover, land" --> GS
     RUNS -- "DriveTrajectory" --> UGS
     UI -- "HoverAt, FollowRover, land" --> GS
@@ -70,9 +68,8 @@ flowchart LR
     UI -- "/operator/uav_control_latch" --> GS
     UI -- "/operator/ugv_control_latch" --> UGS
     UI -- "muxed rover RC / UDP 5511" --> GZ
-    GS -- "mode, arm, takeoff, land, lifecycle" --> SP
+    GS -- "GUIDED, arm, takeoff, land, setpoints" --> MU
     GS -- "lifecycle" --> BD
-    SP -- "position and velocity setpoints" --> MU
     MU -- "battery" --> GS
     MG -- "battery" --> GS
     MU -- "battery" --> UGS
@@ -136,7 +133,7 @@ Waits use the sim clock. A clock that does not advance for 30 s of wall time end
 
 Launch, latch, and track also stop at `boot` when the Gazebo world, rover plugin port 9012, or either MAVLink TCP port does not come up, and at `health` when `/companion/health` is not ok within 180 s. An unrecognized goal name stops at `unknown_goal:<name>`. An exception is stored in `error` and the run fails. These three procedures record `rtf`, `sim_span_s`, and `wall_span_s` from `truth.jsonl` over the procedure wall clock. A short or non-positive span stores `rtf_error` and leaves the result unchanged. `MIN_EXPECTED_RTF` sets `rtf_fail` when `rtf` is below that floor, including when `stage` is `done`.
 
-A procedure that omits lighting clears `EVADER_ORCHESTRATOR_WORLD_LIGHTING`, so the next procedure in the same process does not inherit it. Each prepare writes a new directory `results/runs/<id>/`. The bag directory and `truth_<id>.jsonl` use that id. Follow height, coast height, and trail are the setpoint controller's parameters in `ros/src/evader_companion/config/companion.yaml`. The quad model is `evadersim_quad`.
+A procedure that omits lighting clears `EVADER_ORCHESTRATOR_WORLD_LIGHTING`, so the next procedure in the same process does not inherit it. Each prepare writes a new directory `results/runs/<id>/`. The bag directory and `truth_<id>.jsonl` use that id. Follow height, coast height, and trail are `follow.*` on `/uav/goal_server` in `ros/src/evader_companion/config/companion.yaml`. The quad model is `evadersim_quad`.
 
 ### smoke
 

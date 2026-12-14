@@ -51,7 +51,7 @@ services:
     init: true
     ports: ["127.0.0.1:8090:8090", "127.0.0.1:8765:8765"]
     volumes:
-      - "./evadersim-py:/src/evadersim-py:ro"
+      - "../evadersim-py:/src/evadersim-py:ro"
       - "./results:/sim/results"
     environment:
       <<: [*run, *gz]
@@ -80,7 +80,7 @@ services:
     volumes:
       - "../ros/src:/ws/src:ro"
       - "../evader-py:/src/evader-py:ro"
-      - "./evadersim-py:/src/evadersim-py:ro"
+      - "../evadersim-py:/src/evadersim-py:ro"
       - "./results:/sim/results"
     environment:
       <<: [*run, *ros-env]
@@ -108,7 +108,7 @@ services:
       companion: { condition: service_healthy }
     volumes:
       - "../evader-py:/src/evader-py:ro"
-      - "./evadersim-py:/src/evadersim-py:ro"
+      - "../evadersim-py:/src/evadersim-py:ro"
       - "./results:/sim/results"
     environment:
       <<: *run
@@ -129,7 +129,7 @@ services:
       - "../analysis/notebooks:/workspace/analysis/notebooks"
       - "./results:/workspace/sim/results:ro"
       - "../evader-py:/src/evader-py:ro"
-      - "./evadersim-py:/src/evadersim-py:ro"
+      - "../evadersim-py:/src/evadersim-py:ro"
       - "../ros/src:/ws/src:ro"
     working_dir: /workspace
     read_only: true

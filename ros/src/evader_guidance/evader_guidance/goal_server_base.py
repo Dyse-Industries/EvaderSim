@@ -311,7 +311,7 @@ class GoalServerBase(Node):
         goal: object,
         *,
         startup: Callable[[object], Stop | None],
-        step: Callable[[object], Step],
+        step: Callable[[], Step],
         teardown: Callable[[Outcome, str], str],
         feedback: Callable[[object, Step], None],
     ) -> Stop:
@@ -346,14 +346,14 @@ class GoalServerBase(Node):
     def _loop(
         self,
         goal: object,
-        step: Callable[[object], Step],
+        step: Callable[[], Step],
         feedback: Callable[[object, Step], None],
     ) -> Stop:
         while rclpy.ok():
             stop = self.poll(goal)
             if stop is not None:
                 return stop
-            sample = step(goal)
+            sample = step()
             feedback(goal, sample)
             if sample.done:
                 return Stop(Outcome.SUCCESS, "complete")

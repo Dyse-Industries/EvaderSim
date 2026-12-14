@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Quad and rover goal servers, and the quad setpoint controller."""
+"""Quad and rover goal servers."""
 
 from setuptools import setup
 
@@ -16,7 +16,6 @@ setup(
     entry_points={
         "console_scripts": [
             "uav_goal_server = evader_guidance.uav_goal_server:main",
-            "uav_setpoint_controller = evader_guidance.uav_setpoint_controller:main",
             "ugv_goal_server = evader_guidance.ugv_goal_server:main",
         ]
     },

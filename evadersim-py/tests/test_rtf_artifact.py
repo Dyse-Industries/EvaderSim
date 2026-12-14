@@ -10,7 +10,7 @@ from pathlib import Path
 from evadersim_py.scenario_runner import rtf_from_truth
 
 # Host path under sim/; set EVADER_RTF_RUN to a results/runs/<id> directory.
-_DEFAULT_HINT = Path(__file__).resolve().parents[2] / "results"
+_DEFAULT_HINT = Path(__file__).resolve().parents[2] / "sim" / "results"
 
 
 class RtfArtifact(unittest.TestCase):

@@ -102,3 +102,15 @@ def playback_schedule(
     if not segments:
         raise ValueError("trajectory has no positive-length segment")
     return segments
+
+
+def active_segment(segments: Sequence[DriveSegment], t_s: float) -> DriveSegment | None:
+    """The segment playing ``t_s`` seconds after the first one started. None before 0 or past the end."""
+    if not math.isfinite(t_s) or t_s < 0.0:
+        return None
+    end = 0.0
+    for seg in segments:
+        end += seg.duration_s
+        if t_s < end:
+            return seg
+    return None

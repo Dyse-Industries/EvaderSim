@@ -25,7 +25,6 @@ The companion is the software that runs on the quad's Raspberry Pi 5. In the sim
 | static transform per camera mount | from `config/mounts/<config>.yaml` | tf2_ros |
 | `beacon_detector` | `/uav/beacon_detector` | `evader_perception` |
 | `ugv_estimator` | `/ugv/ugv_estimator` | `evader_estimation` |
-| `uav_setpoint_controller` | `/uav/setpoint_controller` | `evader_guidance` |
 | `uav_goal_server` | `/uav/goal_server` | `evader_guidance` |
 | `ugv_goal_server` | `/ugv/goal_server` | `evader_guidance` |
 | `operator_bridge` | process | `evader_operator` (HTTP :8090) |
@@ -46,7 +45,7 @@ Serves http://0.0.0.0:8090/ on the companion (hotspot / `evadersim sim`). Camera
 
 | Instance | Target | Companion component | Plugins |
 | :--- | :--- | :--- | :--- |
-| `/uav/mavros` | system 1 (ArduCopter) | 191 | sys_status, sys_time, command, local_position, imu, setpoint_position, setpoint_velocity, rc_io |
+| `/uav/mavros` | system 1 (ArduCopter) | 191 | sys_status, sys_time, command, local_position, imu, setpoint_position, setpoint_velocity, setpoint_raw, rc_io |
 | `/ugv/mavros` | system 2 (ArduRover) | 192 | sys_status, sys_time, command, setpoint_raw, rc_io |
 
 No `param` plugin: a full PARAM_REQUEST_LIST on connect races SITL baro/INS calibration and floods `unsolicited param value`. Mode-switch labels are `mode_slots` in the operator channel maps.
@@ -94,34 +93,34 @@ There is no mission node. Goal clients are the runner and the operator console; 
 
 ## uav_goal_server
 
-The quad's MAVROS server. One goal at a time. It calls `/uav/mavros` for GUIDED, arm, takeoff, and land. It does not publish setpoints.
+The quad's MAVROS server. One goal at a time. It calls `/uav/mavros` for GUIDED, arm, takeoff, and land, and is the only in-flight publisher of `/uav/mavros/setpoint_position/local` and `/uav/mavros/setpoint_raw/local` (through `UavMavrosClient`).
 
-On goal accept it waits for CONNECT (UAV mavros connected and a local pose), then configures and activates `beacon_detector` and `uav_setpoint_controller` (`lifecycle_msgs` `change_state`). They start Unconfigured. On goal end it publishes `idle` and deactivates them, the controller first. The rover estimator is not in that set: it stays the ordinary node the launch starts.
+On goal accept it waits for CONNECT (UAV mavros connected and a local pose), then configures and activates `beacon_detector` (`lifecycle_msgs` `change_state`). It starts Unconfigured. On goal end it publishes `idle` and deactivates it. The rover estimator is not managed: it stays the ordinary node the launch starts.
 
-`/uav/flight_phase` is latched `FlightPhase`. `mode` is the setpoint primitive. `phase` is the goal's own name. Hover streams `mode=pose` with `phase` `GOTO`, then `HOLD`, and the pose in `target`. Follow streams `mode=follow` with `phase` `FOLLOW`. Connect, arm, takeoff, land, and tear-down stream `mode=idle`. The setpoint controller reads `mode`.
+`/uav/flight_phase` is latched `FlightPhase` status. The operator console reads `phase`, and nothing reads `mode` as a command.
 
 It subscribes to `/ugv/track_status` and to `/uav/mavros/battery` and `/ugv/mavros/battery`. A lost track is recorded on the action feedback and the goal continues. `FollowRover` feedback also carries the latest `TrackStatus` state in `track_state`. A finite battery percentage below `battery_low_fraction` aborts the goal and lands if the quad is armed in GUIDED. The same land runs when no goal is active. `companion.yaml` sets the fraction to 0.2 (MAVROS `BatteryState.percentage`, 0..1); no fraction is measured. A missing or negative percentage is not low.
 
-It subscribes to `/operator/uav_control_latch`. A goal is rejected while the operator holds that latch or while another goal is running. If the operator asserts the latch during a goal, the goal is preempted: the server publishes `idle` and deactivates the controller and does not land. Asserting it with no goal running while a finished goal's hold is streaming does the same.
+It subscribes to `/operator/uav_control_latch`. A goal is rejected while the operator holds that latch or while another goal is running. If the operator asserts the latch during a goal, the goal is preempted: the server publishes `idle` and deactivates the detector and does not land. Asserting it with no goal running while a finished goal's hold is active does the same.
 
 Both goal servers publish `diagnostic_msgs/DiagnosticArray` on `/diagnostics` once a second. The status name is `<fully qualified node>: goal` (`/uav/goal_server: goal`), the same form MAVROS `diagnostic_updater` uses. The hardware id is that vehicle's MAVROS UAS id (`uas:///uas1` for the quad, `uas:///uas2` for the rover). MAVROS runs with `diagnostic_updater.use_fqn`, so its statuses are `/uav/mavros: MAVROS UAS` and `/ugv/mavros: MAVROS UAS`. Values include `connected`, `goal_status` (the active goal's name: `HoverAt`, `FollowRover`, or `DriveTrajectory`, otherwise `idle`), and `goal_phase` (quad: `CONNECT`, `ARM`, `TAKEOFF`, `GOTO`, `HOLD`, `FOLLOW`, or `idle`; rover: `DRIVE` or `idle`).
 
-- `HoverAt`: connect, activate detector/setpoints, GUIDED and arm, take off to the target height, stream `pose` through phase `GOTO` until arrival and `HOLD` for `hold_s`, then keep that pose.
-- `FollowRover`: connect, activate detector/setpoints, arm, take off clear of the ground (`arrive_radius_m`), stream `follow` for `duration_s` (`0` follows until canceled), then hold the last pose. The setpoint controller climbs to the follow height. A lost track is recorded and the goal continues.
+- `HoverAt`: connect, activate the detector, GUIDED and arm, take off to the target height, publish the target pose once per tick (`setpoint_rate_hz`) through `GOTO` until arrival and `HOLD` for `hold_s`. The last pose sent stays the target.
+- `FollowRover`: connect, activate the detector, arm, take off clear of the ground (`TAKEOFF_CLEARANCE_M`), run `evader_py.guidance.spectate.SpectatorController` and send velocity + altitude (`setpoint_raw/local`) while armed in GUIDED for `duration_s` (`0` follows until canceled), then hold the last pose. A lost track is recorded and the goal continues.
 
-A finished or canceled goal leaves the quad hovering when it is airborne and landed when it never took off. The setpoint controller stays active for the hover. An operator-latch preempt publishes `idle` and deactivates the controller and the detector. Only the operator asserts that latch. A low battery, or process exit while the quad is still armed in GUIDED and MAVROS is connected, stops the setpoint stream and then lands. Operator **Cancel** cancels the active goal and does not land. **Hover** ends a running follow first and does not land. **Land** does not wait until the hover point is reached.
+A finished or canceled goal leaves the quad hovering when it is airborne and landed when it never took off. Teardown sends one pose (the last measured pose, unless a hover already reached `HOLD`), after which nothing is published. An operator-latch preempt publishes `idle` and deactivates the detector. Only the operator asserts that latch. A low battery, or process exit while the quad is still armed in GUIDED and MAVROS is connected, lands without publishing a pose. Operator **Cancel** cancels the active goal and does not land. **Hover** ends a running follow first and does not land. **Land** does not wait until the hover point is reached.
 
-## uav_setpoint_controller
+## Setpoints (`UavMavrosClient`, `Ros2UgvController`)
 
-The only publisher of `/uav/mavros/setpoint_position/local` and `/uav/mavros/setpoint_velocity/cmd_vel`. It streams only while active, the quad is armed in GUIDED, and the flight-phase mode asks for it. `pose` repeats the pose at `setpoint_rate_hz`. `follow` runs `evader_py.guidance.viewing_follow` once per `/ugv/odom`. `follow.kff` is 1, so the command at the rover is the rover's velocity. A lost or stale track (`follow.stale_s`, 30.0 s, matching `lost_after_s`) commands zero velocity for the whole gap. `idle` publishes nothing. Follow height, coast height, trail, and the command gains are this node's parameters in `companion.yaml`. A change to those parameters is what the next follow command uses. Coast is stored for a later coast mode. The velocity command uses `follow.height_m`.
+`evader_guidance/mavros_core.py` (`UavMavrosClient`) owns `/uav/mavros/setpoint_position/local` (`send_pose`) and `/uav/mavros/setpoint_raw/local` (`send_vel_alt`, ENU horizontal velocity + altitude + yaw rate). `uav_goal_server` calls `evader_py.guidance.spectate.SpectatorController` on `/ugv/odom` and on the run-loop tick (at most `follow.max_command_rate_hz`). A stale rover estimate (`follow.stale_s`, 30.0 s, matching `lost_after_s`) commands zero horizontal velocity at `follow.height_m`. Follow height, coast height, trail, and gains are `follow.*` on `/uav/goal_server`; a valid `ros2 param set` swaps in a new `SpectatorController` atomically and an invalid one is rejected. `evader_guidance/ugv_controller.py` (`Ros2UgvController`) owns latched `/ugv/drive_ff` and publishes the `DriveSegment` covering elapsed time since `DRIVE` began.
 
 ## Interfaces (`evader_interfaces`)
 
 | Interface | Used by |
 | :--- | :--- |
 | `msg/BeaconObservation` | detector → estimator |
-| `msg/TrackStatus` | estimator → goal server, setpoint controller |
-| `msg/FlightPhase` | goal server → setpoint controller |
+| `msg/TrackStatus` | estimator → goal server |
+| `msg/FlightPhase` | goal server → operator console (status) |
 | `msg/RoverDriveCommand` | rover goal server → operator bridge rover RC mux |
 | `msg/ModelParam` | `/companion/run_stats` (within-run estimands). Also defined for filter calibration on `/ugv/model_param` (not published yet) |
 | `action/HoverAt` | goal server; sent by the runner and the operator console |

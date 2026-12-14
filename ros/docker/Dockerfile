@@ -82,7 +82,7 @@ ENV RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
 
 # Editable installs. /src holds the image's copy; the sim mounts the host tree there.
 COPY evader-py /src/evader-py
-COPY sim/evadersim-py /src/evadersim-py
+COPY evadersim-py /src/evadersim-py
 RUN chmod -R a+rX /src \
  && pip install --no-cache-dir --ignore-installed \
        -e '/src/evader-py[test]' -e /src/evadersim-py 'xacro==2.1.2'

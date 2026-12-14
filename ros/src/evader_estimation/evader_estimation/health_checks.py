@@ -9,7 +9,6 @@ from dataclasses import dataclass, field
 REQUIRED_NODES: tuple[tuple[str, str], ...] = (
     ("beacon_detector", "/uav"),
     ("ugv_estimator", "/ugv"),
-    ("setpoint_controller", "/uav"),
     ("goal_server", "/uav"),
     ("goal_server", "/ugv"),
     ("run_stats", "/companion"),

@@ -10,7 +10,7 @@ import yaml
 from evadersim_py import cli
 from evadersim_py import scenario_orchestrator as runtime
 
-SIM_DIR = Path(__file__).resolve().parents[2]
+SIM_DIR = Path(__file__).resolve().parents[2] / "sim"
 
 
 def _make_sim_dir(tmp_path: Path) -> Path:

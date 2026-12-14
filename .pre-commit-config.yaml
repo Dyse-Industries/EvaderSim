@@ -15,7 +15,7 @@ repos:
         require_serial: true
       - id: package-tests
         name: evader-py + evadersim-py tests
-        entry: .venv/bin/pytest evader-py/tests sim/evadersim-py/tests -q --tb=short -p no:cacheprovider
+        entry: .venv/bin/pytest evader-py/tests evadersim-py/tests -q --tb=short -p no:cacheprovider
         language: system
         pass_filenames: false
         types_or: [python, pyi]

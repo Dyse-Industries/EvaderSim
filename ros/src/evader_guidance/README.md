@@ -1,16 +1,16 @@
 # evader_guidance
 
-Quad and rover goal servers, and the setpoint controller the quad server activates. See [`ros/ARCHITECTURE.md`](../../ARCHITECTURE.md).
+Quad and rover goal servers and their ROS setpoint adapters. See [`ros/ARCHITECTURE.md`](../../ARCHITECTURE.md).
 
 | File | Does |
 | :--- | :--- |
-| `evader_guidance/mavros_core.py` | MAVROS connection, mode, arm, and battery for one vehicle namespace. The quad subclass adds pose, takeoff, and land. |
+| `evader_guidance/mavros_core.py` | MAVROS connection, mode, arm, and battery for one vehicle namespace. The quad subclass adds pose, velocity, takeoff, land, and setpoint publishing (`send_pose`, `send_vel_alt`). |
 | `evader_guidance/goal_server_base.py` | One goal at a time: operator latch, startup, run, teardown. |
-| `evader_guidance/uav_goal_server.py` | `HoverAt` and `FollowRover`. GUIDED, arm, takeoff, land, and lifecycle of the detector and the setpoint controller. |
-| `evader_guidance/ugv_goal_server.py` | `DriveTrajectory` as latched `/ugv/drive_ff`, then a short-delay disarm. Also arms the rudder-arm corner. |
-| `evader_guidance/uav_setpoint_controller.py` | The only publisher of the quad position and velocity setpoints, while a goal has activated it. |
+| `evader_guidance/uav_goal_server.py` | `HoverAt` and `FollowRover`. GUIDED, arm, takeoff, land, detector lifecycle, and quad setpoints via `SpectatorController` + `UavMavrosClient`. |
+| `evader_guidance/ugv_goal_server.py` | `DriveTrajectory` as latched `/ugv/drive_ff`, then a short-delay disarm. |
+| `evader_guidance/ugv_controller.py` | `Ros2UgvController`: latched `/ugv/drive_ff`, one segment per call. |
 
-The goal servers do not publish setpoints. Each publishes `connected`, `goal_status`, and `goal_phase` on `/diagnostics` as `<fully qualified node>: goal`, with the vehicle's MAVROS UAS hardware id. The follow law's parameters, including height, coast, and trail, are `follow.*` on `/uav/setpoint_controller`. The playback schedule is `evader_py.guidance.playback`. `battery_low_fraction` is set in config. A finished goal leaves the quad hovering or landed. A low battery lands it. The UAV operator latch preempts a goal without landing. Only the operator asserts that latch. UI cancel ends the goal and does not land.
+The goal servers are the only setpoint publishers. Each publishes `connected`, `goal_status`, and `goal_phase` on `/diagnostics` as `<fully qualified node>: goal`, with the vehicle's MAVROS UAS hardware id. The follow law's parameters, including height, coast, and trail, are `follow.*` on `/uav/goal_server`. The playback schedule is `evader_py.guidance.playback`. `battery_low_fraction` is set in config. A finished goal leaves the quad hovering or landed. A low battery lands it. The UAV operator latch preempts a goal without landing. Only the operator asserts that latch. UI cancel ends the goal and does not land.
 
 ## Vehicle policies
 

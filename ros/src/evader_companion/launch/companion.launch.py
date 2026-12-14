@@ -281,12 +281,6 @@ SLOTS = {
         "namespace": "ugv",
         "remappings": [],
     },
-    "setpoint_controller": {
-        "package": "evader_guidance",
-        "executable": "uav_setpoint_controller",
-        "namespace": "uav",
-        "remappings": [],
-    },
 }
 
 
@@ -433,12 +427,8 @@ def generate_launch_description() -> LaunchDescription:
         return out
 
     def guidance_nodes(_context: LaunchContext) -> list:
-        """UAV setpoint controller and the quad and rover goal servers.
-
-        Follow height, coast, and trail are the setpoint controller's parameters.
-        """
+        """Quad and rover goal servers."""
         return [
-            slot_node("setpoint_controller", [params]),
             field_node(
                 package="evader_guidance",
                 executable="uav_goal_server",

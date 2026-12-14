@@ -14,13 +14,15 @@ from collections.abc import Callable
 from typing import Any
 
 import rclpy
-from geometry_msgs.msg import PoseStamped
-from mavros_msgs.msg import ExtendedState, State
+from geometry_msgs.msg import PoseStamped, TwistStamped
+from mavros_msgs.msg import ExtendedState, PositionTarget, State
 from mavros_msgs.srv import CommandBool, CommandTOL, MessageInterval, SetMode
 from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import BatteryState
+
+from evader_msg_io import Ros2PosePub
 
 LOCAL_POSITION_NED = 32
 ATTITUDE_QUATERNION = 31
@@ -258,6 +260,7 @@ class UavMavrosClient(VehicleMavrosClient):
             callback_group=callback_group,
         )
         self._pose: PoseStamped | None = None
+        self._velocity: TwistStamped | None = None
         self._rates_set = False
         self._pose_rate_hz = float(pose_rate_hz)
         self._tol_cli = node.create_client(
@@ -266,10 +269,19 @@ class UavMavrosClient(VehicleMavrosClient):
         self._interval_cli = node.create_client(
             MessageInterval, f"{namespace}/set_message_interval", callback_group=callback_group
         )
+        self._pose_pub = Ros2PosePub(node, f"{namespace}/setpoint_position/local")
+        self._raw_pub = node.create_publisher(PositionTarget, f"{namespace}/setpoint_raw/local", 10)
         node.create_subscription(
             PoseStamped,
             f"{namespace}/local_position/pose",
             self._on_pose,
+            qos_profile_sensor_data,
+            callback_group=callback_group,
+        )
+        node.create_subscription(
+            TwistStamped,
+            f"{namespace}/local_position/velocity_local",
+            self._on_velocity,
             qos_profile_sensor_data,
             callback_group=callback_group,
         )
@@ -286,6 +298,11 @@ class UavMavrosClient(VehicleMavrosClient):
         """Latest local pose, or None before the first sample."""
         with self._lock:
             return self._pose
+
+    def velocity(self) -> TwistStamped | None:
+        """Latest local velocity, or None before the first sample."""
+        with self._lock:
+            return self._velocity
 
     def pose_ready(self) -> bool:
         """True once a local pose has arrived."""
@@ -346,9 +363,42 @@ class UavMavrosClient(VehicleMavrosClient):
         """Command LAND and confirm the mode. False when the link is down."""
         return self.set_mode("LAND")
 
+    def send_pose(self, target: PoseStamped) -> None:
+        """Stamp and publish one local pose setpoint. An empty frame is ``map``."""
+        self._pose_pub.publish(
+            self.node.get_clock().now().to_msg(),
+            target.pose,
+            frame_id=target.header.frame_id or "map",
+        )
+
+    def send_vel_alt(self, vx: float, vy: float, z_m: float, yaw_rate: float = 0.0) -> None:
+        """Publish one ENU horizontal-velocity + altitude + yaw-rate setpoint on ``setpoint_raw/local``."""
+        msg = PositionTarget()
+        msg.header.stamp = self.node.get_clock().now().to_msg()
+        msg.header.frame_id = "map"
+        msg.coordinate_frame = PositionTarget.FRAME_LOCAL_NED
+        msg.type_mask = (
+            PositionTarget.IGNORE_PX
+            | PositionTarget.IGNORE_PY
+            | PositionTarget.IGNORE_VZ
+            | PositionTarget.IGNORE_AFX
+            | PositionTarget.IGNORE_AFY
+            | PositionTarget.IGNORE_AFZ
+            | PositionTarget.IGNORE_YAW
+        )
+        msg.position.z = float(z_m)
+        msg.velocity.x = float(vx)
+        msg.velocity.y = float(vy)
+        msg.yaw_rate = float(yaw_rate)
+        self._raw_pub.publish(msg)
+
     def _on_pose(self, msg: PoseStamped) -> None:
         with self._lock:
             self._pose = msg
+
+    def _on_velocity(self, msg: TwistStamped) -> None:
+        with self._lock:
+            self._velocity = msg
 
     def in_air(self) -> bool:
         """Copter reports IN_AIR: its own takeoff has finished, or it is flying."""

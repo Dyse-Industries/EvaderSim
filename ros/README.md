@@ -13,7 +13,7 @@ Each package under `src/` has its own short guide:
 | `src/evader_description/` | Rover and quad URDFs. See [`src/evader_description/README.md`](src/evader_description/README.md) |
 | `src/evader_perception/` | `beacon_detector` and `bore_debug_view`. The solver is `evader_py.estimation.beacon_detector` |
 | `src/evader_estimation/` | `ugv_estimator`: the rover filter on `/ugv/odom`, and `/ugv/track_status` |
-| `src/evader_guidance/` | `uav_goal_server` and `ugv_goal_server`: one goal at a time per vehicle. `uav_setpoint_controller`: sole setpoint publisher |
+| `src/evader_guidance/` | `uav_goal_server` and `ugv_goal_server`: one goal at a time per vehicle; they publish the setpoints |
 | `src/evader_operator/` | Operator console, control latches, and the rover RC mux. See [`src/evader_operator/README.md`](src/evader_operator/README.md) |
 | `docker/Dockerfile` | `companion` target, tagged `evader:ros`: ROS 2 Jazzy base, mavros, mavlink-router (pinned), ros_gz_bridge, the built workspace in `/opt/evader`, and `evader-py` plus `evadersim-py` installed editable from `/src` into the system Python |
 | `compose.yaml` | `companion` for the field; see [`../documentation/compose.md`](../documentation/compose.md) |

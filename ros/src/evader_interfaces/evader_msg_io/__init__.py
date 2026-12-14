@@ -28,7 +28,7 @@ from rclpy.time import Time as RclTime
 from tf2_ros import TransformBroadcaster
 
 from evader_interfaces.msg import BeaconObservation, FlightPhase, TrackStatus
-from evader_py.guidance.viewing_follow import RoverEstimate
+from evader_py.guidance.spectate import RoverEstimate
 
 PHASE = QoSProfile(
     history=HistoryPolicy.KEEP_LAST,
@@ -242,7 +242,7 @@ class Ros2TrackStatusPub:
 
 
 class Ros2FlightPhasePub:
-    """Publishes the latching flight phase the setpoint controller reads."""
+    """Publishes the latched flight-phase status."""
 
     def __init__(
         self,

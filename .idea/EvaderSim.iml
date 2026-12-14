@@ -13,7 +13,7 @@
       <excludeFolder url="file://$MODULE_DIR$/sim/results" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
-    <orderEntry type="jdk" jdkName="~/Desktop/EvaderSim/.venv" jdkType="Python SDK" />
+    <orderEntry type="jdk" jdkName="/usr/bin/python3" jdkType="Python SDK" />
     <orderEntry type="sourceFolder" forTests="false" />
   </component>
   <component name="PyDocumentationSettings">

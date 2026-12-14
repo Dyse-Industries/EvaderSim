@@ -22,7 +22,7 @@ _spec = importlib.util.spec_from_file_location(
 companion = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(companion)
 
-LIFECYCLE = ("beacon_detector", "setpoint_controller")  # the goal server configures these live
+LIFECYCLE = ("beacon_detector",)  # the goal server configures this live
 # Topics a slot publishes. Playback leaves them out so the live node is the only publisher.
 OUTPUTS = {
     "beacon_detector": ["/uav/beacon/observation", "/uav/beacon_detector/resolved_config"],
@@ -31,10 +31,6 @@ OUTPUTS = {
         "/ugv/track_status",
         "/ugv/ugv_estimator/reprojection",
         "/ugv/ugv_estimator/resolved_config",
-    ],
-    "setpoint_controller": [
-        "/uav/mavros/setpoint_position/local",
-        "/uav/mavros/setpoint_velocity/cmd_vel",
     ],
 }
 
@@ -53,7 +49,7 @@ def play(context: LaunchContext) -> list:
     exclude: list = []
     for slot in slots:
         params: list = [str(yaml_path)]
-        if cfg["rover_model"] and slot != "setpoint_controller":
+        if cfg["rover_model"]:
             params.append({"rover_model": cfg["rover_model"]})
         if cfg["params"]:
             params.append(cfg["params"])
@@ -134,7 +130,7 @@ def generate_launch_description() -> LaunchDescription:
     args = {
         "bag": None,
         "config": "sim",
-        "nodes": "beacon_detector,ugv_estimator,setpoint_controller",
+        "nodes": "beacon_detector,ugv_estimator",
         "replace": "",
         "params": "",
         "rover_model": "",

@@ -1,8 +1,13 @@
 # Launch the UAV and hold it at a pose.
-# target: map frame (ENU, EKF origin); position.z is height above the origin. Orientation
-# sets the hold yaw; an all-zero quaternion holds the yaw at launch.
+# target: map frame (ENU, EKF origin); position.z is height above the origin.
+# position.z == 0 (BUILTIN) uses the last goal's altitude (or server default before any goal).
+# current_xy == true holds the current map (x, y) instead of target.pose.position.{x, y}.
+# Orientation sets the hold yaw; an all-zero quaternion holds the yaw at launch.
+float64 BUILTIN = 0.0
+
 geometry_msgs/PoseStamped target
-float64 hold_s                 # seconds on the ROS clock to hold after arrival
+float64 hold_s 0.0             # seconds on the ROS clock to hold after arrival
+bool current_xy false          # true holds current (x, y); false flies to target.pose.position.{x, y}
 ---
 bool success
 string message                 # phase reached and why it stopped

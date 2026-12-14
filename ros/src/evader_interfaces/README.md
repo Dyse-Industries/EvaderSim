@@ -6,8 +6,8 @@ Custom messages and actions for the companion, plus the shared ROS message helpe
 | Path | Role |
 | :--- | :--- |
 | `msg/BeaconObservation` | Detector → estimator |
-| `msg/TrackStatus` | Estimator → goal server and setpoint controller |
-| `msg/FlightPhase` | Goal server → setpoint controller. `mode` is `idle`, `pose`, `velocity`, or `follow`. `phase` is the goal's own name |
+| `msg/TrackStatus` | Estimator → goal server |
+| `msg/FlightPhase` | Goal server → operator console (status). `phase` is the goal's own name |
 | `msg/ModelParam` | `/companion/run_stats`. Also defined for `/ugv/model_param` (not published yet) |
 | `msg/RoverReprojection` | Estimator → bore debug view, on `/ugv/ugv_estimator/reprojection` |
 | `msg/RoverDriveCommand` | `ugv_goal_server` → operator rover RC mux, on `/ugv/drive_ff` |

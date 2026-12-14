@@ -14,7 +14,7 @@ RUN apt-get update \
 
 # Editable installs. /src and /ws/src hold the image's copy; compose mounts the host trees there.
 COPY evader-py /src/evader-py
-COPY sim/evadersim-py /src/evadersim-py
+COPY evadersim-py /src/evadersim-py
 COPY ros/src/evader_guidance /ws/src/evader_guidance
 COPY ros/src/evader_estimation /ws/src/evader_estimation
 COPY ros/src/evader_perception /ws/src/evader_perception

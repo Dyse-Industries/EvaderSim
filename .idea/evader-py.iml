@@ -6,7 +6,7 @@
       <excludeFolder url="file://$MODULE_DIR$/evader-py/.venv" />
       <excludeFolder url="file://$MODULE_DIR$/evader-py/src/evader_py.egg-info" />
     </content>
-    <orderEntry type="jdk" jdkName="~/Desktop/EvaderSim/evader-py/.venv" jdkType="Python SDK" />
+    <orderEntry type="jdk" jdkName="/usr/bin/python3" jdkType="Python SDK" />
     <orderEntry type="sourceFolder" forTests="false" />
   </component>
 </module>

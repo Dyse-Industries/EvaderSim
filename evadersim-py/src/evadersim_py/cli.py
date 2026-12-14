@@ -45,7 +45,11 @@ def _err(msg: str) -> None:
 
 def _resolve_sim_dir() -> Path:
     candidates = [Path(d) for d in [os.environ.get("EVADERSIM_SIM_DIR", "")] if d]
-    candidates += [Path(__file__).resolve().parents[3], Path("/workspace/sim"), Path("/sim")]
+    candidates += [
+        Path(__file__).resolve().parents[3] / "sim",
+        Path("/workspace/sim"),
+        Path("/sim"),
+    ]
     for candidate in candidates:
         if (candidate / "compose.yaml").is_file():
             return candidate.resolve()

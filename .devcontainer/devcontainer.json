@@ -10,7 +10,7 @@
   "updateRemoteUserUID": true,
   "overrideCommand": true,
   "runArgs": ["--init"],
-  "postCreateCommand": "git config --global --add safe.directory /workspace && python3 -m pip install --user --no-warn-script-location --no-build-isolation --no-deps -e /workspace/evader-py -e /workspace/sim/evadersim-py -e /workspace/ros/src/evader_guidance -e /workspace/ros/src/evader_estimation -e /workspace/ros/src/evader_perception -e /workspace/ros/src/evader_operator -e /workspace/ros/src/evader_interfaces && sudo ln -sf $(python3 -m site --user-base)/bin/evader /usr/local/bin/evader && sudo ln -sf $(python3 -m site --user-base)/bin/evadersim /usr/local/bin/evadersim",
+  "postCreateCommand": "git config --global --add safe.directory /workspace && python3 -m pip install --user --no-warn-script-location --no-build-isolation --no-deps -e /workspace/evader-py -e /workspace/evadersim-py -e /workspace/ros/src/evader_guidance -e /workspace/ros/src/evader_estimation -e /workspace/ros/src/evader_perception -e /workspace/ros/src/evader_operator -e /workspace/ros/src/evader_interfaces && sudo ln -sf $(python3 -m site --user-base)/bin/evader /usr/local/bin/evader && sudo ln -sf $(python3 -m site --user-base)/bin/evadersim /usr/local/bin/evadersim",
   "customizations": {
     "vscode": {
       "extensions": [

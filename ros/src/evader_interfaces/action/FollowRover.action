@@ -1,8 +1,12 @@
 # Arm, take off clear of the ground, follow the rover, then hold or land.
-# The goal server arms and takes off through mavros. The setpoint controller climbs
-# to the follow height and streams the velocity command while the phase is follow.
+# The goal server arms, takes off, and runs SpectatorController while the phase is follow.
 # If the UAV leaves GUIDED (the trainee takes the sticks), the goal ends without landing.
-float64 duration_s             # seconds on the ROS clock to follow after takeoff; 0 follows until canceled
+# height_m and coast_height_m: 0 (BUILTIN) uses the server's configured follow.* parameter.
+float64 BUILTIN = 0.0
+
+float64 duration_s 0.0         # seconds on the ROS clock to follow after takeoff; 0 follows until canceled
+float64 height_m 0.0           # follow height above map origin (m); 0 uses server follow.height_m
+float64 coast_height_m 0.0     # coast height above map origin (m); 0 uses server follow.coast_height_m
 ---
 bool success
 string message                 # phase reached and why it stopped

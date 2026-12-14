@@ -73,12 +73,12 @@ class UgvGoalTest(unittest.TestCase):
         node._cancel_disarm_timer()
         node._driving = False
         node._segments = []
-        node._index = 0
+        node._t0 = 0.0
         node._on_description(String(data=model_urdf_text("evadersim_rover")))
         node.sleep = self._refuse_sleep
         self.drive: list[tuple[bool, float, float]] = []
         self.disarms: list[bool] = []
-        node._publish = lambda active, steer, throttle: self.drive.append(
+        node.controller.publish = lambda active, steer, throttle: self.drive.append(
             (active, float(steer), float(throttle))
         )
         node.ugv.disarm = lambda: self.disarms.append(True) or True
@@ -171,7 +171,7 @@ class UgvGoalTest(unittest.TestCase):
         self.assertIsNone(node._startup(SimpleNamespace(is_cancel_requested=False)))
         self.assertTrue(node._driving)
         self.assertEqual(node.goal_phase(), "DRIVE")
-        self.assertEqual(node._index, 0)
+        self.assertAlmostEqual(node._t0, node.now_s(), delta=1.0)
 
     def test_plays_each_segment_then_goes_neutral(self) -> None:
         """Each step holds one segment. The last step finishes, and teardown clears the drive."""
@@ -179,8 +179,7 @@ class UgvGoalTest(unittest.TestCase):
         node._segments = playback_schedule(
             [0.0, 10.0, 10.0], [0.0, 0.0, 10.0], [1.0, 1.0, 1.0], 0.0, node._drive_params
         )
-        node._index = 0
-        node._seg_t0 = node.now_s()
+        node._t0 = node.now_s()
         node._driving = True
         first = node._step(None)
         self.assertFalse(first.done)
@@ -188,11 +187,15 @@ class UgvGoalTest(unittest.TestCase):
         self.assertEqual(
             self.drive[-1], (True, node._segments[0].steer, node._segments[0].throttle)
         )
-        node._seg_t0 -= node._segments[0].duration_s
+        node._t0 -= node._segments[0].duration_s
         self.assertFalse(node._step(None).done)
-        self.assertEqual(node._index, 1)
-        node._seg_t0 -= node._segments[1].duration_s
+        self.assertEqual(
+            self.drive[-1], (True, node._segments[1].steer, node._segments[1].throttle)
+        )
+        node._t0 -= node._segments[1].duration_s
+        sent = len(self.drive)
         self.assertTrue(node._step(None).done)
+        self.assertEqual(len(self.drive), sent)
         self.assertEqual(node._teardown(Outcome.SUCCESS, "complete"), "complete")
         self.assertEqual(self.drive[-1], (False, 0.0, 0.0))
         self.assertEqual(node.goal_phase(), "idle")

@@ -2,7 +2,7 @@
 
 Import name: `evader_py`. **Flight and analysis algorithms** for the companion: beacon detection math, rover EKF, follow guidance, and host bag tools. No module here imports ROS or Gazebo. The ROS nodes import this package, so the sim and the field run the same code. The images install this package editable from the `/src` mount, so an edit here, like a node edit under `ros/src`, is picked up when that process starts again.
 
-The other Python package, [`evadersim-py`](../sim/evadersim-py/README.md) (`evadersim_py`), is **sim-only harness** (SITL procedures, truth/estimate recorders, Gazebo helpers). It drives and records a run; it does not implement the filter or guidance the vehicle flies. Prefer this package for anything that should ship on the Pi.
+The other Python package, [`evadersim-py`](../evadersim-py/README.md) (`evadersim_py`), is **sim-only harness** (SITL procedures, truth/estimate recorders, Gazebo helpers). It drives and records a run; it does not implement the filter or guidance the vehicle flies. Prefer this package for anything that should ship on the Pi.
 
 Pins: NumPy 2.5.5, `opencv-python-headless` 5.1.0.95. Host bag analyze adds `mcap` / `mcap-ros2-support` via `pip install -e "./evader-py[analyze]"`.
 
@@ -20,7 +20,7 @@ Nodes import `estimation` and `guidance`. Everything under `host` stays off the 
 | `estimation.beacon_detector` | `beacon_detector` | LED blobs → P3P pose in the optical frame | [`perception.ipynb`](../analysis/notebooks/perception.ipynb) |
 | `estimation.camera_attitude` | FPV | Nadir derotation of bore images for display | [`perception.ipynb`](../analysis/notebooks/perception.ipynb) |
 | `estimation.run_stats` | `run_stats` | Within-run estimand accumulator (companion publishes; host pools) | |
-| `guidance.viewing_follow` | `uav_setpoint_controller`, `uav_goal_server` | Viewing setpoint and velocity / yaw-rate command | [`follow.ipynb`](../analysis/notebooks/follow.ipynb) |
+| `guidance.spectate` | `uav_goal_server` | `SpectatorController`: viewing setpoint and horizontal velocity + altitude + yaw-rate command | [`follow.ipynb`](../analysis/notebooks/follow.ipynb) |
 | `guidance.playback` | `ugv_goal_server` | Open-loop steer/throttle schedule for a map-frame `[x, y, v]` polyline | |
 | `guidance.fpv_zoom_center` | `evader_operator` / host replay | FPV zoom centre | |
 

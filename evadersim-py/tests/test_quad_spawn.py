@@ -12,7 +12,7 @@ import pytest
 
 from evadersim_py.gz import startup as gz_boot
 
-MODELS = Path(__file__).resolve().parents[3] / "ros" / "src" / "evader_description" / "models"
+MODELS = Path(__file__).resolve().parents[2] / "ros" / "src" / "evader_description" / "models"
 
 
 def test_quad_request_names_quad_and_faces_north(monkeypatch: pytest.MonkeyPatch) -> None:
