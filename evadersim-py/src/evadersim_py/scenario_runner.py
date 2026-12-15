@@ -327,7 +327,17 @@ def _drive(
             240.0,
             path_length_m(wps, pose) / max(speed_mps, 0.1) + ROVER_ARM_BEFORE_DRIVE_S + 90.0,
         )
-    wait_clock(node, lambda: flight.drive_done, wait_s)
+    wait_clock(
+        node,
+        lambda: flight.drive_done or flight.lock.losses > 0 or flight.done,
+        wait_s,
+    )
+    if not flight.drive_done:
+        flight.cancel_drive()
+        if flight.lock.losses > 0:
+            run.setdefault("stopped_at", "lock_lost")
+        elif flight.done:
+            run.setdefault("stopped_at", "follow_ended")
     st1 = rover_state(tru)
     run["drive_end_sim"] = st1[0] if st1 else None
     if flight.drive_status is not None:

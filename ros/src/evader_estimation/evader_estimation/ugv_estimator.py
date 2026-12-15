@@ -439,17 +439,40 @@ class UgvEstimator(Node):
                     camera_frame=self._camera_frame,
                     uav_frame=self.uav,
                 ),
-                self._stream_status(
-                    now_ns,
-                    "track",
-                    self.track_rate,
-                    min_hz=0.5 * self.status_hz,
-                    stall_s=1.0,
-                    error_on_stall=True,
-                    topic="/ugv/track_status",
-                    state=self.track.state(now_ns).name,
-                ),
+                self._track_status(now_ns),
             ],
+        )
+
+    def _track_status(self, now_ns: int) -> DiagnosticStatus:
+        """Track diagnostic: combines stream health with actual TrackState."""
+        rate = self.track_rate.rate_hz(now_ns)
+        age = self.track_rate.age_s(now_ns)
+        stream_level, stream_msg = _diag_level(
+            rate, age, 0.5 * self.status_hz, 1.0, error_on_stall=True
+        )
+        state = self.track.state(now_ns)
+        if state == TrackState.LOCKED:
+            state_level = DiagnosticStatus.OK
+        elif state in (TrackState.ACQUIRING, TrackState.COASTING):
+            state_level = DiagnosticStatus.WARN
+        else:
+            state_level = DiagnosticStatus.ERROR
+        if stream_level != DiagnosticStatus.OK:
+            level = max(stream_level, state_level)
+            message = f"{state.name}; {stream_msg}"
+        else:
+            level = state_level
+            message = state.name
+        return make_diagnostic(
+            self.get_fully_qualified_name(),
+            "track",
+            diagnostic_hardware_id(self.get_namespace(), self.get_name()),
+            level,
+            message,
+            rate_hz=_rate_text(rate),
+            age_s=_age_text(age),
+            topic="/ugv/track_status",
+            state=state.name,
         )
 
     def _stream_status(

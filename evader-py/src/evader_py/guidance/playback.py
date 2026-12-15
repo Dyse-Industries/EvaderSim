@@ -114,3 +114,127 @@ def active_segment(segments: Sequence[DriveSegment], t_s: float) -> DriveSegment
         if t_s < end:
             return seg
     return None
+
+
+# Ray from rover pose to the endpoint (R_min, +-R_min) of a 90 deg full-lock turn:
+# atan2(R_min, R_min) = pi / 4, independent of turning radius.
+REVERSE_THRESHOLD_RAD = math.pi / 4.0
+
+
+@dataclass(frozen=True)
+class Waypoint:
+    """One map-frame ENU waypoint and its feed-through speed."""
+
+    index: int
+    x: float
+    y: float
+    speed_mps: float
+
+
+@dataclass(frozen=True)
+class DriveCommand:
+    """One pose-feedback drive command for the active waypoint."""
+
+    index: int
+    course_rad: float
+    speed_mps: float
+    steer: float
+    throttle: float
+    reversing: bool
+
+
+class WaypointPlayback:
+    """Pose-feedback waypoint playback with reverse-and-turn outside the 90 deg turn ray."""
+
+    def __init__(
+        self,
+        x: Sequence[float],
+        y: Sequence[float],
+        v: Sequence[float],
+        params: RoverParams | None = None,
+        *,
+        arrival_radius_m: float = 0.75,
+        reverse_threshold_rad: float = REVERSE_THRESHOLD_RAD,
+        reverse_hysteresis_rad: float = 0.05,
+    ) -> None:
+        """Initialize waypoint playback from ENU positions and target speeds."""
+        if not (len(x) == len(y) == len(v)):
+            raise ValueError("x, y, and v must have equal length")
+        if len(x) < 1:
+            raise ValueError("trajectory needs at least one waypoint")
+        waypoints: list[Waypoint] = []
+        for i, (xi, yi, vi) in enumerate(zip(x, y, v, strict=True)):
+            if not (math.isfinite(xi) and math.isfinite(yi) and math.isfinite(vi)) or vi <= 0.0:
+                raise ValueError("samples must be finite and v must be positive")
+            waypoints.append(Waypoint(index=i, x=float(xi), y=float(yi), speed_mps=float(vi)))
+        self._waypoints = tuple(waypoints)
+        self._params = params or RoverParams()
+        self._arrival_radius_m = float(arrival_radius_m)
+        self._reverse_threshold_rad = float(reverse_threshold_rad)
+        self._reverse_hysteresis_rad = float(reverse_hysteresis_rad)
+        self._idx = 0
+        self._reversing = False
+
+    @property
+    def waypoints(self) -> tuple[Waypoint, ...]:
+        """Ordered sequence of playback waypoints."""
+        return self._waypoints
+
+    @property
+    def index(self) -> int:
+        """Index of the current active waypoint."""
+        return self._idx
+
+    @property
+    def params(self) -> RoverParams:
+        """Rover model parameters used to compute commands."""
+        return self._params
+
+    def step(self, x: float, y: float, yaw_rad: float) -> DriveCommand | None:
+        """Compute steer and throttle from rover ENU pose ``(x, y, yaw_rad)``.
+
+        Advances through waypoints within ``arrival_radius_m`` and returns None
+        once the final waypoint is reached.
+        """
+        while self._idx < len(self._waypoints):
+            wp = self._waypoints[self._idx]
+            if math.hypot(wp.x - x, wp.y - y) <= self._arrival_radius_m:
+                self._idx += 1
+                self._reversing = False
+            else:
+                break
+        if self._idx >= len(self._waypoints):
+            return None
+
+        wp = self._waypoints[self._idx]
+        bearing = math.atan2(wp.y - y, wp.x - x)
+        err = _wrap_pi(bearing - yaw_rad)
+        if not self._reversing and abs(err) > self._reverse_threshold_rad:
+            self._reversing = True
+        elif self._reversing and abs(err) < max(
+            0.0, self._reverse_threshold_rad - self._reverse_hysteresis_rad
+        ):
+            self._reversing = False
+
+        mag = _clamp(wp.speed_mps / self._params.top_speed_mps, 0.0, 1.0)
+        if self._reversing:
+            throttle = -mag
+            rear_err = _wrap_pi(err - math.pi)
+            if abs(rear_err) <= self._reverse_threshold_rad:
+                # Waypoint is directly behind: back up toward it.
+                steer = _clamp(-rear_err / self._params.max_steer_rad, -1.0, 1.0)
+            else:
+                # Lateral waypoint: reverse with opposite lock to swing the nose toward it.
+                steer = _clamp(-err / self._params.max_steer_rad, -1.0, 1.0)
+        else:
+            throttle = mag
+            steer = _clamp(err / self._params.max_steer_rad, -1.0, 1.0)
+
+        return DriveCommand(
+            index=wp.index,
+            course_rad=bearing,
+            speed_mps=wp.speed_mps,
+            steer=steer,
+            throttle=throttle,
+            reversing=self._reversing,
+        )

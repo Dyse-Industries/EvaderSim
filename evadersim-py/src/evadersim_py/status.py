@@ -57,13 +57,35 @@ def _sim_runs(results_dir: Path, tail: int) -> list[str]:
     return lines or ["(none)"]
 
 
+def _sweep_status(results_dir: Path, tail: int) -> str:
+    path = results_dir / "sweep.status"
+    if not path.is_file():
+        return "(none)"
+    lines = [
+        ln for ln in path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()
+    ]
+    if not lines:
+        return "(none)"
+    ok = sum(1 for ln in lines if " ok " in ln)
+    failed = sum(1 for ln in lines if " failed " in ln)
+    header = f"sweep.status  [{_iso_mtime(path)}]  ok={ok}  failed={failed}"
+    return "\n".join([header, *lines[-tail:]])
+
+
 def _replays(sim_dir: Path, tail: int) -> list[str]:
-    results_dir = sim_dir / "results"
-    files = [p for p in sim_dir.rglob("*.jsonl") if results_dir not in p.parents]
+    replay_runs = sim_dir / "results" / "replay" / "runs"
+    if not replay_runs.is_dir():
+        return ["(none)"]
+    files = [p for p in replay_runs.glob("*.h5") if p.is_file() and not p.is_symlink()]
     files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    return [
-        f"{p.relative_to(sim_dir)}  ({p.stat().st_size} B, {_iso_mtime(p)})" for p in files[:tail]
-    ] or ["(none)"]
+    if not files:
+        return ["(none)"]
+    header = f"{len(files)} file(s) in results/replay/runs/"
+    rows = [
+        f"{p.relative_to(sim_dir / 'results')}  ({p.stat().st_size} B, {_iso_mtime(p)})"
+        for p in files[:tail]
+    ]
+    return [header, *rows]
 
 
 def print_status(sim_dir: Path, tail: int = 5) -> None:
@@ -98,6 +120,7 @@ def print_status(sim_dir: Path, tail: int = 5) -> None:
                 ]
             ),
         ),
+        ("Sweep", _sweep_status(sim_dir / "results", tail)),
         (f"Recent Runs (top {tail})", "\n".join(_sim_runs(sim_dir / "results", tail))),
         (f"Replays (top {tail})", "\n".join(_replays(sim_dir, tail))),
     ]

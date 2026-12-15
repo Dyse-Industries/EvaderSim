@@ -12,9 +12,11 @@ fails the arm or disarm and returns.
 from __future__ import annotations
 
 import contextlib
+import math
 from typing import Any
 
 import rclpy
+from nav_msgs.msg import Odometry
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.parameter import Parameter
@@ -27,10 +29,9 @@ from evader_guidance.mavros_core import VehicleMavrosClient
 from evader_guidance.ugv_controller import Ros2UgvController
 from evader_interfaces.action import DriveTrajectory
 from evader_py.guidance.playback import (
-    DriveSegment,
-    active_segment,
+    DriveCommand,
+    WaypointPlayback,
     playback_params,
-    playback_schedule,
 )
 from evader_py.vehicles.rover import RoverParams
 
@@ -76,12 +77,20 @@ class UgvGoalServer(_Base):
         )
         self._batteries = [("uav", self.uav), ("ugv", self.ugv)]
         self.controller = Ros2UgvController(self)
-        self._segments: list[DriveSegment] = []
-        self._t0 = 0.0
+        self._playback: WaypointPlayback | None = None
+        self._last_cmd: DriveCommand | None = None
+        self._pose: tuple[float, float, float] | None = None
         self._disarm_timer = None
         self._disarm_gen = 0
         self._driving = False
         self._drive_params: RoverParams | None = None
+        self.create_subscription(
+            Odometry,
+            "/ugv/odom",
+            self._on_odom,
+            10,
+            callback_group=cb,
+        )
         self.create_subscription(
             String, "/ugv/robot_description", self._on_description, _LATCH, callback_group=cb
         )
@@ -113,10 +122,19 @@ class UgvGoalServer(_Base):
             f"max_steer_rad={params.max_steer_rad:g}"
         )
 
+    def _on_odom(self, msg: Odometry) -> None:
+        """Record the rover's latest ENU pose ``(x, y, yaw_rad)`` from ``/ugv/odom``."""
+        p = msg.pose.pose.position
+        q = msg.pose.pose.orientation
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        self._pose = (float(p.x), float(p.y), float(yaw))
+
     def reset(self) -> None:
         """Return to a clean, neutral drive state and cancel any pending disarm."""
         self._driving = False
+        self._last_cmd = None
         self.controller.publish(False, 0.0, 0.0)
+        self.controller.clear_debug()
         self._disarm_gen += 1
         self._cancel_disarm_timer()
 
@@ -170,22 +188,21 @@ class UgvGoalServer(_Base):
         why = self.apply_battery_fraction()
         if why is None and self._drive_params is None:
             why = "no rover drive limits: /ugv/robot_description not received"
+        if why is None and self._pose is None:
+            why = "no rover pose: /ugv/odom not received"
         if why is None:
             try:
-                playback_schedule(
-                    goal.x, goal.y, goal.v, goal.initial_course_rad, self._drive_params
-                )
+                WaypointPlayback(goal.x, goal.y, goal.v, self._drive_params)
             except ValueError as exc:
                 why = str(exc)
         return self.respond(why is None, why or "", goal="DriveTrajectory")
 
     def _execute(self, goal: Any) -> DriveTrajectory.Result:
         try:
-            self._segments = playback_schedule(
+            self._playback = WaypointPlayback(
                 goal.request.x,
                 goal.request.y,
                 goal.request.v,
-                goal.request.initial_course_rad,
                 self._drive_params,
             )
         except ValueError as exc:
@@ -225,12 +242,15 @@ class UgvGoalServer(_Base):
                 next_cmd = self.now_s() + 0.5
             self.sleep(0.2)
         self._driving = True
-        self._t0 = self.now_s()
         return None
 
     def _step(self, _goal: Any) -> Step:
-        done = self.controller.step_playback(self._segments, self.now_s() - self._t0)
-        return Step(done=done, phase="DRIVE")
+        if self._playback is None or self._pose is None:
+            return Step(done=True, phase="DRIVE")
+        x, y, yaw = self._pose
+        cmd = self.controller.step_feedback(self._playback, x, y, yaw)
+        self._last_cmd = cmd
+        return Step(done=cmd is None, phase="DRIVE")
 
     def _teardown(self, outcome: Any, reason: str) -> str:
         self.reset()
@@ -239,16 +259,16 @@ class UgvGoalServer(_Base):
         return reason
 
     def _feedback(self, goal: Any, _sample: Step) -> None:
-        seg = active_segment(self._segments, self.now_s() - self._t0)
-        if seg is None:
+        cmd = self._last_cmd
+        if cmd is None:
             return
         goal.publish_feedback(
             DriveTrajectory.Feedback(
-                index=seg.index,
-                course_rad=seg.course_rad,
-                speed_mps=seg.speed_mps,
-                steer=seg.steer,
-                throttle=seg.throttle,
+                index=cmd.index,
+                course_rad=cmd.course_rad,
+                speed_mps=cmd.speed_mps,
+                steer=cmd.steer,
+                throttle=cmd.throttle,
             )
         )
 

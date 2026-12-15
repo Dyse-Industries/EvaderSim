@@ -95,8 +95,9 @@ def select_rover_pwm(
         return list(operator_pwm)
     out = [PWM_UNSET] * CHANNEL_COUNT
     if drive_active:
-        out[_STEER] = axis_to_pwm(steer)
-        out[_THROTTLE] = axis_to_pwm(min(1.0, max(0.0, throttle)))
+        # RoverDriveCommand.steer is ENU (+left); ArduRover RC1 is +right (d).
+        out[_STEER] = axis_to_pwm(-steer)
+        out[_THROTTLE] = axis_to_pwm(min(1.0, max(-1.0, throttle)))
     else:
         out[_STEER] = PWM_CENTER
         out[_THROTTLE] = PWM_CENTER

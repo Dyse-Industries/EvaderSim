@@ -335,13 +335,34 @@ def _cmd_attach(_sim_dir: Path, ns: argparse.Namespace) -> None:
     )
 
 
+def _run_quiet(argv: Sequence[str]) -> str:
+    res = subprocess.run(argv, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        if res.stderr:
+            sys.stderr.write(res.stderr)
+        elif res.stdout:
+            sys.stderr.write(res.stdout)
+        raise SystemExit(res.returncode)
+    return res.stdout
+
+
 def _cmd_notebook(sim_dir: Path, ns: argparse.Namespace) -> None:
-    base = ["docker", "compose", "-p", "sim", "--profile", "notebook"]
+    base = ["docker", "compose", "-p", "sim-notebook", "--profile", "notebook"]
     if ns.action == "start":
-        _exec([*base, "up", "-d", "notebook"])
+        from urllib.parse import urlsplit, urlunsplit
+
+        _run_quiet([*base, "up", "-d", "--wait", "notebook"])
+        out = _run_quiet([*base, "exec", "-T", "notebook", "jupyter", "server", "list"])
+        for line in out.splitlines():
+            url = line.split(" :: ", 1)[0].strip()
+            if url.startswith("http"):
+                parts = urlsplit(url)
+                netloc = f"127.0.0.1:{parts.port}" if parts.port else "127.0.0.1"
+                sys.stdout.write(f"{urlunsplit(parts._replace(netloc=netloc))}\n")
+                return
         return
     if ns.action == "stop":
-        _exec([*base, "rm", "-sf", "notebook"])
+        _run_quiet([*base, "rm", "-sf", "notebook"])
         return
     nb_dir = sim_dir.parent / "analysis" / "notebooks"
     targets = [

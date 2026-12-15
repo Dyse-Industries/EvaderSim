@@ -186,3 +186,35 @@ def test_status_forwards_output_and_errors(
     assert "! truth.log: Traceback (most recent call last):" in out
     assert "sim/session" not in out
     assert "ERROR stale" not in out
+
+
+def test_notebook_start_and_stop_capture_output_and_print_link(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Notebook start captures compose output and prints the 127.0.0.1 token URL; stop is quiet."""
+    import subprocess
+    from types import SimpleNamespace
+
+    calls: list[list[str]] = []
+
+    def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert kwargs.get("capture_output") is True
+        calls.append(list(argv))
+        if "list" in argv:
+            stdout = (
+                "Currently running servers:\n"
+                "http://88cd6cf1a5eb:8888/?token=abc123 :: /workspace/analysis\n"
+            )
+            return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
+        return subprocess.CompletedProcess(argv, 0, stdout="compose noise\n", stderr="")
+
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+
+    cli._cmd_notebook(tmp_path, SimpleNamespace(action="start"))
+    assert capsys.readouterr().out == "http://127.0.0.1:8888/?token=abc123\n"
+    assert calls[0][-4:] == ["up", "-d", "--wait", "notebook"]
+    assert calls[1][-3:] == ["jupyter", "server", "list"]
+
+    cli._cmd_notebook(tmp_path, SimpleNamespace(action="stop"))
+    assert capsys.readouterr().out == ""
+    assert calls[2][-3:] == ["rm", "-sf", "notebook"]
