@@ -1,14 +1,13 @@
 #!/usr/bin/env python
-"""Quad goal server: one HoverAt or FollowRover goal at a time.
+"""Quad goal server: one Ros2UavControllerBase goal at a time.
 
 Startup waits for MAVROS and a local pose, activates the beacon detector, then
-sets GUIDED, arms, and takes off. The goal server is the only in-flight setpoint
-publisher: hover sends a pose via ``UavMavrosClient.send_pose`` and follow runs
-``SpectatorController`` and sends velocity + altitude via ``UavMavrosClient.send_vel_alt``.
+sets GUIDED, arms, and takes off. Each registered ``Ros2UavControllerBase`` owns
+its action contract, parameters, setpoint computation, and post-goal hold pose.
 Teardown lands for a battery failsafe or an explicit land request, with no setpoint.
-A canceled or finished goal leaves an airborne GUIDED quad in a pose hold: one pose,
-then nothing. An operator-latch preempt publishes idle and deactivates the detector.
-Idle publishes no setpoint.
+A canceled or finished goal leaves an airborne GUIDED quad in a pose hold at the
+goal's altitude: one pose, then nothing. An operator-latch preempt publishes idle
+and deactivates the detector. Idle publishes no setpoint.
 """
 
 from __future__ import annotations
@@ -18,15 +17,13 @@ import os
 import signal
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Any
 
 import rclpy
-from geometry_msgs.msg import PoseStamped
 from lifecycle_msgs.msg import State as LifeState
 from lifecycle_msgs.msg import Transition
 from lifecycle_msgs.srv import ChangeState, GetState
-from nav_msgs.msg import Odometry
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -39,28 +36,19 @@ from evader_guidance.goal_server_base import (
 )
 from evader_guidance.goal_server_base import Outcome, Step, Stop, finish_action
 from evader_guidance.mavros_core import UavMavrosClient, VehicleMavrosClient
-from evader_interfaces.action import FollowRover, HoverAt
+from evader_guidance.uav_controller import (
+    TAKEOFF_CLEARANCE_M,
+    FollowController,
+    HoverController,
+    Ros2UavControllerBase,
+)
+from evader_interfaces.action import FollowRover
 from evader_interfaces.msg import FlightPhase, TrackStatus
-from evader_msg_io import Ros2FlightPhasePub, rover_estimate_from_odom, yaw_of
-from evader_py.guidance.spectate import FollowGains, QuadState, SpectatorController
+from evader_msg_io import Ros2FlightPhasePub
 
 MANAGED = ("/uav/beacon_detector",)
 SHUTDOWN_LAND_S = 45.0
-TAKEOFF_CLEARANCE_M = 1.0  # follow takeoff only leaves the ground; the follow command climbs
-_FOLLOW_DEFAULTS: dict[str, float | list[float]] = {
-    "kp": 0.5,
-    "kff": 1.0,
-    "kz": 0.5,
-    "height_m": 20.0,
-    "coast_height_m": 20.0,
-    "v_max": 10.0,
-    "vz_max": 1.0,
-    "k_yaw": 0.5,
-    "yaw_rate_max": 1.0,
-    "stale_s": 30.0,
-    "max_command_rate_hz": 200.0,
-    "trail_m": [0.0, 0.0],
-}
+__all__ = ["MANAGED", "SHUTDOWN_LAND_S", "TAKEOFF_CLEARANCE_M", "UavGoalServer", "land_on_exit"]
 
 
 def land_on_exit(reason: str, armed: bool, mode: str) -> bool:
@@ -68,7 +56,7 @@ def land_on_exit(reason: str, armed: bool, mode: str) -> bool:
 
     A finished or canceled goal leaves an airborne quad hovering. Arrival at the
     hover point is not a land condition. An operator-latch preempt deactivates
-    the setpoint controller in ``_teardown``.
+    managed nodes in ``_teardown``.
     """
     if not armed or mode != "GUIDED":
         return False
@@ -76,7 +64,7 @@ def land_on_exit(reason: str, armed: bool, mode: str) -> bool:
 
 
 class _Managed:
-    """Configure, activate, and deactivate the detector and the setpoint controller."""
+    """Configure, activate, and deactivate managed lifecycle nodes."""
 
     def __init__(self, node: _Base, call: Callable[..., Any], callback_group: Any) -> None:
         """Create get_state and change_state clients for each managed node."""
@@ -103,7 +91,7 @@ class _Managed:
         return None
 
     def down(self) -> None:
-        """Deactivate the setpoint controller first, then the detector. Errors are logged."""
+        """Deactivate managed nodes in reverse order. Errors are logged."""
         for name in reversed(MANAGED):
             if self._transition(name, Transition.TRANSITION_DEACTIVATE):
                 self._node.get_logger().info(f"{name} deactivated")
@@ -135,13 +123,12 @@ class _Managed:
 
 
 class UavGoalServer(_Base):
-    """MAVROS server for one HoverAt or FollowRover goal at a time."""
+    """MAVROS server for one ``Ros2UavControllerBase`` goal at a time."""
 
     def __init__(self) -> None:
-        """Declare parameters and connect MAVROS, lifecycle, and the two actions."""
+        """Declare parameters and connect MAVROS, lifecycle, and registered controllers."""
         super().__init__("uav_goal_server", "/operator/uav_control_latch")
         self._declare()
-        self.add_on_set_parameters_callback(self._on_follow_params)
         cb = self.callback_group
         ns = str(self.get_parameter("mavros_ns").value)
         peer = str(self.get_parameter("peer_mavros_ns").value)
@@ -155,6 +142,18 @@ class UavGoalServer(_Base):
         self._batteries = [("uav", self.uav), ("ugv", self.ugv)]
         self._managed = _Managed(self, self.uav._call, cb)
         self._bind_flight(cb)
+        hooks = {
+            "set_phase": self._set_phase,
+            "now_s": lambda: self.now_s(),
+            "log_phase": self._log,
+        }
+        self.hover = HoverController(self, self.uav, cb, **hooks)
+        self.follow = FollowController(self, self.uav, cb, **hooks)
+        self._controllers: tuple[Ros2UavControllerBase, ...] = (self.hover, self.follow)
+        for ctrl in self._controllers:
+            ctrl.declare_parameters()
+        self._last_goal_height_m = float(self.get_parameter("follow.height_m").value)
+        self.add_on_set_parameters_callback(self._on_parameters)
         self._bind_actions(cb)
         self._land_requested = False
         why = self.apply_battery_fraction()
@@ -247,128 +246,67 @@ class UavGoalServer(_Base):
         self.declare_parameter("peer_mavros_ns", "/ugv/mavros")
         self.declare_parameter("pose_rate_hz", 50.0)
         self.declare_parameter("setpoint_rate_hz", 10.0)
-        self.declare_parameter("arrive_radius_m", 0.5)
         self.declare_parameter("arm_timeout_s", 300.0)
         self.declare_parameter("mode_timeout_s", 10.0)
         self.declare_parameter("phase_timeout_s", 120.0)
         self.declare_parameter("battery_low_fraction", Parameter.Type.DOUBLE)
-        for name, value in _FOLLOW_DEFAULTS.items():
-            self.declare_parameter(f"follow.{name}", value)
-        self._spectator, self._max_cmd_rate_hz = self._build_spectator()
-        self._goal_spectator: SpectatorController | None = None
-        self._active_goal_height_m = float(self.get_parameter("follow.height_m").value)
-        self._last_goal_height_m = self._active_goal_height_m
         rate = float(self.get_parameter("setpoint_rate_hz").value)
         if not math.isfinite(rate) or rate <= 0.0:
             raise ValueError("setpoint_rate_hz must be finite and positive")
         self._airborne = False
-        self._held = False
         self._logged = ""
-        self._target = None
-        self._hold_s = 0.0
-        self._duration_s = 0.0
+        self._active: Ros2UavControllerBase | None = None
         self._climb_m = 0.0
-        self._run_phase = ""
         self._phase = ""
-        self._phase_t0 = 0.0
-        self._fb_type: type = HoverAt.Feedback
         self._track_lost = False
         self._track_state = TrackStatus.ACQUIRING
-        self._rover = None
         self._shutdown_done = False
         self._landing = False
         self._next_cmd = 0.0
-        self._cmd_lock = threading.Lock()
-        self._last_cmd_s = -math.inf
 
     def _bind_flight(self, cb: ReentrantCallbackGroup) -> None:
         self.phase_pub = Ros2FlightPhasePub(self, "/uav/flight_phase")
-        self.create_subscription(Odometry, "/ugv/odom", self._on_rover, 10, callback_group=cb)
         self.create_subscription(
             TrackStatus, "/ugv/track_status", self._on_track, 10, callback_group=cb
         )
         self.create_service(Trigger, "~/land", self._on_land, callback_group=cb)
 
     def _bind_actions(self, cb: ReentrantCallbackGroup) -> None:
-        ActionServer(
-            self,
-            HoverAt,
-            "~/hover_at",
-            execute_callback=self._execute_hover,
-            goal_callback=self._on_hover,
-            cancel_callback=lambda _goal: CancelResponse.ACCEPT,
-            callback_group=cb,
-        )
-        ActionServer(
-            self,
-            FollowRover,
-            "~/follow_rover",
-            execute_callback=self._execute_follow,
-            goal_callback=self._on_follow,
-            cancel_callback=lambda _goal: CancelResponse.ACCEPT,
-            callback_group=cb,
-        )
+        for ctrl in self._controllers:
+            ActionServer(
+                self,
+                ctrl.action_type,
+                ctrl.action_name,
+                execute_callback=lambda goal, c=ctrl: self._execute(c, goal),
+                goal_callback=lambda req, c=ctrl: self._on_goal(c, req),
+                cancel_callback=lambda _goal: CancelResponse.ACCEPT,
+                callback_group=cb,
+            )
 
-    def _on_hover(self, goal: HoverAt.Goal) -> GoalResponse:
+    def _on_goal(self, ctrl: Ros2UavControllerBase, request: Any) -> GoalResponse:
         why = self.apply_battery_fraction()
         if why is None:
-            z = float(goal.target.pose.position.z)
-            hold = float(goal.hold_s)
-            if not math.isfinite(z) or z < 0.0:
-                why = "hover height must be finite and non-negative"
-            elif not math.isfinite(hold) or hold < 0.0:
-                why = "hold_s must be finite and non-negative"
-        return self.respond(why is None, why or "", goal="HoverAt")
+            why = ctrl.validate(request)
+        return self.respond(why is None, why or "", goal=ctrl.goal_name)
 
-    def _on_follow(self, goal: FollowRover.Goal) -> GoalResponse:
-        why = self.apply_battery_fraction()
-        if why is None:
-            dur = float(goal.duration_s)
-            height_m = float(getattr(goal, "height_m", 0.0))
-            coast_height_m = float(getattr(goal, "coast_height_m", 0.0))
-            if not math.isfinite(dur) or dur < 0.0:
-                why = "duration_s must be finite and non-negative"
-            elif not math.isfinite(height_m) or height_m < 0.0:
-                why = "follow height_m must be finite and non-negative"
-            elif not math.isfinite(coast_height_m) or coast_height_m < 0.0:
-                why = "follow coast_height_m must be finite and non-negative"
-        return self.respond(why is None, why or "", goal="FollowRover")
+    def _arm_controller(self, ctrl: Ros2UavControllerBase, request: Any) -> None:
+        self._active = ctrl
+        self._climb_m = ctrl.arm(request, default_height_m=self._last_goal_height_m)
+        self._last_goal_height_m = ctrl.goal_height_m
 
-    def _follow_val(self, name: str, overrides: Mapping[str, object]) -> object:
-        return overrides[name] if name in overrides else self.get_parameter(f"follow.{name}").value
-
-    def _build_spectator(
-        self, overrides: Mapping[str, object] = ()
-    ) -> tuple[SpectatorController, float]:
-        ov = overrides if isinstance(overrides, Mapping) else {}
-        coast = float(self._follow_val("coast_height_m", ov))
-        stale_s = float(self._follow_val("stale_s", ov))
-        max_rate = float(self._follow_val("max_command_rate_hz", ov))
-        for name, value in (
-            ("coast_height_m", coast),
-            ("stale_s", stale_s),
-            ("max_command_rate_hz", max_rate),
-        ):
-            if not math.isfinite(value) or value <= 0.0:
-                raise ValueError(f"follow.{name} must be finite and positive")
-        raw = list(self._follow_val("trail_m", ov) or [])
-        if len(raw) % 2:
-            raise ValueError("follow.trail_m must hold (speed, distance) pairs")
-        gains = FollowGains(
-            kp=float(self._follow_val("kp", ov)),
-            kff=float(self._follow_val("kff", ov)),
-            kz=float(self._follow_val("kz", ov)),
-            height_m=float(self._follow_val("height_m", ov)),
-            v_max=float(self._follow_val("v_max", ov)),
-            vz_max=float(self._follow_val("vz_max", ov)),
-            k_yaw=float(self._follow_val("k_yaw", ov)),
-            yaw_rate_max=float(self._follow_val("yaw_rate_max", ov)),
-            trail=tuple(zip(raw[0::2], raw[1::2], strict=False)),
+    def _execute(self, ctrl: Ros2UavControllerBase, goal: Any) -> Any:
+        self._arm_controller(ctrl, goal.request)
+        stop = self.run(
+            goal,
+            startup=self._startup,
+            step=lambda: ctrl.step(goal),
+            teardown=self._teardown,
+            feedback=self._feedback,
         )
-        return SpectatorController(gains, stale_s=stale_s), max_rate
+        return finish_action(goal, ctrl.action_type.Result(), stop.outcome, stop.reason)
 
-    def _on_follow_params(self, params: list[Parameter]) -> SetParametersResult:
-        """Check follow.* and setpoint_rate_hz changes as a whole and swap atomically."""
+    def _on_parameters(self, params: list[Parameter]) -> SetParametersResult:
+        """Check setpoint_rate_hz and delegate controller parameter updates."""
         for p in params:
             if p.name == "setpoint_rate_hz":
                 try:
@@ -379,25 +317,11 @@ class UavGoalServer(_Base):
                     return SetParametersResult(
                         successful=False, reason="setpoint_rate_hz must be finite and positive"
                     )
-        changed = {
-            p.name.removeprefix("follow."): p.value for p in params if p.name.startswith("follow.")
-        }
-        if not changed:
-            return SetParametersResult(successful=True)
-        try:
-            spectator, max_rate = self._build_spectator(changed)
-        except (ValueError, TypeError) as exc:
-            return SetParametersResult(successful=False, reason=str(exc))
-        with self._cmd_lock:
-            self._spectator = spectator
-            self._max_cmd_rate_hz = max_rate
+        for ctrl in self._controllers:
+            res = ctrl.on_parameters(params)
+            if not res.successful:
+                return res
         return SetParametersResult(successful=True)
-
-    def _on_rover(self, msg: Odometry) -> None:
-        with self._lock:
-            self._rover = rover_estimate_from_odom(msg)
-        if self._phase == "FOLLOW":
-            self._send_follow()
 
     def _on_track(self, msg: TrackStatus) -> None:
         lost = msg.state == TrackStatus.LOST
@@ -428,74 +352,6 @@ class UavGoalServer(_Base):
         res.success = ok
         res.message = "LAND: disarmed" if ok else "LAND: timeout"
         return res
-
-    def _execute_hover(self, goal: Any) -> HoverAt.Result:
-        self._arm_hover(goal.request)
-        stop = self.run(
-            goal,
-            startup=self._startup,
-            step=lambda: self._step_hover(goal),
-            teardown=self._teardown,
-            feedback=self._feedback,
-        )
-        return finish_action(goal, HoverAt.Result(), stop.outcome, stop.reason)
-
-    def _execute_follow(self, goal: Any) -> FollowRover.Result:
-        self._arm_follow(goal.request)
-        stop = self.run(
-            goal,
-            startup=self._startup,
-            step=lambda: self._step_follow(goal),
-            teardown=self._teardown,
-            feedback=self._feedback,
-        )
-        return finish_action(goal, FollowRover.Result(), stop.outcome, stop.reason)
-
-    def _arm_hover(self, request: HoverAt.Goal) -> None:
-        target = request.target
-        pose = self.uav.pose()
-        if getattr(request, "current_xy", False) and pose is not None:
-            target.pose.position.x = pose.pose.position.x
-            target.pose.position.y = pose.pose.position.y
-        if float(target.pose.position.z) == 0.0:
-            target.pose.position.z = self._last_goal_height_m
-        quat = target.pose.orientation
-        if quat.x == quat.y == quat.z == quat.w == 0.0 and pose is not None:
-            target.pose.orientation = pose.pose.orientation
-        self._target = target
-        self._hold_s = float(request.hold_s)
-        self._active_goal_height_m = float(target.pose.position.z)
-        self._last_goal_height_m = self._active_goal_height_m
-        self._climb_m = self._active_goal_height_m
-        self._run_phase = "GOTO"
-        self._fb_type = HoverAt.Feedback
-        self._held = False
-
-    def _arm_follow(self, request: FollowRover.Goal) -> None:
-        self._target = None
-        self._duration_s = float(request.duration_s)
-        height_m = float(getattr(request, "height_m", 0.0))
-        coast_height_m = float(getattr(request, "coast_height_m", 0.0))
-        overrides: dict[str, object] = {}
-        if height_m > 0.0:
-            overrides["height_m"] = height_m
-        if coast_height_m > 0.0:
-            overrides["coast_height_m"] = coast_height_m
-        if overrides:
-            spectator, _ = self._build_spectator(overrides)
-            with self._cmd_lock:
-                self._goal_spectator = spectator
-        else:
-            with self._cmd_lock:
-                self._goal_spectator = None
-        resolved_height = (
-            height_m if height_m > 0.0 else float(self.get_parameter("follow.height_m").value)
-        )
-        self._active_goal_height_m = resolved_height
-        self._last_goal_height_m = resolved_height
-        self._climb_m = TAKEOFF_CLEARANCE_M
-        self._run_phase = "FOLLOW"
-        self._fb_type = FollowRover.Feedback
 
     def _startup(self, goal: Any) -> Stop | None:
         self._airborne = False
@@ -530,8 +386,9 @@ class UavGoalServer(_Base):
         return None
 
     def _begin_run(self) -> None:
-        self._phase = self._run_phase
-        self._phase_t0 = self.now_s()
+        assert self._active is not None
+        self._active.begin_run(self.now_s())
+        self._phase = self._active.run_phase
         self._log(self._phase)
 
     def _arm_guided(self, goal: Any) -> Stop | None:
@@ -545,12 +402,7 @@ class UavGoalServer(_Base):
         )
 
     def _land_now(self) -> bool:
-        """Stop the hover stream, command LAND, and confirm disarm.
-
-        The setpoint controller is deactivated before the mode change. A pose
-        that is still streaming holds GUIDED, so LAND never becomes the mode
-        and the quad stays at the last hover.
-        """
+        """Stop the hover stream, command LAND, and confirm disarm."""
         self._set_idle()
         self._log("LAND")
         self._managed.down()
@@ -581,88 +433,24 @@ class UavGoalServer(_Base):
             self._next_cmd = now + 2.0
             self.uav.command_arm(True)
 
-    def _step_hover(self, goal: Any) -> Step:
-        dist = self._target_distance()
-        radius = float(self.get_parameter("arrive_radius_m").value)
-        if self._phase == "GOTO" and dist < radius:
-            self._phase = "HOLD"
-            self._phase_t0 = self.now_s()
-            self._log("HOLD")
-        self._set_phase(FlightPhase.POSE, phase=self._phase, target=self._target)
-        if self._target is not None:
-            self.uav.send_pose(self._target)
-            if self._phase == "HOLD":
-                self._held = True
-        held = self.now_s() - self._phase_t0
-        # A cancel ends the goal. It does not wait for arrival and it does not land.
-        done = self._phase == "HOLD" and held >= self._hold_s and not goal.is_cancel_requested
-        return Step(done=done, phase=self._phase, distance_m=dist)
-
-    def _step_follow(self, _goal: Any) -> Step:
-        self._set_phase(FlightPhase.FOLLOW, phase="FOLLOW")
-        self._send_follow()
-        elapsed = self.now_s() - self._phase_t0
-        done = self._duration_s > 0.0 and elapsed >= self._duration_s
-        return Step(done=done, phase="FOLLOW", distance_m=self._follow_distance())
-
-    def _send_follow(self) -> None:
-        """Compute one SpectatorController command and send it through MAVROS."""
-        if not (self.uav.is_armed() and self.uav.mode() == "GUIDED"):
-            return
-        pose = self.uav.pose()
-        vel = self.uav.velocity()
-        with self._lock:
-            rover = self._rover
-        if pose is None or vel is None or rover is None:
-            return
-        now = self.now_s()
-        with self._cmd_lock:
-            if now - self._last_cmd_s < 1.0 / self._max_cmd_rate_hz:
-                return
-            self._last_cmd_s = now
-            spectator = self._goal_spectator or self._spectator
-        p = pose.pose.position
-        quad = QuadState(
-            p.x,
-            p.y,
-            p.z,
-            yaw_of(pose.pose.orientation),
-            vel.twist.linear.x,
-            vel.twist.linear.y,
-        )
-        cmd = spectator.step(rover[0], quad, now - rover[1])
-        self.uav.send_vel_alt(cmd.vx, cmd.vy, cmd.z_m, cmd.yaw_rate)
-
     def _hold_once(self) -> None:
-        """HOLD telemetry and at most one pose.
-
-        A hover that already reached HOLD keeps ``goal.target`` without re-publishing.
-        Otherwise holds current (x, y, yaw) at the altitude that goal used.
-        """
-        hover_held = self._phase == "HOLD" and self._held
-        if hover_held:
-            hold = self._target
+        """HOLD telemetry and at most one pose from the active controller."""
+        if self._active is not None:
+            hold, already_held = self._active.hold_pose()
         else:
-            pose = self.uav.pose()
-            if pose is not None:
-                hold = PoseStamped()
-                hold.header = pose.header
-                hold.pose.position.x = pose.pose.position.x
-                hold.pose.position.y = pose.pose.position.y
-                hold.pose.position.z = self._active_goal_height_m
-                hold.pose.orientation = pose.pose.orientation
-            else:
-                hold = None
+            hold, already_held = self.uav.pose(), False
         self._set_phase(FlightPhase.POSE, phase="HOLD", target=hold)
-        if hold is not None and not hover_held:
+        if hold is not None and not already_held:
             self.uav.send_pose(hold)
 
     def _teardown(self, outcome: Outcome, reason: str) -> str:
-        with self._cmd_lock:
-            self._goal_spectator = None
+        ctrl = self._active
         armed = self.uav.is_armed()
         mode = self.uav.mode()
         if land_on_exit(reason, armed, mode):
+            if ctrl is not None:
+                ctrl.disarm()
+            self._active = None
             ok = self._land_now()
             return reason + ("; landed" if ok else "; land timeout")
         if (
@@ -672,7 +460,13 @@ class UavGoalServer(_Base):
             and self.uav.mode() == "GUIDED"
         ):
             self._hold_once()
+            if ctrl is not None:
+                ctrl.disarm()
+            self._active = None
             return reason
+        if ctrl is not None:
+            ctrl.disarm()
+        self._active = None
         self._set_idle()
         self._managed.down()
         self._airborne = False
@@ -743,28 +537,11 @@ class UavGoalServer(_Base):
         return self.uav.is_armed() and self.uav.mode() == "GUIDED" and self.uav.in_air()
 
     def _distance(self) -> float:
-        if self._run_phase == "FOLLOW":
-            return self._follow_distance()
-        return self._target_distance()
-
-    def _target_distance(self) -> float:
-        pose, target = self.uav.pose(), self._target
-        if pose is None or target is None:
-            return math.nan
-        a, b = pose.pose.position, target.pose.position
-        return math.dist((a.x, a.y, a.z), (b.x, b.y, b.z))
-
-    def _follow_distance(self) -> float:
-        """Horizontal distance to the rover. The viewing offset is the controller's trail."""
-        with self._lock:
-            rover = self._rover
-        pose = self.uav.pose()
-        if pose is None or rover is None:
-            return math.nan
-        return math.hypot(rover[0].x - pose.pose.position.x, rover[0].y - pose.pose.position.y)
+        return self._active.distance_m() if self._active is not None else math.nan
 
     def _feedback(self, goal: Any, sample: Step) -> None:
-        fb = self._fb_type(phase=sample.phase, distance_m=sample.distance_m)
+        ctrl = self._active or self.hover
+        fb = ctrl.make_feedback(sample)
         with self._lock:
             fb.track_lost = self._track_lost
             if isinstance(fb, FollowRover.Feedback):

@@ -38,18 +38,18 @@ class FollowParamsTest(unittest.TestCase):
         node = self.node
         quad = law.QuadState(0.0, 0.0, 20.0, 0.0, 0.0, 0.0)
         rover = law.RoverEstimate(0.0, 0.0, 0.0, 0.0)
-        cmd = node._spectator.step(rover, quad, 0.0)
+        cmd = node.follow._spectator.step(rover, quad, 0.0)
         self.assertEqual(cmd.z_m, 20.0)
         self.assertEqual(cmd.vz, 0.0)
         result = node.set_parameters([Parameter("follow.height_m", Parameter.Type.DOUBLE, 14.0)])
         self.assertTrue(result[0].successful)
-        cmd = node._spectator.step(rover, quad, 0.0)
+        cmd = node.follow._spectator.step(rover, quad, 0.0)
         self.assertEqual(cmd.z_m, 14.0)
         self.assertEqual(cmd.vz, -1.0)
-        before = node._spectator
+        before = node.follow._spectator
         result = node.set_parameters([Parameter("follow.height_m", Parameter.Type.DOUBLE, 0.0)])
         self.assertFalse(result[0].successful)
-        self.assertIs(node._spectator, before)
+        self.assertIs(node.follow._spectator, before)
         self.assertEqual(node.get_parameter("follow.height_m").value, 14.0)
 
     def test_bad_setpoint_rate_is_refused(self) -> None:

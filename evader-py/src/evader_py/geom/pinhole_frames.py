@@ -341,11 +341,10 @@ def camera_from_descriptor(desc: dict) -> CameraGeometry:
 
 def load_camera(path: object) -> tuple[CameraGeometry, dict]:
     """Read and validate ``(CameraGeometry, descriptor)`` from ``models/camera.json``."""
+    import json
     from pathlib import Path
 
-    from evader_py.host.descriptors import read_descriptor
-
-    desc = read_descriptor(Path(path))
+    desc = json.loads(Path(path).read_text(encoding="utf-8"))
     return camera_from_descriptor(desc), desc
 
 

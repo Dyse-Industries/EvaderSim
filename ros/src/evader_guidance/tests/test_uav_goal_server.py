@@ -76,9 +76,12 @@ class UavGoalTest(unittest.TestCase):
         node._shutdown_done = False
         node._airborne = False
         _air(node, None)
-        node._phase = node._run_phase = ""
+        node._phase = ""
+        node._active = None
         node._landing = False
-        node._held = False
+        node.hover._held = False
+        node.hover.disarm()
+        node.follow.disarm()
         self.poses: list[PoseStamped] = []
         self.vel_alts: list[tuple[float, float, float, float]] = []
         node.uav.send_pose = self.poses.append
@@ -108,26 +111,26 @@ class UavGoalTest(unittest.TestCase):
         """HoverAt and FollowRover need a battery limit."""
         node = self.node
         self._params(0.0)
-        self.assertEqual(node._on_hover(HoverAt.Goal()), GoalResponse.REJECT)
-        self.assertEqual(node._on_follow(FollowRover.Goal()), GoalResponse.REJECT)
+        self.assertEqual(node._on_goal(node.hover, HoverAt.Goal()), GoalResponse.REJECT)
+        self.assertEqual(node._on_goal(node.follow, FollowRover.Goal()), GoalResponse.REJECT)
         self.assertFalse(node.is_busy())
         self._params(0.2)
-        self.assertEqual(node._on_follow(FollowRover.Goal()), GoalResponse.ACCEPT)
+        self.assertEqual(node._on_goal(node.follow, FollowRover.Goal()), GoalResponse.ACCEPT)
 
     def test_rejects_the_latch_and_a_second_goal(self) -> None:
         """The latch blocks both goals. Either goal holds the slot against the other."""
         node = self.node
         node._on_latch(Bool(data=True))
-        self.assertEqual(node._on_hover(HoverAt.Goal()), GoalResponse.REJECT)
-        self.assertEqual(node._on_follow(FollowRover.Goal()), GoalResponse.REJECT)
+        self.assertEqual(node._on_goal(node.hover, HoverAt.Goal()), GoalResponse.REJECT)
+        self.assertEqual(node._on_goal(node.follow, FollowRover.Goal()), GoalResponse.REJECT)
         node._on_latch(Bool(data=False))
-        self.assertEqual(node._on_hover(HoverAt.Goal()), GoalResponse.ACCEPT)
+        self.assertEqual(node._on_goal(node.hover, HoverAt.Goal()), GoalResponse.ACCEPT)
         self.assertEqual(node.goal_name(), "HoverAt")
-        self.assertEqual(node._on_follow(FollowRover.Goal()), GoalResponse.REJECT)
+        self.assertEqual(node._on_goal(node.follow, FollowRover.Goal()), GoalResponse.REJECT)
         node.release()
-        self.assertEqual(node._on_follow(FollowRover.Goal()), GoalResponse.ACCEPT)
+        self.assertEqual(node._on_goal(node.follow, FollowRover.Goal()), GoalResponse.ACCEPT)
         self.assertEqual(node.goal_name(), "FollowRover")
-        self.assertEqual(node._on_hover(HoverAt.Goal()), GoalResponse.REJECT)
+        self.assertEqual(node._on_goal(node.hover, HoverAt.Goal()), GoalResponse.REJECT)
         response = Trigger.Response()
         node._on_land(Trigger.Request(), response)
         self.assertEqual(response.message, "land requested")
@@ -140,20 +143,20 @@ class UavGoalTest(unittest.TestCase):
         _pose(node, 10.0, 0.0, 2.0)
         goal = HoverAt.Goal()
         goal.target.pose.position.z, goal.hold_s = 2.0, 1.0
-        node._arm_hover(goal)
-        node._phase, node._phase_t0 = "GOTO", node.now_s()
+        node._arm_controller(node.hover, goal)
+        node.hover.begin_run(node.now_s())
         moving = SimpleNamespace(is_cancel_requested=False)
-        step = node._step_hover(moving)
+        step = node.hover.step(moving)
         self.assertEqual((step.phase, step.done), ("GOTO", False))
         self.assertEqual(
             node.poll(SimpleNamespace(is_cancel_requested=True)), Stop(Outcome.CANCEL, "canceled")
         )
         _pose(node, 0.0, 0.0, 2.0)
-        step = node._step_hover(moving)
+        step = node.hover.step(moving)
         self.assertEqual((step.phase, step.done), ("HOLD", False))
-        node._phase_t0 = node.now_s() - 1.0
-        self.assertFalse(node._step_hover(SimpleNamespace(is_cancel_requested=True)).done)
-        self.assertTrue(node._step_hover(moving).done)
+        node.hover._phase_t0 = node.now_s() - 1.0
+        self.assertFalse(node.hover.step(SimpleNamespace(is_cancel_requested=True)).done)
+        self.assertTrue(node.hover.step(moving).done)
 
     def test_land_stops_the_hover_stream_before_the_mode_change(self) -> None:
         """LAND is commanded only after the setpoint controller is stopped."""
@@ -178,11 +181,11 @@ class UavGoalTest(unittest.TestCase):
         node = self.node
         request = FollowRover.Goal()
         request.duration_s = 0.0
-        node._arm_follow(request)
-        node._phase, node._phase_t0 = "FOLLOW", node.now_s()
-        self.assertFalse(node._step_follow(SimpleNamespace()).done)
-        node._duration_s, node._phase_t0 = 4.0, node.now_s() - 4.0
-        self.assertTrue(node._step_follow(SimpleNamespace()).done)
+        node._arm_controller(node.follow, request)
+        node.follow.begin_run(node.now_s())
+        self.assertFalse(node.follow.step(SimpleNamespace()).done)
+        node.follow._duration_s, node.follow._phase_t0 = 4.0, node.now_s() - 4.0
+        self.assertTrue(node.follow.step(SimpleNamespace()).done)
         self.assertEqual(node.goal_phase(), "FOLLOW")
         self.assertEqual(
             node.poll(SimpleNamespace(is_cancel_requested=True)), Stop(Outcome.CANCEL, "canceled")
@@ -191,7 +194,7 @@ class UavGoalTest(unittest.TestCase):
     def test_operator_latch_preempts_a_running_goal(self) -> None:
         """The held latch preempts GOTO, HOLD, and FOLLOW ahead of cancel, land, and battery."""
         node = self.node
-        self.assertEqual(node._on_hover(HoverAt.Goal()), GoalResponse.ACCEPT)
+        self.assertEqual(node._on_goal(node.hover, HoverAt.Goal()), GoalResponse.ACCEPT)
         self.assertTrue(node.request_land())
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
         with node.uav._lock:
@@ -200,8 +203,8 @@ class UavGoalTest(unittest.TestCase):
         node._airborne = True
         cancel = SimpleNamespace(is_cancel_requested=True)
         stop = None
-        for run_phase, phase in (("GOTO", "GOTO"), ("GOTO", "HOLD"), ("FOLLOW", "FOLLOW")):
-            node._run_phase, node._phase = run_phase, phase
+        for phase in ("GOTO", "HOLD", "FOLLOW"):
+            node._phase = phase
             stop = node.poll(cancel)
             self.assertEqual(stop, Stop(Outcome.PREEMPT, "operator latch"))
         self.assertEqual(node._teardown(stop.outcome, stop.reason), "operator latch")
@@ -212,25 +215,32 @@ class UavGoalTest(unittest.TestCase):
         self.assertEqual(self.poses, [])
 
     def test_teardown_holds_a_cancel_and_lands_a_battery(self) -> None:
-        """Cancel during GOTO or FOLLOW sends one measured pose; HOLD keeps target. Battery lands."""
+        """Cancel during GOTO or FOLLOW sends one hold pose; HOLD keeps target. Battery lands."""
         node = self.node
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
         _pose(node, 1.0, 2.0, 3.0)
-        node._airborne, node._run_phase, node._phase = True, "GOTO", "GOTO"
+        node._airborne, node._phase = True, "GOTO"
+        node._active = node.hover
+        node.hover._phase, node.hover._held, node.hover._goal_height_m = "GOTO", False, 3.0
         self.assertEqual(node._teardown(Outcome.CANCEL, "canceled"), "canceled")
         self.assertEqual(node._phase, "HOLD")
         self.assertEqual(len(self.poses), 1)
         self.assertEqual(self.poses[-1].pose.position.x, 1.0)
         self.assertEqual(self.landed, [])
-        node._phase, node._held = "HOLD", True
+        node._active = node.hover
+        node._phase = node.hover._phase = "HOLD"
+        node.hover._held = True
         self.assertEqual(node._teardown(Outcome.CANCEL, "canceled"), "canceled")
         self.assertEqual(len(self.poses), 1)
         self.assertEqual(self.landed, [])
-        node._run_phase, node._phase = "FOLLOW", "FOLLOW"
+        node._active = node.follow
+        node._phase = "FOLLOW"
+        node.follow._goal_height_m = 20.0
         self.assertEqual(node._teardown(Outcome.CANCEL, "canceled"), "canceled")
         self.assertEqual(node._phase, "HOLD")
         self.assertEqual(len(self.poses), 2)
         self.assertEqual(self.poses[-1].pose.position.x, 1.0)
+        self.assertEqual(self.poses[-1].pose.position.z, 20.0)
         self.assertEqual(
             node._teardown(Outcome.ABORT, "battery low: uav"), "battery low: uav; landed"
         )
@@ -243,16 +253,16 @@ class UavGoalTest(unittest.TestCase):
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
         _pose(node, 0.0, 0.0, 5.0)
         _air(node, IN_AIR)
-        node._arm_hover(HoverAt.Goal())
+        node._arm_controller(node.hover, HoverAt.Goal())
         self.assertIsNone(node._startup(goal))
         self.assertEqual(node._phase, "GOTO")
         self.assertTrue(node._airborne)
-        node._arm_follow(FollowRover.Goal())
+        node._arm_controller(node.follow, FollowRover.Goal())
         self.assertIsNone(node._startup(goal))
         self.assertEqual(node._phase, "FOLLOW")
         _pose(node, 0.0, 0.0, 0.0)
         _air(node, None)
-        node._arm_hover(HoverAt.Goal())
+        node._arm_controller(node.hover, HoverAt.Goal())
         node.uav.takeoff = lambda _h: False
         self.assertEqual(node._startup(goal), Stop(Outcome.ABORT, "TAKEOFF: rejected"))
         node._managed.up = lambda: "/uav/beacon_detector: configure failed"
@@ -265,7 +275,7 @@ class UavGoalTest(unittest.TestCase):
         self.assertEqual(node._startup(goal), Stop(Outcome.ABORT, "battery low: uav"))
         with node.uav._lock:
             node.uav._percentage, node.uav._connected = None, False
-        node._arm_follow(FollowRover.Goal())
+        node._arm_controller(node.follow, FollowRover.Goal())
         goal.is_cancel_requested = True
         self.assertEqual(node._startup(goal), Stop(Outcome.CANCEL, "canceled"))
         node.release()
@@ -285,7 +295,7 @@ class UavGoalTest(unittest.TestCase):
         _pose(node, 0.0, 0.0, 0.0)
         hover = HoverAt.Goal()
         hover.target.pose.position.z = 2.0
-        node._arm_hover(hover)
+        node._arm_controller(node.hover, hover)
         node.uav.takeoff = lambda _h: False
         stop = node._startup(goal)
         self.assertEqual(stop, Stop(Outcome.ABORT, "TAKEOFF: rejected"))
@@ -302,7 +312,7 @@ class UavGoalTest(unittest.TestCase):
         _pose(node, 0.0, 0.0, 0.0)
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
         hover.target.pose.position.z = 20.0
-        node._arm_hover(hover)
+        node._arm_controller(node.hover, hover)
         node.uav.takeoff = lambda _h: True
         node.set_parameters([Parameter("phase_timeout_s", Parameter.Type.DOUBLE, 1.0)])
         clock = {"t": node.now_s()}
@@ -329,7 +339,7 @@ class UavGoalTest(unittest.TestCase):
         calls: list[float] = []
         node.uav.takeoff = lambda h: calls.append(float(h)) or _air(node, IN_AIR) or True
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
-        node._arm_follow(FollowRover.Goal())
+        node._arm_controller(node.follow, FollowRover.Goal())
         self.assertIsNone(node._startup(SimpleNamespace(is_cancel_requested=False)))
         self.assertEqual(calls, [TAKEOFF_CLEARANCE_M])
         self.assertEqual(node._phase, "FOLLOW")
@@ -343,7 +353,7 @@ class UavGoalTest(unittest.TestCase):
         _pose(node, 0.0, 0.0, 0.51)
         hover = HoverAt.Goal()
         hover.target.pose.position.z = 20.0
-        node._arm_hover(hover)
+        node._arm_controller(node.hover, hover)
         self.assertIsNone(node._startup(SimpleNamespace(is_cancel_requested=False)))
         self.assertEqual(calls, [20.0])
 
@@ -354,13 +364,15 @@ class UavGoalTest(unittest.TestCase):
             good = HoverAt.Goal()
             good.target.pose.position.z = z
             good.hold_s = 0.0
-            self.assertEqual(node._on_hover(good), GoalResponse.ACCEPT, msg=f"z={z}")
+            self.assertEqual(node._on_goal(node.hover, good), GoalResponse.ACCEPT, msg=f"z={z}")
             node.release()
         for z, hold in ((-3.0, 0.0), (math.nan, 0.0), (2.0, -1.0), (2.0, math.nan)):
             goal = HoverAt.Goal()
             goal.target.pose.position.z = z
             goal.hold_s = hold
-            self.assertEqual(node._on_hover(goal), GoalResponse.REJECT, msg=f"z={z} hold={hold}")
+            self.assertEqual(
+                node._on_goal(node.hover, goal), GoalResponse.REJECT, msg=f"z={z} hold={hold}"
+            )
             self.assertFalse(node.is_busy())
 
     def test_arrive_radius_boundary_ends_within_the_phase_timeout(self) -> None:
@@ -373,7 +385,7 @@ class UavGoalTest(unittest.TestCase):
         hover.target.pose.position.x = 0.5
         hover.target.pose.position.z = 2.0
         hover.hold_s = 0.0
-        node._arm_hover(hover)
+        node._arm_controller(node.hover, hover)
         goal = SimpleNamespace(is_cancel_requested=False)
         self.assertIsNone(node._startup(goal))
         node.set_parameters([Parameter("phase_timeout_s", Parameter.Type.DOUBLE, 1.0)])
@@ -389,7 +401,7 @@ class UavGoalTest(unittest.TestCase):
                 stop = node.poll(goal)
                 if stop is not None:
                     break
-                sample = node._step_hover(goal)
+                sample = node.hover.step(goal)
                 if sample.done:
                     break
                 node.sleep(node.step_period_s())
@@ -405,19 +417,19 @@ class UavGoalTest(unittest.TestCase):
         node = self.node
         zero = FollowRover.Goal()
         zero.duration_s = 0.0
-        self.assertEqual(node._on_follow(zero), GoalResponse.ACCEPT)
+        self.assertEqual(node._on_goal(node.follow, zero), GoalResponse.ACCEPT)
         node.release()
         for duration in (-1.0, math.nan):
             goal = FollowRover.Goal()
             goal.duration_s = duration
-            self.assertEqual(node._on_follow(goal), GoalResponse.REJECT)
+            self.assertEqual(node._on_goal(node.follow, goal), GoalResponse.REJECT)
             self.assertFalse(node.is_busy())
         for bad in (-2.0, math.nan):
             goal = SimpleNamespace(duration_s=0.0, height_m=bad, coast_height_m=0.0)
-            self.assertEqual(node._on_follow(goal), GoalResponse.REJECT)
+            self.assertEqual(node._on_goal(node.follow, goal), GoalResponse.REJECT)
             self.assertFalse(node.is_busy())
             goal = SimpleNamespace(duration_s=0.0, height_m=0.0, coast_height_m=bad)
-            self.assertEqual(node._on_follow(goal), GoalResponse.REJECT)
+            self.assertEqual(node._on_goal(node.follow, goal), GoalResponse.REJECT)
             self.assertFalse(node.is_busy())
 
     def test_follow_altitude_override_and_hover_inheritance(self) -> None:
@@ -426,13 +438,13 @@ class UavGoalTest(unittest.TestCase):
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
         _pose(node, 4.0, -3.0, 12.5)
         follow = SimpleNamespace(duration_s=0.0, height_m=14.0, coast_height_m=16.0)
-        node._arm_follow(follow)
+        node._arm_controller(node.follow, follow)
         node._phase = "FOLLOW"
         node._airborne = True
-        self.assertEqual(node._goal_spectator.gains.height_m, 14.0)
-        self.assertEqual(node._spectator.gains.height_m, 20.0)
+        self.assertEqual(node.follow._goal_spectator.gains.height_m, 14.0)
+        self.assertEqual(node.follow._spectator.gains.height_m, 20.0)
         node._teardown(Outcome.SUCCESS, "complete")
-        self.assertIsNone(node._goal_spectator)
+        self.assertIsNone(node.follow._goal_spectator)
         self.assertEqual(len(self.poses), 1)
         self.assertEqual(self.poses[0].pose.position.x, 4.0)
         self.assertEqual(self.poses[0].pose.position.y, -3.0)
@@ -444,10 +456,10 @@ class UavGoalTest(unittest.TestCase):
         hover.target.pose.position.z = 0.0
         hover.hold_s = 0.0
         hover.current_xy = True
-        node._arm_hover(hover)
-        self.assertEqual(node._target.pose.position.x, 4.0)
-        self.assertEqual(node._target.pose.position.y, -3.0)
-        self.assertEqual(node._target.pose.position.z, 14.0)
+        node._arm_controller(node.hover, hover)
+        self.assertEqual(node.hover._target.pose.position.x, 4.0)
+        self.assertEqual(node.hover._target.pose.position.y, -3.0)
+        self.assertEqual(node.hover._target.pose.position.z, 14.0)
         self.assertEqual(node._climb_m, 14.0)
 
     def test_track_loss_does_not_end_follow_and_cancel_holds(self) -> None:
@@ -456,7 +468,8 @@ class UavGoalTest(unittest.TestCase):
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
         request = FollowRover.Goal()
         request.duration_s = 0.0
-        node._arm_follow(request)
+        node._arm_controller(node.follow, request)
+        node.follow.begin_run(node.now_s())
         node._phase = "FOLLOW"
         node._airborne = True
         _pose(node, 0.0, 0.0, 20.0)
@@ -467,7 +480,7 @@ class UavGoalTest(unittest.TestCase):
         node._feedback(SimpleNamespace(publish_feedback=sent.append), Step(phase="FOLLOW"))
         self.assertTrue(sent[0].track_lost)
         self.assertEqual(sent[0].track_state, TrackStatus.LOST)
-        self.assertFalse(node._step_follow(SimpleNamespace(is_cancel_requested=False)).done)
+        self.assertFalse(node.follow.step(SimpleNamespace(is_cancel_requested=False)).done)
         stop = node.poll(SimpleNamespace(is_cancel_requested=True))
         self.assertEqual(stop, Stop(Outcome.CANCEL, "canceled"))
         self.assertEqual(node._teardown(stop.outcome, stop.reason), "canceled")
@@ -479,7 +492,7 @@ class UavGoalTest(unittest.TestCase):
     def test_health_tick_keeps_the_battery_reason(self) -> None:
         """A low battery during a goal aborts as battery low, including after the health tick."""
         node = self.node
-        self.assertEqual(node._on_hover(HoverAt.Goal()), GoalResponse.ACCEPT)
+        self.assertEqual(node._on_goal(node.hover, HoverAt.Goal()), GoalResponse.ACCEPT)
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
         with node.uav._lock:
             node.uav._percentage = 0.05
@@ -536,10 +549,10 @@ class UavGoalTest(unittest.TestCase):
         hover = HoverAt.Goal()
         hover.target.pose.position.z = 2.0
         hover.hold_s = 0.0
-        node._arm_hover(hover)
+        node._arm_controller(node.hover, hover)
         goal = SimpleNamespace(is_cancel_requested=False)
         self.assertIsNone(node._startup(goal))
-        self.assertTrue(node._step_hover(goal).done)
+        self.assertTrue(node.hover.step(goal).done)
         self.assertEqual(node._teardown(Outcome.SUCCESS, "complete"), "complete")
         self.assertEqual(node._phase, "HOLD")
         self.assertEqual(self.poses, [hover.target])
