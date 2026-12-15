@@ -121,6 +121,8 @@ def mounts(context: LaunchContext) -> list:
                 package="tf2_ros",
                 executable="static_transform_publisher",
                 output="screen",
+                prefix=WRAPPER_PREFIX,
+                sigterm_timeout=_HOLD_TIMEOUT,
                 arguments=[
                     "--x",
                     str(x),
@@ -182,6 +184,8 @@ def description_nodes(context: LaunchContext, model: str, namespace: str) -> lis
             executable="robot_state_publisher",
             name="robot_state_publisher",
             namespace=namespace,
+            prefix=WRAPPER_PREFIX,
+            sigterm_timeout=_HOLD_TIMEOUT,
             parameters=[
                 params,
                 {"robot_description": path.read_text(), "frame_prefix": f"{namespace}/"},
@@ -385,8 +389,18 @@ def generate_launch_description() -> LaunchDescription:
         if rover:
             node_params.append({"rover_model": rover})
         return [
-            slot_node("beacon_detector", node_params),
-            slot_node("ugv_estimator", node_params),
+            slot_node(
+                "beacon_detector",
+                node_params,
+                prefix=WRAPPER_PREFIX,
+                sigterm_timeout=_HOLD_TIMEOUT,
+            ),
+            slot_node(
+                "ugv_estimator",
+                node_params,
+                prefix=WRAPPER_PREFIX,
+                sigterm_timeout=_HOLD_TIMEOUT,
+            ),
         ]
 
     def debug_view(context: LaunchContext) -> list:
@@ -541,6 +555,8 @@ def generate_launch_description() -> LaunchDescription:
                 executable="companion_health",
                 name="health",
                 namespace="companion",
+                prefix=WRAPPER_PREFIX,
+                sigterm_timeout=_HOLD_TIMEOUT,
                 parameters=[params],
             ),
             OpaqueFunction(function=guidance_nodes),

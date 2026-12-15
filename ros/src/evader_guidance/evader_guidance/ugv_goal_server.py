@@ -131,14 +131,15 @@ class UgvGoalServer(_Base):
             self._schedule_disarm()
 
     def on_health_tick(self) -> None:
-        """Retry arming while the operator holds the latch and the rover is healthy."""
-        if (
-            self.operator_latch()
-            and self.ugv.is_connected()
-            and not self.ugv.is_armed()
-            and self.battery_which() is None
-        ):
-            self.ugv.command_arm(True)
+        """Retry arming while latched; schedule disarm when armed and idle."""
+        if not self.ugv.is_connected():
+            return
+        if self.operator_latch():
+            if not self.ugv.is_armed() and self.battery_which() is None:
+                self.ugv.command_arm(True)
+            return
+        if self.ugv.is_armed() and not self.is_busy() and self._disarm_timer is None:
+            self._schedule_disarm()
 
     def on_admit(self) -> None:
         """Drop a post-goal disarm so the new trajectory can arm."""
@@ -233,7 +234,7 @@ class UgvGoalServer(_Base):
 
     def _teardown(self, outcome: Any, reason: str) -> str:
         self.reset()
-        if outcome is not Outcome.PREEMPT and not self.operator_latch():
+        if not self.operator_latch():
             self._schedule_disarm()
         return reason
 

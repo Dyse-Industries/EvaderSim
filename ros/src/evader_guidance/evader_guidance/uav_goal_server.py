@@ -483,7 +483,9 @@ class UavGoalServer(_Base):
         if not (self.uav.is_armed() and self.uav.mode() == "GUIDED"):
             return
         try:
-            self._set_idle()
+            self.request_land()
+            self._set_phase(FlightPhase.IDLE, phase="LAND")
+            self._log("LAND")
             end = time.monotonic() + SHUTDOWN_LAND_S
             next_cmd = 0.0
             while time.monotonic() < end and rclpy.ok():
@@ -494,6 +496,7 @@ class UavGoalServer(_Base):
                     self.uav.command_mode("LAND")
                     next_cmd = now + 0.5
                 time.sleep(0.2)
+            self._set_idle()
             self._managed.down()
         except Exception as exc:
             self.get_logger().error(f"shutdown land failed: {exc}")

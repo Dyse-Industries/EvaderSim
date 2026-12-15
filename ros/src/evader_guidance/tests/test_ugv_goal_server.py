@@ -276,5 +276,26 @@ class UgvGoalTest(unittest.TestCase):
             self.assertEqual(reason, "operator latch")
             self.assertFalse(node._driving)
             self.assertEqual(scheduled, [])
+            node._on_latch(Bool(data=False))
+            scheduled.clear()
+            node._teardown(Outcome.PREEMPT, "operator latch")
+            self.assertEqual(scheduled, [True])
+        finally:
+            node._schedule_disarm = orig_sched
+
+    def test_health_tick_schedules_disarm_when_armed_and_idle(self) -> None:
+        """An armed, idle rover with a clear latch schedules disarm on health tick."""
+        node = self.node
+        scheduled: list[bool] = []
+        orig_sched = node._schedule_disarm
+        node._schedule_disarm = lambda: scheduled.append(True)
+        try:
+            _link(node.ugv, connected=True, armed=True)
+            node.on_health_tick()
+            self.assertEqual(scheduled, [True])
+            scheduled.clear()
+            node._on_latch(Bool(data=True))
+            node.on_health_tick()
+            self.assertEqual(scheduled, [])
         finally:
             node._schedule_disarm = orig_sched

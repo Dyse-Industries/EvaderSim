@@ -65,10 +65,9 @@ def _pose(msg: object, t: float) -> list[float]:
     return [t, float(pos.x), float(pos.y), float(pos.z), _yaw(msg.pose.orientation)]
 
 
-def _twist(msg: object, t: float) -> list[float]:
-    twist = getattr(msg, "twist", msg)
-    lin, ang = twist.linear, twist.angular
-    return [t, float(lin.x), float(lin.y), float(lin.z), float(ang.z)]
+def _position_target(msg: object, t: float) -> list[float]:
+    vel = msg.velocity
+    return [t, float(vel.x), float(vel.y), float(vel.z), float(msg.yaw_rate)]
 
 
 def _track(msg: object, t: float) -> list[float]:
@@ -82,7 +81,7 @@ def _drive(msg: object, t: float) -> list[float]:
 _ROWS: dict[str, tuple[str, _Row]] = {
     "/ugv/odom": ("ugv_odom", _odom),
     "/uav/mavros/local_position/pose": ("uav_pose", _pose),
-    "/uav/mavros/setpoint_velocity/cmd_vel": ("uav_cmd_vel", _twist),
+    "/uav/mavros/setpoint_raw/local": ("uav_cmd_vel", _position_target),
     "/ugv/track_status": ("ugv_track", _track),
     "/ugv/drive_ff": ("ugv_drive", _drive),
 }

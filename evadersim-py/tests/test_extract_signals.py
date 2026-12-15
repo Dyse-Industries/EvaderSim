@@ -48,6 +48,15 @@ def test_odom_and_drive_rows() -> None:
     name, row = signal_row("/ugv/drive_ff", stamped, 9_000_000_000)
     assert row[0] == 4.0
 
+    setpoint = SimpleNamespace(
+        header=SimpleNamespace(stamp=SimpleNamespace(sec=5, nanosec=250_000_000)),
+        velocity=_vec(0.5, -1.5, 0.0),
+        yaw_rate=-0.05,
+    )
+    name, row = signal_row("/uav/mavros/setpoint_raw/local", setpoint, 0)
+    assert name == "uav_cmd_vel"
+    assert row == [5.25, 0.5, -1.5, 0.0, -0.05]
+
 
 def test_unknown_topic_is_skipped() -> None:
     """Topics outside the stored set produce no row."""
