@@ -212,42 +212,54 @@ class OperatorConsole:
     async def handle_control(self, session: ControllerSession, msg: dict[str, Any]) -> None:
         """Handle one operator control action from the page."""
         action = msg.get("action")
-        ok, reason = await self.run_control(action)
+        options = msg.get("options") if isinstance(msg.get("options"), dict) else None
+        ok, reason = await self.run_control(action, options)
         if session.client is not None:
             await session.client.send(
                 json.dumps({"type": "control_ack", "action": action, "ok": ok, "reason": reason})
             )
 
-    async def run_control(self, action: str | None) -> tuple[bool, str]:
+    def _action_vehicle(self, action: str | None) -> str | None:
+        if self.mission is not None and hasattr(self.mission, "vehicle_for"):
+            return self.mission.vehicle_for(action)
+        return "uav" if action in _QUAD_ACTIONS else None
+
+    async def run_control(
+        self, action: str | None, options: dict[str, Any] | None = None
+    ) -> tuple[bool, str]:
         """Run one control action. Mission actions do not need a stick session.
 
-        A quad action clears the quad latch before the goal is sent. The rover
-        latch is left as it is.
+        A registered vehicle action validates ``options`` before clearing that
+        vehicle's latch and sending the goal.
         """
         ok = False
         reason = ""
-        if action in _QUAD_ACTIONS:
-            await self._clear_latch("uav")
         if action == "pause":
             await self.world.set_paused(True)
-            ok = True
-        elif action == "resume":
+            return True, ""
+        if action == "resume":
             await self.world.set_paused(False)
-            ok = True
-        elif action == "step":
+            return True, ""
+        if action == "step":
             ok = await self.world.step()
-            if not ok:
-                reason = "gz step unavailable"
-        elif action in _QUAD_ACTIONS:
+            return ok, "" if ok else "gz step unavailable"
+        vehicle = self._action_vehicle(action)
+        if vehicle is not None:
             if self.mission is None:
-                reason = "mission client unavailable"
+                await self._clear_latch(vehicle)
+                return False, "mission client unavailable"
+            if options and hasattr(self.mission, "build_goal"):
+                try:
+                    self.mission.build_goal(str(action), options)
+                except ValueError as exc:
+                    return False, str(exc)
+            await self._clear_latch(vehicle)
+            if options is not None:
+                ok, reason = await self.mission.call(action, options)
             else:
                 ok, reason = await self.mission.call(action)
-                if ok:
-                    reason = ""
-        else:
-            reason = f"unknown control action {action!r}"
-        return ok, reason
+            return ok, "" if ok else reason
+        return False, f"unknown control action {action!r}"
 
     async def serve_client(self, ws: WebSocket) -> None:
         """Bind one WebSocket to the rover and read its input until the page closes."""
@@ -475,10 +487,17 @@ class OperatorConsole:
     async def serve_mission(
         self, reader: asyncio.StreamReader, request: bytes, writer: asyncio.StreamWriter
     ) -> None:
-        """POST JSON {action: start_follow_rover|hover|cancel|land|pause|resume}; no takeover needed."""
+        """POST JSON {action: ..., options?: {...}}; no takeover needed."""
         msg = await self._read_json(reader, request)
         action = None if msg is None else msg.get("action")
-        ok, reason = await self.run_control(action)
+        raw_opts = None if msg is None else msg.get("options")
+        if raw_opts is not None and not isinstance(raw_opts, dict):
+            payload = json.dumps(
+                {"ok": False, "action": action, "reason": "options must be an object"}
+            ).encode()
+            self.send_body(writer, "200 OK", "application/json", payload)
+            return
+        ok, reason = await self.run_control(action, raw_opts)
         payload = json.dumps({"ok": ok, "action": action, "reason": reason}).encode()
         self.send_body(writer, "200 OK", "application/json", payload)
 
@@ -504,8 +523,13 @@ class OperatorConsole:
         self.send_body(writer, "200 OK", "application/json", payload)
 
     def config(self) -> dict[str, Any]:
-        """Rover keyboard and mode-switch layout."""
+        """Rover keyboard/mode-switch layout and registered action option schemas."""
         session = self.rover
+        actions = (
+            self.mission.schemas()
+            if self.mission is not None and hasattr(self.mission, "schemas")
+            else []
+        )
         return {
             "rover": {
                 "keys": {
@@ -521,6 +545,7 @@ class OperatorConsole:
                     "slots": list(session.map.mode_slots or []),
                 },
             },
+            "actions": actions,
         }
 
     @staticmethod

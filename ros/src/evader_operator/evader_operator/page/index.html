@@ -9,6 +9,7 @@
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 system-ui, sans-serif; }
   header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:10px 16px; background:var(--panel); }
+  header select { background:#252c35; color:var(--text); border:1px solid #39424e; border-radius:6px; padding:5px 8px; font:inherit; font-weight:600; }
   button { background:#252c35; color:var(--text); border:1px solid #39424e; border-radius:6px; padding:5px 8px; font:inherit; }
   button.primary { background:var(--accent); border-color:var(--accent); color:#06121f; font-weight:600; }
   button.held { background:#3d3420; border-color:#e6b35a; color:#ffe7b3; font-weight:600; }
@@ -38,6 +39,17 @@
   dl.modes dd.dead { font-style: italic; }
   .btns { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
   .btns button { padding:6px 10px; }
+  #goal_opts { margin-top:10px; border-top:1px solid #2a323d; padding-top:8px; }
+  #goal_opts summary { cursor:pointer; color:var(--muted); font-size:12px; user-select:none; }
+  #goal_opts .opt-bar { display:flex; gap:6px; margin:8px 0; align-items:center; }
+  #goal_opts select, #goal_opts input[type="number"], #goal_opts input[type="text"] {
+    background:#111418; color:var(--text); border:1px solid #39424e; border-radius:4px;
+    padding:3px 6px; font:12px/1.3 ui-monospace, monospace; width:100%;
+  }
+  #goal_opts .opt-row { display:grid; grid-template-columns: 1fr 110px; gap:6px; align-items:center; margin:4px 0; font-size:12px; }
+  #goal_opts .opt-row label { color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #goal_opts fieldset { border:1px solid #2a323d; border-radius:4px; padding:4px 8px; margin:6px 0; }
+  #goal_opts legend { color:var(--muted); font-size:11px; padding:0 4px; }
   #console { margin:0 16px 16px; background:var(--panel); border-radius:8px; padding:12px; }
   #console h2 { margin:0; }
   #console label { cursor:pointer; text-transform:none; letter-spacing:0; color:var(--text); font-size:14px; }
@@ -48,11 +60,12 @@
 </head>
 <body>
 <header>
-  <strong>Rover · Keyboard</strong>
-  <button id="connect" class="primary">Take control</button>
+  <select id="vehicle" aria-label="Vehicle">
+    <option value="ugv">Rover</option>
+    <option value="uav">Quad</option>
+  </select>
+  <button id="connect" class="primary" type="button" aria-pressed="false">Take control</button>
   <span id="state">Not connected</span>
-  <button id="ugv_latch" type="button" aria-pressed="false">Rover latch</button>
-  <button id="uav_latch" type="button" aria-pressed="false">Quad latch</button>
 </header>
 <div id="banner"></div>
 <main>
@@ -73,6 +86,14 @@
       <button id="cancel_land_btn">Cancel</button>
       <button id="land_btn">Land</button>
     </div>
+    <details id="goal_opts" hidden>
+      <summary>Goal options</summary>
+      <div class="opt-bar">
+        <select id="opt_action" aria-label="Action"></select>
+        <button id="opt_reset" type="button">Reset</button>
+      </div>
+      <div id="opt_fields"></div>
+    </details>
     <h2>Mode switch</h2>
     <div id="modes"></div>
     <h2>What the rover receives</h2>
@@ -100,9 +121,97 @@ let releasing = false, greeted = false;
 fetch("/config.json").then(r => r.json()).then(c => {
   config = c;
   showHelp();
+  initActionOptions();
   updateActionButtons();
   if (lastStatus) showStatus(lastStatus);
 });
+
+const actionDrafts = {};
+
+function actionSchema(name) {
+  const list = (config && config.actions) || [];
+  return list.find(a => a.name === name) || null;
+}
+
+function initActionOptions() {
+  const list = (config && config.actions) || [];
+  const box = $("goal_opts");
+  const sel = $("opt_action");
+  if (!list.length) { box.hidden = true; return; }
+  box.hidden = false;
+  sel.replaceChildren();
+  for (const act of list) {
+    const o = document.createElement("option");
+    o.value = act.name;
+    o.textContent = act.label || act.name;
+    sel.appendChild(o);
+  }
+  renderOptionFields(sel.value);
+}
+
+function renderFieldList(parent, actionName, fields) {
+  const draft = actionDrafts[actionName] || (actionDrafts[actionName] = {});
+  for (const f of fields) {
+    if (f.kind === "group") {
+      const fs = document.createElement("fieldset");
+      const lg = document.createElement("legend");
+      lg.textContent = f.name;
+      fs.appendChild(lg);
+      renderFieldList(fs, actionName, f.fields || []);
+      parent.appendChild(fs);
+      continue;
+    }
+    const row = document.createElement("div");
+    row.className = "opt-row";
+    const lbl = document.createElement("label");
+    lbl.textContent = f.name;
+    lbl.title = f.path;
+    const inp = document.createElement("input");
+    if (f.kind === "bool") {
+      inp.type = "checkbox";
+      inp.checked = f.path in draft ? !!draft[f.path] : !!f.default;
+      inp.onchange = () => { draft[f.path] = inp.checked; };
+    } else if (f.kind === "float" || f.kind === "int") {
+      inp.type = "number";
+      inp.step = f.kind === "int" ? "1" : "any";
+      inp.placeholder = f.hint != null ? `builtin (${f.hint})` : `builtin (${f.default})`;
+      if (f.path in draft && draft[f.path] !== "") inp.value = String(draft[f.path]);
+      inp.oninput = () => {
+        if (inp.value.trim() === "") delete draft[f.path];
+        else draft[f.path] = f.kind === "int" ? parseInt(inp.value, 10) : parseFloat(inp.value);
+      };
+    } else if (f.kind === "array") {
+      inp.type = "text";
+      inp.placeholder = `builtin (${JSON.stringify(f.default)})`;
+      if (f.path in draft) inp.value = draft[f.path].join(", ");
+      inp.oninput = () => {
+        const s = inp.value.trim();
+        if (!s) { delete draft[f.path]; return; }
+        const parts = s.split(",").map(x => x.trim()).filter(Boolean);
+        draft[f.path] = f.item === "float" ? parts.map(Number) : (f.item === "int" ? parts.map(x => parseInt(x, 10)) : parts);
+      };
+    } else {
+      inp.type = "text";
+      inp.placeholder = `builtin (${f.default})`;
+      if (f.path in draft) inp.value = String(draft[f.path]);
+      inp.oninput = () => {
+        if (inp.value === "") delete draft[f.path];
+        else draft[f.path] = inp.value;
+      };
+    }
+    row.appendChild(lbl);
+    row.appendChild(inp);
+    parent.appendChild(row);
+  }
+}
+
+function renderOptionFields(actionName) {
+  const container = $("opt_fields");
+  container.replaceChildren();
+  const schema = actionSchema(actionName);
+  if (!schema) return;
+  renderFieldList(container, actionName, schema.fields || []);
+}
 
 function modeMeta() {
   const v = config && config.rover;
@@ -142,16 +251,25 @@ function modeList(msg) {
   return `<dl class="modes">${rows.join("")}</dl>`;
 }
 
-function paintLatch(btn, held, clearText, heldText) {
-  btn.classList.toggle("held", held);
-  btn.textContent = held ? heldText : clearText;
-  btn.setAttribute("aria-pressed", held ? "true" : "false");
+function selectedVehicle() {
+  return $("vehicle").value || "ugv";
 }
 
 function showLatches(msg) {
   const latches = (msg && msg.latches) || {};
-  paintLatch($("ugv_latch"), !!latches.ugv, "Rover latch", "Rover latched");
-  paintLatch($("uav_latch"), !!latches.uav, "Quad latch", "Quad latched");
+  const v = selectedVehicle();
+  const held = !!latches[v] || (v === "ugv" && !!(ws && greeted && !releasing));
+  const btn = $("connect");
+  if (reconnectTimer && v === "ugv") {
+    btn.classList.remove("held");
+    btn.textContent = "Cancel reconnect";
+    btn.setAttribute("aria-pressed", "false");
+    return;
+  }
+  btn.classList.toggle("held", held);
+  btn.classList.toggle("primary", !held);
+  btn.textContent = held ? "Release control" : "Take control";
+  btn.setAttribute("aria-pressed", held ? "true" : "false");
 }
 
 function latchHeld(vehicle) {
@@ -258,10 +376,13 @@ function updateActionButtons() {
 
 async function sendMission(action) {
   try {
+    const body = { action };
+    const draft = actionDrafts[action];
+    if (draft && Object.keys(draft).length) body.options = draft;
     const res = await fetch("/mission", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action }),
+      body: JSON.stringify(body),
     });
     const msg = await res.json();
     updateActionButtons();
@@ -435,20 +556,43 @@ async function pollLogs() {
   } catch (e) { /* bridge not up yet */ }
 }
 
-window.addEventListener("keydown", (e) => { if (!e.repeat) keys.add(e.key.toLowerCase()); });
-window.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+function isEditable(el) {
+  return !!(el && el.matches && el.matches("input, textarea, select"));
+}
+window.addEventListener("keydown", (e) => {
+  if (isEditable(e.target)) return;
+  if (!e.repeat) keys.add(e.key.toLowerCase());
+});
+window.addEventListener("keyup", (e) => {
+  if (isEditable(e.target)) return;
+  keys.delete(e.key.toLowerCase());
+});
+window.addEventListener("focusin", (e) => { if (isEditable(e.target)) keys.clear(); });
 window.addEventListener("blur", () => keys.clear());
-$("connect").onclick = connect;
-$("ugv_latch").onclick = () => {
-  if (latchHeld("ugv") && ws && greeted && !releasing) {
-    if (lastStatus && lastStatus.latches) lastStatus.latches.ugv = false;
-    showLatches(lastStatus);
+$("opt_action").onchange = () => renderOptionFields($("opt_action").value);
+$("opt_reset").onclick = () => {
+  const name = $("opt_action").value;
+  delete actionDrafts[name];
+  renderOptionFields(name);
+};
+async function toggleControl() {
+  const v = selectedVehicle();
+  if (v === "ugv") {
+    if (latchHeld("ugv") && !(ws && greeted && !releasing) && !reconnectTimer) {
+      await setLatch("ugv", false);
+      setState("Not connected", false);
+      return;
+    }
     connect();
     return;
   }
-  setLatch("ugv", !latchHeld("ugv"));
-};
-$("uav_latch").onclick = () => setLatch("uav", !latchHeld("uav"));
+  const next = !latchHeld("uav");
+  await setLatch("uav", next);
+  setState(next ? "Quad latched" : "Quad released", next);
+}
+
+$("vehicle").onchange = () => showLatches(lastStatus);
+$("connect").onclick = toggleControl;
 $("pause_toggle_btn").onclick = () => {
   sendMission(lastStatus && lastStatus.paused ? "resume" : "pause");
 };

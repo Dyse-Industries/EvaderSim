@@ -20,7 +20,7 @@ from std_srvs.srv import Trigger
 
 from evader_guidance.goal_server_base import Outcome, Step, Stop
 from evader_guidance.mavros_core import VehicleMavrosClient
-from evader_guidance.uav_goal_server import TAKEOFF_CLEARANCE_M, UavGoalServer
+from evader_guidance.uav_goal_server import UavGoalServer
 from evader_interfaces.action import FollowRover, HoverAt
 from evader_interfaces.msg import TrackStatus
 
@@ -334,14 +334,14 @@ class UavGoalTest(unittest.TestCase):
             self.assertFalse(node._airborne)
 
     def test_follow_takeoff_clears_the_ground(self) -> None:
-        """Follow takes off to the clearance. Copter's IN_AIR ends TAKEOFF."""
+        """Follow takes off to its goal height. Copter's IN_AIR ends TAKEOFF."""
         node = self.node
         calls: list[float] = []
         node.uav.takeoff = lambda h: calls.append(float(h)) or _air(node, IN_AIR) or True
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
         node._arm_controller(node.follow, FollowRover.Goal())
         self.assertIsNone(node._startup(SimpleNamespace(is_cancel_requested=False)))
-        self.assertEqual(calls, [TAKEOFF_CLEARANCE_M])
+        self.assertEqual(calls, [20.0])
         self.assertEqual(node._phase, "FOLLOW")
 
     def test_low_altitude_still_takes_off_to_the_target(self) -> None:

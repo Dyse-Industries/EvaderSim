@@ -566,7 +566,9 @@ class UavGoalServer(_Base):
 
 def main() -> None:
     """Run the goal server. A signal lands the quad when it is still armed in GUIDED."""
-    rclpy.init()
+    from rclpy.signals import SignalHandlerOptions
+
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = UavGoalServer()
     ex = MultiThreadedExecutor(num_threads=max(4, os.cpu_count() or 4))
     ex.add_node(node)

@@ -19,6 +19,11 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
+from evader_operator.shutdown_hold import HOLD_S, WRAPPER_PREFIX
+
+_HOLD_CMD = WRAPPER_PREFIX.split()
+_HOLD_TIMEOUT = str(int(HOLD_S))
+
 
 def _companion_yaml() -> Path:
     """The one parameter file, installed beside this launch file."""
@@ -62,6 +67,7 @@ def gz_bridge(context: LaunchContext) -> list:
     return [
         ExecuteProcess(
             cmd=[
+                *_HOLD_CMD,
                 "ros2",
                 "run",
                 "ros_gz_bridge",
@@ -72,6 +78,7 @@ def gz_bridge(context: LaunchContext) -> list:
             ],
             additional_env=env,
             output="screen",
+            sigterm_timeout=_HOLD_TIMEOUT,
         )
     ]
 
@@ -317,6 +324,8 @@ def generate_launch_description() -> LaunchDescription:
             executable="mavros_node",
             name="mavros",
             namespace=vehicle,
+            prefix=WRAPPER_PREFIX,
+            sigterm_timeout=_HOLD_TIMEOUT,
             parameters=[
                 params,
                 PathJoinSubstitution([share, "config", "mavros", f"{vehicle}.yaml"]),
@@ -507,11 +516,9 @@ def generate_launch_description() -> LaunchDescription:
             LogInfo(msg=["companion: config ", config, " params ", params]),
             OpaqueFunction(function=gz_bridge),
             ExecuteProcess(
-                # Ignore launch's SIGINT so the router outlives the goal server's LAND burst;
-                # launch's SIGTERM 10 s later stops it.
-                cmd=["bash", "-c", 'trap "" INT; exec mavlink-routerd -c "$0"', router],
+                cmd=[*_HOLD_CMD, "mavlink-routerd", "-c", router],
                 output="screen",
-                sigterm_timeout="10",
+                sigterm_timeout=_HOLD_TIMEOUT,
             ),
             mavros("uav"),
             mavros("ugv"),

@@ -35,6 +35,7 @@ setup(
         "console_scripts": [
             "operator_bridge = evader_operator.operator_bridge:main",
             "fpv = evader_operator.fpv:main",
+            "shutdown_hold = evader_operator.shutdown_hold:main",
         ]
     },
 )

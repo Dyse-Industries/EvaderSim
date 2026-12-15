@@ -308,7 +308,7 @@ class FollowController(Ros2UavControllerBase):
         return None
 
     def arm(self, request: FollowRover.Goal, *, default_height_m: float) -> float:
-        """Apply per-goal altitude overrides and return ground-clearance takeoff height."""
+        """Apply per-goal altitude overrides and return the follow takeoff altitude."""
         _ = default_height_m
         self._duration_s = float(request.duration_s)
         height_m = float(getattr(request, "height_m", 0.0))
@@ -328,7 +328,7 @@ class FollowController(Ros2UavControllerBase):
         self._goal_height_m = (
             height_m if height_m > 0.0 else float(self._node.get_parameter("follow.height_m").value)
         )
-        return TAKEOFF_CLEARANCE_M
+        return self._goal_height_m
 
     def step(self, _goal: Any) -> Step:
         """Publish FOLLOW phase, issue follow command, and check duration_s."""

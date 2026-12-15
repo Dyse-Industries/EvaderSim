@@ -1,18 +1,35 @@
-"""Action client for the quad goal server. The page posts follow, hover, cancel, or land."""
+"""Action client for the quad goal server. The page posts registered actions, cancel, or land."""
 
 from __future__ import annotations
 
 import asyncio
 import threading
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
+
+from .action_schema import apply_options, describe_goal
+
+
+@dataclass(frozen=True)
+class ActionSpec:
+    """One operator-invokable ROS action and its introspected option schema."""
+
+    name: str
+    label: str
+    vehicle: str
+    kind: str
+    action_type: type[Any]
+    client: Any
+    schema: dict[str, Any]
+    prepare: Callable[[Any, Mapping[str, Any]], None] | None = None
 
 
 class MissionLink:
-    """Sends FollowRover and HoverAt on /uav/goal_server. Cancel ends the goal. Land calls ``~/land``."""
+    """Sends registered actions on /uav/goal_server. Cancel ends the goal. Land calls ``~/land``."""
 
     def __init__(self, node: Any) -> None:
-        """Create the action clients and remember the latest quad pose."""
-        from geometry_msgs.msg import PoseStamped
+        """Create the action clients and introspect each registered action's Goal schema."""
         from rclpy.action import ActionClient
         from std_srvs.srv import Trigger
 
@@ -20,59 +37,107 @@ class MissionLink:
 
         node.declare_parameter("follow_rover.duration_s", 3600.0)
         self._node = node
-        self._FollowRover = FollowRover
-        self._HoverAt = HoverAt
-        self._PoseStamped = PoseStamped
         self._Trigger = Trigger
         self.state = "idle"
         self.goal_phase = ""
-        self._pose: Any = None
         self._handle: Any = None
         self._done = True
         self._gen = 0
         self._lock = threading.Lock()
-        self._follow = ActionClient(node, FollowRover, "/uav/goal_server/follow_rover")
-        self._hover = ActionClient(node, HoverAt, "/uav/goal_server/hover_at")
         self._land = node.create_client(Trigger, "/uav/goal_server/land")
-        node.create_subscription(PoseStamped, "/uav/mavros/local_position/pose", self._on_pose, 10)
 
-    def _on_pose(self, msg: Any) -> None:
-        with self._lock:
-            self._pose = msg
+        specs = (
+            ActionSpec(
+                name="start_follow_rover",
+                label="Follow rover",
+                vehicle="uav",
+                kind="follow",
+                action_type=FollowRover,
+                client=ActionClient(node, FollowRover, "/uav/goal_server/follow_rover"),
+                schema=describe_goal(
+                    "start_follow_rover",
+                    "Follow rover",
+                    "uav",
+                    FollowRover.Goal,
+                    builtin_hints={
+                        "height_m": "server follow.height_m",
+                        "coast_height_m": "server follow.coast_height_m",
+                    },
+                ),
+                prepare=self._prepare_follow,
+            ),
+            ActionSpec(
+                name="hover",
+                label="Hover",
+                vehicle="uav",
+                kind="hover",
+                action_type=HoverAt,
+                client=ActionClient(node, HoverAt, "/uav/goal_server/hover_at"),
+                schema=describe_goal(
+                    "hover",
+                    "Hover",
+                    "uav",
+                    HoverAt.Goal,
+                    builtin_hints={"target.pose.position.z": "last goal altitude"},
+                ),
+                prepare=self._prepare_hover,
+            ),
+        )
+        self._specs: dict[str, ActionSpec] = {spec.name: spec for spec in specs}
 
-    async def call(self, action: str) -> tuple[bool, str]:
-        """Start follow, start hover, cancel the active goal, or land. Returns (ok, message)."""
-        if action == "start_follow_rover":
-            await self._finish_active()
-            duration = float(self._node.get_parameter("follow_rover.duration_s").value)
-            goal = self._FollowRover.Goal(duration_s=duration)
-            return await self._send(self._follow, goal, "follow")
-        if action == "hover":
-            # The rover latch is not this server's latch. End the running goal first so
-            # hover is not rejected, and do not leave that cancel to start a land.
-            await self._finish_active()
-            goal = self._hover_goal()
-            if goal is None:
-                return False, "hover needs an airborne pose"
-            return await self._send(self._hover, goal, "hover")
+    def schemas(self) -> list[dict[str, Any]]:
+        """JSON-serializable action descriptors for ``/config.json``."""
+        return [spec.schema for spec in self._specs.values()]
+
+    def vehicle_for(self, action: str | None) -> str | None:
+        """Vehicle latch cleared before dispatching ``action``, or None."""
+        if action in ("cancel", "land"):
+            return "uav"
+        spec = self._specs.get(action or "")
+        return None if spec is None else spec.vehicle
+
+    def build_goal(
+        self, action: str, options: Mapping[str, Any] | None = None
+    ) -> tuple[ActionSpec, Any]:
+        """Validate ``options`` and build the ROS Goal message for ``action``."""
+        spec = self._specs.get(action)
+        if spec is None:
+            raise ValueError(f"unknown mission action {action!r}")
+        opts = dict(options) if options else {}
+        goal = spec.action_type.Goal()
+        if spec.prepare is not None:
+            spec.prepare(goal, opts)
+        apply_options(goal, opts, spec.schema)
+        return spec, goal
+
+    def _prepare_follow(self, goal: Any, options: Mapping[str, Any]) -> None:
+        if "duration_s" not in options or options["duration_s"] in (None, ""):
+            goal.duration_s = float(self._node.get_parameter("follow_rover.duration_s").value)
+
+    def _prepare_hover(self, goal: Any, options: Mapping[str, Any]) -> None:
+        goal.target.header.frame_id = "map"
+        if hasattr(goal, "current_xy") and "current_xy" not in options:
+            goal.current_xy = True
+        if "hold_s" not in options or options["hold_s"] in (None, ""):
+            goal.hold_s = float(self._node.get_parameter("follow_rover.duration_s").value)
+        if not any(k.startswith("target.pose.orientation.") for k in options):
+            goal.target.pose.orientation.x = 0.0
+            goal.target.pose.orientation.y = 0.0
+            goal.target.pose.orientation.z = 0.0
+            goal.target.pose.orientation.w = 0.0
+
+    async def call(self, action: str, options: Mapping[str, Any] | None = None) -> tuple[bool, str]:
+        """Dispatch a registered action with optional ``options``, or cancel/land."""
         if action == "cancel":
             return await self._cancel()
         if action == "land":
             return await self._request_land()
-        return False, f"unknown mission action {action!r}"
-
-    def _hover_goal(self) -> Any:
-        """Hold the current airborne pose."""
-        with self._lock:
-            pose = self._pose
-        if pose is None or pose.pose.position.z < 1.0:
-            return None
-        target = self._PoseStamped()
-        target.header = pose.header
-        target.header.frame_id = target.header.frame_id or "map"
-        target.pose = pose.pose
-        hold = float(self._node.get_parameter("follow_rover.duration_s").value)
-        return self._HoverAt.Goal(target=target, hold_s=hold)
+        try:
+            spec, goal = self.build_goal(action, options)
+        except ValueError as exc:
+            return False, str(exc)
+        await self._finish_active()
+        return await self._send(spec.client, goal, spec.kind)
 
     async def _send(self, client: Any, goal: Any, kind: str) -> tuple[bool, str]:
         if not client.server_is_ready():
@@ -136,8 +201,6 @@ class MissionLink:
                 self.goal_phase = ""
             return True, "no goal"
         handle.cancel_goal_async()
-        # The send path already owns the result future. Wait until that callback
-        # marks the goal done, then drop the handle so the next goal can be sent.
         loop = asyncio.get_running_loop()
         end = loop.time() + 30.0
         while loop.time() < end:
