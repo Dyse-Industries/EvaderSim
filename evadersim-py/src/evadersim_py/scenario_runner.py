@@ -110,6 +110,14 @@ def _finish_follow(node: Any, flight: Flight, run: dict[str, Any], *, ok: bool) 
         run["stage"] = "done"
 
 
+def _ensure_landed(flight: Flight, run: dict[str, Any]) -> None:
+    """Land the quad if armed and record ``disarmed`` for the scenario verdict."""
+    disarmed = flight.land_uav() if flight.armed else True
+    run["disarmed"] = disarmed
+    if not disarmed:
+        run.setdefault("stopped_at", "land")
+
+
 def _run_goals(scenario: Scenario, tru: str, run: dict[str, Any]) -> None:
     """Execute every scenario goal in timestamp order.
 
@@ -168,6 +176,7 @@ def _run_goals(scenario: Scenario, tru: str, run: dict[str, Any]) -> None:
             _finish_follow(node, flight, run, ok=not failed)
         elif not failed and "stopped_at" not in run:
             run["stage"] = "done"
+        _ensure_landed(flight, run)
     finally:
         close_node(executor, node)
         rclpy.try_shutdown()

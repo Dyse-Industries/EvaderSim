@@ -5,7 +5,7 @@
       <sourceFolder url="file://$MODULE_DIR$/evadersim-py/src" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/evadersim-py/src/evadersim_py.egg-info" />
     </content>
-    <orderEntry type="jdk" jdkName="/opt/homebrew/bin/python3.13" jdkType="Python SDK" />
+    <orderEntry type="jdk" jdkName="/usr/bin/python3" jdkType="Python SDK" />
     <orderEntry type="sourceFolder" forTests="false" />
   </component>
 </module>

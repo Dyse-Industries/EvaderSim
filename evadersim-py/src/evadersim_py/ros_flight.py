@@ -172,11 +172,13 @@ class Flight:
         from geometry_msgs.msg import PoseStamped
         from mavros_msgs.msg import State
         from rclpy.action import ActionClient
+        from std_srvs.srv import Trigger
 
         from evader_interfaces.action import DriveTrajectory, FollowRover, HoverAt
 
         self.node = node
         self.connected = False
+        self.armed = False
         self.follow_phase = ""
         self.uav_goal_phase = ""
         self.uav_goal_phase_s = -1.0
@@ -221,6 +223,8 @@ class Flight:
 
         self._client = ActionClient(node, FollowRover, "/uav/goal_server/follow_rover")
         self._hover_client = ActionClient(node, HoverAt, "/uav/goal_server/hover_at")
+        self._land_client = node.create_client(Trigger, "/uav/goal_server/land")
+        self._Trigger = Trigger
         node.create_subscription(State, "/uav/mavros/state", self._on_uav_state, 10)
         node.create_subscription(
             PoseStamped,
@@ -232,6 +236,7 @@ class Flight:
 
     def _on_uav_state(self, msg: Any) -> None:
         self.connected = bool(msg.connected)
+        self.armed = bool(msg.armed)
 
     def _on_uav_pose(self, msg: Any) -> None:
         self.uav_pose = msg
@@ -372,6 +377,17 @@ class Flight:
         """Cancel the active drive goal. The server keeps the rover."""
         if self._drive_handle is not None and not self.drive_done:
             self._drive_handle.cancel_goal_async()
+
+    def land_uav(self, timeout_s: float = 60.0) -> bool:
+        """Request LAND via ``/uav/goal_server/land`` and wait until disarmed."""
+        if not self.armed:
+            return True
+        if not self._land_client.wait_for_service(timeout_sec=10.0):
+            return False
+        fut = self._land_client.call_async(self._Trigger.Request())
+        if not wait_clock(self.node, fut.done, timeout_s):
+            return False
+        return wait_clock(self.node, lambda: not self.armed, timeout_s)
 
     def wait_servers(self, timeout_s: float) -> bool:
         """Quad FCU connected and FollowRover, HoverAt, DriveTrajectory servers up."""

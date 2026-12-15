@@ -184,8 +184,6 @@ def description_nodes(context: LaunchContext, model: str, namespace: str) -> lis
             executable="robot_state_publisher",
             name="robot_state_publisher",
             namespace=namespace,
-            prefix=WRAPPER_PREFIX,
-            sigterm_timeout=_HOLD_TIMEOUT,
             parameters=[
                 params,
                 {"robot_description": path.read_text(), "frame_prefix": f"{namespace}/"},
@@ -261,14 +259,19 @@ def recorder(context: LaunchContext) -> list:
     ]
 
 
-def field_node(**kwargs: object) -> Node:
+def field_node(*, hold: bool = True, **kwargs: object) -> Node:
     """Required field node: respawn on crash so a single death does not end the stack.
 
-    Every node takes the sim clock when ``config`` is sim.
+    Every node takes the sim clock when ``config`` is sim. By default each node is
+    held on SIGINT until the goal servers exit; pass ``hold=False`` for the goal
+    servers themselves and nodes that call ``install_shutdown_hold`` directly.
     """
     kwargs.setdefault("output", "screen")
     kwargs.setdefault("respawn", True)
     kwargs.setdefault("respawn_delay", 2.0)
+    if hold:
+        kwargs.setdefault("prefix", WRAPPER_PREFIX)
+        kwargs.setdefault("sigterm_timeout", _HOLD_TIMEOUT)
     parameters = list(kwargs.get("parameters") or [])
     parameters.append(_use_sim_time())
     kwargs["parameters"] = parameters
@@ -328,8 +331,6 @@ def generate_launch_description() -> LaunchDescription:
             executable="mavros_node",
             name="mavros",
             namespace=vehicle,
-            prefix=WRAPPER_PREFIX,
-            sigterm_timeout=_HOLD_TIMEOUT,
             parameters=[
                 params,
                 PathJoinSubstitution([share, "config", "mavros", f"{vehicle}.yaml"]),
@@ -366,9 +367,10 @@ def generate_launch_description() -> LaunchDescription:
                 name="operator_bridge",
                 arguments=bridge_args,
                 parameters=[op_params],
+                hold=False,
                 # SIGINT holds the page until the goal servers exit. SIGTERM is this
                 # window, the same one the quad server uses to finish LAND.
-                sigterm_timeout="50",
+                sigterm_timeout=_HOLD_TIMEOUT,
             ),
             field_node(
                 package="evader_operator",
@@ -378,7 +380,8 @@ def generate_launch_description() -> LaunchDescription:
                     params,
                     {"down_reliable": context.launch_configurations["fpv_reliable"] == "true"},
                 ],
-                sigterm_timeout="50",
+                hold=False,
+                sigterm_timeout=_HOLD_TIMEOUT,
             ),
         ]
 
@@ -389,18 +392,8 @@ def generate_launch_description() -> LaunchDescription:
         if rover:
             node_params.append({"rover_model": rover})
         return [
-            slot_node(
-                "beacon_detector",
-                node_params,
-                prefix=WRAPPER_PREFIX,
-                sigterm_timeout=_HOLD_TIMEOUT,
-            ),
-            slot_node(
-                "ugv_estimator",
-                node_params,
-                prefix=WRAPPER_PREFIX,
-                sigterm_timeout=_HOLD_TIMEOUT,
-            ),
+            slot_node("beacon_detector", node_params),
+            slot_node("ugv_estimator", node_params),
         ]
 
     def debug_view(context: LaunchContext) -> list:
@@ -458,8 +451,9 @@ def generate_launch_description() -> LaunchDescription:
                 name="goal_server",
                 namespace="uav",
                 parameters=[params],
+                hold=False,
                 # shutdown_land waits for disarm while the process is still up.
-                sigterm_timeout="50",
+                sigterm_timeout=_HOLD_TIMEOUT,
             ),
             field_node(
                 package="evader_guidance",
@@ -467,6 +461,7 @@ def generate_launch_description() -> LaunchDescription:
                 name="goal_server",
                 namespace="ugv",
                 parameters=[params],
+                hold=False,
             ),
         ]
 
@@ -555,8 +550,6 @@ def generate_launch_description() -> LaunchDescription:
                 executable="companion_health",
                 name="health",
                 namespace="companion",
-                prefix=WRAPPER_PREFIX,
-                sigterm_timeout=_HOLD_TIMEOUT,
                 parameters=[params],
             ),
             OpaqueFunction(function=guidance_nodes),

@@ -10,10 +10,12 @@ from evadersim_py import scenario_runner
 class _FakeFlight:
     """Records which goals the runner cancels or starts."""
 
-    def __init__(self, *, done: bool = False) -> None:
+    def __init__(self, *, done: bool = False, armed: bool = False, land_ok: bool = True) -> None:
         """A flight with a finished drive and, when ``done``, a finished quad goal."""
         self.calls: list[str] = []
         self.done = done
+        self.armed = armed
+        self._land_ok = land_ok
         self.drive_done = True
         self.drive_status = 5
         self.has_drive = True
@@ -37,6 +39,13 @@ class _FakeFlight:
         """Record the follow duration and accept."""
         self.calls.append(f"start:{duration_s:g}")
         return True
+
+    def land_uav(self, timeout_s: float = 60.0) -> bool:
+        """Record a quad land request and return the configured outcome."""
+        self.calls.append("land")
+        if self._land_ok:
+            self.armed = False
+        return self._land_ok
 
 
 def test_cancel_drive_leaves_the_follow() -> None:
@@ -64,3 +73,34 @@ def test_follow_that_already_ended_fails_the_step(monkeypatch: Any) -> None:
     assert not scenario_runner._follow(flight, {"duration_s": 30.0}, run)
     assert run["stopped_at"] == "follow_ended"
     assert flight.calls == ["start:30"]
+
+
+def test_ensure_landed_skips_when_already_disarmed() -> None:
+    """An already disarmed quad passes the landing check without calling land."""
+    flight = _FakeFlight(armed=False)
+    run: dict[str, Any] = {"stage": "done"}
+    scenario_runner._ensure_landed(flight, run)
+    assert run["disarmed"] is True
+    assert flight.calls == []
+    assert scenario_runner._status_code(run) == 0
+
+
+def test_ensure_landed_lands_armed_quad() -> None:
+    """An armed quad is landed and passes once disarmed."""
+    flight = _FakeFlight(armed=True, land_ok=True)
+    run: dict[str, Any] = {"stage": "done"}
+    scenario_runner._ensure_landed(flight, run)
+    assert flight.calls == ["land"]
+    assert run["disarmed"] is True
+    assert scenario_runner._status_code(run) == 0
+
+
+def test_ensure_landed_fails_when_quad_stays_armed() -> None:
+    """Negative control: a quad that does not disarm before exit fails the scenario."""
+    flight = _FakeFlight(armed=True, land_ok=False)
+    run: dict[str, Any] = {"stage": "done"}
+    scenario_runner._ensure_landed(flight, run)
+    assert flight.calls == ["land"]
+    assert run["disarmed"] is False
+    assert run["stopped_at"] == "land"
+    assert scenario_runner._status_code(run) == 3

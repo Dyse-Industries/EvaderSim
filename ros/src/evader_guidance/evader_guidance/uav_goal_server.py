@@ -261,6 +261,7 @@ class UavGoalServer(_Base):
         self._track_lost = False
         self._track_state = TrackStatus.ACQUIRING
         self._shutdown_done = False
+        self._shutting_down = False
         self._landing = False
         self._next_cmd = 0.0
 
@@ -284,6 +285,10 @@ class UavGoalServer(_Base):
             )
 
     def _on_goal(self, ctrl: Ros2UavControllerBase, request: Any) -> GoalResponse:
+        with self._lock:
+            shutting_down = self._shutting_down
+        if shutting_down:
+            return self.respond(False, "shutting down", goal=ctrl.goal_name)
         why = self.apply_battery_fraction()
         if why is None:
             why = ctrl.validate(request)
@@ -401,12 +406,13 @@ class UavGoalServer(_Base):
             tick=self._poke_guided,
         )
 
-    def _land_now(self) -> bool:
-        """Stop the hover stream, command LAND, and confirm disarm."""
-        self._set_idle()
+    def _land_now(self, timeout_s: float | None = None) -> bool:
+        """Stop the hover stream, command LAND, confirm disarm, then idle and deactivate."""
+        self._set_phase(FlightPhase.IDLE, phase="LAND")
         self._log("LAND")
+        ok = self.uav.land() and self._wait_disarm(timeout_s=timeout_s)
+        self._set_idle()
         self._managed.down()
-        ok = self.uav.land() and self._wait_disarm()
         self._airborne = False
         return ok
 
@@ -473,33 +479,37 @@ class UavGoalServer(_Base):
         return reason
 
     def shutdown_land(self) -> None:
-        """Best-effort LAND when the process exits armed in GUIDED."""
-        if self._shutdown_done:
-            return
-        self._shutdown_done = True
+        """Refuse new goals and wait for the normal land path to disarm before exiting."""
+        with self._lock:
+            if self._shutdown_done:
+                return
+            self._shutdown_done = True
+            self._shutting_down = True
         if not self.uav.is_connected():
             self.get_logger().warning("shutdown: mavros disconnected; land skipped")
             return
-        if not (self.uav.is_armed() and self.uav.mode() == "GUIDED"):
-            return
         try:
-            self.request_land()
-            self._set_phase(FlightPhase.IDLE, phase="LAND")
-            self._log("LAND")
             end = time.monotonic() + SHUTDOWN_LAND_S
-            next_cmd = 0.0
-            while time.monotonic() < end and rclpy.ok():
-                if not self.uav.is_armed():
-                    break
-                now = time.monotonic()
-                if now >= next_cmd and self.uav.mode() != "LAND":
-                    self.uav.command_mode("LAND")
-                    next_cmd = now + 0.5
-                time.sleep(0.2)
-            self._set_idle()
-            self._managed.down()
+            if self.request_land():
+                while self.is_busy() and time.monotonic() < end and rclpy.ok():
+                    time.sleep(0.2)
+                return
+            if not (self.uav.is_armed() and self.uav.mode() == "GUIDED"):
+                return
+            if not self._claim_landing():
+                while self._is_landing() and time.monotonic() < end and rclpy.ok():
+                    time.sleep(0.2)
+                return
+            try:
+                self._land_now(timeout_s=SHUTDOWN_LAND_S)
+            finally:
+                self._clear_landing()
         except Exception as exc:
             self.get_logger().error(f"shutdown land failed: {exc}")
+
+    def _is_landing(self) -> bool:
+        with self._lock:
+            return self._landing
 
     def _wait_phase(
         self,
@@ -528,8 +538,13 @@ class UavGoalServer(_Base):
             self.sleep(self.step_period_s())
         return Stop(Outcome.ABORT, f"{phase}: shutdown")
 
-    def _wait_disarm(self) -> bool:
-        end = self.now_s() + float(self.get_parameter("phase_timeout_s").value)
+    def _wait_disarm(self, timeout_s: float | None = None) -> bool:
+        limit = (
+            float(self.get_parameter("phase_timeout_s").value)
+            if timeout_s is None
+            else float(timeout_s)
+        )
+        end = self.now_s() + limit
         while rclpy.ok() and self.now_s() < end:
             if not self.uav.is_armed():
                 return True

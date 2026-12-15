@@ -159,22 +159,39 @@ class UavGoalTest(unittest.TestCase):
         self.assertTrue(node.hover.step(moving).done)
 
     def test_land_stops_the_hover_stream_before_the_mode_change(self) -> None:
-        """LAND is commanded only after the setpoint controller is stopped."""
+        """LAND is commanded after stopping setpoints; managed nodes deactivate after disarm."""
         node = self.node
         order: list[str] = []
-        saved = (node._set_idle, node._log, node._managed.down, node.uav.land, node._wait_disarm)
+        saved = (
+            node._set_phase,
+            node._set_idle,
+            node._log,
+            node._managed.down,
+            node.uav.land,
+            node._wait_disarm,
+        )
+        node._set_phase = lambda mode, *, phase, target=None: order.append(f"{mode}:{phase}")
         node._set_idle = lambda: order.append("idle")
         node._log = lambda phase: order.append(phase)
         node._managed.down = lambda: order.append("down")
         node.uav.land = lambda: order.append("land") or True
-        node._wait_disarm = lambda: order.append("disarm") or True
+        node._wait_disarm = lambda *, timeout_s=None: order.append("disarm") or True
         try:
             self.assertTrue(UavGoalServer._land_now(node))
-            self.assertEqual(order, ["idle", "LAND", "down", "land", "disarm"])
+            self.assertEqual(
+                order, [f"{FlightPhase.IDLE}:LAND", "LAND", "land", "disarm", "idle", "down"]
+            )
             self.assertFalse(node._airborne)
             self.assertEqual(self.poses, [])
         finally:
-            node._set_idle, node._log, node._managed.down, node.uav.land, node._wait_disarm = saved
+            (
+                node._set_phase,
+                node._set_idle,
+                node._log,
+                node._managed.down,
+                node.uav.land,
+                node._wait_disarm,
+            ) = saved
 
     def test_follow_runs_until_its_duration_and_cancel_stops_it(self) -> None:
         """A zero duration follows until cancel. A positive duration ends the step."""
@@ -515,69 +532,73 @@ class UavGoalTest(unittest.TestCase):
         node = self.node
         order: list[str] = []
         armed_at_down: list[bool] = []
-        saved = node.uav.command_mode
+        saved = (node.uav.land, node._land_now)
 
         def down() -> None:
             order.append("down")
             armed_at_down.append(node.uav.is_armed())
 
-        def command_mode(mode: str) -> None:
-            order.append(mode)
+        def land() -> bool:
+            order.append("LAND")
             with node.uav._lock:
-                node.uav._mode = mode
-                if mode == "LAND":
-                    node.uav._armed = False
+                node.uav._mode = "LAND"
+                node.uav._armed = False
+            return True
 
         node._managed.down = down
-        node.uav.command_mode = command_mode
+        node.uav.land = land
+        node._land_now = lambda *, timeout_s=None: UavGoalServer._land_now(
+            node, timeout_s=timeout_s
+        )
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
         node._airborne = True
         node._shutdown_done = False
+        node._shutting_down = False
         try:
             node.shutdown_land()
         finally:
-            node.uav.command_mode = saved
+            node.uav.land, node._land_now = saved
+            node._shutting_down = False
         self.assertEqual(order, ["LAND", "down"])
         self.assertEqual(armed_at_down, [False])
 
-    def test_shutdown_land_publishes_land_phase_and_requests_goal_land(self) -> None:
-        """shutdown_land reports LAND phase during descent, signals any active goal, then idles."""
+    def test_shutdown_land_publishes_land_phase_and_rejects_new_goals(self) -> None:
+        """shutdown_land uses the normal land path, reports LAND phase, and refuses new goals."""
         node = self.node
         phases_during_land: list[str] = []
         published: list[tuple[str, str]] = []
-        saved_cmd = node.uav.command_mode
-        saved_pub = node.phase_pub.publish
+        saved = (node.uav.land, node._land_now, node.phase_pub.publish)
 
         def publish(mode: str, target: object = None, *, phase: str = "") -> None:
             published.append((mode, phase))
-            saved_pub(mode, target, phase=phase)
+            saved[2](mode, target, phase=phase)
 
-        def command_mode(mode: str) -> None:
+        def land() -> bool:
             phases_during_land.append(node.goal_phase())
             with node.uav._lock:
-                node.uav._mode = mode
-                if mode == "LAND":
-                    node.uav._armed = False
+                node.uav._mode = "LAND"
+                node.uav._armed = False
+            return True
 
         node.phase_pub.publish = publish
-        node.uav.command_mode = command_mode
+        node.uav.land = land
+        node._land_now = lambda *, timeout_s=None: UavGoalServer._land_now(
+            node, timeout_s=timeout_s
+        )
         _link(node.uav, connected=True, armed=True, mode="GUIDED")
         node._airborne = True
         node._shutdown_done = False
-        with node._lock:
-            node._busy = True
-            node._goal_name = "follow_rover"
+        node._shutting_down = False
         try:
             node.shutdown_land()
-            land_requested = node.is_land_requested()
+            rejected = node._on_goal(node.hover, HoverAt.Goal())
         finally:
-            node.phase_pub.publish = saved_pub
-            node.uav.command_mode = saved_cmd
-            node.release()
+            node.uav.land, node._land_now, node.phase_pub.publish = saved
+            node._shutting_down = False
         self.assertEqual(phases_during_land, ["LAND"])
         self.assertEqual(published, [(FlightPhase.IDLE, "LAND"), (FlightPhase.IDLE, "idle")])
         self.assertEqual(node.goal_phase(), "idle")
-        self.assertTrue(land_requested)
+        self.assertEqual(rejected, GoalResponse.REJECT)
 
     def test_operator_latch_after_a_finished_hover_stops_the_stream(self) -> None:
         """A latch asserted over a finished hover goes idle and deactivates, as a preempt does."""
