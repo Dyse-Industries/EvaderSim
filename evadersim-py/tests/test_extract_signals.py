@@ -110,12 +110,12 @@ def test_scan_writes_h5_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(extract, "read_signals", _read)
     monkeypatch.setattr(extract, "_sim_meta", _meta)
     store = _Store(tmp_path / "replay")
-    written = extract.scan_runs(runs, store)
+    written = extract.scan_runs(runs, store, False)
     assert written == [store.root / "runs" / f"{run_id}.h5"]
     assert store.writes == [(written[0], ("track", "evadersim_rover", "air_ground", "cave"))]
     assert calls == [bag]
     assert not any(path.is_symlink() for path in (runs / run_id).rglob("*"))
 
-    assert extract.scan_runs(runs, store) == []
+    assert extract.scan_runs(runs, store, False) == []
     assert calls == [bag]
     assert len(store.writes) == 1

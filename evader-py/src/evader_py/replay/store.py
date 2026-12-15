@@ -74,9 +74,10 @@ class ReplayStore:
         with h5py.File(path, "w") as f:
             meta.write(f.attrs)
             for sig_name, arr in signals.items():
-                f.create_dataset(
-                    sig_name, data=np.asarray(arr, dtype=np.float64), compression="gzip"
-                )
+                data = np.asarray(arr)
+                if data.dtype != np.uint8:
+                    data = data.astype(np.float64)
+                f.create_dataset(sig_name, data=data, compression="gzip")
         self.link_run(path, meta.tags)
         return path
 

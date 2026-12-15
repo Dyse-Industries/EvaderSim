@@ -138,8 +138,10 @@ def _cmd_build(_sim_dir: Path, ns: argparse.Namespace) -> None:
 
 
 def _cmd_sim(sim_dir: Path, ns: argparse.Namespace) -> None:
+    os.environ["EVADER_ORCHESTRATOR_DEBUG"] = "true" if ns.debug else "false"
     prepare_scenario(sim_dir, _scenario_from_args(sim_dir, ns, "sim"))
-    _exec(["docker", "compose", "-p", "sim", "up", "-d", *ns.compose_args])
+    subprocess.run(["docker", "compose", "-p", "sim", "up", "-d", *ns.compose_args], check=True)
+    _exec(["docker", "compose", "-p", "sim", "logs", "-f"])
 
 
 def _cmd_log(_sim_dir: Path, ns: argparse.Namespace) -> None:
@@ -153,6 +155,7 @@ def _cmd_status(sim_dir: Path, ns: argparse.Namespace) -> None:
 
 
 def _cmd_validate(sim_dir: Path, ns: argparse.Namespace) -> None:
+    os.environ["EVADER_ORCHESTRATOR_DEBUG"] = "true"
     names = _VALIDATE_PROCEDURES if ns.procedure == "all" else (ns.procedure,)
     for name in names:
         status = run_test(sim_dir, _scenario_from_args(sim_dir, ns, name), no_cache=ns.no_cache)
@@ -165,7 +168,9 @@ def _cmd_extract(sim_dir: Path, _ns: argparse.Namespace) -> None:
     from evader_py.replay.store import ReplayStore
     from evadersim_py.extract import scan_runs
 
-    written = scan_runs(sim_dir / "results" / "runs", ReplayStore(sim_dir / "results" / "replay"))
+    written = scan_runs(
+        sim_dir / "results" / "runs", ReplayStore(sim_dir / "results" / "replay"), _ns.force
+    )
     for path in written:
         sys.stdout.write(f"{path}\n")
     if not written:
@@ -173,6 +178,7 @@ def _cmd_extract(sim_dir: Path, _ns: argparse.Namespace) -> None:
 
 
 def _cmd_sweep(sim_dir: Path, ns: argparse.Namespace) -> None:
+    os.environ["EVADER_ORCHESTRATOR_DEBUG"] = "true"
     raise SystemExit(run_sweep(sim_dir, build_sweep_scenarios(ns), dry_run=ns.dry_run))
 
 
@@ -428,6 +434,53 @@ def _add_start_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--rover-heading", default="0", help="Initial rover heading (deg).")
 
 
+def _add_sweep_flags(p: argparse.ArgumentParser) -> None:
+    _add_pin_flags(p)
+    p.add_argument("--shapes", nargs="+", default=list(SWEEP_SHAPES), choices=SWEEP_SHAPES)
+    p.add_argument("--sizes", nargs="+", default=list(SWEEP_SIZES), choices=list(SWEEP_SIZES))
+    p.add_argument("--speeds", nargs="+", default=list(SWEEP_SPEEDS), choices=list(SWEEP_SPEEDS))
+    p.add_argument("--seeds", type=int, default=1)
+    p.add_argument(
+        "--rover-models", nargs="+", default=[SWEEP_ROVER_MODELS[0]], choices=SWEEP_ROVER_MODELS
+    )
+    p.add_argument("--worlds", nargs="+", default=[SWEEP_WORLDS[0]], choices=SWEEP_WORLDS)
+    p.add_argument("--lightings", nargs="+", choices=LIGHTING_PRESETS, default=None)
+    p.add_argument("--overnight", action="store_true")
+    p.add_argument("--shuffle", action="store_true")
+    p.add_argument("--shuffle-seed", type=int, default=None)
+    p.add_argument("--dry-run", action="store_true")
+
+
+def _add_play_flags(p: argparse.ArgumentParser) -> None:
+    p.add_argument("bag", help="Bag directory under sim/ (the folder that contains metadata.yaml).")
+    p.add_argument(
+        "--nodes",
+        default=None,
+        help="Comma-separated slots to start. Default is the launch file's.",
+    )
+    p.add_argument(
+        "--replace", action="append", type=_replace_token, default=[], metavar="SLOT:PKG/EXE"
+    )
+    p.add_argument(
+        "--params",
+        default=None,
+        help="YAML overlay under the repository, appended to each live node.",
+    )
+    p.add_argument("--rover-model", default=None)
+    p.add_argument("--quad-model", default=None)
+
+
+def _add_notebook_subcommands(nb: argparse.ArgumentParser) -> None:
+    nb_sub = nb.add_subparsers(dest="action", required=True)
+    nb_sub.add_parser("start", help="Start the Jupyter notebook server.")
+    nb_sub.add_parser("stop", help="Stop the Jupyter notebook server.")
+    nb_exp = nb_sub.add_parser("export", help="Export notebooks via nbconvert.")
+    nb_exp.add_argument("--format", choices=("html", "pdf"), default="html")
+    nb_exp.add_argument("--execute", action="store_true")
+    nb_exp.add_argument("--out", default=None, metavar="DIR")
+    nb_exp.add_argument("notebooks", nargs="*")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the ``evadersim`` argument parser."""
     parser = argparse.ArgumentParser(
@@ -441,6 +494,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("sim", help="Start the browser session in the background.")
     _add_start_flags(p)
+    p.add_argument(
+        "--debug",
+        action="store_true",
+        help="Start debug nodes (bore_debug_view, foxglove_debug, foxglove_bridge).",
+    )
     p.add_argument(
         "compose_args", nargs="*", help="Extra arguments passed to docker compose up (after --)."
     )
@@ -464,22 +522,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Scan results/runs and write results/replay/runs/<id>.h5 for each closed bag.",
     )
     p.set_defaults(func=_cmd_extract)
+    p.add_argument(
+        "--force",
+        action="store_true",
+        default=False,
+        help="Re-extract runs even if their .h5 file already exists.",
+    )
 
     p = sub.add_parser("sweep", help="Run the closed-path track grid.")
-    _add_pin_flags(p)
-    p.add_argument("--shapes", nargs="+", default=list(SWEEP_SHAPES), choices=SWEEP_SHAPES)
-    p.add_argument("--sizes", nargs="+", default=list(SWEEP_SIZES), choices=list(SWEEP_SIZES))
-    p.add_argument("--speeds", nargs="+", default=list(SWEEP_SPEEDS), choices=list(SWEEP_SPEEDS))
-    p.add_argument("--seeds", type=int, default=1)
-    p.add_argument(
-        "--rover-models", nargs="+", default=[SWEEP_ROVER_MODELS[0]], choices=SWEEP_ROVER_MODELS
-    )
-    p.add_argument("--worlds", nargs="+", default=[SWEEP_WORLDS[0]], choices=SWEEP_WORLDS)
-    p.add_argument("--lightings", nargs="+", choices=LIGHTING_PRESETS, default=None)
-    p.add_argument("--overnight", action="store_true")
-    p.add_argument("--shuffle", action="store_true")
-    p.add_argument("--shuffle-seed", type=int, default=None)
-    p.add_argument("--dry-run", action="store_true")
+    _add_sweep_flags(p)
     p.set_defaults(func=_cmd_sweep)
 
     p = sub.add_parser(
@@ -493,33 +544,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     p = sub.add_parser("play", help="Replay a MCAP bag in a one-off companion container.")
-    p.add_argument("bag", help="Bag directory under sim/ (the folder that contains metadata.yaml).")
-    p.add_argument(
-        "--nodes",
-        default=None,
-        help="Comma-separated slots to start. Default is the launch file's.",
-    )
-    p.add_argument(
-        "--replace", action="append", type=_replace_token, default=[], metavar="SLOT:PKG/EXE"
-    )
-    p.add_argument(
-        "--params",
-        default=None,
-        help="YAML overlay under the repository, appended to each live node.",
-    )
-    p.add_argument("--rover-model", default=None)
-    p.add_argument("--quad-model", default=None)
+    _add_play_flags(p)
     p.set_defaults(func=_cmd_play)
 
     nb = sub.add_parser("notebook", help="Start, stop, or export Jupyter notebooks.")
-    nb_sub = nb.add_subparsers(dest="action", required=True)
-    nb_sub.add_parser("start", help="Start the Jupyter notebook server.")
-    nb_sub.add_parser("stop", help="Stop the Jupyter notebook server.")
-    nb_exp = nb_sub.add_parser("export", help="Export notebooks via nbconvert.")
-    nb_exp.add_argument("--format", choices=("html", "pdf"), default="html")
-    nb_exp.add_argument("--execute", action="store_true")
-    nb_exp.add_argument("--out", default=None, metavar="DIR")
-    nb_exp.add_argument("notebooks", nargs="*")
+    _add_notebook_subcommands(nb)
     nb.set_defaults(func=_cmd_notebook)
 
     p = sub.add_parser("stop", aliases=["down"], help="Stop the stack.")

@@ -96,16 +96,47 @@ def signal_row(topic: str, msg: object, t_ns: int) -> tuple[str, list[float]] | 
     return name, build(msg, _stamp_s(msg, t_ns))
 
 
-def read_signals(bag: Path) -> dict[str, np.ndarray]:
-    """Numeric timeseries from a closed bag. One dataset per stored topic."""
+def read_signals(bag: Path, ir_stride: int = 15) -> dict[str, np.ndarray]:
+    """Numeric timeseries and sampled bore IR images from a closed bag."""
     from rosbags.highlevel import AnyReader
 
     rows: dict[str, list[list[float]]] = {}
     dropped: set[str] = set()
+    ir_cam_info: np.ndarray | None = None
+    ir_times: list[float] = []
+    ir_images: list[np.ndarray] = []
+    ir_idx = 0
+    wanted = set(_ROWS) | {"/uav/bore_ir/camera_info", "/uav/bore_ir/image_raw"}
     with AnyReader([bag]) as reader:
-        conns = [c for c in reader.connections if c.topic in _ROWS]
+        conns = [c for c in reader.connections if c.topic in wanted]
         for conn, t_ns, raw in reader.messages(connections=conns):
             try:
+                if conn.topic == "/uav/bore_ir/camera_info":
+                    if ir_cam_info is None:
+                        msg = reader.deserialize(raw, conn.msgtype)
+                        ir_cam_info = np.array(
+                            [
+                                float(msg.width),
+                                float(msg.height),
+                                float(msg.k[0]),
+                                float(msg.k[4]),
+                                float(msg.k[2]),
+                                float(msg.k[5]),
+                            ],
+                            dtype=np.float64,
+                        )
+                    continue
+                if conn.topic == "/uav/bore_ir/image_raw":
+                    if ir_idx % max(1, ir_stride) == 0:
+                        msg = reader.deserialize(raw, conn.msgtype)
+                        ir_times.append(_stamp_s(msg, t_ns))
+                        ir_images.append(
+                            np.frombuffer(msg.data, dtype=np.uint8)
+                            .reshape(int(msg.height), int(msg.width))
+                            .copy()
+                        )
+                    ir_idx += 1
+                    continue
                 msg = reader.deserialize(raw, conn.msgtype)
                 parsed = signal_row(conn.topic, msg, t_ns)
             except (AttributeError, TypeError, ValueError) as exc:
@@ -117,7 +148,13 @@ def read_signals(bag: Path) -> dict[str, np.ndarray]:
                 continue
             name, values = parsed
             rows.setdefault(name, []).append(values)
-    return {name: np.asarray(values, dtype=np.float64) for name, values in rows.items() if values}
+    out = {name: np.asarray(values, dtype=np.float64) for name, values in rows.items() if values}
+    if ir_cam_info is not None:
+        out["bore_ir_camera_info"] = ir_cam_info
+    if ir_times and ir_images:
+        out["bore_ir_times"] = np.asarray(ir_times, dtype=np.float64)
+        out["bore_ir_images"] = np.stack(ir_images, axis=0)
+    return out
 
 
 def replay_path(store_root: Path, run_id: str) -> Path:
@@ -148,7 +185,7 @@ def closed_bag(run_dir: Path) -> Path | None:
     return None
 
 
-def scan_runs(runs_dir: Path, store: ReplayStore) -> list[Path]:
+def scan_runs(runs_dir: Path, store: ReplayStore, force: bool) -> list[Path]:
     """Write ``<store>/runs/<id>.h5`` for each run that has a scenario and a closed bag.
 
     An existing file is left as it is. A run with no closed bag is left raw.
@@ -160,7 +197,7 @@ def scan_runs(runs_dir: Path, store: ReplayStore) -> list[Path]:
         if not (run_dir / "scenario.json").is_file():
             continue
         out = replay_path(store.root, run_dir.name)
-        if out.exists():
+        if out.exists() and not force:
             continue
         bag = closed_bag(run_dir)
         if bag is None:

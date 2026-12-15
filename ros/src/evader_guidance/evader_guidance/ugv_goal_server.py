@@ -311,7 +311,7 @@ def main() -> None:
     """Run the UGV goal server."""
     rclpy.init()
     node = UgvGoalServer()
-    executor = MultiThreadedExecutor(num_threads=4)
+    executor = MultiThreadedExecutor(num_threads=2)
     executor.add_node(node)
     try:
         executor.spin()

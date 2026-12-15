@@ -13,11 +13,12 @@ Recorded-run cells use `evader_py.host.replay_io`: `describe_runs()` lists analy
 | Notebook | Steps |
 | :--- | :--- |
 | `rover.ipynb` | `evader_py.vehicles.rover` |
-| `quad.ipynb` | `evader_py.vehicles.quad`, `evader_py.host.plant.quad` |
-| `perception.ipynb` | `evader_py.perception.model`, `evader_py.estimation.camera_attitude` |
-| `estimator.ipynb` | `evader_py.estimation.car_dynamics`, `ekf`, `ekf_measurement` |
+| `quad.ipynb` | `evader_py.vehicles.quad` |
+| `camera.ipynb` | `evader_py.perception.model` (forward image projection & IR intensity) |
+| `detector.ipynb` | `evader_py.perception.solvers` (IR blob detection, pixel noise & dropout) |
+| `reprojection.ipynb` | `evader_py.perception.model`, `evader_py.perception.solvers` (inverse 6DoF PnP pose) |
+| `estimator.ipynb` | `evader_py.vehicles.rover`, `evader_py.perception` (8-state EKF, NEES & NIS) |
 | `ground.ipynb` | `evader_py.estimation.ground` |
-| `follow.ipynb` | `evader_py.guidance.viewing_follow` |
 | `waypoint.ipynb` | `evader_py.vehicles.rover`, `evader_py.goals` |
 
 Host commands that read bags without starting the sim are the `evader` CLI in [`../evader-py/README.md`](../evader-py/README.md#the-evader-command).

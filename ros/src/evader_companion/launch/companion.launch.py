@@ -402,6 +402,8 @@ def generate_launch_description() -> LaunchDescription:
         node_params: list = [params]
         if rover:
             node_params.append({"rover_model": rover})
+        if context.launch_configurations["debug"] != "true":
+            return []
         out: list = [
             field_node(
                 package="evader_perception",
@@ -512,6 +514,12 @@ def generate_launch_description() -> LaunchDescription:
                 description="Reliable bore camera feed into the FPV node (operator sim session)",
             ),
             DeclareLaunchArgument(
+                "debug",
+                default_value=os.environ.get("EVADER_ROS_DEBUG", "false"),
+                choices=["true", "false"],
+                description="Run debug nodes (bore_debug_view, foxglove_debug, foxglove_bridge)",
+            ),
+            DeclareLaunchArgument(
                 "foxglove",
                 default_value="true",
                 choices=["true", "false"],
@@ -538,13 +546,6 @@ def generate_launch_description() -> LaunchDescription:
             OpaqueFunction(function=rover_description),
             OpaqueFunction(function=quad_description),
             OpaqueFunction(function=debug_view),
-            field_node(
-                package="evader_estimation",
-                executable="run_stats",
-                name="run_stats",
-                namespace="companion",
-                parameters=[params],
-            ),
             field_node(
                 package="evader_estimation",
                 executable="companion_health",

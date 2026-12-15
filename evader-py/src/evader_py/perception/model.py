@@ -11,13 +11,15 @@ from scipy.spatial.transform import Rotation
 
 @dataclass(frozen=True)
 class BeaconParams:
-    """Active IR LED constellation in the rover's beacon frame (N x 3, meters)."""
+    """Active NIR LED constellation in the rover's beacon frame (N x 3, meters)."""
 
     leds_beacon_m: tuple[tuple[float, float, float], ...] = (
         (0.15, 0.0, 0.0),
         (-0.15, 0.10, 0.0),
         (-0.15, -0.10, 0.0),
     )
+    led_radius_m: float = 0.035
+    led_intensity_dn: float = 255.0
 
     @property
     def points(self) -> np.ndarray:
@@ -90,6 +92,70 @@ class CameraModel:
             ],
             dtype=float,
         )
+
+    def project_image(
+        self,
+        led_pos_cam: np.ndarray,
+        beacon: BeaconParams | None = None,
+        led_radius_m: float | np.ndarray | None = None,
+        led_intensity: float | np.ndarray | None = None,
+        background_dn: float = 1.0,
+        led_normals_cam: np.ndarray | None = None,
+        supersample: int = 8,
+    ) -> np.ndarray:
+        """Render a mono8 IR image from camera-frame LED poses, radius (m), and intensity (DN)."""
+        p = self.params
+        b = beacon or BeaconParams()
+        pts = np.asarray(led_pos_cam, dtype=float).reshape(-1, 3)
+        n = len(pts)
+        r_val = b.led_radius_m if led_radius_m is None else led_radius_m
+        i_val = b.led_intensity_dn if led_intensity is None else led_intensity
+        radii = np.broadcast_to(np.asarray(r_val, dtype=float), (n,))
+        intensities = np.broadcast_to(np.asarray(i_val, dtype=float), (n,))
+        normals = (
+            np.asarray(led_normals_cam, dtype=float).reshape(-1, 3)
+            if led_normals_cam is not None
+            else None
+        )
+
+        image = np.full((p.height_px, p.width_px), float(background_dn), dtype=np.float32)
+        s = int(supersample)
+        offsets = (np.arange(s) + 0.5) / s - 0.5
+
+        for i in range(n):
+            x, y, z = pts[i]
+            if z <= p.min_depth_m:
+                continue
+            if normals is not None and float(np.dot(normals[i], pts[i])) >= 0.0:
+                continue
+            uc = p.fx * (x / z) + p.cx
+            vc = p.fy * (y / z) + p.cy
+            ru = p.fx * float(radii[i]) / z
+            rv = p.fy * float(radii[i]) / z
+            if ru <= 0.0 or rv <= 0.0:
+                continue
+
+            u0 = max(0, int(np.floor(uc - ru)) - 1)
+            v0 = max(0, int(np.floor(vc - rv)) - 1)
+            u1 = min(p.width_px, int(np.ceil(uc + ru)) + 2)
+            v1 = min(p.height_px, int(np.ceil(vc + rv)) + 2)
+            if u1 <= u0 or v1 <= v0:
+                continue
+
+            us = (np.arange(u0, u1)[:, None] + offsets).ravel()
+            vs = (np.arange(v0, v1)[:, None] + offsets).ravel()
+            du = (us[None, :] - uc) / ru
+            dv = (vs[:, None] - vc) / rv
+            inside = (du * du + dv * dv) <= 1.0
+            coverage = inside.reshape(v1 - v0, s, u1 - u0, s).mean(axis=(1, 3))
+            if float(coverage.sum()) <= 0.0:
+                continue
+
+            level = float(background_dn) + (float(intensities[i]) - float(background_dn)) * coverage
+            patch = image[v0:v1, u0:u1]
+            np.maximum(patch, level, out=patch)
+
+        return np.clip(np.rint(image), 0, 255).astype(np.uint8)
 
 
 class PerceptionModel:

@@ -13,7 +13,6 @@ and deactivates the detector. Idle publishes no setpoint.
 from __future__ import annotations
 
 import math
-import os
 import signal
 import threading
 import time
@@ -588,7 +587,7 @@ def main() -> None:
 
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = UavGoalServer()
-    ex = MultiThreadedExecutor(num_threads=max(4, os.cpu_count() or 4))
+    ex = MultiThreadedExecutor(num_threads=2)
     ex.add_node(node)
     landing = threading.Event()
 

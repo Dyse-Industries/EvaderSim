@@ -310,12 +310,14 @@ const ACTIVITY = {
   GOTO: "Moving", FOLLOW: "Following", HOLD: "Hovering", HOVER: "Hovering", LAND: "Landing",
 };
 // Flight-phase law as a mark (not the same word as Status).
-const PHASE_MARK = { idle: "○", goto: "→", velocity: "→", pose: "■", hold: "■", follow: "◎" };
+const PHASE_MARK = { idle: "○", goto: "→", velocity: "→", pose: "■", hold: "■", follow: "◎", land: "↓" };
+const PREFLIGHT = { CONNECT: "Connecting", ARM: "Arming", TAKEOFF: "Taking off" };
 
 function activityLabel(msg) {
+  const phase = String((msg && msg.phase) || "").trim().toUpperCase();
+  if (ACTIVITY[phase]) return ACTIVITY[phase];
   const goal = String((msg && msg.goal) || "").trim().toUpperCase();
-  if (ACTIVITY[goal]) return ACTIVITY[goal];
-  if (String((msg && msg.mission) || "").toLowerCase() === "active") return "Following";
+  if (PREFLIGHT[goal]) return PREFLIGHT[goal];
   return "Idle";
 }
 

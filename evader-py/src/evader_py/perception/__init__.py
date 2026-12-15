@@ -7,6 +7,7 @@ from .model import (
     DetectorParams,
     PerceptionModel,
 )
+from .solvers import detect_led_centroids, solve_beacon_pnp
 
 __all__ = [
     "BeaconParams",
@@ -14,4 +15,6 @@ __all__ = [
     "CameraParams",
     "DetectorParams",
     "PerceptionModel",
+    "detect_led_centroids",
+    "solve_beacon_pnp",
 ]

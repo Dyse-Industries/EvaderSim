@@ -11,7 +11,6 @@ REQUIRED_NODES: tuple[tuple[str, str], ...] = (
     ("ugv_estimator", "/ugv"),
     ("goal_server", "/uav"),
     ("goal_server", "/ugv"),
-    ("run_stats", "/companion"),
     ("operator_bridge", "/"),
     ("fpv", "/"),
     ("mavros", "/uav"),

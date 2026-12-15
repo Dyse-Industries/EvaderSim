@@ -9,6 +9,19 @@ from pathlib import Path
 
 _ERROR_TOKENS = ("ERROR", "Traceback", "died", "ModuleNotFoundError")
 _RUN_LOGS = ("gz.log", "copter.log", "rover.log", "truth.log")
+_CONTAINER_TOKENS = ("evader", "sim", "companion", "ardupilot", "gz")
+
+
+def _docker_containers() -> str:
+    out = _run_text(
+        ["docker", "ps", "-a", "--format", "{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}"]
+    )
+    if out.startswith("unavailable (") or out == "(none)":
+        return out
+    rows = [ln for ln in out.splitlines() if any(tok in ln.lower() for tok in _CONTAINER_TOKENS)]
+    if not rows:
+        return "(none)"
+    return "\n".join(["NAMES\tIMAGE\tSTATUS\tPORTS", *rows])
 
 
 def _run_text(cmd: list[str], cwd: Path | None = None, timeout: float = 3.0) -> str:
@@ -105,20 +118,10 @@ def print_status(sim_dir: Path, tail: int = 5) -> None:
             "Docker Containers",
             _run_text(["docker", "compose", "-f", str(sim_dir / "compose.yaml"), "ps", "-a"]),
         ),
+        ("Docker stats", _run_text(["docker", "stats", "--no-stream"])),
         (
             "Docker Images",
-            _run_text(
-                [
-                    "docker",
-                    "images",
-                    "--filter",
-                    "reference=evader*",
-                    "--filter",
-                    "reference=ardupilot*",
-                    "--filter",
-                    "reference=gz*",
-                ]
-            ),
+            _docker_containers(),
         ),
         ("Sweep", _sweep_status(sim_dir / "results", tail)),
         (f"Recent Runs (top {tail})", "\n".join(_sim_runs(sim_dir / "results", tail))),

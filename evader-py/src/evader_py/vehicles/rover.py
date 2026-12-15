@@ -29,10 +29,10 @@ class RoverParams:
     wheelbase_m: float = 0.32
     track_m: float = 0.25
     beacon_height_m: float = 0.13
-    max_steer_rad: float = 0.6
-    steer_time_constant_s: float = 0.2
-    top_speed_mps: float = 4.1
-    speed_time_constant_s: float = 0.45
+    max_steer_rad: float = 0.2044
+    steer_time_constant_s: float = 0.0523
+    top_speed_mps: float = 2.2611
+    speed_time_constant_s: float = 0.7918
     reverse: bool = True
 
     @classmethod
