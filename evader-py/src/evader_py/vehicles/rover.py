@@ -8,8 +8,10 @@ from typing import Any
 
 import numpy as np
 from scipy.integrate import solve_ivp
+from scipy.linalg import expm
 
 G = 9.80665
+MAX_TAN_STEER_RAD = 1.2  # < pi/2 mechanical bound to prevent tan(steer) pole in ODE
 
 # State indices: [px, py, pz, roll, pitch, yaw, v, steer_rad]
 IX, IY, IZ, IROLL, IPITCH, IYAW, IV, ISTEER = range(8)
@@ -84,6 +86,7 @@ class Rover:
         yaw = x[IYAW]
         v = x[IV]
         steer = x[ISTEER]
+        steer_eff = float(np.clip(steer, -MAX_TAN_STEER_RAD, MAX_TAN_STEER_RAD))
 
         cp, sp = np.cos(pitch), np.sin(pitch)
         cy, sy = np.cos(yaw), np.sin(yaw)
@@ -93,7 +96,7 @@ class Rover:
         dx[IY] = v * cp * sy
         dx[IZ] = v * sp
         # roll, pitch: zero nominal rate (random walk in EKF, corrected by pose/slope)
-        dx[IYAW] = v * np.tan(steer) / p.wheelbase_m
+        dx[IYAW] = v * np.tan(steer_eff) / p.wheelbase_m
         dx[IV] = (p.top_speed_mps * u_c[1] - v) / p.speed_time_constant_s - G * sp
         dx[ISTEER] = (p.max_steer_rad * u_c[0] - steer) / p.steer_time_constant_s
         return dx
@@ -124,7 +127,7 @@ class Rover:
         pitch = x[IPITCH]
         yaw = x[IYAW]
         v = x[IV]
-        steer = x[ISTEER]
+        steer = float(np.clip(x[ISTEER], -MAX_TAN_STEER_RAD, MAX_TAN_STEER_RAD))
 
         cp, sp = np.cos(pitch), np.sin(pitch)
         cy, sy = np.cos(yaw), np.sin(yaw)
@@ -160,14 +163,14 @@ class Rover:
     def linearize(self, x: np.ndarray, u: np.ndarray, dt: float) -> tuple[np.ndarray, np.ndarray]:
         """
         Discrete-time Jacobians F = d(x_next)/dx and G = d(x_next)/du
-        using 2nd-order Taylor discretization (accurate to O(dt^3)).
+        using exact block matrix exponential discretization (stable for all dt > 0).
         """
         A, B = self.continuous_jacobians(x, u)
-        I_nx = np.eye(NX, dtype=float)
-        At = A * dt
-        F = I_nx + At + 0.5 * (At @ At)
-        G_mat = (I_nx * dt + 0.5 * At * dt) @ B
-        return F, G_mat
+        aug = np.zeros((NX + NU, NX + NU), dtype=float)
+        aug[:NX, :NX] = A * float(dt)
+        aug[:NX, NX:] = B * float(dt)
+        em = expm(aug)
+        return em[:NX, :NX], em[:NX, NX:]
 
 
 class CommandSlew:

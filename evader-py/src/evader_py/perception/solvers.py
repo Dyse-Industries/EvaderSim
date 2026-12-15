@@ -51,7 +51,7 @@ def solve_beacon_pnp(
     best: tuple[float, np.ndarray, np.ndarray] | None = None
     for perm in permutations(range(n_leds)):
         img_pts = det_pts[list(perm)]
-        ok, rvec, tvec = cv2.solvePnP(obj_pts, img_pts, K, None, flags=cv2.SOLVEPNP_EPNP)
+        ok, rvec, tvec = cv2.solvePnP(obj_pts, img_pts, K, None, flags=cv2.SOLVEPNP_SQPNP)
         if not ok or float(tvec[2, 0]) <= cam.min_depth_m:
             continue
         proj, _ = cv2.projectPoints(obj_pts, rvec, tvec, K, None)
