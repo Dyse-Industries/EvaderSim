@@ -16,6 +16,8 @@ log/
 /sim/results/
 /target/
 evader-py/notebooks/data/
+analysis/notebooks/*.pdf
+analysis/notebooks/*.html
 
 # Python
 .venv/

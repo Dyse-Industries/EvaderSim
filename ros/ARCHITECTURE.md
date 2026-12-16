@@ -82,7 +82,7 @@ In: `/uav/bore_ir/image_raw`, `/uav/bore_ir/camera_info`. Out: `/uav/beacon/obse
 First-class within-run estimand accumulator for cross-run pooling on the host. Not debug instrumentation.
 
 - Subscribes to `/uav/beacon/observation`, `/ugv/track_status`, and `map`→`uav/base_link` on `/tf`.
-- Publishes cumulative `/companion/run_stats` (`ModelParam`: estimand ID, value, status, source note) at `publish_rate_hz` (1 Hz). Host `evader analyze` reads the last sample in each bag.
+- Publishes cumulative `/companion/run_stats` (`ModelParam`: estimand ID, value, status, source note) at `publish_rate_hz` (1 Hz).
 - Phase-2 IDs: A2, A3, A8, A10, C1, C2, C5, C8. Tilt and height come from TF (and track height when finite), not from sim truth.
 
 ## ugv_goal_server

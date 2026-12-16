@@ -35,8 +35,19 @@ ENV VIRTUAL_ENV=/opt/.venv \
     PATH="/opt/.venv/bin:${PATH}" \
     PYTHONUNBUFFERED=1
 
-ENTRYPOINT ["evader"]
-
 FROM analysis AS notebook
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+        lmodern \
+        pandoc \
+        texlive-fonts-recommended \
+        texlive-latex-extra \
+        texlive-plain-generic \
+        texlive-xetex \
+ && rm -rf /var/lib/apt/lists/*
+
 RUN /opt/.venv/bin/pip install --no-cache-dir "notebook==7.6.6" "ipykernel==7.4.0"
 ENTRYPOINT []

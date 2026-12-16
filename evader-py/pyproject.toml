@@ -10,9 +10,6 @@ requires-python = ">=3.12"
 # OpenCV 4.13 or newer: older solveP3P misses the beacon points.
 dependencies = ["numpy==2.5.5", "scipy==1.16", "opencv-python-headless==5.1.0.95", "h5py==3.16.0"]
 
-[project.scripts]
-evader = "evader_py.cli:run"
-
 [project.optional-dependencies]
 # Host bag analyze: MCAP reader, params yaml overlay, optional plot PNGs.
 analyze = ["matplotlib", "mcap==1.7.0", "mcap-ros2-support==0.7.0", "pyyaml"]

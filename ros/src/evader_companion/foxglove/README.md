@@ -23,7 +23,7 @@ shows them because the companion launch sets its `include_hidden` parameter.
 | `/_debug/uav/path` | Where the quad has been (mavros `local_position/odom`, cyan; `uav_path_source: sim` uses the Gazebo pose) |
 | `/_debug/beacon/pose` | Detector pose in the map: a magenta arrow on the beacon, and a sphere on each LED |
 | `/_debug/beacon/odom` | The same detector pose as odometry. Its covariance is unmeasured, so it has no ellipse |
-| `/_debug/ugv/odom` | `/ugv/odom` with the unmeasured axes (`-1`) set to 0, so the panel can draw the x, y, yaw ellipse |
+| `/_debug/ugv/odom` | `/ugv/odom` with any unmeasured (`-1`) axes set to 0. Hidden in the layout: `/ugv/odom` now carries the full pose covariance |
 
 The trails keep a point after 5 cm of motion, at most 4000 points, and republish every 0.2 s.
 The markers are the detector pose put through the camera pose at the frame stamp, so a solve
@@ -32,5 +32,6 @@ model origin by the beacon height (0.13 m in sim), so the markers sit that far a
 truth trail. The pixel reprojection stays on `/ugv/ugv_estimator/reprojection`, for the IR
 reproduction and semantic images.
 
-The covariance ellipse on the two odometry topics is a topic setting in the 3D panel; turn it
-on there and export the layout again.
+The 3D panels draw `/ugv/odom` with its covariance on: Foxglove draws the x, y, z position
+ellipsoid; orientation variance is not drawn. The image row shows `bore_debug_view`'s
+`/uav/bore_ir/reproduction`, `/_debug/bore_ir/residual` and `/uav/bore_ir/semantic_image`.

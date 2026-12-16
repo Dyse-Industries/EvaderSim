@@ -11,12 +11,16 @@ from scipy.spatial.transform import Rotation
 
 @dataclass(frozen=True)
 class BeaconParams:
-    """Active NIR LED constellation in the rover's beacon frame (N x 3, meters)."""
+    """Active NIR LED constellation in the rover's beacon frame (N x 3, meters).
+
+    The default is the ``evadersim_rover`` URDF layout (``led_0`` .. ``led_3`` on ``base_link``).
+    """
 
     leds_beacon_m: tuple[tuple[float, float, float], ...] = (
-        (0.15, 0.0, 0.0),
-        (-0.15, 0.10, 0.0),
-        (-0.15, -0.10, 0.0),
+        (0.02, -0.10, 0.12),
+        (0.02, 0.10, 0.12),
+        (0.19320508075688772, 0.0, 0.12),
+        (-0.18, -0.10, 0.12),
     )
     led_radius_m: float = 0.035
     led_intensity_dn: float = 255.0

@@ -8,7 +8,7 @@ Parameter studies belong in the notebook for that model. Do not fit them anywher
 
 Start Jupyter with `evadersim notebook start`, then open http://127.0.0.1:8888/ (see [`../documentation/compose.md`](../documentation/compose.md)).
 
-Recorded-run cells use `evader_py.host.replay_io`: `describe_runs()` lists analyzed runs, `pick_run()` takes the newest (or a given stamp), `describe_stats()` prints that model's stats, `describe_config()` prints the companion `companion.yaml` blocks, and `describe_bag()` prints the bag `source.json` names.
+Recorded-run cells use `evader_py.replay`: `ReplayStore` and `load_truth` read extracted HDF5 signals and Gazebo truth, and `evader_py.replay.evader_plotlib` (`eplt`) provides `load_run()`, consistent Foxglove-colored ENU vehicle/covariance views (`enu_axes`, `paint_rovers`, `paint_quads`, `plot_cov_ellipses`), non-intrusive mission-state overlays (`overlay_mission`), and 3D scene snapshots and GIFs (`plot_scene_3d`, `scene_3d_gif`).
 
 | Notebook | Steps |
 | :--- | :--- |
@@ -20,5 +20,3 @@ Recorded-run cells use `evader_py.host.replay_io`: `describe_runs()` lists analy
 | `estimator.ipynb` | `evader_py.vehicles.rover`, `evader_py.perception` (8-state EKF, NEES & NIS) |
 | `ground.ipynb` | `evader_py.estimation.ground` |
 | `waypoint.ipynb` | `evader_py.vehicles.rover`, `evader_py.goals` |
-
-Host commands that read bags without starting the sim are the `evader` CLI in [`../evader-py/README.md`](../evader-py/README.md#the-evader-command).

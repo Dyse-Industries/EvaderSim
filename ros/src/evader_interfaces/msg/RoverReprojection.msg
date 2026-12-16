@@ -9,7 +9,14 @@ bool updated                          # true when centroids associated and the f
 # Rover pose after this frame, in the map (ENU, yaw from east toward north).
 float64 x_m
 float64 y_m
+float64 z_m
+float64 roll_rad
+float64 pitch_rad
 float64 yaw_rad
+
+# 6DoF pose update gating diagnostics (NaN / false when not a pose update).
+float64 nis
+bool nis_accepted
 
 # The estimated pose's LEDs that fall inside the image, after this frame's update.
 int8[] led_ids

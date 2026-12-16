@@ -58,6 +58,51 @@ def test_odom_and_drive_rows() -> None:
     assert row == [5.25, 0.5, -1.5, 0.0, -0.05]
 
 
+def test_odom_cov_pose_rpy_phase_and_beacon_rows() -> None:
+    """Covariance, UAV RPY, flight phase, and beacon observations serialize cleanly."""
+    cov = [-1.0] * 36
+    cov[0], cov[1], cov[7], cov[35] = 0.04, 0.01, 0.09, -1.0
+    odom = SimpleNamespace(
+        header=SimpleNamespace(stamp=SimpleNamespace(sec=1, nanosec=0)),
+        pose=SimpleNamespace(
+            pose=SimpleNamespace(position=_vec(2.0, 3.0, 0.0), orientation=_quat()),
+            covariance=cov,
+        ),
+        twist=SimpleNamespace(twist=SimpleNamespace(linear=_vec(1.2))),
+    )
+    name, row = signal_row("/ugv/odom", odom, 0)  # type: ignore[misc]
+    assert name == "ugv_odom"
+    assert row[6:10] == [0.04, 0.01, 0.09, 0.0]
+
+    uav_pose = SimpleNamespace(
+        header=SimpleNamespace(stamp=SimpleNamespace(sec=2, nanosec=0)),
+        pose=SimpleNamespace(position=_vec(0.0, 0.0, 8.0), orientation=_quat()),
+    )
+    name, row = signal_row("/uav/mavros/local_position/pose", uav_pose, 0)  # type: ignore[misc]
+    assert name == "uav_pose"
+    assert row == [2.0, 0.0, 0.0, 8.0, 0.0, 0.0, 0.0]
+
+    phase = SimpleNamespace(mode="follow", phase="FOLLOW")
+    name, row = signal_row("/uav/flight_phase", phase, 4_500_000_000)  # type: ignore[misc]
+    assert name == "uav_flight_phase"
+    assert row[0] == 4.5
+    assert row[1] == 3.0
+    assert row[2] >= 0.0
+
+    obs = SimpleNamespace(
+        header=SimpleNamespace(stamp=SimpleNamespace(sec=6, nanosec=0)),
+        pose_valid=True,
+        pose=SimpleNamespace(
+            pose=SimpleNamespace(position=_vec(0.1, -0.2, 7.5), orientation=_quat())
+        ),
+        n_blobs=4,
+        reprojection_rms_px=0.75,
+    )
+    name, row = signal_row("/uav/beacon/observation", obs, 0)  # type: ignore[misc]
+    assert name == "beacon_obs"
+    assert row == [6.0, 1.0, 0.1, -0.2, 7.5, 0.0, 0.0, 0.0, 1.0, 4.0, 0.75]
+
+
 def test_unknown_topic_is_skipped() -> None:
     """Topics outside the stored set produce no row."""
     assert signal_row("/uav/bore_ir/image", SimpleNamespace(), 0) is None

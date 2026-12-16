@@ -69,19 +69,6 @@ The formatter and the style check are host tools. Python versions and style rule
 .venv/bin/pre-commit install
 ```
 
-## The evader command
-
-`pip install -e "./evader-py[analyze]"` puts `evader` on the path (`python -m evader_py` is the same). It reads bags and result folders and never starts the sim; `evadersim` calls it through the analysis container (`evader-py/docker/Dockerfile`). `--root` is an analysis root: `runs/<stamp>/` per analyzed bag.
-
-```bash
-evader analyze (--root DIR | --out DIR) --run RUN_DIR [--stamp STAMP] [--params PATH]
-evader design CONFIG.json --out DIR [--jobs N]
-evader scenario --profile slalom --runs 20 --out DIR [--replay]
-evader scenario-page FOLDER
-evader prune bags --results DIR [--open] [--yes]   # dry run without --yes
-evader prune stale --root DIR [--yes]
-```
-
 ## Tests
 
 ```bash

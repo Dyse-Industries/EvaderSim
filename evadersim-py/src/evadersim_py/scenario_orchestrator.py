@@ -149,34 +149,6 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
     return env
 
 
-def write_env_manifest(sim_dir: Path) -> None:
-    """Record env/sw identity beside the run (best-effort)."""
-    repo_root = sim_dir.parent
-    out_path = run_directory(sim_dir / "results", os.environ[RUN_ID]) / "env_manifest.json"
-    try:
-        from evader_py.host.manifest import collect_env_sw
-
-        digests: dict[str, str] = {}
-        for img in ("evader:ros", "evader:gazebo", "evader:py"):
-            proc = subprocess.run(
-                ["docker", "image", "inspect", "--format", "{{.Id}}", img],
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-            if proc.returncode == 0 and proc.stdout.strip():
-                digests[img] = proc.stdout.strip()
-        payload = collect_env_sw(
-            repo_root,
-            world_file=os.environ.get(WORLD_FILE, ""),
-            image_digests=digests,
-            rover_model=os.environ.get(ROVER_MODEL, "evadersim_rover"),
-        )
-        out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    except Exception as exc:
-        sys.stderr.write(f"env_manifest: skipped ({exc})\n")
-
-
 def procedure_status(sim_dir: Path, run_id: str | None = None) -> int:
     """Logical status from ``results/runs/<id>/run.json``, or 3 when missing."""
     rid = run_id if run_id is not None else os.environ.get(RUN_ID, "")
@@ -321,7 +293,6 @@ def run_test(sim_dir: Path, scenario: Scenario, no_cache: bool = False) -> int:
     refused = refuse_inadmissible_drive(sim_dir, scenario, env)
     if refused is not None:
         return refused
-    write_env_manifest(sim_dir)
 
     header: dict[str, Any] = {
         "test": env[PROC_ID],

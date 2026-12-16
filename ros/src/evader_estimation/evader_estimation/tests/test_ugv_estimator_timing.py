@@ -1,11 +1,11 @@
-"""Timing and coast-vs-frame tests for UgvEstimator."""
+"""Timing tests for UgvEstimator: the timer steps the filter, late frames rewind to their stamp."""
 
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass
+from collections import deque
 from types import ModuleType, SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -15,31 +15,26 @@ pytest.importorskip("builtin_interfaces")
 pytest.importorskip("geometry_msgs")
 
 from builtin_interfaces.msg import Time as TimeMsg
-from geometry_msgs.msg import Point, TransformStamped
+from geometry_msgs.msg import TransformStamped
 from rclpy.time import Time
 
 try:
-    from evader_interfaces.msg import RoverReprojection as _RR  # noqa: F401
+    from evader_interfaces.msg import EkfDebug as _ED  # noqa: F401
 except ImportError:
     _msg_mod = ModuleType("evader_interfaces.msg")
-    _msg_mod.BeaconObservation = MagicMock()  # type: ignore[attr-defined]
-    _msg_mod.RoverReprojection = MagicMock()  # type: ignore[attr-defined]
-    _msg_mod.TrackStatus = MagicMock()  # type: ignore[attr-defined]
+    for _name in ("BeaconObservation", "EkfDebug", "RoverReprojection", "TrackStatus"):
+        setattr(_msg_mod, _name, MagicMock())
     sys.modules.setdefault("evader_interfaces", ModuleType("evader_interfaces"))
     sys.modules["evader_interfaces.msg"] = _msg_mod
 
+from scipy.spatial.transform import Rotation
+
 from evader_estimation.ugv_estimator import UgvEstimator
-from evader_py.estimation.track import RoverTrack, TrackConfig
+from evader_py.estimation.rover_ekf import EkfNoiseParams, RoverEkf
+from evader_py.vehicles.rover import IROLL, IV, IX, IYAW, IZ, NX, Rover
 
-
-@dataclass
-class _FakeEstimate:
-    mean: np.ndarray
-    covariance: np.ndarray
-    names: tuple[str, ...] = ("X", "Y", "phi", "v", "cam_sigma_px")
-
-    def index(self, name: str) -> int:
-        return self.names.index(name)
+START_NS = 1_000_000_000
+DT_NS = 33_333_333  # bore IR frame period (~30 Hz)
 
 
 class _FakeClock:
@@ -50,50 +45,63 @@ class _FakeClock:
         return Time(nanoseconds=self.now_ns)
 
 
-def _make_estimator(start_ns: int = 1_000_000_000) -> tuple[UgvEstimator, _FakeClock]:
+def _make_estimator() -> tuple[UgvEstimator, _FakeClock, list[float], list[tuple[int, float]]]:
     node = UgvEstimator.__new__(UgvEstimator)
-    clock = _FakeClock(start_ns)
+    clock = _FakeClock(START_NS)
     node.get_clock = lambda: clock  # type: ignore[method-assign]
     node.get_logger = lambda: MagicMock()  # type: ignore[method-assign]
-    node.rover_command = (0.0, 0.0)
-    node.bore_cam_geometry = object()
-    node.geometry = object()
-    node.layout = object()
-    node.beacon_height = 0.2
-    node.height = 3.0
-    node.track = RoverTrack(
-        SimpleNamespace(dt=1 / 30, n=5),  # ~30 Hz
-        TrackConfig(
-            layout_body=node.layout,
-            beacon_height_m=node.beacon_height,
-            gate_px=50.0,
-            cam_sigma_px=4.1,
-            initial_std=(0.05, 0.05, 0.02, 0.5),
-            lost_after_s=5.0,
-            locked_hold_s=1.5,
-        ),
-    )
-    node.track.t_ns = start_ns
-    node.track.last_fix_ns = start_ns
-    node.track.estimate = _FakeEstimate(
-        mean=np.array([1.0, 2.0, 0.0, 0.5, 2.0]),
-        covariance=np.eye(5) * 0.01,
-    )
-    node.published: list[tuple[int, float]] = []
-    node.publish = lambda stamp, est: node.published.append(  # type: ignore[method-assign]
-        (Time.from_msg(stamp).nanoseconds, float(est.mean[0]))
-    )
+    node.rover_command = np.zeros(2)
+    node.cam_model = object()
+    node.height = 0.0
+    node.lost_after_ns = int(30e9)
+    node.locked_hold_ns = int(1.5e9)
+    node.first_reject_ns = None
+    node.nis_count = 0
+    node.nis_accepted_count = 0
+    node.last_nis = float("nan")
+    node.ekf = RoverEkf(Rover(), EkfNoiseParams(nis_gate=None), use_rk4=True)
+    x0 = np.zeros(NX)
+    x0[IV] = 1.0
+    node.ekf.reset(x0)
+    node.history_ns = int(1e9)
+    node.history = deque([(START_NS, node.ekf.x, node.ekf.P, np.zeros(2))])
+    node.last_fix_ns = START_NS
+
+    predict_dts: list[float] = []
+    inner = node.ekf.predict
+
+    def spy(u: np.ndarray, dt: float, max_substep_s: float = 0.05) -> None:
+        predict_dts.append(dt)
+        inner(u, dt, max_substep_s)
+
+    node.ekf.predict = spy  # type: ignore[method-assign]
+    published: list[tuple[int, float]] = []
+
+    def publish_odom(stamp: TimeMsg, x: np.ndarray | None = None, P: object = None) -> None:
+        x = node.ekf.x if x is None else x
+        published.append((Time.from_msg(stamp).nanoseconds, float(x[IX])))
+
+    node.publish_odom = publish_odom  # type: ignore[method-assign]
+    node.publish_ekf_debug = MagicMock()  # type: ignore[method-assign]
     node.publish_reprojection = MagicMock()  # type: ignore[method-assign]
-    return node, clock
+    return node, clock, predict_dts, published
 
 
-def _make_obs(stamp_ns: int) -> SimpleNamespace:
+def _make_obs(stamp_ns: int, x_m: float, state: np.ndarray | None = None) -> SimpleNamespace:
+    """A beacon frame at ``x_m`` on the x axis, or at the pose of ``state`` when given."""
     sec, nsec = divmod(stamp_ns, 1_000_000_000)
+    pos, quat = (x_m, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0)
+    if state is not None:
+        pos = tuple(float(v) for v in state[IX : IZ + 1])
+        quat = tuple(Rotation.from_euler("xyz", state[IROLL : IYAW + 1]).as_quat())
+    pose = SimpleNamespace(
+        position=SimpleNamespace(x=pos[0], y=pos[1], z=pos[2]),
+        orientation=SimpleNamespace(x=quat[0], y=quat[1], z=quat[2], w=quat[3]),
+    )
     return SimpleNamespace(
         header=SimpleNamespace(stamp=TimeMsg(sec=sec, nanosec=nsec), frame_id="cam"),
-        pose_valid=False,
-        centroids_px=[Point(x=100.0, y=100.0, z=0.0)],
-        led_ids=[0],
+        pose_valid=True,
+        pose=SimpleNamespace(pose=pose),
     )
 
 
@@ -103,48 +111,124 @@ def _identity_tf() -> TransformStamped:
     return tf
 
 
-def test_coast_timer_does_not_advance_filter_time_past_delayed_frames() -> None:
-    """Delayed camera frames (1 period behind clock) must still be applied."""
-    node, clock = _make_estimator(start_ns=1_000_000_000)
-    dt = node.track.dt_ns
-    cam_tf = _identity_tf()
-    uav_tf = _identity_tf()
+def test_timer_steps_filter_and_late_frame_rewinds() -> None:
+    """The timer moves the filter; a frame one period late is updated at its own stamp."""
+    node, clock, predict_dts, published = _make_estimator()
+    cam_tf, uav_tf = _identity_tf(), _identity_tf()
 
-    def fake_predict(
-        est: _FakeEstimate, _cmd: np.ndarray, _proc: object, **_kwargs: object
-    ) -> _FakeEstimate:
-        mean = est.mean.copy()
-        mean[0] += 0.01  # deterministic motion per step
-        return _FakeEstimate(mean=mean, covariance=est.covariance.copy())
+    for k in range(1, 6):
+        clock.now_ns = START_NS + (k + 1) * DT_NS
+        before = node.ekf.x.copy()
+        node.on_predict_timer()
+        assert node.history[-1][0] == clock.now_ns
+        assert node.ekf.x[IX] > before[IX]
+        stamp, x_pub = published[-1]
+        assert stamp == clock.now_ns
+        assert x_pub == node.ekf.x[IX]
 
-    def fake_apply(est: _FakeEstimate, _innov: object) -> _FakeEstimate:
-        return _FakeEstimate(mean=est.mean.copy(), covariance=est.covariance.copy())
+        frame_ns = clock.now_ns - DT_NS
+        node.on_frame(_make_obs(frame_ns, x_pub), Time(nanoseconds=frame_ns), cam_tf, uav_tf)
+        assert node.last_fix_ns == frame_ns
+        assert node.history[-1][0] == clock.now_ns
+        assert [t for t, *_ in node.history] == sorted(t for t, *_ in node.history)
 
-    applied_stamps: list[int] = []
-    with (
-        patch("evader_estimation.ugv_estimator.ekf.predict", side_effect=fake_predict),
-        patch("evader_estimation.ugv_estimator.ekf.pixel_draft", return_value=object()),
-        patch("evader_estimation.ugv_estimator.ekf.pixel_innovation", return_value=object()),
-        patch("evader_estimation.ugv_estimator.ekf.apply", side_effect=fake_apply) as apply_mock,
-        patch("evader_estimation.ugv_estimator.frame_reprojection", return_value=object()),
-    ):
-        for k in range(1, 6):
-            # Coast timer ticks 1 period ahead of the upcoming frame
-            clock.now_ns = 1_000_000_000 + (k + 1) * dt
-            node.on_predict_timer()
-            # Filter's committed t_ns must not have moved to wall clock
-            assert node.track.t_ns == 1_000_000_000 + (k - 1) * dt
+    assert node.nis_accepted_count == 5
+    assert all(dt > 0.0 for dt in predict_dts)
 
-            # Camera frame arrives with capture stamp 1 period behind wall clock
-            frame_stamp_ns = clock.now_ns - dt
-            node.on_frame(
-                _make_obs(frame_stamp_ns), Time(nanoseconds=frame_stamp_ns), cam_tf, uav_tf
-            )
-            assert node.track.t_ns == frame_stamp_ns
-            applied_stamps.append(node.track.last_fix_ns)
 
-    assert apply_mock.call_count == 5
-    assert applied_stamps[-1] > 1_000_000_000
-    assert len(node.published) >= 10
-    # Coast poses must advance rather than staying frozen
-    assert node.published[-1][1] > node.published[0][1]
+def test_rewind_replays_recorded_commands() -> None:
+    """A zero-innovation late frame leaves the head where the commands alone put it."""
+    node, clock, _, _ = _make_estimator()
+    commands = [(0.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, 0.5), (0.0, 1.0)]
+    ref = RoverEkf(Rover(), EkfNoiseParams(nis_gate=None), use_rk4=True)
+    ref.reset(node.ekf.x)
+    states = {START_NS: ref.x.copy()}
+    for k, u in enumerate(commands, start=1):
+        node.rover_command = np.array(u)
+        clock.now_ns = START_NS + k * DT_NS
+        node.on_predict_timer()
+        ref.predict(np.array(u), DT_NS * 1e-9)
+        states[clock.now_ns] = ref.x.copy()
+    np.testing.assert_allclose(node.ekf.x, ref.x, atol=1e-12)
+
+    # Halfway into the third step, on that step's command; the reference splits the step there.
+    frame_ns = START_NS + 2 * DT_NS + DT_NS // 2
+    mid = RoverEkf(Rover(), EkfNoiseParams(nis_gate=None), use_rk4=True)
+    mid.reset(states[START_NS + 2 * DT_NS])
+    mid.predict(np.array(commands[2]), (DT_NS // 2) * 1e-9)
+    ref.reset(mid.x)
+    ref.predict(np.array(commands[2]), (DT_NS - DT_NS // 2) * 1e-9)
+    for u in commands[3:]:
+        ref.predict(np.array(u), DT_NS * 1e-9)
+    head = ref.x.copy()
+    node.rover_command = np.zeros(2)
+    node.on_frame(
+        _make_obs(frame_ns, 0.0, mid.x), Time(nanoseconds=frame_ns), _identity_tf(), _identity_tf()
+    )
+    assert node.last_fix_ns == frame_ns
+    assert node.history[-1][0] == clock.now_ns
+    np.testing.assert_allclose(node.ekf.x, head, atol=1e-9)
+
+
+def test_frame_older_than_history_is_dropped() -> None:
+    """A frame before the oldest kept step leaves the filter and the history unchanged."""
+    node, clock, _, _ = _make_estimator()
+    for k in range(1, 40):
+        clock.now_ns = START_NS + k * DT_NS
+        node.on_predict_timer()
+    oldest = node.history[0][0]
+    assert oldest > START_NS
+    x, n = node.ekf.x.copy(), len(node.history)
+    frame_ns = oldest - DT_NS
+    node.on_frame(
+        _make_obs(frame_ns, 0.0), Time(nanoseconds=frame_ns), _identity_tf(), _identity_tf()
+    )
+    np.testing.assert_array_equal(node.ekf.x, x)
+    assert len(node.history) == n
+    assert node.nis_count == 0
+
+
+def test_rejected_fixes_for_locked_hold_reacquire() -> None:
+    """Fixes the gate rejects for locked_hold_s reset the filter to the fix; fewer do not."""
+    node, clock, _, _ = _make_estimator()
+    node.ekf.noise = EkfNoiseParams()  # default chi2 gate
+    far_m = 20.0
+    hold_frames = node.locked_hold_ns // DT_NS
+    for k in range(1, hold_frames + 3):
+        clock.now_ns = START_NS + (k + 1) * DT_NS
+        node.on_predict_timer()
+        frame_ns = clock.now_ns - DT_NS
+        node.on_frame(
+            _make_obs(frame_ns, far_m), Time(nanoseconds=frame_ns), _identity_tf(), _identity_tf()
+        )
+        if frame_ns - START_NS - DT_NS < node.locked_hold_ns:
+            assert node.ekf.x[IX] < 1.0
+            assert node.last_fix_ns == START_NS
+    assert node.ekf.x[IX] == pytest.approx(far_m, abs=0.2)
+    assert node.last_fix_ns == frame_ns
+    assert node.first_reject_ns is None
+    assert node.nis_accepted_count == 0
+
+
+def test_accepted_fix_clears_rejection_streak() -> None:
+    """An accepted fix inside the streak restarts the locked_hold_s span."""
+    node, clock, _, _ = _make_estimator()
+    node.ekf.noise = EkfNoiseParams()
+    clock.now_ns = START_NS + 2 * DT_NS
+    node.on_predict_timer()
+    node.on_frame(
+        _make_obs(START_NS + DT_NS, 20.0),
+        Time(nanoseconds=START_NS + DT_NS),
+        _identity_tf(),
+        _identity_tf(),
+    )
+    assert node.first_reject_ns == START_NS + DT_NS
+    good_ns = START_NS + 2 * DT_NS
+    node.on_frame(
+        _make_obs(good_ns, node.ekf.x[IX]),
+        Time(nanoseconds=good_ns),
+        _identity_tf(),
+        _identity_tf(),
+    )
+    assert node.last_fix_ns == good_ns
+    assert node.first_reject_ns is None

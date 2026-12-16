@@ -27,7 +27,7 @@ def check_import(mod: str) -> bool:
 def main() -> int:
     """Run evader-py environment checks."""
     ok = check_dist("evader-py")
-    ok &= check_import("evader_py.cli")
+    ok &= check_import("evader_py")
     return 0 if ok else 1
 
 

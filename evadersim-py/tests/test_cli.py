@@ -8,7 +8,6 @@ import pytest
 import yaml
 
 from evadersim_py import cli
-from evadersim_py import scenario_orchestrator as runtime
 
 SIM_DIR = Path(__file__).resolve().parents[2] / "sim"
 
@@ -147,9 +146,6 @@ def test_compose_service_invariants() -> None:
     assert "analyze" not in services
     assert "profiles" not in services["sim"]
     assert "profiles" not in services["companion"]
-    source = Path(runtime.__file__).read_text(encoding="utf-8")
-    for image in ("evader:ros", "evader:py", "evader:gazebo"):
-        assert f'"{image}"' in source
 
 
 def test_status_forwards_output_and_errors(

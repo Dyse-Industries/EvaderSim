@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from evader_py.estimation.defaults import BoreCamera
 from evader_py.vehicles import (
     QNU,
     QNX,
@@ -54,16 +55,14 @@ def test_quad_tilt_cap_and_velocity_tracking() -> None:
 
 
 def test_quad_camera_pose_mount() -> None:
-    """Verify camera pose mount transform."""
-    params = QuadParams(
-        cam_offset_body_m=(0.0, 0.0, -0.05),
-        cam_rpy_body_rad=(0.0, -np.pi / 2, 0.0),
-    )
-    quad = Quad(params)
+    """Verify the camera pose uses the BoreCamera mount and looks down when level."""
+    quad = Quad()
+    bore = BoreCamera()
     x = np.zeros(QNX, dtype=float)
     x[QPX], x[QPY], x[QPZ] = 1.0, 2.0, 5.0
     R_wc, t_wc = quad.camera_pose(x)
 
-    assert R_wc.shape == (3, 3)
     np.testing.assert_allclose(R_wc @ R_wc.T, np.eye(3), atol=1e-12)
-    np.testing.assert_allclose(t_wc, np.array([1.0, 2.0, 4.95]), atol=1e-12)
+    np.testing.assert_allclose(R_wc, bore.rotation_body_from_optical, atol=1e-12)
+    np.testing.assert_allclose(t_wc, np.array([1.0, 2.0, 5.0]) + bore.position_body_m, atol=1e-12)
+    np.testing.assert_allclose(R_wc[:, 2], np.array([0.0, 0.0, -1.0]), atol=1e-12)

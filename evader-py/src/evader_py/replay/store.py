@@ -13,6 +13,19 @@ import numpy as np
 from evader_py.scenario import Scenario
 
 SCHEMA_VERSION = 3
+TRACK_LABELS: tuple[str, ...] = ("ACQ", "LOCK", "COAST", "LOST")
+FLIGHT_MODES: tuple[str, ...] = ("idle", "pose", "velocity", "follow")
+FLIGHT_PHASES: tuple[str, ...] = (
+    "IDLE",
+    "CONNECT",
+    "ARM",
+    "TAKEOFF",
+    "GOTO",
+    "HOLD",
+    "FOLLOW",
+    "CORNER_ESCAPE",
+    "LAND",
+)
 
 
 @dataclass(frozen=True)

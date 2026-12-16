@@ -49,12 +49,13 @@ def test_perception_observe_and_simulate_pixels() -> None:
     R_wc = np.eye(3)
     t_wc = np.zeros(3)
 
+    n_leds = len(perception.beacon.points)
     uv, visible = perception.observe_pixels(rover_pos, rover_rpy, R_wc, t_wc)
-    assert uv.shape == (3, 2)
+    assert uv.shape == (n_leds, 2)
     assert visible.all()
 
     rng = np.random.default_rng(42)
     noisy_uv, keep = perception.simulate_pixels(rover_pos, rover_rpy, R_wc, t_wc, rng)
-    assert noisy_uv.shape == (3, 2)
+    assert noisy_uv.shape == (n_leds, 2)
     assert keep.all()
     assert not np.allclose(noisy_uv, uv)

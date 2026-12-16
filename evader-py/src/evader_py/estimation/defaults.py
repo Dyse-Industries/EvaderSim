@@ -16,13 +16,6 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from evader_py.estimation.car_dynamics import LINEAR, Parameters
-from evader_py.estimation.description import (
-    camera_from_urdf,
-    led_disk_radius,
-    model_urdf_text,
-    rover_geometry_from_urdf,
-    rover_rigid_body,
-)
 from evader_py.geom.pinhole_frames import CameraGeometry
 
 # Sim LED link poses (led_<i>) in the rover URDF's base_link. The URDF marks the
@@ -74,13 +67,30 @@ _HEAVY_ROVER_SDF = "ros/src/evader_description/models/evadersim_rover_heavy/mode
 DEFAULT_ROVER_MODEL = "evadersim_rover"
 HEAVY_ROVER_MODEL = "evadersim_rover_heavy"
 
-_NOMINAL = model_urdf_text(DEFAULT_ROVER_MODEL)
-_HEAVY = model_urdf_text(HEAVY_ROVER_MODEL)
-SIM_LED_LAYOUT_BODY, _NOMINAL_HEIGHT = rover_geometry_from_urdf(_NOMINAL)
-HEAVY_LED_LAYOUT_BODY, _HEAVY_HEIGHT = rover_geometry_from_urdf(_HEAVY)
-_NOMINAL_MASS, _NOMINAL_IZZ, _NOMINAL_LF, _NOMINAL_LR = rover_rigid_body(_NOMINAL)
-_HEAVY_MASS, _HEAVY_IZZ, _HEAVY_LF, _HEAVY_LR = rover_rigid_body(_HEAVY)
-SIM_LED_RADIUS_M = led_disk_radius(_NOMINAL)
+SIM_LED_LAYOUT_BODY = np.array(
+    [
+        [0.02, -0.10, 0.12],
+        [0.02, 0.10, 0.12],
+        [0.19320508075688772, 0.0, 0.12],
+        [-0.18, -0.10, 0.12],
+    ],
+    dtype=float,
+)
+_NOMINAL_HEIGHT = 0.13
+_NOMINAL_MASS, _NOMINAL_IZZ, _NOMINAL_LF, _NOMINAL_LR = 3.0, 0.1, 0.16, 0.16
+
+HEAVY_LED_LAYOUT_BODY = np.array(
+    [
+        [0.03, -0.15, 0.12],
+        [0.03, 0.15, 0.12],
+        [0.28980762113533154, 0.0, 0.12],
+        [-0.27, -0.15, 0.12],
+    ],
+    dtype=float,
+)
+_HEAVY_HEIGHT = 0.14
+_HEAVY_MASS, _HEAVY_IZZ, _HEAVY_LF, _HEAVY_LR = 6.0, 0.2, 0.24, 0.24
+SIM_LED_RADIUS_M = 0.035
 
 HEAVY_LED_SOURCE = (
     f"{_HEAVY_ROVER_SDF} led_<i> link poses in base_link "
@@ -244,12 +254,36 @@ def rover_platform(model: str | None = None) -> RoverPlatform:
     return _ROVER_PLATFORMS[key]
 
 
-def _declared_camera(sensor_name: str, name: str) -> CameraGeometry:
-    return camera_from_urdf(model_urdf_text("evadersim_quad"), sensor_name, name)
-
-
-_BORE = _declared_camera("downcam", "bore")
-_FORWARD_IR = _declared_camera("fwdcam_ir", "forward_ir")
+_BORE = CameraGeometry(
+    name="bore",
+    width=1280,
+    height=800,
+    theta_h_rad=1.0471976,
+    f_px=1108.512454375729,
+    cx=640.0,
+    cy=400.0,
+    position_body_m=np.array([0.0, 0.0, -0.05], dtype=float),
+    rotation_body_from_optical=np.array(
+        [[0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]], dtype=float
+    ),
+    source="evadersim_quad downcam",
+    status="placeholder",
+)
+_FORWARD_IR = CameraGeometry(
+    name="forward_ir",
+    width=640,
+    height=400,
+    theta_h_rad=1.0471976,
+    f_px=554.2562271878645,
+    cx=320.0,
+    cy=200.0,
+    position_body_m=np.array([0.12, -0.03, 0.0], dtype=float),
+    rotation_body_from_optical=np.array(
+        [[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]], dtype=float
+    ),
+    source="evadersim_quad fwdcam_ir",
+    status="placeholder",
+)
 
 
 @dataclass(frozen=True)

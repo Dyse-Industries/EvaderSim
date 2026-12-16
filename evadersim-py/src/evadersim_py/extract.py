@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from evader_py.replay.store import FLIGHT_MODES, FLIGHT_PHASES
 from evader_py.scenario import Scenario
 
 if TYPE_CHECKING:
@@ -42,40 +43,96 @@ def _stamp_s(msg: object, fallback_ns: int) -> float:
     return fallback_ns * 1e-9
 
 
-def _yaw(q: object) -> float:
+def _rpy(q: object) -> tuple[float, float, float]:
     w, x, y, z = float(q.w), float(q.x), float(q.y), float(q.z)
-    return math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+    roll = math.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y))
+    sinp = max(-1.0, min(1.0, 2.0 * (w * y - z * x)))
+    pitch = math.asin(sinp)
+    yaw = math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+    return roll, pitch, yaw
+
+
+def _yaw(q: object) -> float:
+    return _rpy(q)[2]
+
+
+def _planar_yaw_cov(pose_with_cov: object) -> list[float]:
+    cov = getattr(pose_with_cov, "covariance", None)
+    if cov is None or len(cov) < 36:
+        return [0.0, 0.0, 0.0, 0.0]
+    cxx, cxy, cyy, cyaw = float(cov[0]), float(cov[1]), float(cov[7]), float(cov[35])
+    if cxx < 0.0:
+        cxx, cxy = 0.0, 0.0
+    if cyy < 0.0:
+        cyy, cxy = 0.0, 0.0
+    if cyaw < 0.0:
+        cyaw = 0.0
+    return [cxx, cxy, cyy, cyaw]
 
 
 def _odom(msg: object, t: float) -> list[float]:
-    pos = msg.pose.pose.position
-    vel = msg.twist.twist.linear
+    pos = msg.pose.pose.position  # type: ignore[attr-defined]
+    vel = msg.twist.twist.linear  # type: ignore[attr-defined]
     return [
         t,
         float(pos.x),
         float(pos.y),
         float(pos.z),
-        _yaw(msg.pose.pose.orientation),
+        _yaw(msg.pose.pose.orientation),  # type: ignore[attr-defined]
         float(vel.x),
+        *_planar_yaw_cov(msg.pose),  # type: ignore[attr-defined]
     ]
 
 
 def _pose(msg: object, t: float) -> list[float]:
-    pos = msg.pose.position
-    return [t, float(pos.x), float(pos.y), float(pos.z), _yaw(msg.pose.orientation)]
+    pos = msg.pose.position  # type: ignore[attr-defined]
+    roll, pitch, yaw = _rpy(msg.pose.orientation)  # type: ignore[attr-defined]
+    return [t, float(pos.x), float(pos.y), float(pos.z), yaw, roll, pitch]
 
 
 def _position_target(msg: object, t: float) -> list[float]:
-    vel = msg.velocity
-    return [t, float(vel.x), float(vel.y), float(vel.z), float(msg.yaw_rate)]
+    vel = msg.velocity  # type: ignore[attr-defined]
+    return [t, float(vel.x), float(vel.y), float(vel.z), float(msg.yaw_rate)]  # type: ignore[attr-defined]
 
 
 def _track(msg: object, t: float) -> list[float]:
-    return [t, float(msg.state)]
+    return [t, float(msg.state)]  # type: ignore[attr-defined]
 
 
 def _drive(msg: object, t: float) -> list[float]:
-    return [t, 1.0 if msg.active else 0.0, float(msg.steer), float(msg.throttle)]
+    return [
+        t,
+        1.0 if msg.active else 0.0,  # type: ignore[attr-defined]
+        float(msg.steer),  # type: ignore[attr-defined]
+        float(msg.throttle),  # type: ignore[attr-defined]
+    ]
+
+
+def _flight_phase(msg: object, t: float) -> list[float]:
+    mode = str(getattr(msg, "mode", "") or "").strip().lower()
+    phase = str(getattr(msg, "phase", "") or mode).strip().upper()
+    mode_id = float(FLIGHT_MODES.index(mode)) if mode in FLIGHT_MODES else -1.0
+    phase_id = float(FLIGHT_PHASES.index(phase)) if phase in FLIGHT_PHASES else -1.0
+    return [t, mode_id, phase_id]
+
+
+def _beacon_obs(msg: object, t: float) -> list[float]:
+    valid = bool(getattr(msg, "pose_valid", False))
+    p = msg.pose.pose.position  # type: ignore[attr-defined]
+    q = msg.pose.pose.orientation  # type: ignore[attr-defined]
+    return [
+        t,
+        1.0 if valid else 0.0,
+        float(p.x) if valid else 0.0,
+        float(p.y) if valid else 0.0,
+        float(p.z) if valid else 0.0,
+        float(q.x) if valid else 0.0,
+        float(q.y) if valid else 0.0,
+        float(q.z) if valid else 0.0,
+        float(q.w) if valid else 1.0,
+        float(getattr(msg, "n_blobs", 0)),
+        float(getattr(msg, "reprojection_rms_px", 0.0)),
+    ]
 
 
 _ROWS: dict[str, tuple[str, _Row]] = {
@@ -84,6 +141,8 @@ _ROWS: dict[str, tuple[str, _Row]] = {
     "/uav/mavros/setpoint_raw/local": ("uav_cmd_vel", _position_target),
     "/ugv/track_status": ("ugv_track", _track),
     "/ugv/drive_ff": ("ugv_drive", _drive),
+    "/uav/flight_phase": ("uav_flight_phase", _flight_phase),
+    "/uav/beacon/observation": ("beacon_obs", _beacon_obs),
 }
 
 

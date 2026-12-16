@@ -8,7 +8,7 @@ The rover filter on the companion.
 
 The filter is `evader_py.estimation.ekf`. This package does not copy it. What the node does and does not do (no `/ugv/model_param`, height from the pose fix only) is [`ros/ARCHITECTURE.md`](../../ARCHITECTURE.md). The process and the pixel update are in [`estimator.ipynb`](../../../analysis/notebooks/estimator.ipynb).
 
-`run_stats` accumulates within-run estimands and publishes `/companion/run_stats`. Host `evader analyze` reads the last sample in each bag.
+`run_stats` accumulates within-run estimands and publishes `/companion/run_stats`.
 
 `companion_health` checks a hardcoded node list and that `/ugv/track_status` meets 1 Hz. It publishes latched JSON on `/companion/health`. Goal connection, status, and phase are on each goal server's `/diagnostics` status.
 

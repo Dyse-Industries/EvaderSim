@@ -31,8 +31,6 @@ flowchart LR
     orch -- "bag" --> extract["extract → HDF5"]
 ```
 
-Analysis, scoring and pruning without the sim are evader-py's `evader` command ([`../evader-py/README.md`](../evader-py/README.md#the-evader-command)).
-
 ## Compose
 
 See [`../documentation/compose.md`](../documentation/compose.md).
@@ -125,7 +123,7 @@ The test container always exits `0`. The host reads `run.json` and prints the ve
 
 `evadersim validate` runs one of `smoke`, `launch`, `latch`, or `track`. `all` runs them in that order, each on a fresh stack, and stops at the first failure. Bags stay in the run directory. Validate does not scan. A sweep scans `results/runs` once after the grid.
 
-Goals run in timestamp order. Equal timestamps keep the order in `scenario.json`, which is why latch and track are unambiguous at timestamp 0. A missing or negative timestamp is 0. A `link` goal in that loop is a no-op. Smoke does not enter the loop.
+Goals run in timestamp order. Equal timestamps keep the order in `scenario.json`, which is why latch and track are unambiguous at timestamp 0. A missing or negative timestamp is 0. A `link` goal waits up to 30 s for the quad FCU link and both goal servers' actions, and stops at `link` otherwise.
 
 The runner writes `status_code` 0 when `stage` is `done` and the run has neither `rtf_fail` nor `lock_fail`. Every other finished run is 3. `stage` is the procedure stage last entered (`done` when the goals finished). Compose sees that container exit as success. The host then reads `run.json`: a present integer `status_code` is the result, a missing or non-integer one is 3, and a file with no `status_code` is 3 when `rtf_fail` or `lock_fail` is set or `stage` is not `done`. A missing, unreadable, or non-object file is 3. A non-zero compose exit replaces a 0 from `run.json`. The verdict line is `PASS`, `FAIL`, or `ERROR`. `FAIL` is a check that ran and did not pass (`stopped_at`). `ERROR` is an exception in `error`, a missing `run.json`, or compose exiting after the checks passed. The line also names the procedure, `stage` when it differs from `stopped_at`, `status_code`, and `compose_exit` when compose itself failed. The host exit stays `3` for both `FAIL` and `ERROR`.
 
@@ -137,7 +135,7 @@ A procedure that omits lighting clears `EVADER_ORCHESTRATOR_WORLD_LIGHTING`, so 
 
 ### smoke
 
-Separate check, 120 s budget. Stops at `clock`, at `health`, at `fcu_connect` when either MAVROS state is not connected, or at `arm` when GUIDED was commanded and the quad is not armed within 30 s. It then commands disarm and waits up to 15 s. That wait leaves the result unchanged. Failure rows omit `status_code`. The host still returns 3 because `stage` is not `done`.
+One `link` goal. Neither vehicle arms or receives a goal. Stops at `clock`, at `health` when `/companion/health` is not ok, and at `link` when the quad FCU link or either goal server's actions are not up within 30 s.
 
 ### launch
 
@@ -151,7 +149,7 @@ The rover latch and the quad latch each block only that vehicle. The other vehic
 | :--- | :--- | :--- |
 | Hold the rover latch | Publish settles | `set_latch` |
 | `DriveTrajectory` with `expect: reject` | The rover server refuses | `drive_rejected` when it accepts |
-| `HoverAt` at 2 m with `expect: accept` | The quad server accepts, and the hover finishes | `hover_at_rejected`, `uav_not_ready`, or `hover_at` |
+| `HoverAt` at 15 m with `expect: accept` | The quad server accepts, and the hover finishes. The detector stays on in the hold, so the rover estimator publishes `/ugv/odom` before the final drive | `hover_at_rejected`, `uav_not_ready`, or `hover_at` |
 | Release the rover latch | Publish settles | `set_latch` |
 | Hold the quad latch | Publish settles, and the quad goal server's `/diagnostics` `goal_phase` is `idle` (the latch stops the finished hover's hold stream) | `set_latch` or `flight_phase` |
 | `HoverAt` with `expect: reject` | The quad server refuses a new goal after the previous hover has finished | `hover_at_rejected` when it accepts |

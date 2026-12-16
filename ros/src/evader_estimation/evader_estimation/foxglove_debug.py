@@ -47,7 +47,8 @@ from tf2_ros import Buffer, TransformException, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
 
 from evader_interfaces.msg import BeaconObservation
-from evader_perception.beacon_detector import installed_description, optional_parameter
+from evader_msg_io.urdf_config import installed_urdf_text
+from evader_perception.beacon_detector import optional_parameter
 from evader_py.estimation.beacon_detector import body_in_map, quat_to_matrix, quat_xyzw
 from evader_py.estimation.debug_views import Sample, Trail, drawable_covariance
 from evader_py.estimation.reprojection import led_color
@@ -250,7 +251,7 @@ class FoxgloveDebug(Node):
             return None
         rover = resolve_rover(
             model,
-            description=installed_description(str(model)),
+            description=installed_urdf_text(str(model)),
             led_layout_m=optional_parameter(self, "led_layout_m"),
         )
         self.get_logger().info(f"rover_model={rover.model} LEDs from {rover.layout_source}")

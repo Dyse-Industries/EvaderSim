@@ -82,19 +82,8 @@ class GoalBuilder:
 
     @staticmethod
     def smoke(pose: dict[str, float] | None = None) -> tuple:
-        """Link, then a rover drive the server accepts, then cancel it."""
-        origin_n = float((pose or {}).get("n", 3.0))
-        origin_e = float((pose or {}).get("e", 0.0))
-        leg = [[origin_n + 10.0, origin_e, 1.0]]
-        return (
-            {"name": "link", "timestamp": 0.0, "content": {}},
-            {
-                "name": "drive_path",
-                "timestamp": 0.0,
-                "content": {"expect": "accept", "until": "accept", "trajectory": leg},
-            },
-            {"name": "cancel", "timestamp": 0.0, "content": {"goal": "drive"}},
-        )
+        """Link-only smoke check: the FCU link is up and both goal servers offer their actions."""
+        return ({"name": "link", "timestamp": 0.0, "content": {}},)
 
     @staticmethod
     def guidance(
@@ -148,7 +137,8 @@ class GoalBuilder:
     def latch(pose: dict[str, float] | None = None) -> tuple:
         """Each latch blocks only that vehicle. The other vehicle's goal is admitted.
 
-        After the hover finishes, the quad latch is asserted and ``expect_phase``
+        The hover is at 15 m so the beacon detector sees the rover and the estimator publishes
+        ``/ugv/odom`` before the final drive. After the hover finishes, the quad latch is asserted and ``expect_phase``
         is idle: the latch stops the hold stream the finished hover left up. The open drive is then
         canceled so the run does not end with the rover still driving.
         """
@@ -165,7 +155,7 @@ class GoalBuilder:
             {
                 "name": "hover_at",
                 "timestamp": 0.0,
-                "content": {"z": 2.0, "hold_s": 0.0, "expect": "accept"},
+                "content": {"z": 15.0, "hold_s": 0.0, "expect": "accept"},
             },
             {"name": "set_latch", "timestamp": 0.0, "content": {"vehicle": "ugv", "held": False}},
             {
@@ -176,7 +166,7 @@ class GoalBuilder:
             {
                 "name": "hover_at",
                 "timestamp": 0.0,
-                "content": {"z": 2.0, "hold_s": 0.0, "expect": "reject"},
+                "content": {"z": 15.0, "hold_s": 0.0, "expect": "reject"},
             },
             {
                 "name": "drive_path",

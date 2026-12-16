@@ -10,6 +10,8 @@ import numpy as np
 import yaml
 from scipy.spatial.transform import Rotation
 
+from evader_py.estimation.defaults import BoreCamera
+
 from .rover import G, wrap_pi
 
 # State indices: [px, py, pz, vx, vy, vz, roll, pitch, yaw]
@@ -20,7 +22,7 @@ QNU = 4  # [vx_cmd, vy_cmd, vz_cmd, yaw_rate_cmd]
 
 @dataclass(frozen=True)
 class QuadParams:
-    """Quad plant parameters: velocity lag, drag, tilt cap, and camera mount."""
+    """Quad plant parameters: velocity lag, drag, and tilt cap."""
 
     vel_xy_time_constant_s: float = 0.6
     vel_z_time_constant_s: float = 0.5
@@ -31,9 +33,6 @@ class QuadParams:
     max_speed_z_mps: float = 3.0
     nav_pos_std_m: float = 0.15  # EKF/GPS navigation error (for sim noise)
     nav_att_std_rad: float = 0.015  # IMU attitude error (for sim noise / R)
-    # Camera mount relative to quad body (FRD or FLU — pick one convention and stick to it)
-    cam_offset_body_m: tuple[float, float, float] = (0.0, 0.0, -0.05)
-    cam_rpy_body_rad: tuple[float, float, float] = (0.0, -np.pi / 2, 0.0)  # bore-down
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> QuadParams:
@@ -55,16 +54,17 @@ class Quad:
     """Pure functional quad velocity/attitude plant for camera-frame dynamics."""
 
     def __init__(self, params: QuadParams | None = None) -> None:
-        """Initialize quad plant with optional parameters."""
+        """Initialize quad plant with optional parameters. The camera mount is ``BoreCamera``'s."""
         self.params = params or QuadParams()
-        self._R_bc = Rotation.from_euler("xyz", self.params.cam_rpy_body_rad).as_matrix()
-        self._t_bc = np.asarray(self.params.cam_offset_body_m, dtype=float)
+        bore = BoreCamera()
+        self._R_bc = np.asarray(bore.rotation_body_from_optical, dtype=float)
+        self._t_bc = np.asarray(bore.position_body_m, dtype=float)
 
     def _desired_tilt(self, x: np.ndarray, u: np.ndarray) -> tuple[float, float]:
         """Compute desired (roll, pitch) in body frame from world horizontal accel command."""
         p = self.params
-        ax_w = (u[0] - x[QVX]) / p.vel_xy_time_constant_s - p.drag_xy * x[QVX]
-        ay_w = (u[1] - x[QVY]) / p.vel_xy_time_constant_s - p.drag_xy * x[QVY]
+        ax_w = (u[0] - x[QVX]) / p.vel_xy_time_constant_s
+        ay_w = (u[1] - x[QVY]) / p.vel_xy_time_constant_s
 
         cy, sy = np.cos(x[QYAW]), np.sin(x[QYAW])
         ax_b = cy * ax_w + sy * ay_w

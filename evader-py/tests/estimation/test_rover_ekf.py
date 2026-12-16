@@ -1,0 +1,74 @@
+"""Unit tests for the 8-state RoverEkf and hardened PnP solvers."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from evader_py.estimation.rover_ekf import EkfNoiseParams, RoverEkf, compute_nees, state_error
+from evader_py.perception.model import BeaconParams, CameraModel, CameraParams
+from evader_py.perception.solvers import solve_beacon_pnp_camera
+from evader_py.vehicles.rover import IX, IY, IYAW, NX, Rover
+
+
+def test_rover_ekf_predict_and_update_pose() -> None:
+    """Synthetic predict + Joseph 6DoF pose update reduces covariance and stays consistent."""
+    rover = Rover()
+    noise = EkfNoiseParams()
+    ekf = RoverEkf(rover, noise, use_rk4=True)
+    x0 = np.array([0.0, 0.0, 0.13, 0.0, 0.0, 0.1, 0.0, 0.0], dtype=float)
+    ekf.reset(x0)
+
+    u = np.array([0.2, 0.5], dtype=float)
+    x_true = x0.copy()
+    for _ in range(10):
+        x_true = rover.step(x_true, u, 0.05)
+        ekf.predict(u, 0.05)
+
+    p_before = np.trace(ekf.P[:6, :6])
+    nis, accepted, innov = ekf.update_pose(x_true[:6])
+    assert accepted is True
+    assert nis >= 0.0
+    assert innov.shape == (6,)
+    assert np.trace(ekf.P[:6, :6]) < p_before
+    err = state_error(ekf.x, x_true)
+    assert compute_nees(err, ekf.P, (IX, IY, IYAW)) < 20.0
+
+
+def test_rover_ekf_nis_gate_rejects_outlier() -> None:
+    """A large pose outlier is rejected by the chi2 NIS gate without modifying state."""
+    ekf = RoverEkf(use_rk4=True)
+    x0 = np.zeros(NX, dtype=float)
+    ekf.reset(x0)
+    x_before = ekf.x.copy()
+    nis, accepted, _ = ekf.update_pose(np.array([10.0, 10.0, 0.0, 0.0, 0.0, 0.0]))
+    assert accepted is False
+    assert nis > ekf.noise.nis_gate
+    np.testing.assert_allclose(ekf.x, x_before)
+
+
+def test_solve_beacon_pnp_camera_handles_extra_blob() -> None:
+    """SQPnP camera-frame solver recovers pose and led_ids even with an extra FP blob."""
+    beacon = BeaconParams(
+        leds_beacon_m=(
+            (0.02, -0.10, 0.12),
+            (0.02, 0.10, 0.12),
+            (0.19320508075688772, 0.0, 0.12),
+            (-0.18, -0.10, 0.12),
+        )
+    )
+    cam = CameraParams(1280, 800, 1108.5, 1108.5, 640.0, 400.0)
+    model = CameraModel(cam)
+    # Camera looking straight down from z=5m: optical +z is world -z
+    R_wc = np.array([[0.0, -1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0]], dtype=float)
+    t_wc = np.array([0.0, 0.0, 5.0], dtype=float)
+    uv, vis, _ = model.project(beacon.points, R_wc, t_wc)
+    assert vis.all()
+    # Permute LEDs and append one false-positive blob
+    det_pts = np.vstack([uv[[2, 0, 3, 1]], [[50.0, 50.0]]])
+    sol = solve_beacon_pnp_camera(det_pts, beacon, cam, max_reproj_px=2.0)
+    assert sol is not None
+    R_cr, t_cr, led_ids, err = sol
+    assert err < 1.0
+    assert R_cr[2, 2] < 0.0
+    assert led_ids == [2, 0, 3, 1, -1]
+    np.testing.assert_allclose(t_wc + R_wc @ t_cr, np.zeros(3), atol=1e-2)

@@ -1,8 +1,5 @@
 """Rover track: the filter's lifecycle around ``evader_py.estimation.ekf``.
 
-One state machine, used by the ROS node (``evader_estimation.ugv_estimator``) and by the
-bag replay (``evader_py.host.analyze.bag_filter_replay``), so both run the same loop.
-
 States, at time ``t``:
 
 - ACQUIRING: no estimate, and none since this track was made.

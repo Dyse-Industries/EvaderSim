@@ -1,0 +1,193 @@
+% Primary Sources for EvaderSim Modeling Core Derivations (v2)
+% Organized by domain: Camera/IR/PnP, State Estimation, Rover/Ground Dynamics, Quadrotor/Waypoint Guidance
+
+% --- Camera Projection, IR Radiometry & Pose Reprojection ---
+
+@book{hartley2004multiple,
+  author    = {Hartley, Richard and Zisserman, Andrew},
+  title     = {Multiple View Geometry in Computer Vision},
+  edition   = {2nd},
+  publisher = {Cambridge University Press},
+  year      = {2004},
+  doi       = {10.1017/CBO9780511811685}
+}
+
+@book{szeliski2022computer,
+  author    = {Szeliski, Richard},
+  title     = {Computer Vision: Algorithms and Applications},
+  edition   = {2nd},
+  publisher = {Springer},
+  year      = {2022},
+  doi       = {10.1007/978-3-030-34372-9},
+  url       = {https://szeliski.org/Book/}
+}
+
+@inproceedings{Faessler14icra,
+  author    = {Matthias Faessler and Elias Mueggler and Karl Schwabe and Davide Scaramuzza},
+  title     = {A Monocular Pose Estimation System based on Infrared {LED}s},
+  booktitle = {{IEEE} Int. Conf. Robot. Autom. (ICRA)},
+  year      = {2014},
+  pages     = {907--913},
+  doi       = {10.1109/ICRA.2014.6906962},
+  url       = {https://github.com/uzh-rpg/rpg_monocular_pose_estimator}
+}
+
+@article{schweighofer2006robust,
+  author    = {Schweighofer, Gerald and Pinz, Axel},
+  title     = {Robust Pose Estimation from a Planar Target},
+  journal   = {{IEEE} Transactions on Pattern Analysis and Machine Intelligence},
+  volume    = {28},
+  number    = {12},
+  pages     = {2024--2030},
+  year      = {2006},
+  doi       = {10.1109/TPAMI.2006.252}
+}
+
+@inproceedings{terzakis2020sqpnp,
+  author    = {Terzakis, George and Lourakis, Manolis},
+  title     = {A Consistently Fast and Globally Optimal Solution to the Perspective-n-Point Problem},
+  booktitle = {Computer Vision -- {ECCV} 2020},
+  series    = {Lecture Notes in Computer Science},
+  volume    = {12346},
+  pages     = {478--494},
+  publisher = {Springer},
+  year      = {2020},
+  doi       = {10.1007/978-3-030-58452-8_28},
+  url       = {https://www.ecva.net/papers/eccv_2020/papers_ECCV/papers/123460460.pdf}
+}
+
+@manual{opencv2021calib3d,
+  title        = {OpenCV Camera Calibration and 3D Reconstruction (calib3d / solvePnP)},
+  organization = {OpenCV},
+  year         = {2021},
+  url          = {https://docs.opencv.org/4.5.2/d9/d0c/group__calib3d.html}
+}
+
+% --- State Estimation & Filter Consistency ---
+
+@book{barshalom2001estimation,
+  author    = {Bar-Shalom, Yaakov and Li, X. Rong and Kirubarajan, Thiagalingam},
+  title     = {Estimation with Applications to Tracking and Navigation: Theory, Algorithms and Software},
+  publisher = {John Wiley \& Sons},
+  year      = {2001},
+  doi       = {10.1002/0471221279}
+}
+
+@book{simon2006optimal,
+  author    = {Simon, Dan},
+  title     = {Optimal State Estimation: Kalman, H-infinity, and Nonlinear Approaches},
+  publisher = {John Wiley \& Sons},
+  year      = {2006},
+  isbn      = {0471708585},
+  doi       = {10.1002/0470045345},
+  url       = {https://academic.csuohio.edu/simon-daniel/state-estimation/}
+}
+
+% --- Rover Dynamics, Numerical Integration & Ground Surface Fitting ---
+
+@book{rajamani2012vehicle,
+  author    = {Rajamani, Rajesh},
+  title     = {Vehicle Dynamics and Control},
+  edition   = {2nd},
+  publisher = {Springer},
+  address   = {New York},
+  year      = {2012},
+  doi       = {10.1007/978-1-4614-1433-9}
+}
+
+@manual{scipy2025solveivp,
+  title        = {scipy.integrate.solve\_ivp --- SciPy v1.18.0 Manual},
+  organization = {SciPy},
+  year         = {2025},
+  note         = {Citing Dormand and Prince (1980), J. Comput. Appl. Math.},
+  url          = {https://docs.scipy.org/doc/scipy/reference/generated/scipy.integrate.solve_ivp.html}
+}
+
+@misc{powell2006aitken,
+  author       = {Powell, James L.},
+  title        = {Aitken's Generalized Least Squares},
+  howpublished = {UC Berkeley Lecture Notes},
+  year         = {2006},
+  note         = {Covers Aitken (1935) Generalized Least Squares and the Gauss-Markov-Aitken theorem},
+  url          = {https://eml.berkeley.edu/~powell/e240b_sp06/glsnotes.pdf}
+}
+
+@book{aster2018parameter,
+  author    = {Aster, Richard C. and Borchers, Brian and Thurber, Clifford H.},
+  title     = {Parameter Estimation and Inverse Problems},
+  edition   = {3rd},
+  publisher = {Elsevier},
+  year      = {2018},
+  isbn      = {9780128046517},
+  url       = {https://shop.elsevier.com/books/parameter-estimation-and-inverse-problems/aster/978-0-12-804651-7}
+}
+
+% --- Quadrotor Dynamics, System Identification & Waypoint Guidance ---
+
+@inproceedings{mellinger2011minimum,
+  author    = {Mellinger, Daniel and Kumar, Vijay},
+  title     = {Minimum Snap Trajectory Generation and Control for Quadrotors},
+  booktitle = {{IEEE} International Conference on Robotics and Automation (ICRA)},
+  pages     = {2520--2525},
+  year      = {2011},
+  doi       = {10.1109/ICRA.2011.5980409}
+}
+
+@book{ljung1999system,
+  author    = {Ljung, Lennart},
+  title     = {System Identification: Theory for the User},
+  edition   = {2nd},
+  publisher = {Prentice Hall PTR},
+  address   = {Upper Saddle River, NJ},
+  year      = {1999},
+  isbn      = {9780136566953}
+}
+
+@manual{scipy2025leastsquares,
+  title        = {scipy.optimize.least\_squares --- SciPy v1.18.0 Manual},
+  organization = {SciPy},
+  year         = {2025},
+  note         = {Trust Region Reflective, Dogbox, and Levenberg-Marquardt nonlinear least-squares solvers},
+  url          = {https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html}
+}
+
+@techreport{snider2009automatic,
+  author      = {Snider, Jarrod M.},
+  title       = {Automatic Steering Methods for Autonomous Automobile Path Tracking},
+  institution = {Carnegie Mellon University},
+  number      = {CMU-RI-TR-09-08},
+  year        = {2009},
+  url         = {https://publications.ri.cmu.edu/storage/publications/pub_files/2009/2/Automatic_Steering_Methods_for_Autonomous_Automobile_Path_Tracking.pdf}
+}
+
+@article{macenski2023regulated,
+  author    = {Macenski, Steve and Singh, Shrijit and Mart{\'\i}n, Francisco and Gin{\'e}s, Jonatan},
+  title     = {Regulated Pure Pursuit for Robot Path Tracking},
+  journal   = {Autonomous Robots},
+  volume    = {47},
+  pages     = {685--694},
+  year      = {2023},
+  doi       = {10.1007/s10514-023-10097-6},
+  url       = {https://arxiv.org/abs/2305.20026}
+}
+
+@inproceedings{li2004iterative,
+  author    = {Li, Weiwei and Todorov, Emanuel},
+  title     = {Iterative Linear Quadratic Regulator Design for Nonlinear Biological Movement Systems},
+  booktitle = {Proceedings of the First International Conference on Informatics in Control, Automation and Robotics (ICINCO)},
+  volume    = {1},
+  pages     = {222--229},
+  year      = {2004},
+  doi       = {10.5220/0001143902220229},
+  url       = {https://www.scitepress.org/papers/2004/11439/11439.pdf}
+}
+
+@inproceedings{tassa2014control,
+  author    = {Tassa, Yuval and Mansard, Nicolas and Todorov, Emo},
+  title     = {Control-Limited Differential Dynamic Programming},
+  booktitle = {{IEEE} International Conference on Robotics and Automation (ICRA)},
+  pages     = {1168--1175},
+  year      = {2014},
+  doi       = {10.1109/ICRA.2014.6907001},
+  url       = {https://roboti.us/lab/papers/TassaICRA14.pdf}
+}

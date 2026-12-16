@@ -16,6 +16,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/ModelParam.msg"
   "msg/FlightPhase.msg"
   "msg/RoverReprojection.msg"
+  "msg/EkfDebug.msg"
   "action/HoverAt.action"
   "action/FollowRover.action"
   "action/DriveTrajectory.action"

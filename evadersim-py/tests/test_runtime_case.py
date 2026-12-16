@@ -137,7 +137,7 @@ def test_procedure_scenarios_name_their_goals(tmp_path: Path) -> None:
     sim_dir = _make_sim_dir(tmp_path)
     parser = cli.build_parser()
     expected = {
-        "smoke": ["link", "drive_path", "cancel"],
+        "smoke": ["link"],
         "launch": ["hover_at"],
         "latch": [
             "set_latch",

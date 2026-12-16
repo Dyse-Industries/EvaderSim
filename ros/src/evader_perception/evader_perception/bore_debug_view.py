@@ -30,16 +30,18 @@ from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.subscription import Subscription
 from rclpy.time import Time
+from scipy.spatial.transform import Rotation
 from sensor_msgs.msg import CameraInfo, Image
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from evader_interfaces.msg import BeaconObservation, RoverReprojection, TrackStatus
-from evader_perception.beacon_detector import installed_description, optional_parameter
+from evader_msg_io.urdf_config import beacon_params_from_urdf, installed_urdf_text
+from evader_perception.beacon_detector import optional_parameter
 from evader_py.estimation.beacon_detector import quat_to_matrix
 from evader_py.estimation.defaults import SIM_LED_RADIUS_M, BoreCamera
-from evader_py.estimation.ir_reproduction import LedSpotModel, render_ir
 from evader_py.estimation.reprojection import FrameReprojection, draw_bore_semantic
 from evader_py.estimation.rover_config import resolve_rover
+from evader_py.perception.model import BeaconParams, CameraModel, CameraParams
 
 TRACK_NAMES = {
     TrackStatus.ACQUIRING: "ACQUIRING",
@@ -90,21 +92,39 @@ class BoreDebugView(Node):
         self.declare_parameter("led_layout_m", Parameter.Type.DOUBLE_ARRAY)
         self.declare_parameter("beacon_height_m", Parameter.Type.DOUBLE)
         p = lambda n: self.get_parameter(n).value  # noqa: E731
+        urdf_text = installed_urdf_text(p("rover_model"))
+        led_override = optional_parameter(self, "led_layout_m")
         rover = resolve_rover(
             p("rover_model"),
-            description=installed_description(p("rover_model")),
-            led_layout_m=optional_parameter(self, "led_layout_m"),
+            description=urdf_text,
+            led_layout_m=led_override,
             beacon_height_m=optional_parameter(self, "beacon_height_m"),
         )
-        self.layout = rover.led_layout_body
-        self.beacon_height = rover.beacon_height_m
+        if urdf_text is not None:
+            self.beacon, urdf_height = beacon_params_from_urdf(
+                urdf_text,
+                led_layout_override=list(led_override) if led_override is not None else None,
+            )
+            self.beacon_height = (
+                float(optional_parameter(self, "beacon_height_m"))
+                if optional_parameter(self, "beacon_height_m") is not None
+                else urdf_height
+            )
+        else:
+            self.beacon = BeaconParams(
+                leds_beacon_m=tuple(tuple(float(v) for v in row) for row in rover.led_layout_body),
+                led_radius_m=float(p("led_radius_m")),
+            )
+            self.beacon_height = rover.beacon_height_m
+        self.layout = self.beacon.points
         self.image_topic = p("image_topic")
         self.map = p("map_frame")
         self.led_radius_m = float(p("led_radius_m"))
-        self.spot = LedSpotModel(radius_m=self.led_radius_m)
         self.wait_ns = int(float(p("wait_s")) * 1e9)
         self.reproduction_pub = self.create_publisher(Image, "/uav/bore_ir/reproduction", 2)
+        self.residual_pub = self.create_publisher(Image, "/_debug/bore_ir/residual", 2)
         self.semantic_pub = self.create_publisher(Image, "/uav/bore_ir/semantic_image", 2)
+        self.cam_model: CameraModel | None = None
         self.tf = Buffer(cache_time=Duration(seconds=10.0))
         self.listener = TransformListener(self.tf, self, spin_thread=True)
         self.create_subscription(CameraInfo, p("camera_info_topic"), self.on_info, 10)
@@ -123,8 +143,11 @@ class BoreDebugView(Node):
         self.create_timer(0.1, self.flush)
 
     def follow_subscribers(self) -> None:
-        """Subscribe to the camera only while the semantic image has a subscriber."""
-        watched = self.semantic_pub.get_subscription_count() > 0
+        """Subscribe to the camera only while the semantic or residual image has a subscriber."""
+        watched = (
+            self.semantic_pub.get_subscription_count() > 0
+            or self.residual_pub.get_subscription_count() > 0
+        )
         if watched and self.image_sub is None:
             self.image_sub = self.create_subscription(
                 Image, self.image_topic, self.on_image, qos_profile_sensor_data
@@ -147,6 +170,16 @@ class BoreDebugView(Node):
             cy=float(k[5]),
             dist=np.asarray(msg.d, dtype=float) if len(msg.d) else None,
             source="camera_info",
+        )
+        self.cam_model = CameraModel(
+            CameraParams(
+                width_px=int(msg.width),
+                height_px=int(msg.height),
+                fx=float(k[0]),
+                fy=float(k[4]),
+                cx=float(k[2]),
+                cy=float(k[5]),
+            )
         )
 
     def on_status(self, msg: TrackStatus) -> None:
@@ -173,17 +206,19 @@ class BoreDebugView(Node):
         self._remember(self.observations, _key(msg.header.stamp), msg)
 
     def on_reprojection(self, msg: RoverReprojection) -> None:
-        """Draw the reproduction for this stamp, and the semantic frame if it is held."""
+        """Draw the reproduction/residual for this stamp, and the semantic frame if held."""
         key = _key(msg.header.stamp)
         self._remember(self.reprojections, key, msg)
-        if self.reproduction_pub.get_subscription_count() > 0:
-            self.reproduce(msg)
+        need_repro = self.reproduction_pub.get_subscription_count() > 0
+        need_resid = self.residual_pub.get_subscription_count() > 0 and key in self.images
+        if need_repro or need_resid:
+            self.reproduce(msg, raw_msg=self.images.get(key) if need_resid else None)
         if key in self.images:
             self.draw_semantic(key)
 
-    def reproduce(self, msg: RoverReprojection) -> None:
-        """Publish the measurement model's frame at the post-update pose."""
-        if self.geometry is None:
+    def reproduce(self, msg: RoverReprojection, raw_msg: Image | None = None) -> None:
+        """Publish the CameraModel reproduction (and optional residual) at the post-update 3D pose."""
+        if self.cam_model is None:
             return
         try:
             cam = self.tf.lookup_transform(
@@ -195,20 +230,32 @@ class BoreDebugView(Node):
             )
             return
         r, t = cam.transform.rotation, cam.transform.translation
-        image, _ = render_ir(
-            (msg.x_m, msg.y_m, msg.yaw_rad),
-            self.layout,
-            self.beacon_height,
-            np.array([t.x, t.y, t.z]),
-            quat_to_matrix(r.x, r.y, r.z, r.w),
-            self.geometry,
-            self.spot,
+        R_mc = quat_to_matrix(r.x, r.y, r.z, r.w)
+        t_mc = np.array([t.x, t.y, t.z], dtype=float)
+        R_wr = Rotation.from_euler("xyz", [msg.roll_rad, msg.pitch_rad, msg.yaw_rad]).as_matrix()
+        pts_w = self.layout @ R_wr.T + np.array([msg.x_m, msg.y_m, msg.z_m], dtype=float)
+        pts_cam = (pts_w - t_mc) @ R_mc
+        image = self.cam_model.project_image(
+            pts_cam,
+            beacon=self.beacon,
+            led_radius_m=self.led_radius_m,
         )
-        out = Image(header=msg.header, height=image.shape[0], width=image.shape[1])
-        out.encoding = "mono8"
-        out.step = image.shape[1]
-        out.data = image.tobytes()
-        self.reproduction_pub.publish(out)
+        if self.reproduction_pub.get_subscription_count() > 0:
+            out = Image(header=msg.header, height=image.shape[0], width=image.shape[1])
+            out.encoding = "mono8"
+            out.step = image.shape[1]
+            out.data = image.tobytes()
+            self.reproduction_pub.publish(out)
+        if raw_msg is not None and self.residual_pub.get_subscription_count() > 0:
+            raw = np.frombuffer(raw_msg.data, dtype=np.uint8).reshape(raw_msg.height, raw_msg.step)[
+                :, : raw_msg.width
+            ]
+            resid = np.abs(raw.astype(np.int16) - image.astype(np.int16)).astype(np.uint8)
+            rout = Image(header=msg.header, height=resid.shape[0], width=resid.shape[1])
+            rout.encoding = "mono8"
+            rout.step = resid.shape[1]
+            rout.data = resid.tobytes()
+            self.residual_pub.publish(rout)
 
     def flush(self) -> None:
         """Draw frames that waited ``wait_s`` without a reprojection (estimate not running)."""
