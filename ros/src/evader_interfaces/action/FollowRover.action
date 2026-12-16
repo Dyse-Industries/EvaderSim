@@ -15,5 +15,3 @@ string phase                   # CONNECT, ARM, TAKEOFF, FOLLOW, HOLD, LAND
 float64 distance_m             # horizontal distance from the UAV to the rover
 bool track_lost
 uint8 track_state             # TrackStatus.state: ACQUIRING, LOCKED, COASTING, LOST
-bool uav_battery_low
-bool ugv_battery_low

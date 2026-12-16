@@ -15,7 +15,6 @@ from typing import Any
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
 
 from evader_estimation.health_checks import (
@@ -27,6 +26,7 @@ from evader_estimation.health_checks import (
     fq_name,
 )
 from evader_interfaces.msg import TrackStatus
+from evader_ros.qos import LATCHED
 
 CHECK_PERIOD_S = 1.0
 STARTUP_GRACE_S = 45.0
@@ -48,13 +48,7 @@ class CompanionHealth(Node):
         self._last_log_mono = 0.0
         self._arrivals: dict[str, deque[float]] = {topic: deque() for topic, _hz in REQUIRED_RATES}
 
-        latch = QoSProfile(
-            history=HistoryPolicy.KEEP_LAST,
-            depth=1,
-            reliability=ReliabilityPolicy.RELIABLE,
-            durability=DurabilityPolicy.TRANSIENT_LOCAL,
-        )
-        self._pub = self.create_publisher(String, "/companion/health", latch)
+        self._pub = self.create_publisher(String, "/companion/health", LATCHED)
         for topic, _min_hz in REQUIRED_RATES:
             self.create_subscription(_TOPIC_TYPES[topic], topic, self._make_rx(topic), 10)
 

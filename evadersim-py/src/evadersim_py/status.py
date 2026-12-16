@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -70,6 +71,39 @@ def _sim_runs(results_dir: Path, tail: int) -> list[str]:
     return lines or ["(none)"]
 
 
+def _validate_status(results_dir: Path) -> str:
+    path = results_dir / "validate.status"
+    if not path.is_file():
+        return "(none)"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, json.JSONDecodeError):
+        return "(none)"
+    items = [raw] if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+    verdicts = [item for item in items if isinstance(item, dict)]
+    if not verdicts:
+        return "(none)"
+    n_pass = sum(1 for v in verdicts if v.get("verdict") == "PASS")
+    n_fail = sum(1 for v in verdicts if v.get("verdict") == "FAIL")
+    n_err = sum(1 for v in verdicts if v.get("verdict") == "ERROR")
+    header = f"validate.status  [{_iso_mtime(path)}]  pass={n_pass}  fail={n_fail}  error={n_err}"
+    rows: list[str] = []
+    for v in verdicts:
+        parts = [
+            str(v.get("verdict", "?")),
+            str(v.get("test", "?")),
+            f"status_code={v.get('status_code', '?')}",
+        ]
+        if v.get("stopped_at"):
+            parts.append(f"stopped_at={v['stopped_at']}")
+        if v.get("error"):
+            parts.append(f"error={v['error']}")
+        if v.get("run"):
+            parts.append(f"run={v['run']}")
+        rows.append("  ".join(parts))
+    return "\n".join([header, *rows])
+
+
 def _sweep_status(results_dir: Path, tail: int) -> str:
     path = results_dir / "sweep.status"
     if not path.is_file():
@@ -123,6 +157,7 @@ def print_status(sim_dir: Path, tail: int = 5) -> None:
             "Docker Images",
             _docker_containers(),
         ),
+        ("Validation", _validate_status(sim_dir / "results")),
         ("Sweep", _sweep_status(sim_dir / "results", tail)),
         (f"Recent Runs (top {tail})", "\n".join(_sim_runs(sim_dir / "results", tail))),
         (f"Replays (top {tail})", "\n".join(_replays(sim_dir, tail))),

@@ -1,7 +1,7 @@
 # evader_interfaces
 
-Custom messages and actions for the companion, plus the shared ROS message helpers
-(`evader_msg_io`).
+Custom messages and actions for the companion. The message builders and
+publishers are `evader_ros.msg_io` in [`evader_ros`](../evader_ros/README.md).
 
 | Path | Role |
 | :--- | :--- |
@@ -14,10 +14,7 @@ Custom messages and actions for the companion, plus the shared ROS message helpe
 | `action/HoverAt` | Quad goal server |
 | `action/FollowRover` | Quad goal server |
 | `action/DriveTrajectory` | Rover goal server |
-| `evader_msg_io/` | Publishers and conversions at the ROS edge |
 
 Operator control latches are `std_msgs/Bool` on `/operator/uav_control_latch` and
 `/operator/ugv_control_latch`, published by `operator_bridge`. They are not types
 in this package.
-
-Nodes `exec_depend` on this package only; import helpers with `from evader_msg_io import …`.

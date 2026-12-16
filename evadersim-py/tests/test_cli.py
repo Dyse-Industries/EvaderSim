@@ -214,3 +214,55 @@ def test_notebook_start_and_stop_capture_output_and_print_link(
     cli._cmd_notebook(tmp_path, SimpleNamespace(action="stop"))
     assert capsys.readouterr().out == ""
     assert calls[2][-3:] == ["rm", "-sf", "notebook"]
+
+
+def test_validate_saves_status_and_status_displays_verdicts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Validate writes results/validate.status and status parses it (or prints (none))."""
+    import json
+
+    from evadersim_py.status import _validate_status
+
+    sim_dir = _make_sim_dir(tmp_path)
+    results_dir = sim_dir / "results"
+    assert _validate_status(results_dir) == "(none)"
+
+    def fake_run_test(
+        _sim_dir: Path,
+        scenario: object,
+        no_cache: bool = False,
+        *,
+        on_verdict: object = None,
+    ) -> int:
+        name = getattr(scenario, "name", "unknown")
+        status = 0 if name == "hover" else 1
+        verdict = {
+            "verdict": "PASS" if status == 0 else "FAIL",
+            "test": name,
+            "status_code": status,
+            "run": f"results/runs/{name}/run.json",
+        }
+        if status != 0:
+            verdict["stopped_at"] = "follow_check"
+        if callable(on_verdict):
+            on_verdict(verdict)
+        return status
+
+    monkeypatch.setattr(cli, "run_test", fake_run_test)
+    monkeypatch.setattr(cli, "_VALIDATE_PROCEDURES", ("hover", "follow"))
+    monkeypatch.setenv("EVADERSIM_SIM_DIR", str(sim_dir))
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["validate", "all"])
+    assert exc.value.code == 1
+
+    saved = json.loads((results_dir / "validate.status").read_text(encoding="utf-8"))
+    assert [v["test"] for v in saved] == ["hover", "follow"]
+    assert [v["verdict"] for v in saved] == ["PASS", "FAIL"]
+
+    rendered = _validate_status(results_dir)
+    assert "validate.status" in rendered
+    assert "pass=1  fail=1  error=0" in rendered
+    assert "PASS  hover  status_code=0" in rendered
+    assert "FAIL  follow  status_code=1  stopped_at=follow_check" in rendered

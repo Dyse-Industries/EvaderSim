@@ -29,30 +29,25 @@ from collections.abc import Callable
 
 import numpy as np
 import rclpy
+from evader_description.client import Ros2ModelParamClient
 from geometry_msgs.msg import Point, Pose, PoseStamped
 from nav_msgs.msg import Odometry, Path
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.parameter import Parameter
-from rclpy.qos import (
-    DurabilityPolicy,
-    QoSProfile,
-    ReliabilityPolicy,
-    qos_profile_sensor_data,
-)
+from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from std_msgs.msg import ColorRGBA
 from tf2_ros import Buffer, TransformException, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
 
 from evader_interfaces.msg import BeaconObservation
-from evader_msg_io.urdf_config import installed_urdf_text
-from evader_perception.beacon_detector import optional_parameter
 from evader_py.estimation.beacon_detector import body_in_map, quat_to_matrix, quat_xyzw
 from evader_py.estimation.debug_views import Sample, Trail, drawable_covariance
 from evader_py.estimation.reprojection import led_color
-from evader_py.estimation.rover_config import resolve_rover
+from evader_py.perception.model import BeaconParams
+from evader_ros.models import ModelRecord
+from evader_ros.qos import LATCHED
 
 POSE_NS = "pose"
 LED_NS = "leds"
@@ -61,12 +56,6 @@ UAV_SOURCES = {
     "autopilot": ("/uav/mavros/local_position/odom", Odometry),
     "sim": ("/sim/uav/pose", PoseStamped),
 }
-
-_LATCHED = QoSProfile(
-    depth=1,
-    durability=DurabilityPolicy.TRANSIENT_LOCAL,
-    reliability=ReliabilityPolicy.RELIABLE,
-)
 
 
 def _rgba(bgr: tuple[int, int, int]) -> ColorRGBA:
@@ -126,9 +115,6 @@ class FoxgloveDebug(Node):
     def __init__(self) -> None:
         """Declare parameters, subscribe to the system topics and arm the debug publishers."""
         super().__init__("foxglove_debug")
-        self.declare_parameter("rover_model", Parameter.Type.STRING)
-        self.declare_parameter("led_layout_m", Parameter.Type.DOUBLE_ARRAY)
-        self.declare_parameter("led_radius_m", 0.035)
         self.declare_parameter("map_frame", "map")
         self.declare_parameter("tf_wait_s", 0.3)
         self.declare_parameter("min_step_m", 0.05)
@@ -136,7 +122,7 @@ class FoxgloveDebug(Node):
         self.declare_parameter("publish_period_s", 0.2)
         self.declare_parameter("uav_path_source", "autopilot")
         self.map = str(self.get_parameter("map_frame").value)
-        self.diameter = 2.0 * float(self.get_parameter("led_radius_m").value)
+        self.diameter = 0.0
         self.wait_ns = int(float(self.get_parameter("tf_wait_s").value) * 1e9)
         self.step = float(self.get_parameter("min_step_m").value)
         self.cap = int(self.get_parameter("max_points").value)
@@ -165,7 +151,10 @@ class FoxgloveDebug(Node):
         self.ugv_odom_pub = self.create_publisher(Odometry, "/_debug/ugv/odom", 10)
 
         # Detector pose in the map.
-        self.layout = self._layout()
+        self.layout: np.ndarray | None = None
+        self.record = ModelRecord(self)
+        self.models = Ros2ModelParamClient(self)
+        self.models.on_update("beacon", self.on_beacon)
         self.tf = Buffer(cache_time=Duration(seconds=10.0))
         self.listener = TransformListener(self.tf, self, spin_thread=True)
         self.markers_pub = self.create_publisher(MarkerArray, "/_debug/beacon/pose", 10)
@@ -181,7 +170,7 @@ class FoxgloveDebug(Node):
 
     def _trail(self, topic: str) -> str:
         """Arm one latched path publisher; returns the key for its callbacks."""
-        pub = self.create_publisher(Path, topic, _LATCHED)
+        pub = self.create_publisher(Path, topic, LATCHED)
         self.trails[topic] = (Trail(self.step, self.cap), pub, False)
         return topic
 
@@ -243,19 +232,12 @@ class FoxgloveDebug(Node):
 
     # --- detector pose ---
 
-    def _layout(self) -> np.ndarray | None:
-        """The rover LED layout, or None when ``rover_model`` is unset."""
-        model = optional_parameter(self, "rover_model")
-        if not model:
-            self.get_logger().error("rover_model is unset; /_debug/beacon topics will not publish")
-            return None
-        rover = resolve_rover(
-            model,
-            description=installed_urdf_text(str(model)),
-            led_layout_m=optional_parameter(self, "led_layout_m"),
-        )
-        self.get_logger().info(f"rover_model={rover.model} LEDs from {rover.layout_source}")
-        return rover.led_layout_body
+    def on_beacon(self, text: str) -> None:
+        """Draw these LEDs from now on."""
+        beacon = BeaconParams.from_json(text)
+        self.record.record("beacon", beacon)
+        self.layout = beacon.points
+        self.diameter = 2.0 * beacon.led_radius_m
 
     def on_obs(self, obs: BeaconObservation) -> None:
         """Hold the latest observation until its camera pose arrives."""

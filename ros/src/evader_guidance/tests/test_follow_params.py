@@ -23,7 +23,7 @@ class FollowParamsTest(unittest.TestCase):
         """One goal server on the bring-up defaults. The test does not spin."""
         cls._inited = not rclpy.ok()
         if cls._inited:
-            rclpy.init()
+            rclpy.init(args=["--ros-args", "-p", "battery_low_fraction:=0.2"])
         cls.node = UavGoalServer()
 
     @classmethod

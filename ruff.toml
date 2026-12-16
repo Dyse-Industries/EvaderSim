@@ -73,5 +73,5 @@ known-first-party = [
     "evader_guidance",
     "evader_operator",
     "evader_interfaces",
-    "evader_msg_io",
+    "evader_ros",
 ]

@@ -25,12 +25,11 @@ _spec.loader.exec_module(companion)
 LIFECYCLE = ("beacon_detector",)  # the goal server configures this live
 # Topics a slot publishes. Playback leaves them out so the live node is the only publisher.
 OUTPUTS = {
-    "beacon_detector": ["/uav/beacon/observation", "/uav/beacon_detector/resolved_config"],
+    "beacon_detector": ["/uav/beacon/observation"],
     "ugv_estimator": [
         "/ugv/odom",
         "/ugv/track_status",
         "/ugv/ugv_estimator/reprojection",
-        "/ugv/ugv_estimator/resolved_config",
     ],
 }
 
@@ -49,8 +48,6 @@ def play(context: LaunchContext) -> list:
     exclude: list = []
     for slot in slots:
         params: list = [str(yaml_path)]
-        if cfg["rover_model"]:
-            params.append({"rover_model": cfg["rover_model"]})
         if cfg["params"]:
             params.append(cfg["params"])
         pkg, exe = replace[slot].split("/", 1) if slot in replace else (None, None)
@@ -69,6 +66,9 @@ def play(context: LaunchContext) -> list:
                     output="screen",
                 )
             )
+    # A live description node serves the models; the bag's parameter events and URDF stay out.
+    out.append(companion.description_node(companion.rover_model(context), respawn=False))
+    exclude += ["/parameter_events", "/ugv/robot_description"]
     player = ExecuteProcess(
         cmd=[
             "ros2",
@@ -86,8 +86,6 @@ def play(context: LaunchContext) -> list:
     # Developer views, as in companion.launch.py debug_view. Neither is in the bag: the IR
     # images are excluded from recording and the /_debug topics are hidden.
     debug_params: list = [str(yaml_path)]
-    if cfg["rover_model"]:
-        debug_params.append({"rover_model": cfg["rover_model"]})
     out += [
         companion.field_node(
             package="evader_perception",

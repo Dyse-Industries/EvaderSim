@@ -1,9 +1,10 @@
-"""Shared MAVROS connection, mode, arming, and battery monitor.
+"""MAVROS clients: connection, mode, arming, battery, and the quad's pose and setpoints.
 
 One client per vehicle namespace (``/uav/mavros`` or ``/ugv/mavros``). The quad
 subclass adds the local pose and takeoff/land commands. Arm and disarm fail
 immediately when that vehicle's MAVROS link is down, so a missing rover radio
-does not block the caller.
+does not block the caller. ``BatteryMonitor`` holds one vehicle's latest battery
+percentage, and ``DelayedDisarm`` disarms one vehicle after a delay.
 """
 
 from __future__ import annotations
@@ -22,12 +23,10 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import BatteryState
 
-from evader_msg_io import Ros2PosePub
+from evader_ros.msg_io import Ros2PosePub
 
 LOCAL_POSITION_NED = 32
 ATTITUDE_QUATERNION = 31
-
-# constants, next to ATTITUDE_QUATERNION = 31
 EXTENDED_SYS_STATE = 245
 
 
@@ -39,6 +38,38 @@ def battery_is_low(percentage: float, fraction: float) -> bool:
     return math.isfinite(percentage) and percentage >= 0.0 and percentage < fraction
 
 
+def call_service(cli: Any, request: Any, timeout_s: float = 5.0) -> Any:
+    """One service call. A timeout drops the pending request and returns None."""
+    if not cli.wait_for_service(timeout_sec=min(timeout_s, 2.0)):
+        return None
+    try:
+        return cli.call(request, timeout_sec=timeout_s)
+    except Exception:
+        return None
+
+
+class BatteryMonitor:
+    """Latest percentage on one MAVROS ``battery`` topic."""
+
+    def __init__(self, node: Node, namespace: str, *, callback_group: object | None = None) -> None:
+        """Subscribe to ``<namespace>/battery``."""
+        self._percentage: float | None = None
+        node.create_subscription(
+            BatteryState,
+            f"{namespace}/battery",
+            self._on_battery,
+            qos_profile_sensor_data,
+            callback_group=callback_group,
+        )
+
+    def percentage(self) -> float | None:
+        """The last reported percentage, or None before the first message."""
+        return self._percentage
+
+    def _on_battery(self, msg: BatteryState) -> None:
+        self._percentage = float(msg.percentage)
+
+
 class VehicleMavrosClient:
     """State, mode, arming, and battery for one MAVROS namespace."""
 
@@ -48,7 +79,6 @@ class VehicleMavrosClient:
         namespace: str,
         arm_timeout_s: float,
         mode_timeout_s: float,
-        battery_low_fraction: float | None,
         *,
         callback_group: object | None = None,
     ) -> None:
@@ -57,12 +87,10 @@ class VehicleMavrosClient:
         self.namespace = namespace
         self.arm_timeout_s = float(arm_timeout_s)
         self.mode_timeout_s = float(mode_timeout_s)
-        self._fraction = battery_low_fraction
         self._lock = threading.Lock()
         self._connected: bool | None = None
         self._armed = False
         self._mode = ""
-        self._percentage: float | None = None
         self._inflight: dict[object, Any] = {}
         self._arm_cli = node.create_client(
             CommandBool, f"{namespace}/cmd/arming", callback_group=callback_group
@@ -73,18 +101,7 @@ class VehicleMavrosClient:
         node.create_subscription(
             State, f"{namespace}/state", self._on_state, 10, callback_group=callback_group
         )
-        node.create_subscription(
-            BatteryState,
-            f"{namespace}/battery",
-            self._on_battery,
-            qos_profile_sensor_data,
-            callback_group=callback_group,
-        )
-
-    def set_battery_fraction(self, fraction: float | None) -> None:
-        """Store the low-battery limit. ``None`` disables the check."""
-        with self._lock:
-            self._fraction = fraction
+        self.battery = BatteryMonitor(node, namespace, callback_group=callback_group)
 
     def is_connected(self) -> bool:
         """True after a state message with ``connected`` set."""
@@ -100,14 +117,6 @@ class VehicleMavrosClient:
         """Latest custom mode string. Empty until the first state message."""
         with self._lock:
             return self._mode
-
-    def is_battery_low(self) -> bool:
-        """True when the last percentage is finite, non-negative, and under the limit."""
-        with self._lock:
-            fraction, pct = self._fraction, self._percentage
-        if fraction is None or pct is None:
-            return False
-        return battery_is_low(pct, fraction)
 
     def command_mode(self, target_mode: str) -> None:
         """Send one mode request and return. No-op when the link is down or one is in flight."""
@@ -125,7 +134,7 @@ class VehicleMavrosClient:
         """Command a mode and confirm it on ``state``. False when the link is down."""
         return self._retry(
             lambda: self.mode() == target_mode,
-            lambda: self._call(self._mode_cli, SetMode.Request(custom_mode=target_mode)),
+            lambda: call_service(self._mode_cli, SetMode.Request(custom_mode=target_mode)),
             self.mode_timeout_s,
             f"set_mode {target_mode}",
         )
@@ -143,7 +152,7 @@ class VehicleMavrosClient:
         gap = 2.0 if value else 0.5
         return self._retry(
             lambda: self.is_armed() == value,
-            lambda: self._call(self._arm_cli, CommandBool.Request(value=value)),
+            lambda: call_service(self._arm_cli, CommandBool.Request(value=value)),
             self.arm_timeout_s,
             action,
             gap_s=gap,
@@ -159,10 +168,6 @@ class VehicleMavrosClient:
         if prev is None or connected != prev:
             word = "connected" if connected else "disconnected"
             self.node.get_logger().info(f"{self.namespace} {word}")
-
-    def _on_battery(self, msg: BatteryState) -> None:
-        with self._lock:
-            self._percentage = float(msg.percentage)
 
     def _refuse_if_down(self, action: str) -> bool:
         """True when ``action`` must stop because this vehicle's link is down."""
@@ -208,15 +213,6 @@ class VehicleMavrosClient:
         """Block on the node clock. The thread is descheduled for the wait."""
         self.node.get_clock().sleep_for(Duration(seconds=max(0.0, seconds)))
 
-    def _call(self, cli: Any, request: Any, timeout_s: float = 5.0) -> Any:
-        """One service call. A timeout drops the pending request and returns None."""
-        if not cli.wait_for_service(timeout_sec=min(timeout_s, 2.0)):
-            return None
-        try:
-            return cli.call(request, timeout_sec=timeout_s)
-        except Exception:
-            return None
-
     def _submit(self, cli: object, request: object) -> None:
         """Start one service call and return while it is in flight.
 
@@ -245,7 +241,6 @@ class UavMavrosClient(VehicleMavrosClient):
         namespace: str,
         arm_timeout_s: float,
         mode_timeout_s: float,
-        battery_low_fraction: float | None,
         *,
         pose_rate_hz: float,
         callback_group: object | None = None,
@@ -256,7 +251,6 @@ class UavMavrosClient(VehicleMavrosClient):
             namespace,
             arm_timeout_s,
             mode_timeout_s,
-            battery_low_fraction,
             callback_group=callback_group,
         )
         self._pose: PoseStamped | None = None
@@ -304,6 +298,11 @@ class UavMavrosClient(VehicleMavrosClient):
         with self._lock:
             return self._velocity
 
+    def is_guided_armed(self) -> bool:
+        """Armed in GUIDED."""
+        with self._lock:
+            return self._armed and self._mode == "GUIDED"
+
     def pose_ready(self) -> bool:
         """True once a local pose has arrived."""
         return self.pose() is not None
@@ -326,7 +325,7 @@ class UavMavrosClient(VehicleMavrosClient):
                 return True
         ok = True
         for message_id in (LOCAL_POSITION_NED, ATTITUDE_QUATERNION, EXTENDED_SYS_STATE):
-            resp = self._call(
+            resp = call_service(
                 self._interval_cli,
                 MessageInterval.Request(message_id=message_id, message_rate=float(hz)),
             )
@@ -356,7 +355,7 @@ class UavMavrosClient(VehicleMavrosClient):
         """Send a takeoff command. False when the link is down or the command is rejected."""
         if self._refuse_if_down("takeoff"):
             return False
-        resp = self._call(self._tol_cli, CommandTOL.Request(altitude=float(height_m)))
+        resp = call_service(self._tol_cli, CommandTOL.Request(altitude=float(height_m)))
         return bool(resp and resp.success)
 
     def land(self) -> bool:
@@ -408,3 +407,57 @@ class UavMavrosClient(VehicleMavrosClient):
     def _on_extended(self, msg: ExtendedState) -> None:
         with self._lock:
             self._landed_state = int(msg.landed_state)
+
+
+class DelayedDisarm:
+    """Disarm one vehicle after a delay unless cancelled first or ``blocked`` at expiry."""
+
+    def __init__(
+        self,
+        node: Node,
+        client: VehicleMavrosClient,
+        delay_s: Callable[[], float],
+        blocked: Callable[[], bool],
+        *,
+        callback_group: object | None = None,
+    ) -> None:
+        """Hold the client. ``delay_s`` is read each time a disarm is scheduled."""
+        self._node = node
+        self._client = client
+        self._delay_s = delay_s
+        self._blocked = blocked
+        self._cb = callback_group
+        self._timer: Any = None
+        self._gen = 0
+
+    def pending(self) -> bool:
+        """True while a disarm is scheduled."""
+        return self._timer is not None
+
+    def cancel(self) -> None:
+        """Drop the pending disarm, including a timer already firing."""
+        self._gen += 1
+        self._stop_timer()
+
+    def schedule(self) -> None:
+        """Start the delay again."""
+        self.cancel()
+        gen = self._gen
+        delay = float(self._delay_s())
+        # A zero period spins the executor and can fire before the goal slot is released.
+        period = delay if delay > 0.0 else 0.05
+        self._timer = self._node.create_timer(
+            period, lambda: self._fire(gen), callback_group=self._cb
+        )
+
+    def _fire(self, gen: int) -> None:
+        self._stop_timer()
+        if gen != self._gen or self._blocked():
+            return
+        if not self._client.disarm():
+            self._node.get_logger().warning(f"{self._client.namespace} disarm did not complete")
+
+    def _stop_timer(self) -> None:
+        timer, self._timer = self._timer, None
+        if timer is not None:
+            timer.cancel()

@@ -12,7 +12,7 @@ pytest.importorskip("builtin_interfaces")
 
 from builtin_interfaces.msg import Time as TimeMsg
 
-from evader_msg_io import YawOdom, build_odom_tf, build_odometry, quat_from_yaw, yaw_of
+from evader_ros.msg_io import YawOdom, build_odom_tf, build_odometry, quat_from_yaw, yaw_of
 
 
 def test_yaw_quat_round_trip() -> None:

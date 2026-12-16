@@ -1,17 +1,16 @@
-"""Diagnostic status publishing and a per-input arrival rate.
+"""Node status on ``/diagnostics`` and a per-input arrival rate.
 
-The estimator chooses the level, the message, and the values. One publish
-carries every status, the way ``diagnostic_updater`` does. RateTracker counts
-arrivals at the node clock.
+Statuses follow the MAVROS ``diagnostic_updater`` form: ``<fully qualified
+node>: <task>`` with the vehicle's UAS hardware id. One publish carries every
+status of the node. RateTracker counts arrivals at the node clock.
 """
 
 from __future__ import annotations
 
 from collections import deque
 
-from builtin_interfaces.msg import Time
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
-from rclpy.publisher import Publisher
+from rclpy.node import Node
 
 # mavros_node sets the UAS url to /uas{tgt_system} and the diagnostic hardware
 # id to uas:// plus that url. The quad is system 1, the rover is system 2
@@ -35,29 +34,33 @@ def diagnostic_status_name(fqn: str, task: str) -> str:
     return f"{fqn}: {task}"
 
 
-def make_diagnostic(
-    node_fqn: str,
-    task: str,
-    hardware_id: str,
-    level: int,
-    message: str,
-    **values: object,
-) -> DiagnosticStatus:
-    """One status. The caller publishes the node's tasks in a single array."""
-    return DiagnosticStatus(
-        level=level,
-        name=diagnostic_status_name(node_fqn, task),
-        message=message,
-        hardware_id=hardware_id,
-        values=[KeyValue(key=key, value=str(value)) for key, value in values.items()],
-    )
+class DiagnosticsPublisher:
+    """This node's statuses on ``/diagnostics``."""
 
+    def __init__(self, node: Node) -> None:
+        """Create the ``/diagnostics`` publisher."""
+        self._node = node
+        self._pub = node.create_publisher(DiagnosticArray, "/diagnostics", 10)
 
-def publish_diagnostics(pub: Publisher, stamp: Time, statuses: list[DiagnosticStatus]) -> None:
-    """Publish this node's statuses in one ``DiagnosticArray``."""
-    array = DiagnosticArray(status=statuses)
-    array.header.stamp = stamp
-    pub.publish(array)
+    def status(
+        self, task: str, level: bytes | int, message: str, **values: object
+    ) -> DiagnosticStatus:
+        """One ``<fully qualified node>: <task>`` status with this vehicle's hardware id."""
+        node = self._node
+        return DiagnosticStatus(
+            # These constants are one-byte values. int() rejects them.
+            level=level if isinstance(level, (bytes, bytearray)) else bytes([int(level)]),
+            name=diagnostic_status_name(node.get_fully_qualified_name(), task),
+            message=message,
+            hardware_id=diagnostic_hardware_id(node.get_namespace(), node.get_name()),
+            values=[KeyValue(key=str(key), value=str(value)) for key, value in values.items()],
+        )
+
+    def publish(self, statuses: list[DiagnosticStatus]) -> None:
+        """Publish this node's statuses in one array, stamped on the node clock."""
+        array = DiagnosticArray(status=statuses)
+        array.header.stamp = self._node.get_clock().now().to_msg()
+        self._pub.publish(array)
 
 
 class RateTracker:

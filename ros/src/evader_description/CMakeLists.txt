@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.8)
 project(evader_description)
 
 find_package(ament_cmake REQUIRED)
+find_package(ament_cmake_python REQUIRED)
 find_program(XACRO xacro REQUIRED)
 
 set(rover_macro ${CMAKE_CURRENT_SOURCE_DIR}/urdf/rover.urdf.xacro)
@@ -25,5 +26,7 @@ evader_urdf(evadersim_rover DEPS ${rover_macro})
 evader_urdf(evadersim_rover_heavy DEPS ${rover_macro})
 evader_urdf(evadersim_quad DEPS ${quad_macro})
 
-install(DIRECTORY models urdf DESTINATION share/${PROJECT_NAME})
+ament_python_install_package(${PROJECT_NAME})
+install(PROGRAMS scripts/description_node DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY assets models urdf DESTINATION share/${PROJECT_NAME})
 ament_package()

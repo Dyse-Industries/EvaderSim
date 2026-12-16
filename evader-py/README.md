@@ -4,7 +4,7 @@ Import name: `evader_py`. **Flight and analysis algorithms** for the companion: 
 
 The other Python package, [`evadersim-py`](../evadersim-py/README.md) (`evadersim_py`), is **sim-only harness** (SITL procedures, truth/estimate recorders, Gazebo helpers). It drives and records a run; it does not implement the filter or guidance the vehicle flies. Prefer this package for anything that should ship on the Pi.
 
-Pins: NumPy 2.5.5, `opencv-python-headless` 5.1.0.95. Host bag analyze adds `mcap` / `mcap-ros2-support` via `pip install -e "./evader-py[analyze]"`.
+Pins: NumPy 2.5.5, `opencv-python-headless` 5.1.0.95.
 
 ## Companion modules
 
@@ -57,10 +57,10 @@ Python 3.12 or newer. From the repository root:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -e "./evader-py[analyze]"
+.venv/bin/pip install -e ./evader-py
 ```
 
-That installs the package in editable mode and the host analyze extras (Matplotlib, MCAP). The package alone is `pip install -e "./evader-py"`.
+That installs the package in editable mode.
 
 The formatter and the style check are host tools. Python versions and style rules are in [`CONTRIBUTING.md`](../CONTRIBUTING.md).
 

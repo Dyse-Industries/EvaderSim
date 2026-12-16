@@ -9,6 +9,7 @@ import random
 import subprocess
 import sys
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -194,15 +195,15 @@ def _verdict_kind(status: int, run: dict[str, Any] | None, compose_code: int) ->
     return "FAIL"
 
 
-def format_verdict(
+def build_verdict(
     test: str,
     status: int,
     run: dict[str, Any] | None,
     rel: str,
     *,
     compose_code: int = 0,
-) -> str:
-    """The procedure result, printed after compose releases the terminal."""
+) -> dict[str, Any]:
+    """Build the procedure verdict dict printed after compose releases the terminal."""
     out: dict[str, Any] = {"verdict": _verdict_kind(status, run, compose_code), "test": test}
     if not run:
         out["error"] = "run.json missing"
@@ -219,7 +220,22 @@ def format_verdict(
     if compose_code:
         out["compose_exit"] = compose_code
     out["run"] = rel
-    return json.dumps(out, indent=2) + "\n"
+    return out
+
+
+def format_verdict(
+    test: str,
+    status: int,
+    run: dict[str, Any] | None,
+    rel: str,
+    *,
+    compose_code: int = 0,
+) -> str:
+    """The procedure result, printed after compose releases the terminal."""
+    return (
+        json.dumps(build_verdict(test, status, run, rel, compose_code=compose_code), indent=2)
+        + "\n"
+    )
 
 
 def _load_run(path: Path) -> dict[str, Any] | None:
@@ -251,7 +267,13 @@ def _drive_check_dir(sim_dir: Path, env: dict[str, str]) -> Path:
     return run_directory(sim_dir / "results", env[RUN_ID])
 
 
-def refuse_inadmissible_drive(sim_dir: Path, scenario: Scenario, env: dict[str, str]) -> int | None:
+def refuse_inadmissible_drive(
+    sim_dir: Path,
+    scenario: Scenario,
+    env: dict[str, str],
+    *,
+    on_verdict: Callable[[dict[str, Any]], None] | None = None,
+) -> int | None:
     """Write ``drive_check.json``. Return 3 and skip compose when a drive cannot be played.
 
     None means every ``drive_path`` is a scenario path and compose may start.
@@ -278,19 +300,28 @@ def refuse_inadmissible_drive(sim_dir: Path, scenario: Scenario, env: dict[str, 
     run_path = run_dir / "run.json"
     run_path.write_text(json.dumps(run, indent=2) + "\n", encoding="utf-8")
     rel = run_path.relative_to(sim_dir)
-    sys.stdout.write("\n" + format_verdict(env[PROC_ID], 3, run, str(rel)))
+    verdict = build_verdict(env[PROC_ID], 3, run, str(rel))
+    if on_verdict is not None:
+        on_verdict(verdict)
+    sys.stdout.write("\n" + json.dumps(verdict, indent=2) + "\n")
     sys.stdout.flush()
     return 3
 
 
-def run_test(sim_dir: Path, scenario: Scenario, no_cache: bool = False) -> int:
+def run_test(
+    sim_dir: Path,
+    scenario: Scenario,
+    no_cache: bool = False,
+    *,
+    on_verdict: Callable[[dict[str, Any]], None] | None = None,
+) -> int:
     """Build (``--no-cache`` when asked), run one compose test scenario, and return its status.
 
     An inadmissible ``drive_path`` is failed here, before compose starts.
     Analysis runs from ``evadersim stop``. Replay files are written by a scan, not here.
     """
     env = prepare_scenario(sim_dir, scenario)
-    refused = refuse_inadmissible_drive(sim_dir, scenario, env)
+    refused = refuse_inadmissible_drive(sim_dir, scenario, env, on_verdict=on_verdict)
     if refused is not None:
         return refused
 
@@ -366,16 +397,16 @@ def run_test(sim_dir: Path, scenario: Scenario, no_cache: bool = False) -> int:
         status = status or compose_code
     run_path = run_directory(sim_dir / "results", env[RUN_ID]) / "run.json"
     rel = run_path.relative_to(sim_dir)
-    sys.stdout.write(
-        "\n"
-        + format_verdict(
-            env[PROC_ID],
-            status,
-            _load_run(run_path),
-            str(rel),
-            compose_code=compose_code,
-        )
+    verdict = build_verdict(
+        env[PROC_ID],
+        status,
+        _load_run(run_path),
+        str(rel),
+        compose_code=compose_code,
     )
+    if on_verdict is not None:
+        on_verdict(verdict)
+    sys.stdout.write("\n" + json.dumps(verdict, indent=2) + "\n")
     sys.stdout.flush()
     return status
 

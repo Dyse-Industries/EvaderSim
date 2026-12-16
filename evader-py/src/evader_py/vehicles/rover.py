@@ -10,6 +10,8 @@ import numpy as np
 from scipy.integrate import solve_ivp
 from scipy.linalg import expm
 
+from evader_py.json_params import JsonParams
+
 G = 9.80665
 MAX_TAN_STEER_RAD = 1.2  # < pi/2 mechanical bound to prevent tan(steer) pole in ODE
 
@@ -25,7 +27,7 @@ def wrap_pi(angle: float | np.ndarray) -> float | np.ndarray:
 
 
 @dataclass(frozen=True)
-class RoverParams:
+class RoverParams(JsonParams):
     """Mechanical and lumped behavioral parameters for the analytical rover model."""
 
     wheelbase_m: float = 0.32

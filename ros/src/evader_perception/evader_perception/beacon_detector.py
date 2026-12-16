@@ -7,33 +7,17 @@ camera optical frame and stamped with the frame's capture time.
 
 import numpy as np
 import rclpy
-from rclpy.exceptions import ParameterUninitializedException
+from evader_description.client import Ros2ModelParamClient
 from rclpy.executors import ExternalShutdownException
 from rclpy.lifecycle import LifecycleNode, LifecycleState, TransitionCallbackReturn
-from rclpy.node import Node
-from rclpy.parameter import Parameter
-from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
-from std_msgs.msg import String
 
-from evader_msg_io import Ros2BeaconObservationPub
-from evader_msg_io.urdf_config import beacon_params_from_urdf, installed_urdf_text
 from evader_py.estimation import beacon_detector as beacon
-from evader_py.estimation.rover_config import (
-    encode_record,
-    resolve_rover,
-    resolved_config_record,
-)
 from evader_py.perception.model import BeaconParams, CameraParams
 from evader_py.perception.solvers import detect_led_centroids, solve_beacon_pnp_camera
-
-
-def optional_parameter(node: Node, name: str) -> object | None:
-    """Value of a parameter declared with a type and no default; None when nobody set it."""
-    try:
-        return node.get_parameter(name).value
-    except ParameterUninitializedException:
-        return None
+from evader_ros.models import ModelRecord
+from evader_ros.msg_io import Ros2BeaconObservationPub
 
 
 class BeaconDetector(LifecycleNode):
@@ -46,11 +30,6 @@ class BeaconDetector(LifecycleNode):
         self.declare_parameter("threshold", 200)
         self.declare_parameter("min_blob_area_px", 1)
         self.declare_parameter("max_blob_area_px", 400)
-        # Which rover the camera is looking at: a rover registry name (evader_py.estimation.defaults).
-        # No default: the field rover has no registry entry yet, so the node refuses to start.
-        self.declare_parameter("rover_model", Parameter.Type.STRING)
-        # Optional override of the registry's LED layout (x, y, z per LED, metres, flattened).
-        self.declare_parameter("led_layout_m", Parameter.Type.DOUBLE_ARRAY)
         # Bring-up: max reprojection error (px) for SQPnP acceptance.
         self.declare_parameter("max_reproj_px", 5.0)
         p = lambda n: self.get_parameter(n).value  # noqa: E731
@@ -60,23 +39,9 @@ class BeaconDetector(LifecycleNode):
             p("min_blob_area_px"),
             p("max_blob_area_px"),
         )
-        urdf_text = installed_urdf_text(p("rover_model"))
-        led_override = optional_parameter(self, "led_layout_m")
-        rover = resolve_rover(
-            p("rover_model"),
-            description=urdf_text,
-            led_layout_m=led_override,
-        )
-        if urdf_text is not None:
-            self.beacon, _ = beacon_params_from_urdf(
-                urdf_text,
-                led_layout_override=list(led_override) if led_override is not None else None,
-            )
-        else:
-            self.beacon = BeaconParams(
-                leds_beacon_m=tuple(tuple(float(v) for v in row) for row in rover.led_layout_body)
-            )
-        self.layout = self.beacon.points
+        # The LED layout of the beacon the camera sees; configure waits for the first one.
+        self.beacon: BeaconParams | None = None
+        self.layout: np.ndarray | None = None
         self.max_reproj_px = float(p("max_reproj_px"))
         self.cam_params: CameraParams | None = None
         self.K = self.dist = None
@@ -84,25 +49,25 @@ class BeaconDetector(LifecycleNode):
         self.active = False
         self.configured = False
         self._camera_info_logged = False
-        # Latched once, so every bag records the layout this node solved with.
-        latched = QoSProfile(
-            depth=1,
-            durability=DurabilityPolicy.TRANSIENT_LOCAL,
-            reliability=ReliabilityPolicy.RELIABLE,
-        )
-        self.config_pub = self.create_publisher(String, "~/resolved_config", latched)
-        record = resolved_config_record(rover, node=self.get_fully_qualified_name())
-        self.config_pub.publish(String(data=encode_record(record)))
-        self.get_logger().info(
-            f"rover_model={rover.model} led_layout_m from {rover.layout_source}: "
-            f"{np.round(self.layout, 4).tolist()}"
-        )
+        self.record = ModelRecord(self)
+        self.models = Ros2ModelParamClient(self)
+        self.models.on_update("beacon", self.on_beacon)
+
+    def on_beacon(self, text: str) -> None:
+        """Solve with this LED layout from now on."""
+        self.beacon = BeaconParams.from_json(text)
+        self.record.record("beacon", self.beacon)
+        self.layout = self.beacon.points
+        self.get_logger().info(f"led_layout_m: {np.round(self.layout, 4).tolist()}")
 
     def on_configure(self, state: LifecycleState) -> TransitionCallbackReturn:
         """Subscribe to the camera. Publishing waits for activate."""
         ret = super().on_configure(state)
         if ret != TransitionCallbackReturn.SUCCESS:
             return ret
+        if self.beacon is None:
+            self.get_logger().error("no beacon model from /ugv/description yet")
+            return TransitionCallbackReturn.FAILURE
         if not self.configured:
             self.create_subscription(CameraInfo, "camera_info", self.on_info, 10)
             self.create_subscription(Image, "image_raw", self.on_image, qos_profile_sensor_data)

@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 from scipy.stats import chi2
 
+from evader_py.json_params import JsonParams
 from evader_py.vehicles.rover import (
     IPITCH,
     IROLL,
@@ -23,7 +24,7 @@ H_POSE = np.hstack([np.eye(6, dtype=float), np.zeros((6, 2), dtype=float)])
 
 
 @dataclass(frozen=True)
-class EkfNoiseParams:
+class EkfNoiseParams(JsonParams):
     """Process and 6DoF PnP measurement noise standard deviations."""
 
     # Continuous-time process noise std per sqrt(s): [px, py, pz, roll, pitch, yaw, v, steer]

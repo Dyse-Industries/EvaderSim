@@ -3,97 +3,70 @@
 
 Startup cancels a pending disarm and arms through MAVROS. Taking the operator
 control latch also arms a connected, healthy rover (and retries on health ticks).
-The run loop plays the playback schedule on latched ``/ugv/drive_ff``. Teardown
-resets to neutral drive and disarms after a short delay unless a new goal is
-accepted or the operator holds the latch. A disconnected ``/ugv/mavros`` link
-fails the arm or disarm and returns.
+The run loop steps the waypoint playback on the rover pose and publishes latched
+``/ugv/drive_ff``. Teardown resets to neutral drive and disarms after a short
+delay unless a new goal is accepted or the operator holds the latch. A
+disconnected ``/ugv/mavros`` link fails the arm or disarm and returns.
+``~/low_power`` aborts the running trajectory, or with none running sets neutral
+drive and disarms.
 """
 
 from __future__ import annotations
 
 import contextlib
-import math
 from typing import Any
 
 import rclpy
-from nav_msgs.msg import Odometry
+from evader_description.node import VehicleDescription
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
-from rclpy.parameter import Parameter
-from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
-from std_msgs.msg import String
 
+from evader_guidance.goal_server_base import GoalOutcome, GoalStopReason, Step, every, finish_action
 from evader_guidance.goal_server_base import GoalServerBase as _Base
-from evader_guidance.goal_server_base import Outcome, Step, Stop, finish_action
-from evader_guidance.mavros_core import VehicleMavrosClient
-from evader_guidance.ugv_controller import Ros2UgvController
+from evader_guidance.ugv_controller import Ros2UgvController, RoverInputs
 from evader_interfaces.action import DriveTrajectory
-from evader_py.guidance.playback import (
-    DriveCommand,
-    WaypointPlayback,
-    playback_params,
-)
-from evader_py.vehicles.rover import RoverParams
-
-_LATCH = QoSProfile(
-    history=HistoryPolicy.KEEP_LAST,
-    depth=1,
-    reliability=ReliabilityPolicy.RELIABLE,
-    durability=DurabilityPolicy.TRANSIENT_LOCAL,
-)
+from evader_py.guidance.playback import DriveCommand, WaypointPlayback
+from evader_ros.mavros import DelayedDisarm, VehicleMavrosClient
 
 
 class UgvGoalServer(_Base):
     """Play a DriveTrajectory as latched steer and throttle."""
 
     def __init__(self) -> None:
-        """Create the drive publisher, the MAVROS clients, and the action server."""
-        super().__init__("ugv_goal_server", "/operator/ugv_control_latch")
+        """Create the MAVROS client, rover inputs, drive publisher, and the action server."""
+        super().__init__(
+            "ugv_goal_server", "/operator/ugv_control_latch", "/uav/goal_server/low_power"
+        )
         self.declare_parameter("mavros_ns", "/ugv/mavros")
-        self.declare_parameter("peer_mavros_ns", "/uav/mavros")
         self.declare_parameter("arm_timeout_s", 30.0)
         self.declare_parameter("mode_timeout_s", 10.0)
-        self.declare_parameter("battery_low_fraction", Parameter.Type.DOUBLE)
         # Bring-up placeholder. Not a measured post-goal disarm delay.
         self.declare_parameter("disarm_delay_s", 2.0)
+        robot = str(self.declare_parameter("robot", "").value)
+        self.description = (
+            VehicleDescription(self, robot, models=("rover", "beacon")) if robot else None
+        )
         cb = self.callback_group
-        arm_s = float(self.get_parameter("arm_timeout_s").value)
-        mode_s = float(self.get_parameter("mode_timeout_s").value)
         self.ugv = VehicleMavrosClient(
             self,
             str(self.get_parameter("mavros_ns").value),
-            arm_s,
-            mode_s,
-            None,
+            float(self.get_parameter("arm_timeout_s").value),
+            float(self.get_parameter("mode_timeout_s").value),
             callback_group=cb,
         )
-        self.uav = VehicleMavrosClient(
-            self,
-            str(self.get_parameter("peer_mavros_ns").value),
-            arm_s,
-            mode_s,
-            None,
-            callback_group=cb,
-        )
-        self._batteries = [("uav", self.uav), ("ugv", self.ugv)]
+        self.battery = self.ugv.battery
+        self.inputs = RoverInputs(self, cb)
         self.controller = Ros2UgvController(self)
+        self.disarm = DelayedDisarm(
+            self,
+            self.ugv,
+            delay_s=lambda: float(self.get_parameter("disarm_delay_s").value),
+            blocked=lambda: self.is_busy() or self.operator_latch(),
+            callback_group=cb,
+        )
         self._playback: WaypointPlayback | None = None
         self._last_cmd: DriveCommand | None = None
-        self._pose: tuple[float, float, float] | None = None
-        self._disarm_timer = None
-        self._disarm_gen = 0
         self._driving = False
-        self._drive_params: RoverParams | None = None
-        self.create_subscription(
-            Odometry,
-            "/ugv/odom",
-            self._on_odom,
-            10,
-            callback_group=cb,
-        )
-        self.create_subscription(
-            String, "/ugv/robot_description", self._on_description, _LATCH, callback_group=cb
-        )
         ActionServer(
             self,
             DriveTrajectory,
@@ -104,65 +77,37 @@ class UgvGoalServer(_Base):
             callback_group=cb,
         )
         self.controller.publish(False, 0.0, 0.0)
-        why = self.apply_battery_fraction()
-        if why:
-            self.get_logger().warning(f"{why}; goals are rejected until it is set")
 
-    def _on_description(self, msg: String) -> None:
-        """Take the schedule's top speed and steer limit from the active rover's URDF."""
-        try:
-            params = playback_params(msg.data)
-        except (ValueError, KeyError) as exc:
-            self._drive_params = None
-            self.get_logger().error(f"/ugv/robot_description has no drive limits: {exc}")
-            return
-        self._drive_params = params
-        self.get_logger().info(
-            f"drive limits top_speed_mps={params.top_speed_mps:g} "
-            f"max_steer_rad={params.max_steer_rad:g}"
-        )
-
-    def _on_odom(self, msg: Odometry) -> None:
-        """Record the rover's latest ENU pose ``(x, y, yaw_rad)`` from ``/ugv/odom``."""
-        p = msg.pose.pose.position
-        q = msg.pose.pose.orientation
-        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
-        self._pose = (float(p.x), float(p.y), float(yaw))
-
-    def reset(self) -> None:
-        """Return to a clean, neutral drive state and cancel any pending disarm."""
-        self._driving = False
-        self._last_cmd = None
-        self.controller.publish(False, 0.0, 0.0)
-        self.controller.clear_debug()
-        self._disarm_gen += 1
-        self._cancel_disarm_timer()
+    # Hooks.
 
     def on_latch_changed(self, held: bool) -> None:
         """Arm on operator latch when healthy; schedule disarm on release when idle."""
         if held:
-            self._disarm_gen += 1
-            self._cancel_disarm_timer()
-            if self.ugv.is_connected() and not self.ugv.is_armed() and self.battery_which() is None:
-                self.ugv.command_arm(True)
+            self.disarm.cancel()
+            self._arm_if_healthy()
         elif not self.is_busy():
-            self._schedule_disarm()
+            self.disarm.schedule()
 
     def on_health_tick(self) -> None:
         """Retry arming while latched; schedule disarm when armed and idle."""
         if not self.ugv.is_connected():
             return
         if self.operator_latch():
-            if not self.ugv.is_armed() and self.battery_which() is None:
-                self.ugv.command_arm(True)
-            return
-        if self.ugv.is_armed() and not self.is_busy() and self._disarm_timer is None:
-            self._schedule_disarm()
+            self._arm_if_healthy()
+        elif self.ugv.is_armed() and not self.is_busy() and not self.disarm.pending():
+            self.disarm.schedule()
+
+    def low_power(self, res: Any) -> Any:
+        """With no goal running: neutral drive and disarm."""
+        self.controller.publish(False, 0.0, 0.0)
+        self.disarm.cancel()
+        self.ugv.command_arm(False)
+        res.success, res.message = True, "neutral, disarm sent"
+        return res
 
     def on_admit(self) -> None:
         """Drop a post-goal disarm so the new trajectory can arm."""
-        self._disarm_gen += 1
-        self._cancel_disarm_timer()
+        self.disarm.cancel()
 
     def vehicle_lost(self) -> str | None:
         """The rover disarmed while a segment was playing."""
@@ -184,78 +129,71 @@ class UgvGoalServer(_Base):
         values["armed"] = self.ugv.is_armed()
         return level, message, values
 
+    def destroy_node(self) -> bool:
+        """Neutral the drive command and drop a pending disarm before the node exits."""
+        self.disarm.cancel()
+        with contextlib.suppress(Exception):
+            self.controller.publish(False, 0.0, 0.0)
+        return super().destroy_node()
+
+    # Goal stages.
+
     def _on_goal(self, goal: DriveTrajectory.Goal) -> GoalResponse:
-        why = self.apply_battery_fraction()
-        if why is None and self._drive_params is None:
-            why = "no rover drive limits: /ugv/robot_description not received"
-        if why is None and self._pose is None:
-            why = "no rover pose: /ugv/odom not received"
-        if why is None:
-            try:
-                WaypointPlayback(goal.x, goal.y, goal.v, self._drive_params)
-            except ValueError as exc:
-                why = str(exc)
+        why = self.inputs.not_ready()
+        if why is None and isinstance(plan := self._plan(goal), str):
+            why = plan
         return self.respond(why is None, why or "", goal="DriveTrajectory")
 
     def _execute(self, goal: Any) -> DriveTrajectory.Result:
-        try:
-            self._playback = WaypointPlayback(
-                goal.request.x,
-                goal.request.y,
-                goal.request.v,
-                self._drive_params,
-            )
-        except ValueError as exc:
-            result = DriveTrajectory.Result()
-            result.success, result.message = False, str(exc)
-            goal.abort()
+        plan = self._plan(goal.request)
+        if isinstance(plan, str):
+            result = finish_action(goal, DriveTrajectory.Result(), GoalOutcome.ABORT, plan)
             self.release()
             return result
+        self._playback = plan
         stop = self.run(
             goal,
             startup=self._startup,
-            step=lambda: self._step(goal),
+            step=self._step,
             teardown=self._teardown,
             feedback=self._feedback,
         )
         return finish_action(goal, DriveTrajectory.Result(), stop.outcome, stop.reason)
 
-    def _startup(self, goal: Any) -> Stop | None:
+    def _startup(self, goal: Any) -> GoalStopReason | None:
         self._driving = False
-        self._disarm_gen += 1
-        self._cancel_disarm_timer()
+        self.disarm.cancel()
         if not self.ugv.is_connected():
             self.get_logger().warning(f"{self.ugv.namespace} disconnected; arm refused")
-            return Stop(Outcome.ABORT, "ugv arm failed")
-        end = self.now_s() + self.ugv.arm_timeout_s
-        next_cmd = 0.0
-        while rclpy.ok():
-            stop = self.poll(goal)
-            if stop is not None:
-                return stop
-            if self.ugv.is_armed():
-                break
-            if self.now_s() > end or not self.ugv.is_connected():
-                return Stop(Outcome.ABORT, "ugv arm failed")
-            if self.now_s() >= next_cmd:
-                self.ugv.command_arm(True)
-                next_cmd = self.now_s() + 0.5
-            self.sleep(0.2)
-        self._driving = True
-        return None
+            return GoalStopReason(GoalOutcome.ABORT, "ugv arm failed")
+        stop = self.wait_for(
+            goal,
+            self.ugv.is_armed,
+            timeout_s=self.ugv.arm_timeout_s,
+            period_s=0.2,
+            fail_reason="ugv arm failed",
+            give_up=lambda: not self.ugv.is_connected(),
+            tick=every(0.5, self.now_s, lambda: self.ugv.command_arm(True)),
+        )
+        self._driving = stop is None
+        return stop
 
-    def _step(self, _goal: Any) -> Step:
-        if self._playback is None or self._pose is None:
+    def _step(self) -> Step:
+        pose = self.inputs.pose
+        if self._playback is None or pose is None:
             return Step(done=True, phase="DRIVE")
-        x, y, yaw = self._pose
-        cmd = self.controller.step_feedback(self._playback, x, y, yaw)
-        self._last_cmd = cmd
-        return Step(done=cmd is None, phase="DRIVE")
+        self._last_cmd = self.controller.step_feedback(self._playback, *pose)
+        return Step(done=self._last_cmd is None, phase="DRIVE")
 
-    def _teardown(self, outcome: Any, reason: str) -> str:
-        self.reset()
-        if not self.operator_latch():
-            self._schedule_disarm()
+    def _teardown(self, _outcome: GoalOutcome, reason: str) -> str:
+        self._driving = False
+        self._last_cmd = None
+        self.controller.publish(False, 0.0, 0.0)
+        self.controller.clear_debug()
+        if self.operator_latch():
+            self.disarm.cancel()
+        else:
+            self.disarm.schedule()
         return reason
 
     def _feedback(self, goal: Any, _sample: Step) -> None:
@@ -272,39 +210,16 @@ class UgvGoalServer(_Base):
             )
         )
 
-    def _schedule_disarm(self) -> None:
-        self._cancel_disarm_timer()
-        self._disarm_gen += 1
-        gen = self._disarm_gen
-        delay = float(self.get_parameter("disarm_delay_s").value)
-        # A zero period spins the executor and can fire before release() drops the slot.
-        period = delay if delay > 0.0 else self.step_period_s()
-        self._disarm_timer = self.create_timer(
-            period, lambda: self._on_disarm(gen), callback_group=self.callback_group
-        )
+    def _arm_if_healthy(self) -> None:
+        if self.ugv.is_connected() and not self.ugv.is_armed() and not self.battery_low():
+            self.ugv.command_arm(True)
 
-    def _on_disarm(self, gen: int) -> None:
-        """Disarm after the delay unless a newer goal already claimed the slot."""
-        self._cancel_disarm_timer()
-        with self._lock:
-            # The lock is not reentrant, so this reads the slot directly.
-            if gen != self._disarm_gen or self._busy or self._latch:
-                return
-        if not self.ugv.disarm():
-            self.get_logger().warning("ugv disarm did not complete")
-
-    def _cancel_disarm_timer(self) -> None:
-        timer = self._disarm_timer
-        self._disarm_timer = None
-        if timer is not None:
-            timer.cancel()
-
-    def destroy_node(self) -> bool:
-        """Neutral the drive command and drop a pending disarm before the node exits."""
-        self._cancel_disarm_timer()
-        with contextlib.suppress(Exception):
-            self.controller.publish(False, 0.0, 0.0)
-        return super().destroy_node()
+    def _plan(self, req: Any) -> WaypointPlayback | str:
+        """The trajectory's playback, or why it cannot be built."""
+        try:
+            return WaypointPlayback(req.x, req.y, req.v, self.inputs.drive_params)
+        except ValueError as exc:
+            return str(exc)
 
 
 def main() -> None:

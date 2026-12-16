@@ -1,7 +1,4 @@
-"""ROS message builders and publishers for the companion nodes.
-
-Installed by the ``evader_interfaces`` package. Nodes import ``evader_msg_io``.
-"""
+"""ROS message builders and publishers for the companion nodes."""
 
 from __future__ import annotations
 
@@ -23,20 +20,13 @@ from geometry_msgs.msg import (
 )
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.qos import QoSProfile
 from rclpy.time import Time as RclTime
 from tf2_ros import TransformBroadcaster
 
 from evader_interfaces.msg import BeaconObservation, FlightPhase, TrackStatus
 from evader_py.guidance.spectate import RoverEstimate
-
-PHASE = QoSProfile(
-    history=HistoryPolicy.KEEP_LAST,
-    depth=1,
-    reliability=ReliabilityPolicy.RELIABLE,
-    durability=DurabilityPolicy.TRANSIENT_LOCAL,
-)
-"""Latching profile for ``/uav/flight_phase``."""
+from evader_ros.qos import LATCHED
 
 
 def yaw_of(q: Quaternion) -> float:
@@ -252,7 +242,7 @@ class Ros2FlightPhasePub:
         qos: QoSProfile | None = None,
     ) -> None:
         """Create the flight-phase publisher (transient-local by default)."""
-        self._pub = node.create_publisher(FlightPhase, topic, PHASE if qos is None else qos)
+        self._pub = node.create_publisher(FlightPhase, topic, LATCHED if qos is None else qos)
 
     def publish(
         self,
@@ -314,7 +304,6 @@ class Ros2BeaconObservationPub:
 
 
 __all__ = [
-    "PHASE",
     "Ros2BeaconObservationPub",
     "Ros2FlightPhasePub",
     "Ros2OdomPub",

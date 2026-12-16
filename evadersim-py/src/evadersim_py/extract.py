@@ -1,6 +1,7 @@
 """ROS 2 bag extraction into HDF5 replay files.
 
-A sim run with ``scenario.json`` is written to ``<store>/runs/<id>.h5``.
+A sim run with ``scenario.json`` is written to ``<store>/runs/<id>.h5``. Every message on a
+node's ``~/models`` topic goes into the file's ``models`` attribute, stamped, in order.
 Reading a bag imports rosbags.
 """
 
@@ -216,18 +217,36 @@ def read_signals(bag: Path, ir_stride: int = 15) -> dict[str, np.ndarray]:
     return out
 
 
+def read_models(bag: Path) -> dict[str, list[list[object]]]:
+    """``{node: [[stamp_s, {model: params}], ...]}``: every ``~/models`` message, in order."""
+    from rosbags.highlevel import AnyReader
+
+    out: dict[str, list[list[object]]] = {}
+    with AnyReader([bag]) as reader:
+        conns = [
+            c
+            for c in reader.connections
+            if c.topic.endswith("/models") and c.msgtype == "std_msgs/msg/String"
+        ]
+        for conn, t_ns, raw in reader.messages(connections=conns):
+            models = json.loads(reader.deserialize(raw, conn.msgtype).data)
+            out.setdefault(conn.topic.removesuffix("/models"), []).append([t_ns * 1e-9, models])
+    return out
+
+
 def replay_path(store_root: Path, run_id: str) -> Path:
     """HDF5 path for one sim run. Existence of this file is the scan cache."""
     return Path(store_root) / "runs" / f"{run_id}.h5"
 
 
-def _sim_meta(scenario: Scenario, run_id: str) -> RunMeta:
+def _sim_meta(scenario: Scenario, run_id: str, models: dict | None = None) -> RunMeta:
     run_meta = _replay_types()[1]
     return run_meta(
         name=scenario.name or run_id,
         recorded_at=datetime.now(UTC),
         time_source="sim",
         tags=scenario,
+        models=models or {},
     )
 
 
@@ -265,7 +284,8 @@ def scan_runs(runs_dir: Path, store: ReplayStore, force: bool) -> list[Path]:
             scenario = Scenario.from_json(
                 json.loads((run_dir / "scenario.json").read_text(encoding="utf-8"))
             )
-            store.write(out, read_signals(bag), _sim_meta(scenario, run_dir.name))
+            meta = _sim_meta(scenario, run_dir.name, read_models(bag))
+            store.write(out, read_signals(bag), meta)
         except Exception as exc:
             log.warning("scan %s: %s", run_dir.name, exc)
             continue

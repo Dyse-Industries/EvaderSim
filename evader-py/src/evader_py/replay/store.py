@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -37,6 +38,8 @@ class RunMeta:
     time_source: str
     tags: Scenario = field(default_factory=Scenario)
     schema_version: int = SCHEMA_VERSION
+    # {node: [[stamp_s, {model: params}], ...]}: every model set each node ran with, in order.
+    models: dict[str, list] = field(default_factory=dict)
 
     def write(self, attrs: h5py.AttributeManager) -> None:
         """Write root attributes to an HDF5 file."""
@@ -45,6 +48,7 @@ class RunMeta:
         attrs["recorded_at"] = self.recorded_at.isoformat()
         attrs["time_source"] = self.time_source
         attrs["tags"] = self.tags.to_h5_attr()
+        attrs["models"] = json.dumps(self.models)
 
     @classmethod
     def read(cls, attrs: h5py.AttributeManager) -> RunMeta:
@@ -55,6 +59,7 @@ class RunMeta:
             time_source=str(attrs["time_source"]),
             tags=Scenario.from_h5_attr(str(attrs.get("tags", ""))),
             schema_version=int(attrs["schema_version"]),
+            models=json.loads(str(attrs.get("models", "{}"))),
         )
 
 

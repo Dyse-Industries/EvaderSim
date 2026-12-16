@@ -43,7 +43,7 @@ jobs:
             -e ./ros/src/evader_estimation \
             -e ./ros/src/evader_perception \
             -e ./ros/src/evader_operator \
-            -e ./ros/src/evader_interfaces
+            -e ./ros/src/evader_ros
 
       - name: Package tests
         run: |
@@ -53,5 +53,5 @@ jobs:
             ros/src/evader_guidance/tests \
             ros/src/evader_estimation/evader_estimation/tests \
             ros/src/evader_operator/evader_operator/tests \
-            ros/src/evader_interfaces/test \
+            ros/src/evader_ros/tests \
             -q --tb=short

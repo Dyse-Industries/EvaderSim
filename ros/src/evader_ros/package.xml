@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>evader_ros</name>
+  <version>0.1.0</version>
+  <description>Shared ROS edge for the companion nodes: QoS, MAVROS clients, diagnostics, lifecycle management, message builders and publishers, and the models record. Imports evader_py, which the companion image puts on PYTHONPATH (/opt/evader-py/src). evader_py is not a rosdep package.</description>
+  <maintainer email="noreply@example.com">EvaderSim</maintainer>
+  <license>Proprietary</license>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>lifecycle_msgs</exec_depend>
+  <exec_depend>mavros_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>tf2_ros_py</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>evader_interfaces</exec_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

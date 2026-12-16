@@ -12,11 +12,16 @@ pytest.importorskip("rclpy")
 import rclpy
 
 from evader_guidance.goal_server_base import (
+    GoalOutcome,
+    GoalStopReason,
+    admission_error,
+    finish_action,
+)
+from evader_guidance.goal_server_base import (
     GoalServerBase as _Base,
 )
-from evader_guidance.goal_server_base import Outcome, Stop, admission_error, finish_action
-from evader_guidance.mavros_core import battery_is_low
 from evader_guidance.uav_goal_server import UavGoalServer, land_on_exit
+from evader_ros.mavros import battery_is_low
 
 
 class _Flags:
@@ -26,33 +31,27 @@ class _Flags:
         self,
         *,
         latch: bool = False,
-        land: bool = False,
-        battery: str | None = None,
+        low_power: bool = False,
         lost: str | None = None,
     ) -> None:
         self._latch = latch
-        self._land = land
-        self._battery = battery
+        self._low_power = low_power
         self._lost = lost
 
     def operator_latch(self) -> bool:
         """Operator latch hook."""
         return self._latch
 
-    def is_land_requested(self) -> bool:
-        """Land-request hook."""
-        return self._land
-
-    def battery_which(self) -> str | None:
-        """Battery hook."""
-        return self._battery
+    def is_low_power_requested(self) -> bool:
+        """Low-power hook."""
+        return self._low_power
 
     def vehicle_lost(self) -> str | None:
         """Vehicle-loss hook."""
         return self._lost
 
 
-def _first(flags: _Flags, *, cancel: bool, server: type = UavGoalServer) -> Stop | None:
+def _first(flags: _Flags, *, cancel: bool, server: type = UavGoalServer) -> GoalStopReason | None:
     goal = SimpleNamespace(is_cancel_requested=cancel)
     for guard in server.stop_guards(flags):
         stop = guard(goal)
@@ -93,42 +92,29 @@ class AdmissionTest(unittest.TestCase):
 
 
 class StopGuardTest(unittest.TestCase):
-    """Guard order: operator latch, cancel, land request, battery, mode loss."""
+    """Guard order, the same on both servers: operator latch, cancel, low power, mode loss."""
 
     def test_operator_latch_beats_every_later_guard(self) -> None:
-        """Cancel, land, battery, and mode loss are all set. The latch is still the stop."""
-        self.assertEqual(
-            _first(
-                _Flags(latch=True, land=True, battery="uav", lost="quad left GUIDED or disarmed"),
-                cancel=True,
-            ),
-            Stop(Outcome.PREEMPT, "operator latch"),
-        )
+        """Cancel, low power, and mode loss are all set. The latch is still the stop."""
+        for server in (UavGoalServer, _Base):
+            self.assertEqual(
+                _first(
+                    _Flags(latch=True, low_power=True, lost="quad left GUIDED or disarmed"),
+                    cancel=True,
+                    server=server,
+                ),
+                GoalStopReason(GoalOutcome.PREEMPT, "operator latch"),
+            )
 
-    def test_cancel_beats_land_and_land_beats_battery(self) -> None:
-        """A cancel is not a land abort. A land request is reported before the battery."""
+    def test_cancel_beats_low_power_and_low_power_beats_mode_loss(self) -> None:
+        """A cancel is not a low-power abort. Low power is reported before mode loss."""
         self.assertEqual(
-            _first(_Flags(land=True, battery="uav", lost="ugv disarmed"), cancel=True),
-            Stop(Outcome.CANCEL, "canceled"),
+            _first(_Flags(low_power=True, lost="ugv disarmed"), cancel=True),
+            GoalStopReason(GoalOutcome.CANCEL, "canceled"),
         )
         self.assertEqual(
-            _first(_Flags(land=True, battery="uav"), cancel=False),
-            Stop(Outcome.ABORT, "land requested"),
-        )
-
-    def test_rover_has_no_land_guard(self) -> None:
-        """The shared guards carry no land request. Only the quad server adds it."""
-        self.assertIsNone(_first(_Flags(land=True), cancel=False, server=_Base))
-        self.assertEqual(
-            _first(_Flags(land=True, battery="uav"), cancel=False, server=_Base),
-            Stop(Outcome.ABORT, "battery low: uav"),
-        )
-
-    def test_battery_beats_mode_loss(self) -> None:
-        """Battery is reported before mode loss."""
-        self.assertEqual(
-            _first(_Flags(battery="both", lost="ugv disarmed"), cancel=False),
-            Stop(Outcome.ABORT, "battery low: both"),
+            _first(_Flags(low_power=True, lost="ugv disarmed"), cancel=False),
+            GoalStopReason(GoalOutcome.ABORT, "low power"),
         )
 
 
@@ -176,7 +162,7 @@ class FinishActionTest(unittest.TestCase):
         """A late cancel request does not relabel an operator-latch preempt."""
         goal = _Goal(cancel=True)
         result = _Result()
-        finish_action(goal, result, Outcome.PREEMPT, "operator latch")
+        finish_action(goal, result, GoalOutcome.PREEMPT, "operator latch")
         self.assertEqual(goal.terminal, "abort")
         self.assertFalse(result.success)
         self.assertEqual(result.message, "operator latch")
@@ -184,11 +170,11 @@ class FinishActionTest(unittest.TestCase):
     def test_cancel_and_success(self) -> None:
         """Cancel and success each call their own handle method."""
         canceled = _Goal(cancel=True)
-        finish_action(canceled, _Result(), Outcome.CANCEL, "canceled")
+        finish_action(canceled, _Result(), GoalOutcome.CANCEL, "canceled")
         self.assertEqual(canceled.terminal, "canceled")
         succeeded = _Goal(cancel=False)
         result = _Result()
-        finish_action(succeeded, result, Outcome.SUCCESS, "complete")
+        finish_action(succeeded, result, GoalOutcome.SUCCESS, "complete")
         self.assertEqual(succeeded.terminal, "succeed")
         self.assertTrue(result.success)
 
@@ -204,9 +190,8 @@ class BatteryAndLandTest(unittest.TestCase):
         self.assertFalse(battery_is_low(0.2, 0.2))
 
     def test_land_on_exit(self) -> None:
-        """Land only for a battery failsafe or an explicit land request, and only in GUIDED."""
+        """Land only for a low-power request, and only armed in GUIDED."""
         self.assertFalse(land_on_exit("complete", True, "GUIDED"))
-        self.assertTrue(land_on_exit("battery low: uav", True, "GUIDED"))
-        self.assertTrue(land_on_exit("land requested", True, "GUIDED"))
-        self.assertFalse(land_on_exit("battery low: uav", False, "GUIDED"))
-        self.assertFalse(land_on_exit("battery low: uav", True, "LOITER"))
+        self.assertTrue(land_on_exit("low power", True, "GUIDED"))
+        self.assertFalse(land_on_exit("low power", False, "GUIDED"))
+        self.assertFalse(land_on_exit("low power", True, "LOITER"))

@@ -23,10 +23,10 @@ import collections
 
 import numpy as np
 import rclpy
+from evader_description.client import Ros2ModelParamClient
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.subscription import Subscription
 from rclpy.time import Time
@@ -35,13 +35,11 @@ from sensor_msgs.msg import CameraInfo, Image
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from evader_interfaces.msg import BeaconObservation, RoverReprojection, TrackStatus
-from evader_msg_io.urdf_config import beacon_params_from_urdf, installed_urdf_text
-from evader_perception.beacon_detector import optional_parameter
 from evader_py.estimation.beacon_detector import quat_to_matrix
-from evader_py.estimation.defaults import SIM_LED_RADIUS_M, BoreCamera
+from evader_py.estimation.defaults import BoreCamera
 from evader_py.estimation.reprojection import FrameReprojection, draw_bore_semantic
-from evader_py.estimation.rover_config import resolve_rover
 from evader_py.perception.model import BeaconParams, CameraModel, CameraParams
+from evader_ros.models import ModelRecord
 
 TRACK_NAMES = {
     TrackStatus.ACQUIRING: "ACQUIRING",
@@ -82,44 +80,15 @@ class BoreDebugView(Node):
         self.declare_parameter("image_topic", "/uav/bore_ir/image_raw")
         self.declare_parameter("camera_info_topic", "/uav/bore_ir/camera_info")
         self.declare_parameter("map_frame", "map")
-        # LED disk radius. Same value as the disk radius in
-        # evader_description/urdf/rover.urdf.xacro (a sim stand-in, not a measured lamp).
-        self.declare_parameter("led_radius_m", SIM_LED_RADIUS_M)
         # How long a frame waits for the estimator's reprojection before it is drawn without it.
         self.declare_parameter("wait_s", 0.3)
-        # The same rover as the estimator: registry name and optional overrides.
-        self.declare_parameter("rover_model", Parameter.Type.STRING)
-        self.declare_parameter("led_layout_m", Parameter.Type.DOUBLE_ARRAY)
-        self.declare_parameter("beacon_height_m", Parameter.Type.DOUBLE)
+        # The beacon's LEDs (layout and disk radius) from the description node.
+        self.beacon: BeaconParams | None = None
+        self.layout: np.ndarray | None = None
+        self.led_radius_m = 0.0
         p = lambda n: self.get_parameter(n).value  # noqa: E731
-        urdf_text = installed_urdf_text(p("rover_model"))
-        led_override = optional_parameter(self, "led_layout_m")
-        rover = resolve_rover(
-            p("rover_model"),
-            description=urdf_text,
-            led_layout_m=led_override,
-            beacon_height_m=optional_parameter(self, "beacon_height_m"),
-        )
-        if urdf_text is not None:
-            self.beacon, urdf_height = beacon_params_from_urdf(
-                urdf_text,
-                led_layout_override=list(led_override) if led_override is not None else None,
-            )
-            self.beacon_height = (
-                float(optional_parameter(self, "beacon_height_m"))
-                if optional_parameter(self, "beacon_height_m") is not None
-                else urdf_height
-            )
-        else:
-            self.beacon = BeaconParams(
-                leds_beacon_m=tuple(tuple(float(v) for v in row) for row in rover.led_layout_body),
-                led_radius_m=float(p("led_radius_m")),
-            )
-            self.beacon_height = rover.beacon_height_m
-        self.layout = self.beacon.points
         self.image_topic = p("image_topic")
         self.map = p("map_frame")
-        self.led_radius_m = float(p("led_radius_m"))
         self.wait_ns = int(float(p("wait_s")) * 1e9)
         self.reproduction_pub = self.create_publisher(Image, "/uav/bore_ir/reproduction", 2)
         self.residual_pub = self.create_publisher(Image, "/_debug/bore_ir/residual", 2)
@@ -133,6 +102,9 @@ class BoreDebugView(Node):
             RoverReprojection, "/ugv/ugv_estimator/reprojection", self.on_reprojection, 10
         )
         self.create_subscription(TrackStatus, "/ugv/track_status", self.on_status, 10)
+        self.record = ModelRecord(self)
+        self.models = Ros2ModelParamClient(self)
+        self.models.on_update("beacon", self.on_beacon)
         self.geometry = None
         self.track = "NO TRACK"
         self.image_sub: Subscription | None = None
@@ -158,6 +130,13 @@ class BoreDebugView(Node):
             self.image_sub = None
             self.images.clear()
             self.get_logger().info("semantic image not watched: stopped")
+
+    def on_beacon(self, text: str) -> None:
+        """Draw these LEDs from now on."""
+        self.beacon = BeaconParams.from_json(text)
+        self.record.record("beacon", self.beacon)
+        self.layout = self.beacon.points
+        self.led_radius_m = self.beacon.led_radius_m
 
     def on_info(self, msg: CameraInfo) -> None:
         """Intrinsics, distortion and image size for the reproduction."""
@@ -218,7 +197,7 @@ class BoreDebugView(Node):
 
     def reproduce(self, msg: RoverReprojection, raw_msg: Image | None = None) -> None:
         """Publish the CameraModel reproduction (and optional residual) at the post-update 3D pose."""
-        if self.cam_model is None:
+        if self.cam_model is None or self.layout is None:
             return
         try:
             cam = self.tf.lookup_transform(
@@ -268,7 +247,7 @@ class BoreDebugView(Node):
     def draw_semantic(self, key: tuple[int, int]) -> None:
         """Publish one semantic frame and forget it."""
         msg = self.images.pop(key)
-        if self.geometry is None:
+        if self.geometry is None or self.beacon is None:
             return
         gray = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.height, msg.step)[:, : msg.width]
         obs = self.observations.get(key)

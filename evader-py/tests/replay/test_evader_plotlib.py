@@ -6,15 +6,18 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-import matplotlib
+import numpy as np
+import pytest
+
+from evader_py.replay import ReplayStore, RunMeta, Scenario
+
+matplotlib = pytest.importorskip("matplotlib", exc_type=ImportError)
 
 matplotlib.use("Agg")
 
-import matplotlib.pyplot as plt
-import numpy as np
+import matplotlib.pyplot as plt  # noqa: E402
 
-from evader_py.replay import ReplayStore, RunMeta, Scenario
-from evader_py.replay import evader_plotlib as eplt
+from evader_py.replay import evader_plotlib as eplt  # noqa: E402
 
 
 def _stage_synthetic_run(tmp_path: Path) -> tuple[Path, Path]:

@@ -150,18 +150,20 @@ def mounts(context: LaunchContext) -> list:
 
 
 def rover_model(context: LaunchContext) -> str:
-    """The rover_model argument, else the estimator's rover_model in the config yaml, else ""."""
+    """The rover_model argument, else the description node's robot in the config yaml, else ""."""
     arg = context.launch_configurations["rover_model"]
     if arg:
         return arg
     path = _companion_yaml()
     with path.open() as f:
         cfg = yaml.safe_load(f) or {}
-    node = cfg.get("/ugv/ugv_estimator") or {}
-    return str((node.get("ros__parameters") or {}).get("rover_model") or "")
+    node = cfg.get("/ugv/description") or {}
+    return str((node.get("ros__parameters") or {}).get("robot") or "")
 
 
-def description_nodes(context: LaunchContext, model: str, namespace: str) -> list:
+def description_nodes(
+    context: LaunchContext, model: str, namespace: str, urdf_topic: str = "robot_description"
+) -> list:
     """robot_state_publisher on /<ns>/robot_description (TF frames <ns>/*) + joint states.
 
     The URDF is the file Gazebo spawns (evader_description). Joint states are all zero:
@@ -188,6 +190,7 @@ def description_nodes(context: LaunchContext, model: str, namespace: str) -> lis
                 params,
                 {"robot_description": path.read_text(), "frame_prefix": f"{namespace}/"},
             ],
+            remappings=[("robot_description", urdf_topic)],
         ),
         field_node(
             package="joint_state_publisher",
@@ -200,13 +203,40 @@ def description_nodes(context: LaunchContext, model: str, namespace: str) -> lis
 
 
 def rover_description(context: LaunchContext) -> list:
-    """The rover's URDF on /ugv/robot_description; the estimator's map -> ugv/base_link places it."""
-    return description_nodes(context, rover_model(context), "ugv")
+    """robot_state_publisher + joint_state_publisher for the rover.
+
+    ``/ugv/description`` (hosted on ``ugv_goal_server``'s executor) publishes the URDF on
+    ``/ugv/robot_description`` and the rover/beacon models on ``/ugv/description/models``;
+    robot_state_publisher's copy is moved aside.
+    """
+    model = rover_model(context)
+    if not model:
+        return description_nodes(context, model, "ugv")
+    return description_nodes(context, model, "ugv", "robot_state_publisher/robot_description")
+
+
+def description_node(robot: str, *, respawn: bool = True) -> Node:
+    """/ugv/description: builds the robot's xacro and serves the model assets."""
+    return field_node(
+        package="evader_description",
+        executable="description_node",
+        name="description",
+        namespace="ugv",
+        respawn=respawn,
+        parameters=[{"robot": robot}],
+    )
 
 
 def quad_description(context: LaunchContext) -> list:
-    """The quad's URDF on /uav/robot_description; mavros' map -> uav/base_link places it."""
-    return description_nodes(context, context.launch_configurations["quad_model"], "uav")
+    """robot_state_publisher + joint_state_publisher for the quad.
+
+    ``/uav/description`` (hosted on ``uav_goal_server``'s executor) publishes the URDF on
+    ``/uav/robot_description`` and the camera model on ``/uav/description/models``.
+    """
+    model = context.launch_configurations["quad_model"]
+    if not model:
+        return description_nodes(context, model, "uav")
+    return description_nodes(context, model, "uav", "robot_state_publisher/robot_description")
 
 
 # RGB streams stay live for the operator. The sim model poses are Foxglove-only. The
@@ -386,22 +416,15 @@ def generate_launch_description() -> LaunchDescription:
         ]
 
     def rover_view_nodes(context: LaunchContext) -> list:
-        """Beacon detector and rover estimator. A non-empty rover_model argument replaces the yaml's."""
-        rover = context.launch_configurations["rover_model"]
-        node_params: list = [params]
-        if rover:
-            node_params.append({"rover_model": rover})
+        """Beacon detector and rover estimator."""
         return [
-            slot_node("beacon_detector", node_params),
-            slot_node("ugv_estimator", node_params),
+            slot_node("beacon_detector", [params]),
+            slot_node("ugv_estimator", [params]),
         ]
 
     def debug_view(context: LaunchContext) -> list:
         """Developer views: the IR reproduction and semantic image, the /_debug views, Foxglove."""
-        rover = context.launch_configurations["rover_model"]
         node_params: list = [params]
-        if rover:
-            node_params.append({"rover_model": rover})
         if context.launch_configurations["debug"] != "true":
             return []
         out: list = [
@@ -444,15 +467,15 @@ def generate_launch_description() -> LaunchDescription:
             )
         return out
 
-    def guidance_nodes(_context: LaunchContext) -> list:
-        """Quad and rover goal servers."""
+    def guidance_nodes(context: LaunchContext) -> list:
+        """Quad and rover goal servers (each hosts its vehicle's DescriptionNode)."""
         return [
             field_node(
                 package="evader_guidance",
                 executable="uav_goal_server",
                 name="goal_server",
                 namespace="uav",
-                parameters=[params],
+                parameters=[params, {"robot": context.launch_configurations["quad_model"]}],
                 hold=False,
                 # shutdown_land waits for disarm while the process is still up.
                 sigterm_timeout=_HOLD_TIMEOUT,
@@ -462,7 +485,7 @@ def generate_launch_description() -> LaunchDescription:
                 executable="ugv_goal_server",
                 name="goal_server",
                 namespace="ugv",
-                parameters=[params],
+                parameters=[params, {"robot": rover_model(context)}],
                 hold=False,
             ),
         ]

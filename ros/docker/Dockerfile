@@ -97,6 +97,23 @@ RUN chmod -R a+rX /ws/src \
        && colcon build --merge-install --symlink-install --install-base /opt/evader \
               --cmake-args -DCMAKE_BUILD_TYPE=Release
 
+# The image is not built unless the test suite passes. /test has the repository's
+# layout (pytest.ini, conftest.py, and links to this image's evader-py, evadersim-py and
+# ros/src), so bare pytest collects what it collects in any ROS container. Discovery
+# stays on localhost. test_compose_service_invariants reads sim/compose.yaml, which is
+# not in the image; the host run covers it.
+COPY pytest.ini conftest.py /test/
+RUN mkdir -p /test/ros \
+ && ln -s /src/evader-py /src/evadersim-py /test/ \
+ && ln -s /ws/src /test/ros/src \
+ && . /opt/evader/setup.sh \
+ && cd /test \
+ && ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST PYTHONDONTWRITEBYTECODE=1 \
+    python3 -m pytest -p no:cacheprovider \
+      --ignore=evader-py/tests/replay/test_evader_plotlib.py \
+      -k 'not test_compose_service_invariants' \
+ && rm -rf /test
+
 # Host uid and gid, from the sim build. Unset stays root, which is the field image.
 ARG USERNAME=root
 ARG USER_UID=0

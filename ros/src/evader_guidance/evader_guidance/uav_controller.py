@@ -21,11 +21,11 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 
 from evader_guidance.goal_server_base import Step
-from evader_guidance.mavros_core import UavMavrosClient
 from evader_interfaces.action import FollowRover, HoverAt
 from evader_interfaces.msg import FlightPhase
-from evader_msg_io import rover_estimate_from_odom, yaw_of
 from evader_py.guidance.spectate import FollowGains, QuadState, SpectatorController
+from evader_ros.mavros import UavMavrosClient
+from evader_ros.msg_io import rover_estimate_from_odom, yaw_of
 
 TAKEOFF_CLEARANCE_M = 1.0  # follow takeoff only leaves the ground; the follow command climbs
 _FOLLOW_DEFAULTS: dict[str, float | list[float]] = {
@@ -183,7 +183,7 @@ class HoverController(Ros2UavControllerBase):
         """Send pose setpoint, transition GOTO -> HOLD inside arrive_radius_m, and check hold_s."""
         dist = self.distance_m()
         radius = float(self._node.get_parameter("arrive_radius_m").value)
-        if self._phase == "GOTO" and dist < radius:
+        if self._phase == "GOTO" and dist <= radius:
             self._phase = "HOLD"
             self._phase_t0 = self._now_s()
             self._log_phase("HOLD")

@@ -19,17 +19,17 @@ COPY ros/src/evader_guidance /ws/src/evader_guidance
 COPY ros/src/evader_estimation /ws/src/evader_estimation
 COPY ros/src/evader_perception /ws/src/evader_perception
 COPY ros/src/evader_operator /ws/src/evader_operator
-COPY ros/src/evader_interfaces /ws/src/evader_interfaces
+COPY ros/src/evader_ros /ws/src/evader_ros
 RUN chmod -R a+rX /src /ws/src \
  && python3 -m venv /opt/.venv \
  && /opt/.venv/bin/pip install --no-cache-dir \
-      -e "/src/evader-py[analyze]" \
+      -e /src/evader-py \
       -e /src/evadersim-py \
       -e /ws/src/evader_guidance \
       -e /ws/src/evader_estimation \
       -e /ws/src/evader_perception \
       -e /ws/src/evader_operator \
-      -e /ws/src/evader_interfaces
+      -e /ws/src/evader_ros
 
 ENV VIRTUAL_ENV=/opt/.venv \
     PATH="/opt/.venv/bin:${PATH}" \
@@ -49,5 +49,5 @@ RUN apt-get update \
         texlive-xetex \
  && rm -rf /var/lib/apt/lists/*
 
-RUN /opt/.venv/bin/pip install --no-cache-dir "notebook==7.6.6" "ipykernel==7.4.0"
+RUN /opt/.venv/bin/pip install --no-cache-dir -e '/src/evader-py[plot]' "notebook==7.6.6" "ipykernel==7.4.0"
 ENTRYPOINT []

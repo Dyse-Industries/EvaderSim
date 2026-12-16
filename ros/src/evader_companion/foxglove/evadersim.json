@@ -2,9 +2,9 @@
   "configById": {
     "3D!eiycmz": {
       "cameraState": {
-        "distance": 4.518710819849268,
+        "distance": 5.006881794846798,
         "perspective": true,
-        "phi": 73.70448900306775,
+        "phi": 73.70448900306793,
         "target": [
           0,
           0,
@@ -210,7 +210,7 @@
           "layerId": "foxglove.Grid",
           "size": 50,
           "divisions": 10,
-          "color": "#7fffe6",
+          "color": "#009dffff",
           "position": [
             0,
             0,
@@ -558,9 +558,9 @@
     },
     "3D!x0s39h": {
       "cameraState": {
-        "distance": 55.79019635025037,
+        "distance": 43.16939043520435,
         "perspective": true,
-        "phi": 66.8502255669639,
+        "phi": 66.85022556696426,
         "target": [
           0,
           0,
@@ -738,13 +738,14 @@
           }
         },
         "/_debug/ugv/odom": {
-          "visible": false
+          "visible": true,
+          "trail": "line"
         },
         "/_debug/beacon/odom": {
           "visible": true
         },
         "/ugv/odom": {
-          "visible": true,
+          "visible": false,
           "type": "axis",
           "axisScale": 3,
           "showCovariance": true,
@@ -759,7 +760,7 @@
           "layerId": "foxglove.Grid",
           "size": 50,
           "divisions": 10,
-          "color": "#7fffe6",
+          "color": "#009dffff",
           "position": [
             0,
             0,
@@ -832,7 +833,20 @@
       "topicToRender": "/diagnostics",
       "foxglovePanelTitle": "Status",
       "minLevel": 0,
-      "pinnedIds": [],
+      "pinnedIds": [
+        "|uas:///uas2|/ugv/ugv_estimator: track|",
+        "|uas:///uas2|/ugv/goal_server: goal|",
+        "|uas:///uas2|/ugv/ugv_estimator: obs|",
+        "|uas:///uas2|/ugv/ugv_estimator: tf|",
+        "|uas:///uas2|/ugv/ugv_estimator: command|",
+        "|uas:///uas1|/uav/goal_server: goal|",
+        "|uas:///uas1|/uav/mavros: System|",
+        "|uas:///uas2|/ugv/mavros: System|",
+        "|uas:///uas2|/ugv/mavros: Battery|",
+        "|uas:///uas1|/uav/mavros: Battery|",
+        "|uas:///uas1|/uav/mavros: Heartbeat|",
+        "|uas:///uas2|/ugv/mavros: Heartbeat|"
+      ],
       "hardwareIdFilter": "",
       "sortByLevel": true,
       "secondsUntilStale": 5
@@ -1052,11 +1066,11 @@
           "splitPercentage": 54.73372781065089
         },
         "direction": "row",
-        "splitPercentage": 66.55555555555556
+        "splitPercentage": 71.16022915263991
       },
       "second": "DiagnosticSummary!3io8tyt",
       "direction": "row",
-      "splitPercentage": 80.94444867087017
+      "splitPercentage": 80.06744547328415
     },
     "second": {
       "first": {

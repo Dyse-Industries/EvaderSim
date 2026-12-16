@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
-from typing import Any
+from dataclasses import dataclass
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from evader_py.json_params import JsonParams
+
 
 @dataclass(frozen=True)
-class BeaconParams:
+class BeaconParams(JsonParams):
     """Active NIR LED constellation in the rover's beacon frame (N x 3, meters).
 
     The default is the ``evadersim_rover`` URDF layout (``led_0`` .. ``led_3`` on ``base_link``).
@@ -32,7 +33,7 @@ class BeaconParams:
 
 
 @dataclass(frozen=True)
-class CameraParams:
+class CameraParams(JsonParams):
     """Pinhole camera intrinsics (covers both BoreCamera and ForwardIrCamera)."""
 
     width_px: int = 640
@@ -42,12 +43,6 @@ class CameraParams:
     cx: float = 320.0
     cy: float = 240.0
     min_depth_m: float = 0.2
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> CameraParams:
-        """Load known fields from a dict, ignoring extra keys."""
-        valid = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in data.items() if k in valid})
 
 
 @dataclass(frozen=True)

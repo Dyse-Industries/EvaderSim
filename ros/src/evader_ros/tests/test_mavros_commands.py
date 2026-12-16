@@ -10,7 +10,7 @@ import pytest
 
 pytest.importorskip("rclpy")
 
-from evader_guidance.mavros_core import UavMavrosClient, VehicleMavrosClient
+from evader_ros.mavros import UavMavrosClient, VehicleMavrosClient
 
 
 def _client() -> VehicleMavrosClient:

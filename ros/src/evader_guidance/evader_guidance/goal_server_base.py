@@ -16,46 +16,22 @@ from enum import Enum
 from typing import Any
 
 import rclpy
-from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+from diagnostic_msgs.msg import DiagnosticStatus
+from rcl_interfaces.msg import FloatingPointRange, ParameterDescriptor
 from rclpy.action import GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.duration import Duration
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.parameter import Parameter
 from std_msgs.msg import Bool
+from std_srvs.srv import Trigger
 
-from evader_guidance.mavros_core import VehicleMavrosClient
-
-_LATCH_QOS = QoSProfile(
-    history=HistoryPolicy.KEEP_LAST,
-    depth=1,
-    reliability=ReliabilityPolicy.RELIABLE,
-    durability=DurabilityPolicy.TRANSIENT_LOCAL,
-)
-
-# mavros_node sets the UAS url to /uas{tgt_system} and the diagnostic hardware
-# id to uas:// plus that url. The quad is system 1, the rover is system 2
-# (config/mavros/uav.yaml, ugv.yaml).
-_UAS_HARDWARE_ID = {"uav": "uas:///uas1", "ugv": "uas:///uas2"}
+from evader_ros.diagnostics import DiagnosticsPublisher
+from evader_ros.mavros import BatteryMonitor, battery_is_low
+from evader_ros.qos import LATCHED
 
 
-def diagnostic_hardware_id(namespace: str, node_name: str = "") -> str:
-    """MAVROS UAS hardware id for this vehicle. ``none`` when it is not one."""
-    vehicle = namespace.strip("/").split("/")[0]
-    if vehicle in _UAS_HARDWARE_ID:
-        return _UAS_HARDWARE_ID[vehicle]
-    for key, hwid in _UAS_HARDWARE_ID.items():
-        if node_name == key or node_name.startswith(f"{key}_"):
-            return hwid
-    return "none"
-
-
-def diagnostic_status_name(fqn: str, task: str) -> str:
-    """``diagnostic_updater`` status name: ``<fully qualified node>: <task>``."""
-    return f"{fqn}: {task}"
-
-
-class Outcome(Enum):
+class GoalOutcome(Enum):
     """How a goal ended."""
 
     SUCCESS = "success"
@@ -65,11 +41,20 @@ class Outcome(Enum):
 
 
 @dataclass(frozen=True)
-class Stop:
+class GoalStopReason:
     """Why a goal is leaving its current stage."""
 
-    outcome: Outcome
+    outcome: GoalOutcome
     reason: str
+
+
+@dataclass
+class Step:
+    """One run-loop sample."""
+
+    done: bool = False
+    phase: str = ""
+    distance_m: float = math.nan
 
 
 def admission_error(*, latch: bool, busy: bool, valid: bool, why: str) -> str | None:
@@ -87,70 +72,116 @@ def admission_error(*, latch: bool, busy: bool, valid: bool, why: str) -> str | 
     return None
 
 
-def finish_action(goal: Any, result: Any, outcome: Outcome, reason: str) -> Any:
+def finish_action(goal: Any, result: Any, outcome: GoalOutcome, reason: str) -> Any:
     """Write the result and move the goal handle to the matching terminal state.
 
     The outcome decides the transition. A cancel that arrives during teardown
     does not turn a preempt or an abort into ``canceled``.
     """
-    result.success = outcome is Outcome.SUCCESS
+    result.success = outcome is GoalOutcome.SUCCESS
     result.message = reason
     if rclpy.ok():
-        method = {Outcome.SUCCESS: "succeed", Outcome.CANCEL: "canceled"}.get(outcome, "abort")
+        method = {GoalOutcome.SUCCESS: "succeed", GoalOutcome.CANCEL: "canceled"}.get(
+            outcome, "abort"
+        )
         getattr(goal, method)()
     return result
 
 
-@dataclass
-class Step:
-    """One run-loop sample."""
+def every(
+    period_s: float, now_s: Callable[[], float], action: Callable[[], None]
+) -> Callable[[], None]:
+    """``action``, at most once per ``period_s`` on ``now_s``."""
+    next_s = -math.inf
 
-    done: bool = False
-    phase: str = ""
-    distance_m: float = math.nan
+    def tick() -> None:
+        nonlocal next_s
+        now = now_s()
+        if now >= next_s:
+            action()
+            next_s = now + period_s
+
+    return tick
 
 
 class GoalServerBase(Node):
-    """Operator latch, one active goal, and the run loop. Vehicle work is in the hooks."""
+    """Operator latch, one active goal, and the run loop. Vehicle work is in the hooks.
 
-    def __init__(self, node_name: str, latch_topic: str) -> None:
-        """Subscribe to this vehicle's operator control latch.
+    A subclass sets ``battery`` (its own vehicle's) in its constructor. While that battery
+    is under ``battery_low_fraction``, the health tick calls the other vehicle's
+    ``low_power`` service and then this server's own. ``~/low_power`` aborts the running
+    goal, or runs the ``low_power`` hook when idle; a held operator latch refuses it.
+    """
 
-        Only the operator asserts it. The latch defaults to clear.
+    battery: BatteryMonitor
+
+    def __init__(self, node_name: str, latch_topic: str, peer_low_power: str) -> None:
+        """Subscribe to this vehicle's operator control latch and serve ``~/low_power``.
+
+        Only the operator asserts the latch. It defaults to clear. ``peer_low_power`` is the
+        other vehicle's ``low_power`` service.
         """
         super().__init__(node_name)
         self._lock = threading.Lock()
         self._busy = False
         self._goal_name = ""
         self._latch = False
-        self._batteries: list[tuple[str, VehicleMavrosClient]] = []
+        self._low_power_requested = False
         self.callback_group = ReentrantCallbackGroup()
         # Entities that omit a group join this one, so they are not stuck behind
         # the execute callback on the node's mutually exclusive default.
         self._default_callback_group = self.callback_group
         self.create_subscription(
-            Bool,
-            latch_topic,
-            self._on_latch,
-            _LATCH_QOS,
-            callback_group=self.callback_group,
+            Bool, latch_topic, self._on_latch, LATCHED, callback_group=self.callback_group
         )
-        self._diag_pub = self.create_publisher(DiagnosticArray, "/diagnostics", 10)
+        # Required, in [0, 1]. Reading it unset raises ParameterUninitializedException, so a
+        # missing value stops the node here at startup.
+        self.declare_parameter(
+            "battery_low_fraction",
+            Parameter.Type.DOUBLE,
+            ParameterDescriptor(
+                floating_point_range=[FloatingPointRange(from_value=0.0, to_value=1.0)]
+            ),
+        )
+        self.get_parameter("battery_low_fraction")
+        self._peer_low_power = self.create_client(
+            Trigger, peer_low_power, callback_group=self.callback_group
+        )
+        self.create_service(
+            Trigger, "~/low_power", self._on_low_power, callback_group=self.callback_group
+        )
+        self._diagnostics = DiagnosticsPublisher(self)
         self._health_timer = self.create_timer(
             1.0, self._on_health_timer, callback_group=self.callback_group
         )
         self.get_logger().info(f"operator latch {latch_topic}")
 
+    # Hooks. The defaults do nothing.
+
     def on_health_tick(self) -> None:
-        """One-second hook. The quad server lands here when the battery is low and no goal is running."""
+        """Runs once a second before the diagnostics publish."""
+
+    def on_admit(self) -> None:
+        """Runs once a goal is accepted."""
+
+    def on_latch_changed(self, held: bool) -> None:
+        """Runs after the operator latch changes."""
+
+    def vehicle_lost(self) -> str | None:
+        """Reason the vehicle left the mode this goal requires, or None."""
+        return None
 
     def vehicle_connected(self) -> bool:
-        """This vehicle's MAVROS link. Subclasses override."""
+        """This vehicle's MAVROS link."""
         return False
 
     def goal_phase(self) -> str:
         """Current goal phase, or idle when no phase is active."""
         return "idle"
+
+    def step_period_s(self) -> float:
+        """Run-loop period."""
+        return 0.05
 
     def health_status(self) -> tuple[bytes, str, dict[str, object]]:
         """Level, message, and values for this server's ``/diagnostics`` status.
@@ -165,9 +196,8 @@ class GoalServerBase(Node):
             "goal_phase": self.goal_phase(),
             "latch": self.operator_latch(),
         }
-        battery = self.battery_which()
-        if battery:
-            return DiagnosticStatus.ERROR, f"battery low: {battery}", values
+        if self.battery_low():
+            return DiagnosticStatus.ERROR, "battery low", values
         if busy and not self.vehicle_connected():
             return DiagnosticStatus.ERROR, "mavros disconnected", values
         if self.operator_latch():
@@ -176,46 +206,33 @@ class GoalServerBase(Node):
             return DiagnosticStatus.OK, "goal running", values
         return DiagnosticStatus.OK, "idle", values
 
-    def destroy_node(self) -> bool:
-        """Stop the health timer, then destroy the node."""
-        timer = self._health_timer
-        self._health_timer = None
-        if timer is not None:
-            timer.cancel()
-        return super().destroy_node()
+    def low_power(self, res: Trigger.Response) -> Trigger.Response:
+        """Low-power response with no goal running. The default does nothing."""
+        res.success, res.message = True, "idle"
+        return res
 
-    def _on_health_timer(self) -> None:
-        if not rclpy.ok():
-            return
-        try:
-            self.on_health_tick()
-            self._publish_diagnostics()
-        except RuntimeError as exc:
-            # A tick that overlaps destroy_node uses an entity whose destruction
-            # was already requested. That is shutdown, not a health failure.
-            if "destruction was requested" not in str(exc):
-                raise
+    # Battery and low power.
 
-    def _publish_diagnostics(self) -> None:
-        level, message, values = self.health_status()
-        status = DiagnosticStatus()
-        # These constants are one-byte values. int() rejects them.
-        status.level = level if isinstance(level, (bytes, bytearray)) else bytes([int(level)])
-        status.name = diagnostic_status_name(self.get_fully_qualified_name(), "goal")
-        status.message = message
-        status.hardware_id = diagnostic_hardware_id(self.get_namespace(), self.get_name())
-        status.values = [KeyValue(key=str(key), value=str(value)) for key, value in values.items()]
-        array = DiagnosticArray()
-        array.header.stamp = self.get_clock().now().to_msg()
-        array.status = [status]
-        self._diag_pub.publish(array)
+    def battery_low(self) -> bool:
+        """This vehicle's battery is under ``battery_low_fraction``. Unknown is not low."""
+        pct = self.battery.percentage()
+        limit = float(self.get_parameter("battery_low_fraction").value)
+        return pct is not None and battery_is_low(pct, limit)
 
-    def on_admit(self) -> None:
-        """Called once a goal is accepted. The UGV server cancels a pending disarm here."""
+    def is_low_power_requested(self) -> bool:
+        """True after ``~/low_power`` asked the running goal to stop."""
+        with self._lock:
+            return self._low_power_requested
 
-    def vehicle_lost(self) -> str | None:
-        """Reason the vehicle left the mode this goal requires, or None."""
-        return None
+    def request_low_power(self) -> bool:
+        """Ask the running goal to stop for low power. False when the slot is free."""
+        with self._lock:
+            if not self._busy:
+                return False
+            self._low_power_requested = True
+            return True
+
+    # Slot and latch.
 
     def operator_latch(self) -> bool:
         """True while the operator holds this vehicle's control latch."""
@@ -237,6 +254,7 @@ class GoalServerBase(Node):
         with self._lock:
             self._busy = False
             self._goal_name = ""
+            self._low_power_requested = False
 
     def respond(self, valid: bool, why: str = "", goal: str = "") -> GoalResponse:
         """Accept one goal, or reject it. An accept claims the single slot.
@@ -259,20 +277,30 @@ class GoalServerBase(Node):
         self.on_admit()
         return GoalResponse.ACCEPT
 
-    def stop_guards(self) -> list[Callable[[object], Stop | None]]:
+    # Stop guards and the run loop.
+
+    def stop_guards(self) -> list[Callable[[object], GoalStopReason | None]]:
         """Priority-ordered stop checks. Earlier entries win. Subclasses extend the list."""
         return [
-            lambda _: Stop(Outcome.PREEMPT, "operator latch") if self.operator_latch() else None,
-            lambda goal: Stop(Outcome.CANCEL, "canceled") if goal.is_cancel_requested else None,
             lambda _: (
-                Stop(Outcome.ABORT, f"battery low: {which}")
-                if (which := self.battery_which())
+                GoalStopReason(GoalOutcome.PREEMPT, "operator latch")
+                if self.operator_latch()
                 else None
             ),
-            lambda _: Stop(Outcome.ABORT, lost) if (lost := self.vehicle_lost()) else None,
+            lambda goal: (
+                GoalStopReason(GoalOutcome.CANCEL, "canceled") if goal.is_cancel_requested else None
+            ),
+            lambda _: (
+                GoalStopReason(GoalOutcome.ABORT, "low power")
+                if self.is_low_power_requested()
+                else None
+            ),
+            lambda _: (
+                GoalStopReason(GoalOutcome.ABORT, lost) if (lost := self.vehicle_lost()) else None
+            ),
         ]
 
-    def poll(self, goal: object) -> Stop | None:
+    def poll(self, goal: object) -> GoalStopReason | None:
         """First stop guard that fires, or None to keep stepping."""
         for guard in self.stop_guards():
             stop = guard(goal)
@@ -280,41 +308,15 @@ class GoalServerBase(Node):
                 return stop
         return None
 
-    def apply_battery_fraction(self) -> str | None:
-        """Push ``battery_low_fraction`` to every battery client. A reason when it is not in (0, 1]."""
-        from rclpy.exceptions import ParameterUninitializedException
-
-        try:
-            value = self.get_parameter("battery_low_fraction").value
-        except ParameterUninitializedException:
-            value = None
-        if value is None or not math.isfinite(value) or not (0.0 < float(value) <= 1.0):
-            return "battery_low_fraction must be in (0, 1]"
-        for _name, client in self._batteries:
-            client.set_battery_fraction(float(value))
-        return None
-
-    def on_latch_changed(self, held: bool) -> None:
-        """Hook after the operator latch changes. The quad server stops an idle hover here."""
-
-    def battery_which(self) -> str | None:
-        """``uav``, ``ugv``, ``both``, or None. Unknown percentages are not low."""
-        lows = [name for name, client in self._batteries if client.is_battery_low()]
-        if not lows:
-            return None
-        if len(lows) > 1:
-            return "both"
-        return lows[0]
-
     def run(
         self,
         goal: object,
         *,
-        startup: Callable[[object], Stop | None],
+        startup: Callable[[object], GoalStopReason | None],
         step: Callable[[], Step],
-        teardown: Callable[[Outcome, str], str],
+        teardown: Callable[[GoalOutcome, str], str],
         feedback: Callable[[object, Step], None],
-    ) -> Stop:
+    ) -> GoalStopReason:
         """Startup, the run loop, then teardown. The returned stop is the result."""
         try:
             stop = startup(goal)
@@ -322,14 +324,47 @@ class GoalServerBase(Node):
                 stop = self._loop(goal, step, feedback)
         except Exception as exc:
             self.get_logger().error(f"goal failed: {exc}")
-            stop = Stop(Outcome.ABORT, str(exc))
+            stop = GoalStopReason(GoalOutcome.ABORT, str(exc))
         try:
-            stop = Stop(stop.outcome, teardown(stop.outcome, stop.reason))
+            stop = GoalStopReason(stop.outcome, teardown(stop.outcome, stop.reason))
         except Exception as exc:
             self.get_logger().error(f"teardown failed: {exc}")
-            stop = Stop(Outcome.ABORT, f"{stop.reason}; teardown failed: {exc}")
+            stop = GoalStopReason(GoalOutcome.ABORT, f"{stop.reason}; teardown failed: {exc}")
         self.release()
         return stop
+
+    def wait_for(
+        self,
+        goal: object,
+        done: Callable[[], bool],
+        *,
+        timeout_s: float,
+        fail_reason: str,
+        period_s: float | None = None,
+        give_up: Callable[[], bool] | None = None,
+        tick: Callable[[], None] | None = None,
+        on_wait: Callable[[], None] | None = None,
+    ) -> GoalStopReason | None:
+        """Sleep on the node clock until ``done``, a stop guard, ``give_up``, or the timeout.
+
+        ``tick`` and ``on_wait`` run once per unfinished pass. ``period_s``
+        defaults to ``step_period_s`` on every pass.
+        """
+        end = self.now_s() + timeout_s
+        while rclpy.ok():
+            stop = self.poll(goal)
+            if stop is not None:
+                return stop
+            if done():
+                return None
+            if self.now_s() > end or (give_up is not None and give_up()):
+                return GoalStopReason(GoalOutcome.ABORT, fail_reason)
+            if tick is not None:
+                tick()
+            if on_wait is not None:
+                on_wait()
+            self.sleep(self.step_period_s() if period_s is None else period_s)
+        return GoalStopReason(GoalOutcome.ABORT, "shutdown")
 
     def sleep(self, seconds: float) -> None:
         """Block on the node clock. The thread is descheduled for the wait."""
@@ -339,16 +374,20 @@ class GoalServerBase(Node):
         """Node clock in seconds."""
         return self.get_clock().now().nanoseconds * 1e-9
 
-    def step_period_s(self) -> float:
-        """Run-loop period. Subclasses override from their rate parameter."""
-        return 0.05
+    def destroy_node(self) -> bool:
+        """Stop the health timer, then destroy the node."""
+        timer = self._health_timer
+        self._health_timer = None
+        if timer is not None:
+            timer.cancel()
+        return super().destroy_node()
 
     def _loop(
         self,
         goal: object,
         step: Callable[[], Step],
         feedback: Callable[[object, Step], None],
-    ) -> Stop:
+    ) -> GoalStopReason:
         while rclpy.ok():
             stop = self.poll(goal)
             if stop is not None:
@@ -356,9 +395,37 @@ class GoalServerBase(Node):
             sample = step()
             feedback(goal, sample)
             if sample.done:
-                return Stop(Outcome.SUCCESS, "complete")
+                return GoalStopReason(GoalOutcome.SUCCESS, "complete")
             self.sleep(self.step_period_s())
-        return Stop(Outcome.ABORT, "shutdown")
+        return GoalStopReason(GoalOutcome.ABORT, "shutdown")
+
+    def _on_health_timer(self) -> None:
+        if not rclpy.ok():
+            return
+        try:
+            if self.battery_low():
+                self.get_logger().error("battery low: low power on both vehicles")
+                if self._peer_low_power.service_is_ready():
+                    self._peer_low_power.call_async(Trigger.Request())
+                self._on_low_power(Trigger.Request(), Trigger.Response())
+            self.on_health_tick()
+            level, message, values = self.health_status()
+            self._diagnostics.publish([self._diagnostics.status("goal", level, message, **values)])
+        except RuntimeError as exc:
+            # A tick that overlaps destroy_node uses an entity whose destruction
+            # was already requested. That is shutdown, not a health failure.
+            if "destruction was requested" not in str(exc):
+                raise
+
+    def _on_low_power(self, _req: Trigger.Request, res: Trigger.Response) -> Trigger.Response:
+        """Stop the running goal, or run the idle response. Refused while latched."""
+        if self.operator_latch():
+            res.success, res.message = False, "operator latch"
+            return res
+        if self.request_low_power():
+            res.success, res.message = True, "low power requested"
+            return res
+        return self.low_power(res)
 
     def _on_latch(self, msg: Bool) -> None:
         held = bool(msg.data)

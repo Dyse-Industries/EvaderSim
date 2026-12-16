@@ -155,10 +155,25 @@ def _cmd_status(sim_dir: Path, ns: argparse.Namespace) -> None:
 
 
 def _cmd_validate(sim_dir: Path, ns: argparse.Namespace) -> None:
+    import json
+
     os.environ["EVADER_ORCHESTRATOR_DEBUG"] = "true"
     names = _VALIDATE_PROCEDURES if ns.procedure == "all" else (ns.procedure,)
+    verdicts: list[dict[str, object]] = []
+    status_path = sim_dir / "results" / "validate.status"
+    status_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def _record(verdict: dict[str, object]) -> None:
+        verdicts.append(verdict)
+        status_path.write_text(json.dumps(verdicts, indent=2) + "\n", encoding="utf-8")
+
     for name in names:
-        status = run_test(sim_dir, _scenario_from_args(sim_dir, ns, name), no_cache=ns.no_cache)
+        status = run_test(
+            sim_dir,
+            _scenario_from_args(sim_dir, ns, name),
+            no_cache=ns.no_cache,
+            on_verdict=_record,
+        )
         if status != 0:
             raise SystemExit(status)
     raise SystemExit(0)

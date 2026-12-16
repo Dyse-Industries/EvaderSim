@@ -27,7 +27,7 @@ ros2 launch evader_companion rqt.launch.py
       replace:=ugv_estimator:my_pkg/my_estimator \
       params:=overlay.yaml
 
-The default `nodes` are `beacon_detector` and `ugv_estimator`. A slot left out is supplied by the bag. Playback omits topics the live nodes publish, including their TF, so the substitute is the only publisher and must use that slot's topic names. `params` is a YAML overlay on each live node. `rover_model` and `quad_model` pass through as in `companion.launch.py`. A mounted edit of the same executable needs no `replace`.
+The default `nodes` are `beacon_detector` and `ugv_estimator`. A slot left out is supplied by the bag. Playback omits topics the live nodes publish, including their TF, so the substitute is the only publisher and must use that slot's topic names. `params` is a YAML overlay on each live node. `rover_model` selects the `/ugv/description` robot and `quad_model` passes through, as in `companion.launch.py`; the bag's `/parameter_events` and `/ugv/robot_description` stay out. A mounted edit of the same executable needs no `replace`.
 
 `beacon_detector` starts unconfigured. The goal servers call MAVROS services a bag does not carry, so they stay out of the default `play.launch.py` set; recorded UAV and UGV commands play back from the bag. The launch configures and activates `beacon_detector`.
 

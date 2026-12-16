@@ -136,7 +136,7 @@ def test_scan_writes_h5_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         calls.append(bag_path)
         return {"ugv_odom": [[0.0, 1.0]]}
 
-    def _meta(sc: Scenario, rid: str) -> SimpleNamespace:
+    def _meta(sc: Scenario, rid: str, models: dict) -> SimpleNamespace:
         return SimpleNamespace(tags=sc, name=sc.name, run_id=rid)
 
     class _Store:
@@ -154,6 +154,7 @@ def test_scan_writes_h5_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 
     monkeypatch.setattr(extract, "read_signals", _read)
     monkeypatch.setattr(extract, "_sim_meta", _meta)
+    monkeypatch.setattr(extract, "read_models", lambda _bag: {})
     store = _Store(tmp_path / "replay")
     written = extract.scan_runs(runs, store, False)
     assert written == [store.root / "runs" / f"{run_id}.h5"]
@@ -164,3 +165,37 @@ def test_scan_writes_h5_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert extract.scan_runs(runs, store, False) == []
     assert calls == [bag]
     assert len(store.writes) == 1
+
+
+def test_read_models_keeps_every_set(tmp_path: Path) -> None:
+    """Each ~/models message is kept, stamped and in order, per node; other topics are not read."""
+    from rosbags.rosbag2 import Writer
+    from rosbags.typesys import Stores, get_typestore
+
+    from evadersim_py.extract import read_models
+
+    store = get_typestore(Stores.ROS2_JAZZY)
+    string = store.types["std_msgs/msg/String"]
+    bag = tmp_path / "bag"
+    sets = [
+        ("/ugv/ugv_estimator/models", 1_000_000_000, {"rover": {"beacon_height_m": 0.13}}),
+        ("/uav/beacon_detector/models", 1_500_000_000, {"beacon": {"led_radius_m": 0.035}}),
+        ("/ugv/ugv_estimator/models", 2_000_000_000, {"rover": {"beacon_height_m": 0.14}}),
+        ("/ugv/ugv_estimator/status", 2_500_000_000, {"not": "models"}),
+    ]
+    with Writer(bag, version=8) as writer:
+        conns = {
+            topic: writer.add_connection(topic, "std_msgs/msg/String", typestore=store)
+            for topic in dict.fromkeys(t for t, _, _ in sets)
+        }
+        for topic, t_ns, models in sets:
+            raw = store.serialize_cdr(string(data=json.dumps(models)), "std_msgs/msg/String")
+            writer.write(conns[topic], t_ns, raw)
+
+    assert read_models(bag) == {
+        "/ugv/ugv_estimator": [
+            [1.0, {"rover": {"beacon_height_m": 0.13}}],
+            [2.0, {"rover": {"beacon_height_m": 0.14}}],
+        ],
+        "/uav/beacon_detector": [[1.5, {"beacon": {"led_radius_m": 0.035}}]],
+    }

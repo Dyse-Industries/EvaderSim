@@ -8,7 +8,7 @@ _ROS_TESTS = (
     "ros/src/evader_guidance/tests",
     "ros/src/evader_estimation/evader_estimation/tests",
     "ros/src/evader_operator/evader_operator/tests",
-    "ros/src/evader_interfaces/test",
+    "ros/src/evader_ros/tests",
 )
 
 

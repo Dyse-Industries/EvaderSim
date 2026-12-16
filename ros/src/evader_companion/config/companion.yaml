@@ -1,24 +1,23 @@
 # Parameters for every companion node. Sim and field load this file.
 # use_sim_time is not here: a sim launch sets it, a field launch leaves the system clock.
 
+# The rover the description node builds (evader_description/urdf/<robot>.urdf.xacro); its
+# rover and beacon models go to the estimator, detector and views. The launch argument
+# rover_model replaces it.
+/ugv/description:
+  ros__parameters:
+    robot: evadersim_rover
+
 # Beacon detector: 4-LED SQPnP solver (evader_py.perception.solvers).
 /uav/beacon_detector:
   ros__parameters:
     max_reproj_px: 5.0
-    # Gazebo rover model the camera sees; selects the LED layout from evader_description URDF.
-    rover_model: evadersim_rover
 
 # Foxglove debug views on hidden /_debug/ topics: trails, detector pose, drawable odometry.
 # uav_path_source: autopilot (mavros local_position/odom) or sim (Gazebo model pose).
 /companion/foxglove_debug:
   ros__parameters:
-    rover_model: evadersim_rover
     uav_path_source: autopilot
-
-# IR reproduction and semantic image: the same rover as the estimator.
-/uav/bore_debug_view:
-  ros__parameters:
-    rover_model: evadersim_rover
 
 # Within-run estimands for host cross-run pooling (bag-parameter-stats).
 /companion/run_stats:
@@ -41,10 +40,6 @@
     # update_rate 30), so each frame is about one predict step. A timer predicts at this
     # rate between beacon frames so RC coasts the estimate when detections are sparse.
     process_dt_s: 0.0333333333
-    # Gazebo rover model; selects the LED layout, the beacon height above the map's z = 0
-    # (registry value; assumes the map's z = 0 is the ground, not verified) and the rover
-    # coefficients from the rover registry. The launch argument rover_model replaces it.
-    rover_model: evadersim_rover
     # 8-state RoverEkf noise parameters (evader_py.estimation.rover_ekf; tuned in estimator.ipynb).
     ekf:
       q_std_per_sqrt_s: [0.05, 0.05, 0.03, 0.03, 0.03, 0.08, 0.35, 0.08]

@@ -22,6 +22,10 @@ re-predicted on their own commands. A frame older than the history is dropped.
 /ugv/track_status reports ACQUIRING before the first fix, LOCKED within locked_hold_s of an
 accepted fix, COASTING after that, and LOST after lost_after_s.
 
+The rover and beacon models come from the description node's ``rover`` and ``beacon``
+parameters. The node subscribes to its inputs and starts its timers once both have arrived.
+A later value replaces the LED layout or the filter's rover.
+
 Process and measurement noise are the ekf.* parameters (EkfNoiseParams), so the published
 covariance is the filter's as configured, not a measured uncertainty. Height above the beacon
 comes from the PnP range alone and goes on /ugv/track_status only.
@@ -39,46 +43,42 @@ from collections import deque
 import numpy as np
 import rclpy
 from builtin_interfaces.msg import Time as TimeMsg
-from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
+from diagnostic_msgs.msg import DiagnosticStatus
+from evader_description.client import Ros2ModelParamClient
 from geometry_msgs.msg import Point, TransformStamped
 from mavros_msgs.msg import RCIn
 from nav_msgs.msg import Odometry
 from rclpy.duration import Duration
-from rclpy.exceptions import ParameterUninitializedException
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.parameter import Parameter
-from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.time import Time
 from scipy.spatial.transform import Rotation
 from sensor_msgs.msg import CameraInfo
-from std_msgs.msg import Header, String
+from std_msgs.msg import Header
 from tf2_ros import Buffer, TransformBroadcaster, TransformException, TransformListener
 
-from evader_estimation.input_diagnostics import (
-    RateTracker,
-    diagnostic_hardware_id,
-    make_diagnostic,
-    publish_diagnostics,
-)
 from evader_interfaces.msg import BeaconObservation, EkfDebug, RoverReprojection, TrackStatus
-from evader_msg_io import Ros2TrackStatusPub
-from evader_msg_io.urdf_config import (
-    beacon_params_from_urdf,
-    installed_urdf_text,
-    rover_params_from_urdf,
-)
 from evader_py.estimation.beacon_detector import quat_to_matrix
 from evader_py.estimation.rc_mapping import RcChannel, manual_command
-from evader_py.estimation.rover_config import (
-    ResolvedRover,
-    encode_record,
-    resolve_rover,
-    resolved_config_record,
-)
 from evader_py.estimation.rover_ekf import EkfNoiseParams, RoverEkf
 from evader_py.perception.model import BeaconParams, CameraModel, CameraParams
-from evader_py.vehicles.rover import IPITCH, IROLL, ISTEER, IV, IX, IY, IYAW, IZ, NX, Rover
+from evader_py.vehicles.rover import (
+    IPITCH,
+    IROLL,
+    ISTEER,
+    IV,
+    IX,
+    IY,
+    IYAW,
+    IZ,
+    NX,
+    Rover,
+    RoverParams,
+)
+from evader_ros.diagnostics import DiagnosticsPublisher, RateTracker
+from evader_ros.models import ModelRecord
+from evader_ros.msg_io import Ros2TrackStatusPub
 
 # TrackStatus message constant names for diagnostics.
 STATUS_NAMES = {
@@ -87,14 +87,6 @@ STATUS_NAMES = {
     TrackStatus.COASTING: "COASTING",
     TrackStatus.LOST: "LOST",
 }
-
-
-def optional_parameter(node: Node, name: str) -> object | None:
-    """Value of a parameter declared with a type and no default; None when nobody set it."""
-    try:
-        return node.get_parameter(name).value
-    except ParameterUninitializedException:
-        return None
 
 
 def _pair(value: object | None, name: str) -> tuple[float, float]:
@@ -168,14 +160,6 @@ class UgvEstimator(Node):
         # Filter. No default where the value is a property of the vehicle or the camera.
         # process_dt_s: the process step (the camera frame period in the sim).
         self.declare_parameter("process_dt_s", Parameter.Type.DOUBLE)
-        # Which rover: a rover registry name (evader_py.estimation.defaults). It sets the LED
-        # layout, the beacon frame origin height above the map's z = 0, and the rover
-        # coefficients. No default: the field rover has no registry entry yet.
-        self.declare_parameter("rover_model", Parameter.Type.STRING)
-        # Optional overrides of the registry's beacon height and LED layout (same layout
-        # parameter as the beacon detector; the two must agree).
-        self.declare_parameter("beacon_height_m", Parameter.Type.DOUBLE)
-        self.declare_parameter("led_layout_m", Parameter.Type.DOUBLE_ARRAY)
         # 8-state RoverEkf noise parameters (defaults from evader_py.estimation.rover_ekf).
         default_noise = EkfNoiseParams()
         self.declare_parameter("ekf.q_std_per_sqrt_s", list(default_noise.q_std_per_sqrt_s))
@@ -196,10 +180,7 @@ class UgvEstimator(Node):
         self.lost_after_ns = int(float(p("lost_after_s")) * 1e9)
         self.locked_hold_ns = int(float(p("locked_hold_s")) * 1e9)
         self.process_dt_s = float(p("process_dt_s"))
-        rover, urdf_text = self._resolve_rover(p("rover_model"))
-        self.layout = self.beacon.points
-        rover_params = rover_params_from_urdf(urdf_text)
-        noise = EkfNoiseParams.from_dict(
+        self.noise = EkfNoiseParams.from_dict(
             {
                 "q_std_per_sqrt_s": p("ekf.q_std_per_sqrt_s"),
                 "r_pose_std": p("ekf.r_pose_std"),
@@ -207,7 +188,9 @@ class UgvEstimator(Node):
                 "nis_gate": p("ekf.nis_gate"),
             }
         )
-        self.ekf = RoverEkf(Rover(rover_params), noise, use_rk4=True)
+        self.ekf: RoverEkf | None = None
+        self.layout: np.ndarray | None = None
+        self._started = False
         # Filter steps (t_ns, x, P, u): the state at t_ns and the command that drove it there.
         self.history: deque[tuple[int, np.ndarray, np.ndarray, np.ndarray]] = deque()
         self.history_ns = int(float(p("history_s")) * 1e9)
@@ -216,17 +199,43 @@ class UgvEstimator(Node):
         self.nis_count = 0
         self.nis_accepted_count = 0
         self.last_nis = math.nan
-        # Latched once, so every bag records the rover, layout and beacon height this filter ran.
-        latched = QoSProfile(
-            depth=1,
-            durability=DurabilityPolicy.TRANSIENT_LOCAL,
-            reliability=ReliabilityPolicy.RELIABLE,
-        )
-        self.config_pub = self.create_publisher(String, "~/resolved_config", latched)
-        record = resolved_config_record(
-            rover, node=self.get_fully_qualified_name(), process_dt_s=self.process_dt_s
-        )
-        self.config_pub.publish(String(data=encode_record(record)))
+        self._camera_info_topic = p("camera_info_topic")
+        self._pair_period_s = 1.0 / p("pair_rate_hz")
+        self.record = ModelRecord(self)
+        self.record.record("ekf", self.noise)
+        self.models = Ros2ModelParamClient(self)
+        self.models.on_update("beacon", self.on_beacon)
+        self.models.on_update("rover", self.on_rover)
+
+    def on_beacon(self, text: str) -> None:
+        """Use this LED layout from now on."""
+        beacon = BeaconParams.from_json(text)
+        self.layout = beacon.points
+        self.record.record("beacon", beacon)
+        self._start_when_ready()
+
+    def on_rover(self, text: str) -> None:
+        """Use this rover model in the filter from now on."""
+        params = RoverParams.from_json(text)
+        rover = Rover(params)
+        self.record.record("rover", params)
+        if self.ekf is None:
+            self.ekf = RoverEkf(rover, self.noise, use_rk4=True)
+        else:
+            self.ekf.rover = rover
+        self._start_when_ready()
+
+    def _start_when_ready(self) -> None:
+        if self.ekf is not None and self.layout is not None and not self._started:
+            self._started = True
+            self._start()
+
+    def _start(self) -> None:
+        """Subscribe to the inputs and start the timers."""
+        self.rover_command = np.zeros(2, dtype=float)
+        self.cam_model: CameraModel | None = None
+        self.height = math.nan  # UAV height above the beacon plane at the last pose fix
+        self.waiting: deque[BeaconObservation] = deque(maxlen=64)
         self.tf = Buffer(cache_time=Duration(seconds=10.0))
         self.listener = TransformListener(self.tf, self, spin_thread=True)
         self.tf_broadcaster = TransformBroadcaster(self)
@@ -235,9 +244,9 @@ class UgvEstimator(Node):
         self.reprojection_pub = self.create_publisher(RoverReprojection, "~/reprojection", 10)
         self.ekf_debug_pub = self.create_publisher(EkfDebug, "~/ekf_debug", 10)
         self.create_subscription(BeaconObservation, "/uav/beacon/observation", self.on_obs, 10)
-        self.create_subscription(CameraInfo, p("camera_info_topic"), self.on_info, 10)
+        self.create_subscription(CameraInfo, self._camera_info_topic, self.on_info, 10)
         self.create_subscription(RCIn, "/ugv/mavros/rc/in", self.on_rc, 10)
-        self.diag_pub = self.create_publisher(DiagnosticArray, "/diagnostics", 10)
+        self.diagnostics = DiagnosticsPublisher(self)
         self.command_rate = RateTracker()
         self.obs_rate = RateTracker()
         self.track_rate = RateTracker()
@@ -246,15 +255,11 @@ class UgvEstimator(Node):
         self._camera_frame = ""
         self.command_min_hz = 10.0  # half of SR1_RC_CHAN 20
         self.frame_min_hz = 0.5 / self.process_dt_s
-        self.status_hz = float(p("status_rate_hz"))
+        self.status_hz = float(self.get_parameter("status_rate_hz").value)
         self.create_timer(self.process_dt_s, self.on_predict_timer)
         self.create_timer(1.0 / self.status_hz, self.publish_status)
         self.create_timer(1.0, self.publish_diagnostics)
-        self.rover_command = np.zeros(2, dtype=float)
-        self.cam_model: CameraModel | None = None
-        self.height = math.nan  # UAV height above the beacon plane at the last pose fix
-        self.waiting: deque[BeaconObservation] = deque(maxlen=64)
-        self.create_timer(1.0 / p("pair_rate_hz"), self.pair)
+        self.create_timer(self._pair_period_s, self.pair)
 
     def on_rc(self, msg: RCIn) -> None:
         """Store the manual steer and throttle command from the rover's RC input."""
@@ -344,33 +349,6 @@ class UgvEstimator(Node):
         self.history.append((stamp_ns, self.ekf.x, self.ekf.P, self.rover_command.copy()))
         self.last_fix_ns = stamp_ns
         self.first_reject_ns = None
-
-    def _resolve_rover(self, rover_model: str) -> tuple[ResolvedRover, str | None]:
-        """Resolve the rover and set the beacon LED layout and height. Returns (rover, URDF)."""
-        urdf_text = installed_urdf_text(rover_model)
-        led_override = optional_parameter(self, "led_layout_m")
-        rover = resolve_rover(
-            rover_model,
-            description=urdf_text,
-            led_layout_m=led_override,
-            beacon_height_m=optional_parameter(self, "beacon_height_m"),
-        )
-        if urdf_text is not None:
-            self.beacon, urdf_height = beacon_params_from_urdf(
-                urdf_text,
-                led_layout_override=list(led_override) if led_override is not None else None,
-            )
-            self.beacon_height = (
-                float(optional_parameter(self, "beacon_height_m"))
-                if optional_parameter(self, "beacon_height_m") is not None
-                else urdf_height
-            )
-        else:
-            self.beacon = BeaconParams(
-                leds_beacon_m=tuple(tuple(float(v) for v in row) for row in rover.led_layout_body)
-            )
-            self.beacon_height = rover.beacon_height_m
-        return rover, urdf_text
 
     def _step_to(self, t_ns: int, u: np.ndarray) -> None:
         """Predict the filter from the newest step to ``t_ns`` on ``u`` and record the step."""
@@ -479,11 +457,8 @@ class UgvEstimator(Node):
 
     def publish_diagnostics(self) -> None:
         """Publish command, observation, TF, and track-status rates as one array."""
-        now = self.get_clock().now()
-        now_ns = now.nanoseconds
-        publish_diagnostics(
-            self.diag_pub,
-            now.to_msg(),
+        now_ns = self.get_clock().now().nanoseconds
+        self.diagnostics.publish(
             [
                 self._stream_status(
                     now_ns,
@@ -547,10 +522,8 @@ class UgvEstimator(Node):
         x = self.ekf.x
         sd = np.sqrt(np.maximum(np.diag(self.ekf.P), 0.0)) if self.ekf.P is not None else None
         gate = self.ekf.noise.nis_gate
-        return make_diagnostic(
-            self.get_fully_qualified_name(),
+        return self.diagnostics.status(
             "track",
-            diagnostic_hardware_id(self.get_namespace(), self.get_name()),
             level,
             message,
             rate_hz=_rate_text(rate),
@@ -584,10 +557,8 @@ class UgvEstimator(Node):
         level, message = _diag_level(rate, age, min_hz, stall_s, error_on_stall=error_on_stall)
         if miss and level != DiagnosticStatus.OK:
             message = f"{message}; {miss}"
-        return make_diagnostic(
-            self.get_fully_qualified_name(),
+        return self.diagnostics.status(
             name,
-            diagnostic_hardware_id(self.get_namespace(), self.get_name()),
             level,
             message,
             rate_hz=_rate_text(rate),

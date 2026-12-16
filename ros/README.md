@@ -9,6 +9,7 @@ Each package under `src/` has its own short guide:
 | Path | Contents |
 | :--- | :--- |
 | `src/evader_interfaces/` | Messages `BeaconObservation`, `TrackStatus`, `FlightPhase`, `ModelParam`, `RoverReprojection`, `RoverDriveCommand`; actions `HoverAt`, `FollowRover`, `DriveTrajectory`. `ModelParam` is published on `/companion/run_stats` |
+| `src/evader_ros/` | Shared ROS edge: QoS, MAVROS clients, diagnostics, lifecycle management, message builders. See [`src/evader_ros/README.md`](src/evader_ros/README.md) |
 | `src/evader_companion/` | `launch/companion.launch.py`, `launch/rqt.launch.py`, `launch/play.launch.py`, `perspectives/evadersim.perspective`, `config/companion.yaml`, `config/mavros/`, `config/mavlink-router/`, `config/gz_bridge/`, `config/mounts/sim.yaml` (field mounts unmeasured) |
 | `src/evader_description/` | Rover and quad URDFs. See [`src/evader_description/README.md`](src/evader_description/README.md) |
 | `src/evader_perception/` | `beacon_detector` and `bore_debug_view`. The solver is `evader_py.estimation.beacon_detector` |
