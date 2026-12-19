@@ -29,6 +29,15 @@ python3 -m venv .venv
   -e ./ros/src/evader_interfaces
 ```
 
+Run the tests from the repository root:
+
+```bash
+source .venv/bin/activate
+pytest
+```
+
+In the ROS container, `pytest` from the repository root also runs the ROS node tests.
+
 The container interpreter is `/usr/bin/python3`; the editable packages are installed into the user's site-packages.
 
 ## Open it

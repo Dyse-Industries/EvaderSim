@@ -71,8 +71,11 @@ The formatter and the style check are host tools. Python versions and style rule
 
 ## Tests
 
+From the repository root:
+
 ```bash
-pytest evader-py/tests
+source .venv/bin/activate
+pytest
 ```
 
 ## Using the model and filter from Python

@@ -107,4 +107,6 @@ Logs from the session stay in `sim/results/runs/<id>/`. The companion writes the
 
 ## Automated tests
 
+Unit tests run from the repository root: `source .venv/bin/activate`, then `pytest`.
+
 `evadersim validate smoke`, `evadersim validate launch`, `evadersim validate latch`, and `evadersim validate track` each start a fresh stack, run one procedure, and tear it down. `evadersim validate all` runs those four in that order. See [`../sim/README.md`](../sim/README.md) for flags and runner details.
