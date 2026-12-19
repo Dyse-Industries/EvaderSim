@@ -17,7 +17,7 @@
       <excludeFolder url="file://$MODULE_DIR$/target" />
       <excludeFolder url="file://$MODULE_DIR$/ros/src/evader_interfaces/evader_interfaces.egg-info" />
     </content>
-    <orderEntry type="jdk" jdkName="/usr/bin/python3" jdkType="Python SDK" />
+    <orderEntry type="jdk" jdkName="~/Desktop/EvaderSim/.venv" jdkType="Python SDK" />
     <orderEntry type="sourceFolder" forTests="false" />
   </component>
   <component name="PyDocumentationSettings">

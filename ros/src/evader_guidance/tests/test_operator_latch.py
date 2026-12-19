@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import unittest
-from types import SimpleNamespace
 
 import pytest
 
@@ -11,53 +10,37 @@ pytest.importorskip("rclpy")
 
 import rclpy
 
-from evader_guidance.goal_server_base import (
-    GoalOutcome,
-    GoalStopReason,
-    admission_error,
-    finish_action,
+from evader_guidance.goal_server_base import GoalOutcome, admission_error, finish_action
+from evader_guidance.uav_goal_server import land_on_exit
+from evader_py.guidance.goal_core import (
+    FinishGoal,
+    UavConfig,
+    UavGoalCore,
+    UavSnapshot,
+    UgvGoalCore,
+    UgvSnapshot,
 )
-from evader_guidance.goal_server_base import (
-    GoalServerBase as _Base,
-)
-from evader_guidance.uav_goal_server import UavGoalServer, land_on_exit
 from evader_ros.mavros import battery_is_low
 
-
-class _Flags:
-    """Stand-in for the guard hooks. ``stop_guards`` only calls these."""
-
-    def __init__(
-        self,
-        *,
-        latch: bool = False,
-        low_power: bool = False,
-        lost: str | None = None,
-    ) -> None:
-        self._latch = latch
-        self._low_power = low_power
-        self._lost = lost
-
-    def operator_latch(self) -> bool:
-        """Operator latch hook."""
-        return self._latch
-
-    def is_low_power_requested(self) -> bool:
-        """Low-power hook."""
-        return self._low_power
-
-    def vehicle_lost(self) -> str | None:
-        """Vehicle-loss hook."""
-        return self._lost
+FLYING = {"connected": True, "pose_ready": True, "armed": True, "mode": "GUIDED", "in_air": True}
 
 
-def _first(flags: _Flags, *, cancel: bool, server: type = UavGoalServer) -> GoalStopReason | None:
-    goal = SimpleNamespace(is_cancel_requested=cancel)
-    for guard in server.stop_guards(flags):
-        stop = guard(goal)
-        if stop is not None:
-            return stop
-    return None
+def _driving() -> UgvGoalCore:
+    """A rover core playing a segment."""
+    core = UgvGoalCore(arm_timeout_s=30.0)
+    core.on_goal(valid=True, why="", name="DriveTrajectory")
+    core.start(UgvSnapshot(now_s=0.0, connected=True, armed=True))
+    return core
+
+
+def _flying() -> UavGoalCore:
+    """A quad core running its controller, airborne in GUIDED."""
+    core = UavGoalCore(UavConfig(50.0, 300.0, 120.0, 45.0))
+    core.on_goal(valid=True, why="", name="HoverAt")
+    snap = UavSnapshot(now_s=0.0, **FLYING)
+    core.start(snap, 5.0)
+    core.on_managed_up_result(None, snap)
+    return core
 
 
 class AdmissionTest(unittest.TestCase):
@@ -92,30 +75,32 @@ class AdmissionTest(unittest.TestCase):
 
 
 class StopGuardTest(unittest.TestCase):
-    """Guard order, the same on both servers: operator latch, cancel, low power, mode loss."""
+    """Guard order, the same on both cores: operator latch, cancel, low power, vehicle loss."""
 
     def test_operator_latch_beats_every_later_guard(self) -> None:
-        """Cancel, low power, and mode loss are all set. The latch is still the stop."""
-        for server in (UavGoalServer, _Base):
-            self.assertEqual(
-                _first(
-                    _Flags(latch=True, low_power=True, lost="quad left GUIDED or disarmed"),
-                    cancel=True,
-                    server=server,
-                ),
-                GoalStopReason(GoalOutcome.PREEMPT, "operator latch"),
-            )
+        """Cancel, low power, and vehicle loss are all set. The latch is still the stop."""
+        preempt = FinishGoal(GoalOutcome.PREEMPT, "operator latch")
+        rover = _driving()
+        rover.on_latch(True, UgvSnapshot(now_s=0.0, connected=True, armed=True))
+        rover.request_low_power()
+        lost = UgvSnapshot(now_s=1.0, connected=True, armed=False, cancel=True)
+        self.assertEqual(rover.tick(lost)[-1], preempt)
+        quad = _flying()
+        quad.on_latch(True, UavSnapshot(now_s=0.0, **FLYING))
+        quad.request_low_power()
+        left_guided = UavSnapshot(now_s=1.0, connected=True, armed=True, mode="LOITER", cancel=True)
+        self.assertEqual(quad.tick(left_guided)[-1], preempt)
 
     def test_cancel_beats_low_power_and_low_power_beats_mode_loss(self) -> None:
-        """A cancel is not a low-power abort. Low power is reported before mode loss."""
-        self.assertEqual(
-            _first(_Flags(low_power=True, lost="ugv disarmed"), cancel=True),
-            GoalStopReason(GoalOutcome.CANCEL, "canceled"),
-        )
-        self.assertEqual(
-            _first(_Flags(low_power=True, lost="ugv disarmed"), cancel=False),
-            GoalStopReason(GoalOutcome.ABORT, "low power"),
-        )
+        """A cancel is not a low-power abort. Low power is reported before vehicle loss."""
+        rover = _driving()
+        rover.request_low_power()
+        lost = UgvSnapshot(now_s=1.0, connected=True, armed=False, cancel=True)
+        self.assertEqual(rover.tick(lost)[-1], FinishGoal(GoalOutcome.CANCEL, "canceled"))
+        rover = _driving()
+        rover.request_low_power()
+        lost = UgvSnapshot(now_s=1.0, connected=True, armed=False)
+        self.assertEqual(rover.tick(lost)[-1], FinishGoal(GoalOutcome.ABORT, "low power"))
 
 
 class _Goal:

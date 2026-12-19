@@ -35,7 +35,7 @@ _ALL_PROFILES = (
     "--profile",
     "test",
     "--profile",
-    "notebook",
+    "analysis",
 )
 
 
@@ -367,23 +367,29 @@ def _run_quiet(argv: Sequence[str]) -> str:
     return res.stdout
 
 
-def _cmd_notebook(sim_dir: Path, ns: argparse.Namespace) -> None:
-    base = ["docker", "compose", "-p", "sim-notebook", "--profile", "notebook"]
+def _cmd_analysis(sim_dir: Path, ns: argparse.Namespace) -> None:
+    base = ["docker", "compose", "-p", "sim-analysis", "--profile", "analysis"]
     if ns.action == "start":
+        import webbrowser
         from urllib.parse import urlsplit, urlunsplit
 
-        _run_quiet([*base, "up", "-d", "--wait", "notebook"])
-        out = _run_quiet([*base, "exec", "-T", "notebook", "jupyter", "server", "list"])
+        _run_quiet([*base, "up", "-d", "--wait", "jupyter", "latex"])
+        out = _run_quiet([*base, "exec", "-T", "jupyter", "jupyter", "server", "list"])
         for line in out.splitlines():
             url = line.split(" :: ", 1)[0].strip()
             if url.startswith("http"):
                 parts = urlsplit(url)
                 netloc = f"127.0.0.1:{parts.port}" if parts.port else "127.0.0.1"
-                sys.stdout.write(f"{urlunsplit(parts._replace(netloc=netloc))}\n")
+                parts = parts._replace(netloc=netloc)
+                jupyter = urlunsplit(parts)
+                reports = urlunsplit(parts._replace(path="/tree/documentation/reports/build"))
+                sys.stdout.write(f"jupyter  {jupyter}\nreports  {reports}\n")
+                if not ns.no_browser:
+                    webbrowser.open(jupyter)
                 return
         return
     if ns.action == "stop":
-        _run_quiet([*base, "rm", "-sf", "notebook"])
+        _run_quiet([*base, "rm", "-sf", "jupyter", "latex"])
         return
     nb_dir = sim_dir.parent / "analysis" / "notebooks"
     targets = [
@@ -400,7 +406,7 @@ def _cmd_notebook(sim_dir: Path, ns: argparse.Namespace) -> None:
             "run",
             "--rm",
             "--no-deps",
-            "notebook",
+            "jupyter",
             "jupyter",
             "nbconvert",
             "--to",
@@ -485,10 +491,13 @@ def _add_play_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--quad-model", default=None)
 
 
-def _add_notebook_subcommands(nb: argparse.ArgumentParser) -> None:
+def _add_analysis_subcommands(nb: argparse.ArgumentParser) -> None:
     nb_sub = nb.add_subparsers(dest="action", required=True)
-    nb_sub.add_parser("start", help="Start the Jupyter notebook server.")
-    nb_sub.add_parser("stop", help="Stop the Jupyter notebook server.")
+    nb_start = nb_sub.add_parser("start", help="Start Jupyter and the live LaTeX build.")
+    nb_start.add_argument(
+        "--no-browser", action="store_true", help="Do not open Jupyter in the browser."
+    )
+    nb_sub.add_parser("stop", help="Stop Jupyter and the live LaTeX build.")
     nb_exp = nb_sub.add_parser("export", help="Export notebooks via nbconvert.")
     nb_exp.add_argument("--format", choices=("html", "pdf"), default="html")
     nb_exp.add_argument("--execute", action="store_true")
@@ -562,9 +571,11 @@ def build_parser() -> argparse.ArgumentParser:
     _add_play_flags(p)
     p.set_defaults(func=_cmd_play)
 
-    nb = sub.add_parser("notebook", help="Start, stop, or export Jupyter notebooks.")
-    _add_notebook_subcommands(nb)
-    nb.set_defaults(func=_cmd_notebook)
+    nb = sub.add_parser(
+        "analysis", help="Start or stop Jupyter and the LaTeX build, or export notebooks."
+    )
+    _add_analysis_subcommands(nb)
+    nb.set_defaults(func=_cmd_analysis)
 
     p = sub.add_parser("stop", aliases=["down"], help="Stop the stack.")
     p.set_defaults(func=_cmd_stop)

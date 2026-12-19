@@ -1,1 +1,1 @@
-{"wheelbase_m": 0.32, "track_m": 0.25, "beacon_height_m": 0.13, "max_steer_rad": 0.2044, "steer_time_constant_s": 0.0523, "top_speed_mps": 2.2611, "speed_time_constant_s": 0.7918, "reverse": true}
+{"wheelbase_m": 0.328, "track_m": 0.26, "beacon_height_m": 0.13, "max_steer_rad": 0.52, "steer_time_constant_s": 0.05, "top_speed_mps": 4.255, "speed_time_constant_s": 0.5, "reverse": true}

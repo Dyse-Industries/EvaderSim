@@ -21,11 +21,24 @@ from evader_description.node import VehicleDescription
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 
-from evader_guidance.goal_server_base import GoalOutcome, GoalStopReason, Step, every, finish_action
+from evader_guidance.goal_server_base import ActionStep, GoalOutcome, finish_action
 from evader_guidance.goal_server_base import GoalServerBase as _Base
 from evader_guidance.ugv_controller import Ros2UgvController, RoverInputs
 from evader_interfaces.action import DriveTrajectory
-from evader_py.guidance.playback import DriveCommand, WaypointPlayback
+from evader_py.guidance.goal_core import (
+    CancelDisarm,
+    ClearDriveDebug,
+    CommandArm,
+    Effect,
+    FinishGoal,
+    Log,
+    PublishDriveFF,
+    ScheduleDisarm,
+    UgvGoalCore,
+    UgvPhase,
+    UgvSnapshot,
+)
+from evader_py.guidance.playback import DriveCommand, KTurnController
 from evader_ros.mavros import DelayedDisarm, VehicleMavrosClient
 
 
@@ -64,9 +77,9 @@ class UgvGoalServer(_Base):
             blocked=lambda: self.is_busy() or self.operator_latch(),
             callback_group=cb,
         )
-        self._playback: WaypointPlayback | None = None
+        self._playback: KTurnController | None = None
         self._last_cmd: DriveCommand | None = None
-        self._driving = False
+        self._core = UgvGoalCore(self.ugv.arm_timeout_s, self.ugv.namespace)
         ActionServer(
             self,
             DriveTrajectory,
@@ -78,50 +91,23 @@ class UgvGoalServer(_Base):
         )
         self.controller.publish(False, 0.0, 0.0)
 
-    # Hooks.
+    # Slot, latch, and health. The core owns the state; effects run outside the lock.
 
-    def on_latch_changed(self, held: bool) -> None:
-        """Arm on operator latch when healthy; schedule disarm on release when idle."""
-        if held:
-            self.disarm.cancel()
-            self._arm_if_healthy()
-        elif not self.is_busy():
-            self.disarm.schedule()
+    def goal_phase(self) -> str:
+        """DRIVE while a segment is playing, otherwise idle."""
+        with self._lock:
+            return self._core.goal_phase
 
     def on_health_tick(self) -> None:
         """Retry arming while latched; schedule disarm when armed and idle."""
-        if not self.ugv.is_connected():
-            return
-        if self.operator_latch():
-            self._arm_if_healthy()
-        elif self.ugv.is_armed() and not self.is_busy() and not self.disarm.pending():
-            self.disarm.schedule()
-
-    def low_power(self, res: Any) -> Any:
-        """With no goal running: neutral drive and disarm."""
-        self.controller.publish(False, 0.0, 0.0)
-        self.disarm.cancel()
-        self.ugv.command_arm(False)
-        res.success, res.message = True, "neutral, disarm sent"
-        return res
-
-    def on_admit(self) -> None:
-        """Drop a post-goal disarm so the new trajectory can arm."""
-        self.disarm.cancel()
-
-    def vehicle_lost(self) -> str | None:
-        """The rover disarmed while a segment was playing."""
-        if self._driving and not self.ugv.is_armed():
-            return "ugv disarmed"
-        return None
+        snap = self._snapshot()
+        with self._lock:
+            effects = self._core.on_health_tick(snap)
+        self._apply_effects(effects)
 
     def vehicle_connected(self) -> bool:
         """The rover MAVROS link."""
         return self.ugv.is_connected()
-
-    def goal_phase(self) -> str:
-        """DRIVE while a segment is playing, otherwise idle."""
-        return "DRIVE" if self._driving else "idle"
 
     def health_status(self) -> tuple[bytes, str, dict[str, object]]:
         """Rover arming on top of connection, goal status, and goal phase."""
@@ -136,67 +122,79 @@ class UgvGoalServer(_Base):
             self.controller.publish(False, 0.0, 0.0)
         return super().destroy_node()
 
-    # Goal stages.
+    # Goal.
 
     def _on_goal(self, goal: DriveTrajectory.Goal) -> GoalResponse:
         why = self.inputs.not_ready()
         if why is None and isinstance(plan := self._plan(goal), str):
             why = plan
-        return self.respond(why is None, why or "", goal="DriveTrajectory")
+        with self._lock:
+            error, effects = self._core.on_goal(
+                valid=why is None, why=why or "", name="DriveTrajectory"
+            )
+        self._apply_effects(effects)
+        if error is None:
+            return GoalResponse.ACCEPT
+        # Separate lines: rclpy records severity per call site and rejects a change.
+        if why is None:
+            self.get_logger().info(f"goal rejected: {error}")
+        else:
+            self.get_logger().error(f"goal rejected: {error}")
+        return GoalResponse.REJECT
 
     def _execute(self, goal: Any) -> DriveTrajectory.Result:
         plan = self._plan(goal.request)
         if isinstance(plan, str):
-            result = finish_action(goal, DriveTrajectory.Result(), GoalOutcome.ABORT, plan)
             self.release()
-            return result
+            return finish_action(goal, DriveTrajectory.Result(), GoalOutcome.ABORT, plan)
         self._playback = plan
-        stop = self.run(
-            goal,
-            startup=self._startup,
-            step=self._step,
-            teardown=self._teardown,
-            feedback=self._feedback,
-        )
-        return finish_action(goal, DriveTrajectory.Result(), stop.outcome, stop.reason)
+        finished = self._run(goal)
+        self._last_cmd = None
+        return finish_action(goal, DriveTrajectory.Result(), finished.outcome, finished.reason)
 
-    def _startup(self, goal: Any) -> GoalStopReason | None:
-        self._driving = False
-        self.disarm.cancel()
-        if not self.ugv.is_connected():
-            self.get_logger().warning(f"{self.ugv.namespace} disconnected; arm refused")
-            return GoalStopReason(GoalOutcome.ABORT, "ugv arm failed")
-        stop = self.wait_for(
-            goal,
-            self.ugv.is_armed,
-            timeout_s=self.ugv.arm_timeout_s,
-            period_s=0.2,
-            fail_reason="ugv arm failed",
-            give_up=lambda: not self.ugv.is_connected(),
-            tick=every(0.5, self.now_s, lambda: self.ugv.command_arm(True)),
-        )
-        self._driving = stop is None
-        return stop
+    def _run(self, goal: Any) -> FinishGoal:
+        """Arm, then step the playback until the core finishes the goal."""
+        try:
+            snap = self._snapshot()
+            with self._lock:
+                effects = self._core.start(snap)
+            finished = self._apply_effects(effects)
+            while finished is None and rclpy.ok():
+                done = False
+                with self._lock:
+                    driving = self._core.phase is UgvPhase.DRIVE
+                if driving:
+                    sample = self._step()
+                    done = sample.done
+                    self._feedback(goal)
+                snap = self._snapshot(cancel=goal.is_cancel_requested, drive_done=done)
+                with self._lock:
+                    effects = self._core.tick(snap)
+                    arming = self._core.phase is UgvPhase.ARM
+                finished = self._apply_effects(effects)
+                if finished is None:
+                    self.sleep(0.2 if arming else self.step_period_s())
+            if finished is None:
+                snap = self._snapshot()
+                with self._lock:
+                    effects = self._core.force_abort("shutdown", snap)
+                finished = self._apply_effects(effects)
+        except Exception as exc:
+            self.get_logger().error(f"goal failed: {exc}")
+            snap = self._snapshot()
+            with self._lock:
+                effects = self._core.force_abort(str(exc), snap)
+            return self._apply_effects(effects) or FinishGoal(GoalOutcome.ABORT, str(exc))
+        return finished or FinishGoal(GoalOutcome.ABORT, "shutdown")
 
-    def _step(self) -> Step:
+    def _step(self) -> ActionStep:
         pose = self.inputs.pose
         if self._playback is None or pose is None:
-            return Step(done=True, phase="DRIVE")
+            return ActionStep(done=True, phase="DRIVE")
         self._last_cmd = self.controller.step_feedback(self._playback, *pose)
-        return Step(done=self._last_cmd is None, phase="DRIVE")
+        return ActionStep(done=self._last_cmd is None, phase="DRIVE")
 
-    def _teardown(self, _outcome: GoalOutcome, reason: str) -> str:
-        self._driving = False
-        self._last_cmd = None
-        self.controller.publish(False, 0.0, 0.0)
-        self.controller.clear_debug()
-        if self.operator_latch():
-            self.disarm.cancel()
-        else:
-            self.disarm.schedule()
-        return reason
-
-    def _feedback(self, goal: Any, _sample: Step) -> None:
+    def _feedback(self, goal: Any) -> None:
         cmd = self._last_cmd
         if cmd is None:
             return
@@ -210,14 +208,59 @@ class UgvGoalServer(_Base):
             )
         )
 
-    def _arm_if_healthy(self) -> None:
-        if self.ugv.is_connected() and not self.ugv.is_armed() and not self.battery_low():
-            self.ugv.command_arm(True)
+    def _snapshot(self, *, cancel: bool = False, drive_done: bool = False) -> UgvSnapshot:
+        return UgvSnapshot(
+            now_s=self.now_s(),
+            connected=self.ugv.is_connected(),
+            armed=self.ugv.is_armed(),
+            battery_low=self.battery_low(),
+            disarm_pending=self.disarm.pending(),
+            cancel=cancel,
+            drive_done=drive_done,
+        )
 
-    def _plan(self, req: Any) -> WaypointPlayback | str:
+    def _apply_effects(self, effects: list[Effect]) -> FinishGoal | None:
+        """Run the core's effects in order. Call without ``self._lock``.
+
+        Returns the batch's FinishGoal. A failure inside a finishing batch stops
+        the batch and aborts with the error appended to the reason.
+        """
+        finish = next((e for e in effects if isinstance(e, FinishGoal)), None)
+        try:
+            for effect in effects:
+                self._dispatch(effect)
+        except Exception as exc:
+            if finish is None:
+                raise
+            self.get_logger().error(f"teardown failed: {exc}")
+            return FinishGoal(GoalOutcome.ABORT, f"{finish.reason}; teardown failed: {exc}")
+        return finish
+
+    def _dispatch(self, effect: Effect) -> None:
+        match effect:
+            case PublishDriveFF(active=active, steer=steer, throttle=throttle):
+                self.controller.publish(active, steer, throttle)
+            case ClearDriveDebug():
+                self.controller.clear_debug()
+            case CommandArm(arm=arm):
+                self.ugv.command_arm(arm)
+            case ScheduleDisarm():
+                self.disarm.schedule()
+            case CancelDisarm():
+                self.disarm.cancel()
+            case Log(level="info", message=message):
+                self.get_logger().info(message)
+            case Log(level="warning", message=message):
+                self.get_logger().warning(message)
+            case FinishGoal():
+                pass
+            case _:
+                raise TypeError(f"unexpected effect {effect!r}")
+
+    def _plan(self, req: Any) -> KTurnController | str:
         """The trajectory's playback, or why it cannot be built."""
         try:
-            return WaypointPlayback(req.x, req.y, req.v, self.inputs.drive_params)
+            return KTurnController(req.x, req.y, req.v, self.inputs.drive_params)
         except ValueError as exc:
             return str(exc)
 

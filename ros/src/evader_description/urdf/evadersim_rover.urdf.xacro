@@ -1,11 +1,11 @@
 <?xml version="1.0"?>
-<!-- 1/8 scale Ackermann rover. Values are placeholders, not measured. -->
+<!-- 1/8 scale Ackermann rover (ARRMA TYPHON 223S BLX 4X4 nominal dimensions). -->
 <robot name="evadersim_rover" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <xacro:include filename="rover.urdf.xacro"/>
   <xacro:rover beacon_height="0.13" body_size="0.50 0.22 0.08" body_rgba="0.10 0.25 0.75 1"
-               mass="3.0" ixx="0.03" iyy="0.08" izz="0.1" steer_mass="0.05"
-               wheel_x="0.16" wheel_y="0.125" wheel_z="0.085" wheel_radius="0.085"
-               wheel_width="0.06" wheel_mass="0.2" wheel_i_axis="0.0007" wheel_i_radial="0.0004"
+               mass="3.3" ixx="0.03" iyy="0.08" izz="0.1" steer_mass="0.05"
+               wheel_x="0.164" wheel_y="0.13" wheel_z="0.0575" wheel_radius="0.0575"
+               wheel_width="0.045" wheel_mass="0.2" wheel_i_axis="0.0004" wheel_i_radial="0.00025"
                led_x0="0.02" led_y="0.10" shared="0.20" led_z="0.12"
-               steer_multiplier="-1.04" drive_multiplier="100.0" drive_cmd_max="5"/>
+               steer_multiplier="-1.04" drive_multiplier="148.0" drive_cmd_max="5"/>
 </robot>

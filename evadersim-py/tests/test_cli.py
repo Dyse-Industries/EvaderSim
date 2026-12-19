@@ -39,7 +39,7 @@ def _make_sim_dir(tmp_path: Path) -> Path:
         ["attach", "--help"],
         ["rqt", "--help"],
         ["play", "--help"],
-        ["notebook", "--help"],
+        ["analysis", "--help"],
         ["stop", "--help"],
         ["down", "--help"],
     ],
@@ -184,10 +184,10 @@ def test_status_forwards_output_and_errors(
     assert "ERROR stale" not in out
 
 
-def test_notebook_start_and_stop_capture_output_and_print_link(
+def test_analysis_start_and_stop_capture_output_and_print_links(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Notebook start captures compose output and prints the 127.0.0.1 token URL; stop is quiet."""
+    """Analysis start prints labeled Jupyter and report URLs and opens Jupyter; stop is quiet."""
     import subprocess
     from types import SimpleNamespace
 
@@ -206,14 +206,21 @@ def test_notebook_start_and_stop_capture_output_and_print_link(
 
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
 
-    cli._cmd_notebook(tmp_path, SimpleNamespace(action="start"))
-    assert capsys.readouterr().out == "http://127.0.0.1:8888/?token=abc123\n"
-    assert calls[0][-4:] == ["up", "-d", "--wait", "notebook"]
+    opened: list[str] = []
+    monkeypatch.setattr("webbrowser.open", opened.append)
+
+    cli._cmd_analysis(tmp_path, SimpleNamespace(action="start", no_browser=False))
+    assert capsys.readouterr().out == (
+        "jupyter  http://127.0.0.1:8888/?token=abc123\n"
+        "reports  http://127.0.0.1:8888/tree/documentation/reports/build?token=abc123\n"
+    )
+    assert opened == ["http://127.0.0.1:8888/?token=abc123"]
+    assert calls[0][-5:] == ["up", "-d", "--wait", "jupyter", "latex"]
     assert calls[1][-3:] == ["jupyter", "server", "list"]
 
-    cli._cmd_notebook(tmp_path, SimpleNamespace(action="stop"))
+    cli._cmd_analysis(tmp_path, SimpleNamespace(action="stop"))
     assert capsys.readouterr().out == ""
-    assert calls[2][-3:] == ["rm", "-sf", "notebook"]
+    assert calls[2][-4:] == ["rm", "-sf", "jupyter", "latex"]
 
 
 def test_validate_saves_status_and_status_displays_verdicts(

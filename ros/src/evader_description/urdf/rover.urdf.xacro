@@ -83,8 +83,8 @@
       <axis xyz="0 1 0"/>
     </joint>
     <gazebo reference="${name}">
-      <mu1>1.0</mu1>
-      <mu2>1.0</mu2>
+      <mu1>1.5</mu1>
+      <mu2>1.5</mu2>
     </gazebo>
   </xacro:macro>
 

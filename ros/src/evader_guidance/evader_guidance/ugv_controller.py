@@ -14,7 +14,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 from evader_interfaces.msg import RoverDriveCommand
 from evader_py.guidance.playback import (
     DriveCommand,
-    WaypointPlayback,
+    KTurnController,
 )
 from evader_py.vehicles.rover import RoverParams
 from evader_ros.msg_io import yaw_of
@@ -86,7 +86,7 @@ class Ros2UgvController:
         self._debug_pub = node.create_publisher(MarkerArray, _DEBUG_TOPIC, 10)
 
     def step_feedback(
-        self, playback: WaypointPlayback, x: float, y: float, yaw_rad: float
+        self, playback: KTurnController, x: float, y: float, yaw_rad: float
     ) -> DriveCommand | None:
         """Step pose-feedback playback, publish ``/ugv/drive_ff`` and debug markers."""
         cmd = playback.step(x, y, yaw_rad)
@@ -118,7 +118,7 @@ class Ros2UgvController:
 
     def _publish_debug(
         self,
-        playback: WaypointPlayback,
+        playback: KTurnController,
         x: float,
         y: float,
         yaw_rad: float,

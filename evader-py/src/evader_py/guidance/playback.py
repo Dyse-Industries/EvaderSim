@@ -143,7 +143,7 @@ class DriveCommand:
     reversing: bool
 
 
-class WaypointPlayback:
+class KTurnController:
     """Pose-feedback waypoint playback with reverse-and-turn outside the 90 deg turn ray."""
 
     def __init__(

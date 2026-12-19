@@ -71,15 +71,24 @@ def test_relative_symlinks_and_list_runs(tmp_path: Path) -> None:
         ),
     )
 
-    offroad_runs = store.list_runs(tag="offroad")
-    assert [p.name for p in offroad_runs] == ["runs-r1.h5", "runs-r2.h5"]
-    for link in offroad_runs:
+    offroad_links = sorted((tmp_path / "offroad").glob("*.h5"))
+    assert [p.name for p in offroad_links] == ["runs-r1.h5", "runs-r2.h5"]
+    for link in offroad_links:
         assert link.is_symlink()
         target = str(link.readlink())
         assert not Path(target).is_absolute()
         assert target.startswith("../runs/")
 
-    assert [p.name for p in store.list_runs(tag="rover_heavy")] == ["runs-r2.h5"]
+    offroad_runs = store.list_runs(tag="offroad")
+    assert offroad_runs == [
+        (tmp_path / "runs" / "r1.h5").resolve(),
+        (tmp_path / "runs" / "r2.h5").resolve(),
+    ]
+    assert all(not p.is_symlink() for p in offroad_runs)
+
+    assert [p.name for p in store.list_runs(tag="rover_heavy")] == ["r2.h5"]
+    assert store.list_runs(tags=["rover", "rover_heavy"]) == []
+    assert [p.name for p in store.list_runs(tags=["offroad", "rover_heavy"])] == ["r2.h5"]
     assert [p.name for p in store.list_runs()] == ["r1.h5", "r2.h5"]
 
 
@@ -103,5 +112,5 @@ def test_reindex_rebuilds_deleted_tag_dir(tmp_path: Path) -> None:
 
     store.reindex()
     rebuilt = store.list_runs(tag="rover")
-    assert [p.name for p in rebuilt] == ["runs-r1.h5"]
-    assert str(rebuilt[0].readlink()) == "../runs/r1.h5"
+    assert rebuilt == [(tmp_path / "runs" / "r1.h5").resolve()]
+    assert str((tmp_path / "rover" / "runs-r1.h5").readlink()) == "../runs/r1.h5"

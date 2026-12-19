@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import unittest
-from types import SimpleNamespace
+from collections.abc import Callable
 
 import pytest
 
@@ -15,10 +15,8 @@ from rclpy.parameter import Parameter
 from std_msgs.msg import Bool
 from std_srvs.srv import Trigger
 
-from evader_guidance.goal_server_base import GoalOutcome, GoalStopReason
 from evader_guidance.ugv_goal_server import UgvGoalServer
 from evader_interfaces.action import DriveTrajectory
-from evader_py.guidance.playback import WaypointPlayback
 from evader_py.vehicles.rover import RoverParams
 from evader_ros.mavros import VehicleMavrosClient
 
@@ -43,6 +41,14 @@ class _Handle:
         self.request = request
         self.is_cancel_requested = False
         self.terminal = ""
+
+    def succeed(self) -> None:
+        """Record the success transition."""
+        self.terminal = "succeed"
+
+    def canceled(self) -> None:
+        """Record the cancel transition."""
+        self.terminal = "canceled"
 
     def abort(self) -> None:
         """Record the abort transition."""
@@ -76,7 +82,6 @@ class UgvGoalTest(unittest.TestCase):
         node.release()
         node._on_latch(Bool(data=False))
         node.disarm.cancel()
-        node._driving = False
         node._playback = None
         node._last_cmd = None
         node.inputs._on_rover(RoverParams().to_json())
@@ -92,6 +97,26 @@ class UgvGoalTest(unittest.TestCase):
 
     def _refuse_sleep(self, _seconds: float) -> None:
         raise AssertionError("goal wait slept")
+
+    def _run(
+        self, goal: DriveTrajectory.Goal, on_sleep: Callable[[_Handle, float], None]
+    ) -> tuple[_Handle, DriveTrajectory.Result, list[tuple[str, float]]]:
+        """Admit and execute ``goal``. Each loop sleep records the phase, then runs ``on_sleep``."""
+        node = self.node
+        self.assertEqual(node._on_goal(goal), GoalResponse.ACCEPT)
+        handle = _Handle(goal)
+        sleeps: list[tuple[str, float]] = []
+
+        def sleep(seconds: float) -> None:
+            sleeps.append((node.goal_phase(), seconds))
+            if len(sleeps) > 20:
+                raise AssertionError("goal did not finish")
+            on_sleep(handle, seconds)
+
+        node.sleep = sleep
+        result = node._execute(handle)
+        node.sleep = self._refuse_sleep
+        return handle, result, sleeps
 
     def test_drive_limits_follow_the_rover_description(self) -> None:
         """A new rover model updates limits. A bad model refuses every trajectory."""
@@ -140,57 +165,75 @@ class UgvGoalTest(unittest.TestCase):
         self.assertTrue(node.is_busy())
 
     def test_operator_latch_preempts_arm_and_a_running_trajectory(self) -> None:
-        """A held latch stops startup before DRIVE, ahead of cancel."""
+        """A held latch stops the goal ahead of cancel, during the arm wait or while driving."""
         node = self.node
         goal = _path((0.0, 0.0, 1.0), (10.0, 0.0, 1.0))
-        self.assertEqual(node._on_goal(goal), GoalResponse.ACCEPT)
-        node._on_latch(Bool(data=True))
-        cancel = SimpleNamespace(is_cancel_requested=True)
-        self.assertEqual(node.poll(cancel), GoalStopReason(GoalOutcome.PREEMPT, "operator latch"))
+
+        def latch_and_cancel(handle: _Handle, _seconds: float) -> None:
+            node._on_latch(Bool(data=True))
+            handle.is_cancel_requested = True
+
+        _link(node.ugv, connected=True, armed=False)
+        handle, result, sleeps = self._run(goal, latch_and_cancel)
+        self.assertEqual((handle.terminal, result.message), ("abort", "operator latch"))
+        self.assertEqual(sleeps, [("idle", 0.2)])
+        node._on_latch(Bool(data=False))
+
         _link(node.ugv, connected=True, armed=True)
-        self.assertEqual(
-            node._startup(cancel), GoalStopReason(GoalOutcome.PREEMPT, "operator latch")
-        )
-        self.assertFalse(node._driving)
+        handle, result, sleeps = self._run(goal, latch_and_cancel)
+        self.assertEqual((handle.terminal, result.message), ("abort", "operator latch"))
+        self.assertEqual(sleeps, [("DRIVE", node.step_period_s())])
+        self.assertEqual(node.goal_phase(), "idle")
 
     def test_startup_arms_when_the_link_is_up(self) -> None:
-        """A down link aborts. Cancel during the arm wait ends the goal. An armed rover starts DRIVE."""
+        """A down link aborts. Cancel during the arm wait ends the goal. An armed rover drives."""
         node = self.node
-        cancel = SimpleNamespace(is_cancel_requested=True)
-        self.assertEqual(node._startup(cancel), GoalStopReason(GoalOutcome.ABORT, "ugv arm failed"))
-        self.assertFalse(node._driving)
+        goal = _path((0.0, 0.0, 1.0), (10.0, 0.0, 1.0))
+        armed: list[bool] = []
+        node.ugv.command_arm = armed.append
+
+        def cancel(handle: _Handle, _seconds: float) -> None:
+            handle.is_cancel_requested = True
+
+        handle, result, sleeps = self._run(goal, cancel)
+        self.assertEqual((handle.terminal, result.message), ("abort", "ugv arm failed"))
+        self.assertEqual((sleeps, armed), ([], []))
+
         _link(node.ugv, connected=True, armed=False)
-        self.assertEqual(node._startup(cancel), GoalStopReason(GoalOutcome.CANCEL, "canceled"))
-        self.assertFalse(node._driving)
+        handle, result, sleeps = self._run(goal, cancel)
+        self.assertEqual((handle.terminal, result.message), ("canceled", "canceled"))
+        self.assertEqual((sleeps, armed), ([("idle", 0.2)], [True]))
+
         _link(node.ugv, connected=True, armed=True)
-        self.assertIsNone(node._startup(SimpleNamespace(is_cancel_requested=False)))
-        self.assertTrue(node._driving)
-        self.assertEqual(node.goal_phase(), "DRIVE")
+        handle, result, sleeps = self._run(goal, cancel)
+        self.assertEqual(handle.terminal, "canceled")
+        self.assertEqual(sleeps, [("DRIVE", node.step_period_s())])
 
     def test_plays_each_segment_then_goes_neutral(self) -> None:
         """Each step tracks the active waypoint from pose. Reaching the last finishes, and teardown clears drive."""
         node = self.node
-        node._playback = WaypointPlayback(
-            [10.0, 10.0], [0.0, 10.0], [1.0, 1.0], node.inputs.drive_params
+        _link(node.ugv, connected=True, armed=True)
+        poses = [(10.0, 0.0, 0.0), (10.0, 10.0, 0.0)]
+        commands: list[tuple[bool, float, float]] = []
+        indices: list[int] = []
+
+        def advance(_handle: _Handle, _seconds: float) -> None:
+            commands.append(self.drive[-1])
+            indices.append(node._playback.index)
+            node.inputs.pose = poses.pop(0)
+
+        handle, result, sleeps = self._run(_path((10.0, 0.0, 1.0), (10.0, 10.0, 1.0)), advance)
+        self.assertEqual(
+            (handle.terminal, result.success, result.message), ("succeed", True, "complete")
         )
-        node.inputs.pose = (0.0, 0.0, 0.0)
-        node._driving = True
-        first = node._step()
-        self.assertFalse(first.done)
-        self.assertEqual(first.phase, "DRIVE")
-        self.assertTrue(self.drive[-1][0])
-        self.assertGreater(self.drive[-1][2], 0.0)
-        node.inputs.pose = (10.0, 0.0, 0.0)
-        self.assertFalse(node._step().done)
-        self.assertEqual(node._playback.index, 1)
-        node.inputs.pose = (10.0, 10.0, 0.0)
-        sent = len(self.drive)
-        self.assertTrue(node._step().done)
-        self.assertEqual(len(self.drive), sent)
-        self.assertEqual(node._teardown(GoalOutcome.SUCCESS, "complete"), "complete")
+        self.assertEqual(len(sleeps), 2)
+        self.assertTrue(commands[0][0])
+        self.assertGreater(commands[0][2], 0.0)
+        self.assertEqual(indices, [0, 1])
         self.assertEqual(self.drive[-1], (False, 0.0, 0.0))
         self.assertEqual(node.goal_phase(), "idle")
         self.assertTrue(node.disarm.pending())
+        self.assertFalse(node.is_busy())
 
     def test_disarm_waits_and_a_new_goal_cancels_it(self) -> None:
         """The disarm timer fires only for the generation that scheduled it, and only while the slot is free."""
@@ -221,17 +264,24 @@ class UgvGoalTest(unittest.TestCase):
         node.disarm.cancel()
 
     def test_a_disarmed_rover_aborts_the_running_segment(self) -> None:
-        """Loss of arming matters only while a segment is playing."""
+        """Loss of arming while driving aborts. A cancel on the same pass wins."""
         node = self.node
-        self.assertIsNone(node.vehicle_lost())
-        node._driving = True
-        self.assertEqual(node.vehicle_lost(), "ugv disarmed")
-        goal = SimpleNamespace(is_cancel_requested=False)
-        self.assertEqual(node.poll(goal), GoalStopReason(GoalOutcome.ABORT, "ugv disarmed"))
+        goal = _path((0.0, 0.0, 1.0), (10.0, 0.0, 1.0))
+
+        def disarm(_handle: _Handle, _seconds: float) -> None:
+            _link(node.ugv, connected=True, armed=False)
+
         _link(node.ugv, connected=True, armed=True)
-        self.assertIsNone(node.vehicle_lost())
-        goal.is_cancel_requested = True
-        self.assertEqual(node.poll(goal), GoalStopReason(GoalOutcome.CANCEL, "canceled"))
+        handle, result, _ = self._run(goal, disarm)
+        self.assertEqual((handle.terminal, result.message), ("abort", "ugv disarmed"))
+
+        def disarm_and_cancel(handle: _Handle, _seconds: float) -> None:
+            _link(node.ugv, connected=True, armed=False)
+            handle.is_cancel_requested = True
+
+        _link(node.ugv, connected=True, armed=True)
+        handle, result, _ = self._run(goal, disarm_and_cancel)
+        self.assertEqual((handle.terminal, result.message), ("canceled", "canceled"))
 
     def test_operator_latch_arms_when_healthy_and_disarms_on_release(self) -> None:
         """Taking the latch arms a connected, healthy rover; releasing it schedules disarm."""
@@ -255,22 +305,21 @@ class UgvGoalTest(unittest.TestCase):
             node.disarm.schedule = orig_sched
 
     def test_preempt_teardown_resets_without_disarm(self) -> None:
-        """Latch preempt resets drive state and leaves the rover armed for the operator."""
+        """Latch preempt neutrals the drive and leaves the rover armed for the operator."""
         node = self.node
         scheduled: list[bool] = []
         orig_sched = node.disarm.schedule
         node.disarm.schedule = lambda: scheduled.append(True)
         try:
-            node._driving = True
-            node._on_latch(Bool(data=True))
-            reason = node._teardown(GoalOutcome.PREEMPT, "operator latch")
-            self.assertEqual(reason, "operator latch")
-            self.assertFalse(node._driving)
+            _link(node.ugv, connected=True, armed=True)
+            _, result, _ = self._run(
+                _path((0.0, 0.0, 1.0), (10.0, 0.0, 1.0)),
+                lambda _handle, _seconds: node._on_latch(Bool(data=True)),
+            )
+            self.assertEqual(result.message, "operator latch")
+            self.assertEqual(self.drive[-1], (False, 0.0, 0.0))
+            self.assertEqual(node.goal_phase(), "idle")
             self.assertEqual(scheduled, [])
-            node._on_latch(Bool(data=False))
-            scheduled.clear()
-            node._teardown(GoalOutcome.PREEMPT, "operator latch")
-            self.assertEqual(scheduled, [True])
         finally:
             node.disarm.schedule = orig_sched
 
@@ -324,7 +373,6 @@ class UgvGoalTest(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertEqual(result.message, "controller boom")
         self.assertEqual(self.drive[-1], (False, 0.0, 0.0))
-        self.assertFalse(node._driving)
         self.assertEqual(node.goal_phase(), "idle")
         self.assertTrue(node.disarm.pending())
         self.assertFalse(node.is_busy())

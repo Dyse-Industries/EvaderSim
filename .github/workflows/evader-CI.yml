@@ -37,7 +37,7 @@ jobs:
           python -m venv .venv
           .venv/bin/pip install --upgrade pip
           .venv/bin/pip install \
-            -e "./evader-py[test]" \
+            -e "./evader-py[companion,property]" \
             -e "./evadersim-py[test]" \
             -e ./ros/src/evader_guidance \
             -e ./ros/src/evader_estimation \

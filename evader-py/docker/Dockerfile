@@ -35,12 +35,13 @@ ENV VIRTUAL_ENV=/opt/.venv \
     PATH="/opt/.venv/bin:${PATH}" \
     PYTHONUNBUFFERED=1
 
-FROM analysis AS notebook
+FROM analysis AS tex
 
 ARG DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
+        latexmk \
         lmodern \
         pandoc \
         texlive-fonts-recommended \

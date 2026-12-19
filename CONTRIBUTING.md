@@ -20,7 +20,7 @@ The host `.venv` is for host tools and pytest. Pip installs the packages editabl
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install \
-  -e "./evader-py[test]" \
+  -e "./evader-py[companion,property]" \
   -e "./evadersim-py[test]" \
   -e ./ros/src/evader_guidance \
   -e ./ros/src/evader_estimation \

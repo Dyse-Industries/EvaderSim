@@ -85,7 +85,7 @@ COPY evader-py /src/evader-py
 COPY evadersim-py /src/evadersim-py
 RUN chmod -R a+rX /src \
  && pip install --no-cache-dir --ignore-installed \
-       -e '/src/evader-py[test]' -e /src/evadersim-py 'xacro==2.1.2'
+       -e '/src/evader-py[companion]' -e /src/evadersim-py 'xacro==2.1.2'
 
 # Symlink install: a node imports /ws/build, which links at /ws/src. The sim
 # mounts the host tree on /ws/src, so the next start of that process imports

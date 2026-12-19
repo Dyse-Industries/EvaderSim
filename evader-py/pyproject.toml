@@ -13,7 +13,9 @@ dependencies = ["numpy==2.5.5", "scipy==1.16", "opencv-python-headless==5.1.0.95
 
 [project.optional-dependencies]
 plot = ["matplotlib==3.11.2"]
-test = ["pytest==9.2.0", "xacro==2.1.2"]
+companion = ["pytest==9.2.0", "xacro==2.1.2"]
+# Host-only property tests; images install [companion] alone.
+property = ["hypothesis==6.177.1"]
 dev = ["ruff==0.17.6", "pre-commit==4.7.0"]
 
 [tool.setuptools.packages.find]

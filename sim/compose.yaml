@@ -1,7 +1,7 @@
 # evadersim is the runner. From sim/: evadersim sim, evadersim validate, evadersim stop.
 # sim (evader:gazebo) is Gazebo, both SITL binaries, truth, controls, and serial 0.
 # companion (evader:ros) shares that network and runs the companion launch.
-# test (evader:ros, profile test) runs one procedure. notebook uses evader:py.
+# test (evader:ros, profile test) runs one procedure. jupyter and latex (profile analysis) use evader:py.
 # Every service imports evader-py and evadersim-py editable from the /src mounts.
 
 name: sim
@@ -117,17 +117,18 @@ services:
       FASTDDS_BUILTIN_TRANSPORTS: UDPv4
     command: ["python3", "-m", "evadersim_py.scenario_runner"]
 
-  notebook:
+  jupyter:
     image: evader:py
-    profiles: [notebook]
+    profiles: [analysis]
     build:
       context: ..
       dockerfile: evader-py/docker/Dockerfile
-      target: notebook
+      target: tex
     user: "${USER_UID:-1000}:${USER_GID:-1000}"
     ports: ["127.0.0.1:8888:8888"]
     volumes:
       - "../analysis/notebooks:/workspace/analysis/notebooks"
+      - "../documentation/reports:/workspace/documentation/reports:ro"
       - "./results:/workspace/sim/results:ro"
       - "../evader-py:/src/evader-py:ro"
       - "../evadersim-py:/src/evadersim-py:ro"
@@ -148,4 +149,22 @@ services:
       start_period: 1s
     command: >
       jupyter notebook --no-browser --ip=0.0.0.0 --port=8888
-      --ServerApp.root_dir=/workspace/analysis
+      --ServerApp.root_dir=/workspace
+
+  latex:
+    image: evader:py
+    profiles: [analysis]
+    user: "${USER_UID:-1000}:${USER_GID:-1000}"
+    volumes:
+      - "../documentation/reports:/workspace/documentation/reports"
+      - "../analysis/references.bib:/workspace/analysis/references.bib:ro"
+    working_dir: /workspace/documentation/reports
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      HOME: /tmp
+      BIBINPUTS: "/workspace/analysis:"
+    init: true
+    command: ["latexmk", "-pdf", "-pvc", "-view=none", "-interaction=nonstopmode", "-outdir=build"]

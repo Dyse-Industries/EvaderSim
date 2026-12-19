@@ -87,9 +87,9 @@ def test_schedule_limits_follow_the_rover_urdf() -> None:
     """Each rover schedules with the speed and steer its URDF actuator mapping gives."""
     nominal = schedule_basis("evadersim_rover")
     heavy = schedule_basis("evadersim_rover_heavy")
-    # 0.5 * 100 rad/s * 0.085 m and 0.5 * 1.04 rad (under the 0.6 rad joint limit).
+    # 0.5 * 148 rad/s * 0.0575 m and 0.5 * 1.04 rad (under the 0.6 rad joint limit).
     assert nominal == pytest.approx(
-        {"schedule_top_speed_mps": 4.25, "schedule_max_steer_rad": 0.52}
+        {"schedule_top_speed_mps": 4.255, "schedule_max_steer_rad": 0.52}
     )
     # 0.5 * 50 rad/s * 0.09 m and 0.5 * 0.7 rad.
     assert heavy == pytest.approx({"schedule_top_speed_mps": 2.25, "schedule_max_steer_rad": 0.35})
@@ -124,7 +124,7 @@ def test_bad_speed_skips_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert "positive" in run["error"]
     check = json.loads(runs[0].with_name("drive_check.json").read_text(encoding="utf-8"))
     assert check["faults"]
-    assert check["schedule_top_speed_mps"] == pytest.approx(4.25)
+    assert check["schedule_top_speed_mps"] == pytest.approx(4.255)
 
 
 def test_dry_run_keeps_a_triangle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

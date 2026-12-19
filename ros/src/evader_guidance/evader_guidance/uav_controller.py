@@ -20,7 +20,7 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 
-from evader_guidance.goal_server_base import Step
+from evader_guidance.goal_server_base import ActionStep
 from evader_interfaces.action import FollowRover, HoverAt
 from evader_interfaces.msg import FlightPhase
 from evader_py.guidance.spectate import FollowGains, QuadState, SpectatorController
@@ -103,8 +103,8 @@ class Ros2UavControllerBase(ABC):
         self._running = True
 
     @abstractmethod
-    def step(self, goal: Any) -> Step:
-        """Send one setpoint and return ``Step(done, phase, distance_m)``."""
+    def step(self, goal: Any) -> ActionStep:
+        """Send one setpoint and return ``ActionStep(done, phase, distance_m)``."""
 
     def distance_m(self) -> float:
         """Current goal distance for TAKEOFF feedback."""
@@ -123,7 +123,7 @@ class Ros2UavControllerBase(ABC):
         hold.pose.orientation = pose.pose.orientation
         return hold, False
 
-    def make_feedback(self, sample: Step) -> Any:
+    def make_feedback(self, sample: ActionStep) -> Any:
         """Build the action's typed Feedback message."""
         return self.action_type.Feedback(phase=sample.phase, distance_m=sample.distance_m)
 
@@ -179,7 +179,7 @@ class HoverController(Ros2UavControllerBase):
         self._held = False
         return self._goal_height_m
 
-    def step(self, goal: Any) -> Step:
+    def step(self, goal: Any) -> ActionStep:
         """Send pose setpoint, transition GOTO -> HOLD inside arrive_radius_m, and check hold_s."""
         dist = self.distance_m()
         radius = float(self._node.get_parameter("arrive_radius_m").value)
@@ -194,7 +194,7 @@ class HoverController(Ros2UavControllerBase):
                 self._held = True
         held = self._now_s() - self._phase_t0
         done = self._phase == "HOLD" and held >= self._hold_s and not goal.is_cancel_requested
-        return Step(done=done, phase=self._phase, distance_m=dist)
+        return ActionStep(done=done, phase=self._phase, distance_m=dist)
 
     def distance_m(self) -> float:
         """3D distance from current UAV pose to target pose."""
@@ -330,13 +330,13 @@ class FollowController(Ros2UavControllerBase):
         )
         return self._goal_height_m
 
-    def step(self, _goal: Any) -> Step:
+    def step(self, _goal: Any) -> ActionStep:
         """Publish FOLLOW phase, issue follow command, and check duration_s."""
         self._set_phase(FlightPhase.FOLLOW, phase="FOLLOW")
         self._send_follow()
         elapsed = self._now_s() - self._phase_t0
         done = self._duration_s > 0.0 and elapsed >= self._duration_s
-        return Step(done=done, phase="FOLLOW", distance_m=self.distance_m())
+        return ActionStep(done=done, phase="FOLLOW", distance_m=self.distance_m())
 
     def distance_m(self) -> float:
         """Horizontal distance to the rover."""

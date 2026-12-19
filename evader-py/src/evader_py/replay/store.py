@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -106,12 +107,29 @@ class ReplayStore:
             signals = {k: f[k][:] for k in f}
             return signals, RunMeta.read(f.attrs)
 
-    def list_runs(self, tag: str | None = None) -> list[Path]:
-        """Return sorted ``runs/*.h5`` paths, or the tag symlinks when ``tag`` is set."""
-        if tag:
-            tag_dir = self.root / tag
-            return sorted(tag_dir.glob("*.h5")) if tag_dir.exists() else []
-        return sorted(p for p in self.root.glob("runs/*.h5") if not p.is_symlink())
+    def list_runs(
+        self,
+        tag: str | Sequence[str] | None = None,
+        *,
+        tags: str | Sequence[str] | None = None,
+    ) -> list[Path]:
+        """Return sorted real ``.h5`` paths, or the intersection across ``tag``/``tags`` when set."""
+        selected = tags if tags is not None else tag
+        if selected is not None:
+            tag_list = [selected] if isinstance(selected, str) else list(selected)
+            if not tag_list:
+                return []
+            runs: set[Path] | None = None
+            for name in tag_list:
+                tag_dir = self.root / name
+                if not tag_dir.is_dir():
+                    return []
+                tag_runs = {file.resolve() for file in tag_dir.glob("*.h5") if file.exists()}
+                runs = tag_runs if runs is None else runs & tag_runs
+                if not runs:
+                    return []
+            return sorted(runs or ())
+        return sorted(p.resolve() for p in self.root.glob("runs/*.h5") if not p.is_symlink())
 
     def reindex(self) -> list[Path]:
         """Scan ``runs/*.h5`` and rebuild relative tag symlinks."""
