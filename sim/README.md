@@ -19,7 +19,7 @@ Run commands from this `sim/` directory.
 | `evadersim extract` | Scan `results/runs` again and write a replay file for each closed bag that does not have one yet |
 | `evadersim stop` / `down` | Stop the containers |
 | `evadersim build && evadersim sim && evadersim rqt` | Chain commands with `&&`; the shell stops at the first failure |
-| `evadersim analysis {start,stop,export}` | Start/stop Jupyter and the live LaTeX build of `documentation/reports`, or export notebooks via `nbconvert` (default HTML). `start` opens Jupyter in the browser unless `--no-browser` |
+| `evadersim analysis {start,stop,export}` | Start/stop Jupyter and the live LaTeX build of `analysis/reports`, or export notebooks via `nbconvert` (default HTML). `start` opens Jupyter in the browser unless `--no-browser` |
 
 ```mermaid
 flowchart LR

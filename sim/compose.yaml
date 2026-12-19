@@ -128,7 +128,7 @@ services:
     ports: ["127.0.0.1:8888:8888"]
     volumes:
       - "../analysis/notebooks:/workspace/analysis/notebooks"
-      - "../documentation/reports:/workspace/documentation/reports:ro"
+      - "../analysis/reports:/workspace/analysis/reports:ro"
       - "./results:/workspace/sim/results:ro"
       - "../evader-py:/src/evader-py:ro"
       - "../evadersim-py:/src/evadersim-py:ro"
@@ -149,16 +149,16 @@ services:
       start_period: 1s
     command: >
       jupyter notebook --no-browser --ip=0.0.0.0 --port=8888
-      --ServerApp.root_dir=/workspace
+      --ServerApp.root_dir=/workspace/analysis
 
   latex:
     image: evader:py
     profiles: [analysis]
     user: "${USER_UID:-1000}:${USER_GID:-1000}"
     volumes:
-      - "../documentation/reports:/workspace/documentation/reports"
+      - "../analysis/reports:/workspace/analysis/reports"
       - "../analysis/references.bib:/workspace/analysis/references.bib:ro"
-    working_dir: /workspace/documentation/reports
+    working_dir: /workspace/analysis/reports
     read_only: true
     tmpfs: ["/tmp"]
     cap_drop: [ALL]
@@ -167,4 +167,12 @@ services:
       HOME: /tmp
       BIBINPUTS: "/workspace/analysis:"
     init: true
-    command: ["latexmk", "-pdf", "-pvc", "-view=none", "-interaction=nonstopmode", "-outdir=build"]
+    command:
+      - sh
+      - -c
+      - |
+        latexmk -pdf -pvc -view=none -interaction=nonstopmode -emulate-aux-dir -auxdir=build -outdir=. \
+          -e '$$compiling_cmd="badness format -q %T"' &
+        latexmk -pdf -pvc -view=none -interaction=nonstopmode -emulate-aux-dir -auxdir=build -outdir=. \
+          -jobname=%A-dark -usepretex='\AtBeginDocument{\pagecolor[HTML]{1E1E1E}\color[HTML]{E6E6E6}}' &
+        wait
