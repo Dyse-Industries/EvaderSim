@@ -19,13 +19,6 @@
   ros__parameters:
     uav_path_source: autopilot
 
-# Within-run estimands for host cross-run pooling (bag-parameter-stats).
-/companion/run_stats:
-  ros__parameters:
-    gate_px: 15.0
-    publish_rate_hz: 1.0
-    tf_rate_hz: 10.0
-
 # The rover estimator's RC input: the sim rover's channel map (evader_operator maps/rover.toml,
 # PWM 1000-2000) and the RCn_MIN/TRIM/MAX/DZ that SITL loads from ArduPilot's autotest
 # default_params/rover.parm (1000/1500/2000; ugv.parm does not change them). The firmware's

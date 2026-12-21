@@ -16,7 +16,7 @@ flowchart LR
   companion --> test
 ```
 
-`sim` is one process: Gazebo, both SITL binaries, the truth logger, world controls, the spectator camera, and the serial-0 hold. `companion` shares that container's network and runs `companion.launch.py config:=sim`, including `ros_gz_bridge` for `/clock`. `test` is the same ROS image and runs `python3 -m evadersim_py.scenario_runner`. `jupyter` and `latex` use `evader:py` and do not start the sim. `latex` runs `latexmk -pvc` on `documentation/reports` and writes `build/`.
+`sim` is one process: Gazebo, both SITL binaries, the truth logger, world controls, the spectator camera, and the serial-0 hold. `companion` shares that container's network and runs `companion.launch.py config:=sim`, including `ros_gz_bridge` for `/clock`. `test` is the same ROS image and runs `python3 -m evadersim_py.scenario_runner`. `jupyter` and `latex` use `evader:py` and do not start the sim. `latex` runs `latexmk -pvc` on `analysis/reports` and writes `build/`.
 
 ## Images
 
@@ -49,4 +49,4 @@ Ports that stay inside the `sim` network: 8091 (pause and play), 9002 and 9012 (
 
 ## Mounts
 
-Every service mounts the editable sources read-only: `evader-py` and `evadersim-py` at `/src` (`sim` only `evadersim-py`), and `ros/src` at `/ws/src` for `companion` and `jupyter`. An edit is what the next start of that process imports. `sim`, `companion`, and `test` mount `sim/results` at `/sim/results`; `jupyter` mounts it read-only at `/workspace/sim/results`. `latex` mounts `documentation/reports` read-write and `analysis/references.bib` read-only. Compose stops the companion with SIGINT, which runs the launch shutdown (SIGTERM ends `ros2 launch` at once and leaves the bag open), and waits 90 s, longer than the launch's 60 s recorder window. `test` does not mount `ros/src`. It does not see truth state except the truth file the Gazebo process writes under the run directory.
+Every service mounts the editable sources read-only: `evader-py` and `evadersim-py` at `/src` (`sim` only `evadersim-py`), and `ros/src` at `/ws/src` for `companion` and `jupyter`. An edit is what the next start of that process imports. `sim`, `companion`, and `test` mount `sim/results` at `/sim/results`; `jupyter` mounts it read-only at `/workspace/sim/results`. `latex` mounts `analysis/reports` read-write and `analysis/references.bib` read-only. Compose stops the companion with SIGINT, which runs the launch shutdown (SIGTERM ends `ros2 launch` at once and leaves the bag open), and waits 90 s, longer than the launch's 60 s recorder window. `test` does not mount `ros/src`. It does not see truth state except the truth file the Gazebo process writes under the run directory.

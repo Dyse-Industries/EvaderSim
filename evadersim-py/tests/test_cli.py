@@ -187,7 +187,7 @@ def test_status_forwards_output_and_errors(
 def test_analysis_start_and_stop_capture_output_and_print_links(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Analysis start prints labeled Jupyter and report URLs and opens Jupyter; stop is quiet."""
+    """Analysis start prints the Jupyter URL and opens Jupyter; stop is quiet."""
     import subprocess
     from types import SimpleNamespace
 
@@ -211,8 +211,7 @@ def test_analysis_start_and_stop_capture_output_and_print_links(
 
     cli._cmd_analysis(tmp_path, SimpleNamespace(action="start", no_browser=False))
     assert capsys.readouterr().out == (
-        "jupyter  http://127.0.0.1:8888/?token=abc123\n"
-        "reports  http://127.0.0.1:8888/tree/documentation/reports/build?token=abc123\n"
+        "Right click this link to open jupyter:  http://127.0.0.1:8888/?token=abc123\n"
     )
     assert opened == ["http://127.0.0.1:8888/?token=abc123"]
     assert calls[0][-5:] == ["up", "-d", "--wait", "jupyter", "latex"]

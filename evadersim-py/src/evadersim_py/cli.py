@@ -382,8 +382,7 @@ def _cmd_analysis(sim_dir: Path, ns: argparse.Namespace) -> None:
                 netloc = f"127.0.0.1:{parts.port}" if parts.port else "127.0.0.1"
                 parts = parts._replace(netloc=netloc)
                 jupyter = urlunsplit(parts)
-                reports = urlunsplit(parts._replace(path="/tree/documentation/reports/build"))
-                sys.stdout.write(f"jupyter  {jupyter}\nreports  {reports}\n")
+                sys.stdout.write(f"Right click this link to open jupyter:  {jupyter}\n")
                 if not ns.no_browser:
                     webbrowser.open(jupyter)
                 return
@@ -391,6 +390,9 @@ def _cmd_analysis(sim_dir: Path, ns: argparse.Namespace) -> None:
     if ns.action == "stop":
         _run_quiet([*base, "rm", "-sf", "jupyter", "latex"])
         return
+    if ns.action == "log":
+        _exec([*base, "logs", "-f", *ns.services])
+
     nb_dir = sim_dir.parent / "analysis" / "notebooks"
     targets = [
         f"/workspace/analysis/notebooks/{Path(p).name}"
@@ -498,6 +500,8 @@ def _add_analysis_subcommands(nb: argparse.ArgumentParser) -> None:
         "--no-browser", action="store_true", help="Do not open Jupyter in the browser."
     )
     nb_sub.add_parser("stop", help="Stop Jupyter and the live LaTeX build.")
+    nb_log = nb_sub.add_parser("log", help="Follow Jupyter and LaTeX build logs.")
+    nb_log.add_argument("services", nargs="*", help="jupyter, latex (default: both).")
     nb_exp = nb_sub.add_parser("export", help="Export notebooks via nbconvert.")
     nb_exp.add_argument("--format", choices=("html", "pdf"), default="html")
     nb_exp.add_argument("--execute", action="store_true")

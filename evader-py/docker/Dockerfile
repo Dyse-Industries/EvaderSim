@@ -48,7 +48,8 @@ RUN apt-get update \
         texlive-latex-extra \
         texlive-plain-generic \
         texlive-xetex \
+        texlive-publishers \
  && rm -rf /var/lib/apt/lists/*
 
-RUN /opt/.venv/bin/pip install --no-cache-dir -e '/src/evader-py[plot]' "notebook==7.6.6" "ipykernel==7.4.0"
+RUN /opt/.venv/bin/pip install --no-cache-dir -e '/src/evader-py[plot]' "notebook==7.6.6" "ipykernel==7.4.0" "badness==1.0.0"
 ENTRYPOINT []
