@@ -1,0 +1,740 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\hypersetup{hidelinks}
+
+\title{Low Fidelity Autonomous Rover Model for Terrain Aware Planning and
+  Estimation}
+\author{\IEEEauthorblockN{Mitchell D. Scott}}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+  The expected operating environment for an EvaderSim rover is non-flat and
+  potentially adverse. As a result, methods using an internal model and
+  post-inference will struggle with the unmodeled dynamics. Additionally,
+  predictive and planning methods treat all adverse terrain as obstacles, rather
+  than difficult to traverse.
+\end{abstract}
+
+\section{Related Work}
+
+Single-point tire contact models suffer from discontinuous contact-point jumps
+and unrealistic moments over uneven terrain, whereas full finite-element models
+are too expensive for trajectory optimization. Classical Winkler
+elastic-foundation theory \cite{johnson1985contact} and hydroelastic
+pressure-field contact \cite{elandt2019pressure} resolve this by integrating
+penetration-proportional pressure over the overlapping geometry to yield
+continuous forces, moments, and a smoothly shifting center of pressure, while
+Pacejka's effective road-plane concept \cite{pacejka2012tire} condenses
+distributed terrain contact into a single local frame for friction evaluation.
+Combining these principles with differentiable heightfield sampling
+\cite{agishev2025monoforce}, we model each tire as a discretized
+elastic-foundation cylinder weighted by softplus penetration, yielding a
+$C^\infty$-smooth normal force, center of pressure, and patch normal that
+reduces to a single-point follower when evaluated at one sample.
+
+Agishev et al.\cite{agishev2025monoforce} couple a vision-based 2.5D terrain
+encoder—predicting supporting height, stiffness, damping, and friction—with a
+differentiable rigid-body physics engine to infer terrain properties directly
+from trajectory error. For discrete heightfields, they adopt bilinear
+interpolation rather than piecewise-constant grid lookups to preserve simulation
+stability and non-vanishing gradients during backpropagation.
+
+\section{Rover Model}
+
+This study presents a low fidelity model of a four-wheel rover with an onboard
+autopilot system. The model will be used in a simulation based inference
+pipeline, model based estimation/planning and mission oriented optimizations.
+The model is tightly coupled with surface traction and heightfield functions to
+mitigate challenges in perceiving the environment
+\cite{ad-offroad2026how-far-we-come}.
+
+\subsection{Vehicle Kinematics}
+
+Define the vehicle chassis as a 6-DOF rigid body in a right-handed ENU world
+frame $\mathcal{W}$ and a COG-fixed FLU body frame $\mathcal{B}$ ($x$ forward,
+$y$ left, $z$ up). The core chassis state is
+\begin{equation}
+  \label{eq:chassis_state}
+  \mathbf{x}_{\text{rb}} = \begin{bmatrix}
+                             \mathbf{p}                    \\
+                             \mathbf{q}                    \\
+                             \mathbf{v}_b                  \\
+                             \boldsymbol{\omega}_b         \\
+                             \boldsymbol{\Delta z}_s       \\
+                             \boldsymbol{\Delta \dot{z}}_s \\
+                             \delta
+                           \end{bmatrix}
+\end{equation}
+where $\mathbf{p} \in \mathbb{R}^3$ is the COG position in $\mathcal{W}$,
+$\mathbf{q} \in \mathbb{S}^3$ is the unit attitude quaternion with rotation
+matrix $\mathbf{R}_{\mathcal{W}\mathcal{B}}(\mathbf{q}) \in SO(3)$ mapping
+$\mathcal{B} \to \mathcal{W}$, $\mathbf{v}_b = [V_x, V_y, V_z]^T$ and
+$\boldsymbol{\omega}_b = [p, q, r]^T$ are the body-frame linear and angular
+velocities,
+$\boldsymbol{\Delta z}_s = [\Delta z_{fl}, \Delta z_{fr}, \Delta z_{rr}, \Delta z_{rl}]^T$
+is the suspension compression, $\boldsymbol{\Delta \dot{z}}_s$ the compression
+rates and $\delta$ is the effective front steer angle governed by the steering
+subsystem.
+
+\subsubsection{Suspension Geometry}
+
+From the wheelbases $l_f, l_r$, track widths $t_f, t_r$ and $\boldsymbol{p}$ we
+may define all four strut mount offsets in the $\mathcal{B}$ frame:
+
+\begin{equation}
+  \label{eq:suspension_mount_offsets}
+  \begin{bmatrix}
+    \mathbf{r}_{fl} & \mathbf{r}_{fr} & \mathbf{r}_{rr} & \mathbf{r}_{rl} \\
+  \end{bmatrix}
+  = \begin{bmatrix}
+      l_f           & l_f            & -l_r           & -l_r          \\
+      \frac{t_f}{2} & -\frac{t_f}{2} & -\frac{t_r}{2} & \frac{t_r}{2} \\
+      0             & 0              & 0              & 0
+    \end{bmatrix}
+\end{equation}
+
+From these mount positions, the compression value is added to acquire the
+wheel's COG:
+
+\begin{equation}
+  \label{eq:wheel_cog_offsets}
+  \begin{bmatrix}
+    \mathbf{w}_{fl} & \mathbf{w}_{fr} & \mathbf{w}_{rr} & \mathbf{w}_{rl} \\
+  \end{bmatrix}
+  = \begin{bmatrix}
+      \mathbf{r}_{fl} & \mathbf{r}_{fr} & \mathbf{r}_{rr} & \mathbf{r}_{rl} \\
+    \end{bmatrix}
+  + \begin{bmatrix}
+      \boldsymbol{0}            \\
+      \boldsymbol{\Delta z}_s^T
+    \end{bmatrix}
+\end{equation}
+
+\subsubsection{Wheel Geometry}
+
+With wheelbase $L = l_f + l_r$ and front track width $t_f$, the effective front
+steer angle $\delta$ maps to the individual wheel steer angles
+$\boldsymbol{\delta}_w = [\delta_{fl}, \delta_{fr}, \delta_{rr}, \delta_{rl}]^T$
+via Ackermann geometry \cite{rajamani2012vehicle} (with zero rear steer):
+
+\begin{equation}
+  \label{eq:specific_steer_angles}
+  \boldsymbol{\delta}_w = \begin{bmatrix}
+                            \delta_{fl} \\
+                            \delta_{fr} \\
+                            \delta_{rr} \\
+                            \delta_{rl}
+                          \end{bmatrix}
+  = \begin{bmatrix}
+      \arctan\!\left( \dfrac{L \tan\delta}{L - \frac{t_f}{2}\tan\delta} \right) \\
+      \arctan\!\left( \dfrac{L \tan\delta}{L + \frac{t_f}{2}\tan\delta} \right) \\
+      0                                                                         \\
+      0
+    \end{bmatrix}
+\end{equation}
+
+Each wheel defines a local wheel frame $\mathcal{T}$ placed at the wheel's COG
+and rotated about ${}^{\mathcal{B}}z$ by $\delta_i$:
+
+\begin{equation}
+  \label{eq:tire_frame}
+  \mathbf{R}_{\mathcal{B}\mathcal{T}_i}(\delta_i)
+  = \begin{bmatrix}
+      \cos\delta_i & -\sin\delta_i & 0 \\
+      \sin\delta_i & \cos\delta_i  & 0 \\
+      0            & 0             & 1 \\
+    \end{bmatrix}
+\end{equation}
+
+Transforming the body-frame wheel centers ${}^\mathcal{B}\mathbf{w}_i$ into
+$\mathcal{W}$ gives the global wheel positions:
+
+\begin{equation}
+  \label{eq:wheel_transform}
+  {}^\mathcal{W}\mathbf{w}_i
+  = {}^\mathcal{W}\mathbf{p}
+    + \mathbf{R}_{\mathcal{W}\mathcal{B}}(\mathbf{q})\,{}^\mathcal{B}\mathbf{w}_i
+\end{equation}
+
+Subtracting each effective wheel radius $r_{w,i}$ along the approximate terrain
+normal below the tire ($\mathbf{n}_i = [0, 0, 1]^T$ on flat ground) yields the
+global contact patch positions for terrain elevation sampling:
+
+\begin{equation}
+  \label{eq:contact_patch_offset}
+  {}^\mathcal{W}\mathbf{c}_i
+  = {}^\mathcal{W}\mathbf{w}_i - r_{w,i}\,\mathbf{n}_i
+\end{equation}
+
+\subsubsection{Tire Kinematics}
+
+Mapping the global contact-patch offset from $\mathcal{W}$ back into
+$\mathcal{B}$ yields the body-frame lever arm for each wheel
+$i \in \{fl, fr, rr, rl\}$:
+
+\begin{equation}
+  \label{eq:body_frame_contact_patch}
+  {}^\mathcal{B}\mathbf{c}_i
+  = \mathbf{R}_{\mathcal{B}\mathcal{W}}(\mathbf{q}) \left( {}^\mathcal{W}\mathbf{c}_i - {}^\mathcal{W}\mathbf{p} \right)
+\end{equation}
+
+Combining rigid-body chassis motion with the suspension compression rate
+$\Delta\dot{z}_{s,i}$ along the body $z$-axis gives the 3D contact-patch
+velocity expressed in $\mathcal{B}$:
+
+\begin{equation}
+  \mathbf{v}_{c,i} = \mathbf{v}
+                     + \boldsymbol{\omega}
+                     \times \mathbf{c}_i
+                     + \begin{bmatrix}
+                         0                   \\
+                         0                   \\
+                         \Delta\dot{z}_{s,i}
+                       \end{bmatrix}
+\end{equation}
+
+Projecting the horizontal components of ${}^\mathcal{B}\mathbf{v}_{c,i}$ into
+each steered tire frame $\mathcal{T}_i$ via the transpose of
+$\mathbf{R}_{\mathcal{B}\mathcal{T}_i}(\delta_i)$ yields the longitudinal and
+lateral contact-patch velocities:
+
+\begin{equation}
+  {}^{\mathcal{T}_i}\mathbf{v}_{c,i} = \mathbf{R}_{\mathcal{T}_i\mathcal{B}}(\delta_i) {}^\mathcal{B}\mathbf{v}_{c,i}
+\end{equation}
+
+The instantaneous wheel slip angle $\alpha_i$ and longitudinal slip ratio
+$\kappa_i$ follow as \cite{rajamani2012vehicle, ishigami2007terramechanics}:
+
+\begin{equation}
+  \alpha_i = -\arctan\!\left( \frac{v_{wy,i}}{\max\!\left( |v_{wx,i}|,\, v_\epsilon \right)} \right)
+\end{equation}
+\begin{equation}
+  \kappa_i = \frac{r_{w,i}\,\omega_i - v_{wx,i}}{\max\!\left( |r_{w,i}\,\omega_i|,\, |v_{wx,i}|,\, v_\epsilon \right)}
+\end{equation}
+
+where $\omega_i$ is the wheel spin rate, $r_{w,i}$ is the effective wheel radius
+and $v_\epsilon$ is a small positive regularization speed preventing
+singularities at standstill.
+
+\subsection{Rigid-Body Chassis Dynamics}
+
+With vehicle mass $m$, body-frame inertia tensor
+$\mathbf{J} \in \mathbb{R}^{3 \times 3}$ and world-frame gravity
+$\mathbf{g} = [0, 0, -g]^T$, the Newton--Euler equations in $\mathcal{B}$ are
+\cite{han2024model}:
+\begin{equation}
+  \label{eq:newton_chassis_rb}
+  m\big( \dot{\mathbf{v}} + \boldsymbol{\omega} \times \mathbf{v} \big)
+  = \mathbf{F}_{\text{vehicle}}
+    + m\,\mathbf{R}_{\mathcal{B}\mathcal{W}}(\mathbf{q}) \mathbf{g}
+\end{equation}
+\begin{equation}
+  \label{eq:euler_chassis_rb}
+  \mathbf{J}\dot{\boldsymbol{\omega}} + \boldsymbol{\omega} \times (\mathbf{J}\boldsymbol{\omega}) = \mathbf{M}
+\end{equation}
+
+\subsubsection{Steer Application and Force Aggregation}
+
+Each wheel supplies a wheel-frame force
+$\mathbf{f}_{w,i} = [F_{\text{wheel }x,i}, F_{\text{wheel }y,i}, F_{\text{wheel }z,i}]^T$,
+where $(F_{\text{wheel }x,i}, F_{\text{wheel }y,i})$ come from the tire-friction
+model and $F_{\text{wheel }z,i}$ from the suspension/normal-load model. Rotating
+each wheel force into $\mathcal{B}$ and summing with external resistance
+$\mathbf{F}_{\text{ext}}$ (e.g., aerodynamic drag) yields:
+\begin{equation}
+  \label{eq:wheel_force_rotation}
+  {}^\mathcal{B}\mathbf{f}_{w,i}
+  = \mathbf{R}_{\mathcal{B}\mathcal{T}_i}(\delta_i)\,{}^\mathcal{T}\mathbf{f}_{w,i}
+  = \begin{bmatrix}
+      \cos\delta_i & -\sin\delta_i & 0 \\
+      \sin\delta_i & \cos\delta_i  & 0 \\
+      0            & 0             & 1
+    \end{bmatrix}
+  \begin{bmatrix}
+    F_{\text{wheel }x,i} \\
+    F_{\text{wheel }y,i} \\
+    F_{\text{wheel }z,i}
+  \end{bmatrix}
+\end{equation}
+\begin{equation}
+  \label{eq:chassis_wrench}
+  {}^\mathcal{B}\mathbf{F}_{\text{vehicle}}
+  = \sum_{i} \mathbf{f}_{b,i} + \mathbf{F}_{\text{ext}}
+\end{equation}
+\begin{equation}
+  {}^\mathcal{B}\mathbf{M}_{\text{vehicle}} = \sum_{i} {}^\mathcal{B}\mathbf{c}_i
+                                              \times \mathbf{f}_{b,i}
+\end{equation}
+
+\subsection{Four-Wheel Normal-Scaled Pacejka Tire Model}
+
+This section formulates a four-wheel combined-slip tire model using a
+simplified, stiffness-parameterized Pacejka Magic Formula extended to uneven
+terrain and four-wheel suspension dynamics \cite{rajamani2012vehicle,
+ishigami2007terramechanics, han2024model}. Throughout,
+$i \in \{fl, fr, rr, rl\}$ indexes the four wheels, each receiving its
+instantaneous normal load $F_{z,i} \ge 0$ from the suspension and terrain
+contact model.
+
+Define the normalized longitudinal, lateral, and combined slip components by
+scaling the relaxed slips by the wheel stiffness to peak friction ratio
+$\mu F_{z,i}$:
+\begin{equation}
+  \sigma_{x,i} = \frac{C_{\kappa,i}(F_{z,i})\,\hat{\kappa}_i}{\mu F_{z,i}}
+\end{equation}
+\begin{equation}
+  \sigma_{y,i} = \frac{C_{\alpha,i}(F_{z,i})\,\tan\hat{\alpha}_i}{\mu F_{z,i}}
+\end{equation}
+\begin{equation}
+  \sigma_i = \sqrt{\sigma_{x,i}^2 + \sigma_{y,i}^2}
+\end{equation}
+
+In each steered tire frame $\mathcal{T}_i$, the planar tire forces follow the
+scalar Magic Formula evaluated on the combined slip magnitude $\sigma_i$ with
+stiffness factor fixed to $B = 1/C$:
+\begin{equation}
+  \Phi(\sigma_i) = \sin\!\Big( C \arctan\!\big( B\sigma_i - E\,(B\sigma_i - \arctan(B\sigma_i)) \big) \Big)
+\end{equation}
+\begin{equation}
+  B = \frac{1}{C}
+\end{equation}
+\begin{equation}
+  \begin{bmatrix}
+    F_{x,i} \\
+    F_{y,i}
+  \end{bmatrix}
+  = \mu F_{z,i}\,\frac{\Phi(\sigma_i)}{\sigma_i}
+  \begin{bmatrix}
+    \sigma_{x,i} \\
+    \sigma_{y,i}
+  \end{bmatrix}
+\end{equation}
+where $\lim_{\sigma_i \to 0} \Phi(\sigma_i)/\sigma_i = 1$ recovers the linear
+forces $F_{x,i} = C_{\kappa,i}(F_{z,i})\,\hat{\kappa}_i$ and
+$F_{y,i} = C_{\alpha,i}(F_{z,i})\,\tan\hat{\alpha}_i$. In implementation, a
+small-slip guard sets $\Phi(\sigma_i)/\sigma_i = 1$ for $\sigma_i < \epsilon$.
+
+The load-dependent longitudinal and cornering stiffnesses
+($m \in \{\kappa, \alpha\}$) follow either a linear baseline or an optional
+sublinear power law around the nominal static wheel load $F_{z0}$:
+
+\begin{equation}
+  C_{m,i}(F_{z,i})
+  = \begin{cases}
+      \bar{c}_m F_{z,i},                                      & \text{linear baseline}                              \\
+      C_{m,0}\!\left( \dfrac{F_{z,i}}{F_{z0}} \right)^\gamma, & \text{sublinear refinement, } \gamma \in (0.7, 1.0)
+    \end{cases}
+\end{equation}
+
+Transient tire carcass compliance and wheel spin dynamics evolve according to
+\cite{rajamani2012vehicle}
+
+\begin{equation}
+  \begin{bmatrix}
+    \dot{\hat{\kappa}}_i \\
+    \dot{\hat{\alpha}}_i
+  \end{bmatrix}
+  = \frac{|v_{wx,i}|}{\sigma_l}
+  \begin{bmatrix}
+    \kappa_i - \hat{\kappa}_i \\
+    \alpha_i - \hat{\alpha}_i
+  \end{bmatrix}
+\end{equation}
+
+\begin{equation}
+  \dot{\omega}_i = \frac{T_{\text{raw},i} - r_{w,i}\,F_{x,i}}{I_w}
+\end{equation}
+
+\subsubsection{Smooth saturation and peak drop-off}
+
+Here $\mu$ is the tire--ground friction coefficient, $C$ is the Magic Formula
+shape factor (typically $C \in [1.3, 1.9]$), and $E$ is the optional curvature
+factor (fixed to $E = 0$ for the low-fidelity baseline). Fixing $B = 1/C$
+preserves the exact small-slip slopes $(C_{\kappa,i}, C_{\alpha,i})$ without
+introducing a $(B, C)$ identifiability ridge, while providing a
+$C^\infty$-smooth transition through peak grip and post-peak drop-off for
+$C > 1$.
+
+\subsubsection{Normal-load stiffness scaling}
+
+In the baseline model, $\bar{c}_\kappa$ and $\bar{c}_\alpha$ are dimensionless
+normalized stiffnesses (force per unit normal load). In the linear regime
+($\sigma_i \ll 1$), $\bar{c}_\kappa$ corresponds directly to the wheel
+longitudinal stiffness defined as the ratio of effective friction coefficient to
+longitudinal slip\cite{dimastrogiovanni2020terrain}. Substituting
+$\bar{c}_m F_{z,i}$ into $\sigma_{x,i}$ and $\sigma_{y,i}$ cancels $F_{z,i}$
+analytically, so both $F_{x,i}$ and $F_{y,i}$ scale linearly with $F_{z,i}$ and
+vanish smoothly at wheel liftoff ($F_{z,i} = 0$) without separate contact-loss
+logic. Selecting the sublinear power law ($\gamma < 1$) preserves smooth
+zero-load convergence while retaining $F_{z,i}$ in $\sigma_i$, capturing tire
+load sensitivity so heavily loaded outer wheels saturate earlier per unit normal
+load.
+
+\subsubsection{Slip relaxation and wheel spin}
+
+The relaxed slip states $\hat{\kappa}_i, \hat{\alpha}_i$ filter the kinematic
+slips $\kappa_i, \alpha_i$ through a distance-based lag with relaxation length
+$\sigma_l$, capturing tire carcass compliance during rapid steering or torque
+transients. Each wheel's spin acceleration $\dot{\omega}_i$ (with effective
+wheel rotational inertia $I_w$ and radius $r_{w,i}$) is driven directly by the
+unclipped drivetrain torque $T_{\text{raw},i}$ (traction and braking) and
+opposed by $F_{x,i}$, leaving $\Phi(\sigma_i)$ to enforce the coupled traction
+limit naturally.
+
+\subsection{Full Suspension and Terrain Contact Model}
+
+Each wheel $i \in \{fl, fr, rr, rl\}$ connects the rigid-body chassis to the
+terrain through an independent quarter-car spring--damper strut in series with a
+compliant tire.
+
+From the static body-frame mount offsets ${}^\mathcal{B}\mathbf{r}_i$ (zero
+suspension compression), the nominal world-frame mount positions and velocities
+are
+
+\begin{equation}
+  \label{eq:nominal_hub}
+  {}^\mathcal{W}\mathbf{r}_i
+  = {}^\mathcal{W}\mathbf{p}
+    + \mathbf{R}_{\mathcal{W}\mathcal{B}}(\mathbf{q})\,{}^\mathcal{B}\mathbf{r}_i
+\end{equation}
+\begin{equation}
+  {}^\mathcal{W}\mathbf{v}_{w,i} = \mathbf{R}_{\mathcal{W}\mathcal{B}}(\mathbf{q}) \big( \mathbf{v}_b + \boldsymbol{\omega}_b \times {}^\mathcal{B} \mathbf{w}_i \big)
+\end{equation}
+
+Querying the terrain heightfield $z_g(x, y)$ at the corresponding wheel COG
+coordinates ${}^\mathcal{W}\mathbf{w}_{xy,i} \in \mathbb{R}^2$ gives the local
+ground elevation, elevation rate and approximate outward unit normal
+\cite{han2024model}:
+
+\begin{equation}
+  \label{eq:terrain_lookup}
+  z_{g,i}
+  = z_g\!\left( {}^\mathcal{W}\mathbf{w}_{xy,i} \right), \qquad \dot{z}_{g,i}
+  = \nabla z_g\!\left( {}^\mathcal{W}\mathbf{w}_{xy,i} \right) \cdot {}^\mathcal{W} \mathbf{v}_{w,xy,i}
+\end{equation}
+
+\begin{equation}
+  \label{eq:terrain_normal}
+  \mathbf{n}_i
+  = \frac{1}{\sqrt{1 + \left\| \nabla z_g\!\left( {}^\mathcal{W}\mathbf{w}_{xy,i} \right) \right\|^2}} \begin{bmatrix}
+                                                                                                         -\nabla z_g\!\left( {}^\mathcal{W}\mathbf{w}_{xy,i} \right) \\
+                                                                                                         1
+                                                                                                       \end{bmatrix}
+\end{equation}
+
+With unloaded tire radius $r_{0,i}$, the total vertical assembly compression and
+compression rate are
+
+\begin{equation}
+  \label{eq:susp_deflection}
+  \begin{bmatrix}
+    \Delta z_i       \\
+    \Delta \dot{z}_i
+  \end{bmatrix}
+  = \begin{bmatrix}
+      z_{g,i} + r_{0,i} - {}^\mathcal{W}r_{z,i} \\
+      \dot{z}_{g,i} - {}^\mathcal{W}v_{w,z,i}
+    \end{bmatrix}
+\end{equation}
+
+Combining strut stiffness and damping $(k_{s,i}, c_{s,i})$ in series with tire
+vertical stiffness $k_{t,i}$ yields the equivalent assembly compliance
+\cite{rajamani2012vehicle}
+
+\begin{equation}
+  \label{eq:series_compliance}
+  k_{\text{eq},i} = \frac{k_{s,i}\,k_{t,i}}{k_{s,i} + k_{t,i}}, \qquad c_{\text{eq},i}
+                  = c_{s,i}\left( \frac{k_{t,i}}{k_{s,i} + k_{t,i}} \right)^2
+\end{equation}
+
+Enforcing unilateral contact with normalized Hunt--Crossley damping (referenced
+to nominal static compression $\Delta z_0$) produces the wheel normal force and
+the resulting tire--strut compression split:
+
+\begin{equation}
+  \label{eq:susp_normal_force}
+  F_{z,i}
+  = \begin{cases}
+      \max\!\left( 0,\; k_{\text{eq},i}\,\Delta z_i + c_{\text{eq},i}\,\dfrac{\Delta z_i}{\Delta z_0}\,\Delta \dot{z}_i \right), & \Delta z_i > 0   \\
+      0,                                                                                                                         & \Delta z_i \le 0
+    \end{cases}
+\end{equation}
+
+\begin{equation}
+  \label{eq:tire_compression}
+  \Delta z_{t,i} = \frac{F_{z,i}}{k_{t,i}}, \qquad \Delta z_{s,i}
+                 = \max\!\big( 0,\, \Delta z_i \big) - \Delta z_{t,i}
+\end{equation}
+
+Finally, tire deflection sets the effective rolling radius $r_{w,i}$ and, for a
+cylindrical tire of width $w_{t,i}$, the contact-patch half-length $a_i$ and
+area $A_{p,i}$ \cite{rajamani2012vehicle, ishigami2007terramechanics}:
+
+\begin{equation}
+  \label{eq:rolling_radius}
+  r_{w,i} = r_{0,i} - \eta_r\,\Delta z_{t,i}, \qquad \eta_r \in [0, 1]
+\end{equation}
+
+\begin{equation}
+  \label{eq:patch_geometry}
+  a_i = \sqrt{2 r_{0,i}\,\Delta z_{t,i} - \Delta z_{t,i}^2}, \qquad A_{p,i}
+      = 2\,a_i\,w_{t,i}
+\end{equation}
+
+\subsubsection{Series compliance and unilateral contact}
+
+The series stiffness $k_{\text{eq},i}$ is exact, while $c_{\text{eq},i}$ is the
+first-order low-frequency equivalent damping of the massless wheel node, valid
+for excitation well below $(k_{s,i} + k_{t,i})/c_{s,i}$ rad/s. Scaling the
+damping term by $\Delta z_i / \Delta z_0$ keeps the normal force continuous at
+touchdown while recovering $c_{\text{eq},i}$ at static ride height. The force
+$F_{z,i}$ enters both the chassis wrench aggregation
+\eqref{eq:wheel_force_rotation}--\eqref{eq:chassis_wrench} along body $+z$ and
+the normal-scaled Pacejka tire model; at liftoff ($\Delta z_i \le 0$),
+$F_{z,i} = 0$ smoothly zeros $F_{x,i}$ and $F_{y,i}$ while planted wheels carry
+the load.
+
+\subsubsection{Rolling radius and contact patch}
+
+The effective radius $r_{w,i}$ interpolates between the loaded radius
+$r_{0,i} - \Delta z_{t,i}$ and unloaded radius $r_{0,i}$ for slip and wheel spin
+kinematics. Under a cylindrical approximation, $a_i$ is the half-chord of the
+undeformed tire circle cut at depth $\Delta z_{t,i}$. For non-cylindrical
+profiles, the patch can instead be computed by intersecting the undeformed tire
+envelope with $z_g$ centered at the deflected wheel
+${}^\mathcal{W}\mathbf{r}_i + \Delta z_{s,i}\,\mathbf{e}_z$ rather than
+${}^\mathcal{W}\mathbf{r}_i$, so the overlap isolates tire deflection
+$\Delta z_{t,i}$ instead of total assembly compression $\Delta z_i$.
+
+\subsection{Auto Pilot Filters}
+
+This section derives two first order filters \cite{ljung1999system}: a steering
+column and a drive train. Each model uses individual parameters to describe the
+delay and dead zones.
+
+\subsubsection{Steering}
+
+Begin with the transfer function from auto pilot's steer command
+$\delta_{\text{cmd}}$ to the actual steering angle $\delta$:
+\begin{equation}
+  \label{eq:steering_fopdt_laplace}
+  G_{\delta}(s)
+  = \frac{\Delta(s)}{\Delta_{\text{cmd}}(s)}
+  = \frac{K_{\delta}}{\mathcal{T}_{\delta} s + 1} e^{-\theta_{\delta} s}
+\end{equation}
+
+where: $\theta_{\delta}$ is the auto pilot and steering column time delay,
+$\mathcal{T}_{\delta}$ is the steering lag and $K_{\delta}$ is the steering
+gain.
+
+% insert FR/Pz maps
+
+To integrate and use this in solvers it is re-written as an explicit first order
+ODE:
+
+\begin{equation}
+  \label{eq:steering_fopdt_ode}
+  \dot{\delta}(t) = \frac{1}{\mathcal{T}_{\delta}} \Big( K_{\delta} \delta_{\text{cmd}}(t - \theta_{\delta}) - \delta(t) \Big)
+\end{equation}
+
+Simulations and constrained solvers using a fixed step will prefer the discrete
+equivalent:
+
+\begin{equation}
+  \label{eq:steering_fopdt_discrete}
+  \delta[k+1]
+  = e^{-T_s / \mathcal{T}_{\delta}} \delta[k]
+    + (1 - e^{-T_s / \mathcal{T}_{\delta}}) K_{\delta} \delta_{\text{cmd}}[k - d_{\delta}]
+\end{equation}
+
+where: $T_s$ is the sampling time and $d_{\delta}$ a discrete delay. Optionally,
+this may include hard-limits for the steer angle:
+
+\begin{equation}
+  \label{eq:steering_saturation}
+  \tilde{\delta}_{\text{cmd}}(t) = \operatorname{clip}\!\big( \delta_{\text{cmd}}(t), \delta_{\min}, \delta_{\max} \big)
+\end{equation}
+
+For more advanced trajectory modeling and optimizations the exact integral is
+provided:
+
+\begin{equation}
+  \label{eq:exact_steering_integral}
+  \delta(t)
+  = e^{-t / \mathcal{T}_{\delta}}\delta_0
+    + \frac{K_{\delta}}{\mathcal{T}_{\delta}} \int_0^t e^{-(t-\tau) / \mathcal{T}_{\delta}}\,\delta_{\text{cmd}}(\tau - \theta_{\delta})\,d\tau
+\end{equation}
+
+\subsubsection{Drivetrain}
+
+Relate the autopilot's throttle command $u_{\text{cmd}}$ to the effective
+drivetrain effort $u$ using the same FOPDT structure:
+\begin{equation}
+  \label{eq:throttle_fopdt_laplace}
+  G_{u}(s) = \frac{U(s)}{U_{\text{cmd}}(s)}
+           = \frac{K_{u}}{\mathcal{T}_{u} s + 1} e^{-\theta_{u} s}
+\end{equation}
+
+Re-written as an explicit first-order ODE for continuous-time solvers:
+\begin{equation}
+  \label{eq:throttle_fopdt_ode}
+  \dot{u}(t) = \frac{1}{\mathcal{T}_{u}} \Big( K_{u} u_{\text{cmd}}(t - \theta_{u}) - u(t) \Big)
+\end{equation}
+
+For fixed-step simulations and constrained solvers, the zero-order-hold discrete
+equivalent is:
+\begin{equation}
+  \label{eq:throttle_fopdt_discrete}
+  u[k + 1] = e^{-T_s / \mathcal{T}_{u}} u[k]
+             + (1 - e^{-T_s / \mathcal{T}_{u}}) K_{u} u_{\text{cmd}}[k - d_u]
+\end{equation}
+
+Optionally, apply symmetric hardware/software saturation to the normalized
+throttle command before the lag:
+\begin{equation}
+  \label{eq:throttle_saturation}
+  \tilde{u}_{\text{cmd}}(t) = \operatorname{clip}\!\big( u_{\text{cmd}}(t), -u_{\max}, u_{\max} \big)
+\end{equation}
+
+For a PWM/duty-cycle electric drivetrain, the effective effort $u$ maps to total
+wheel-side drive torque via a linear motor curve (accounting for back-EMF
+damping at wheel angular speed $\omega_w$) subject to the ESC current/torque
+limit $T_{\max}$:
+\begin{equation}
+  \label{eq:motor_torque}
+  T_{\text{drive}}(u, \omega_w) = \operatorname{clip}\!\big( K_{T} u - b_{\omega} \omega_w,\; - T_{\max},\; T_{\max} \big)
+\end{equation}
+where $K_T = \frac{\eta G K_t V_{\text{bus}}}{R_a}$ and
+$b_\omega = \frac{\eta G^2 K_t K_e}{R_a}$ are the lumped torque gain and
+back-EMF damping terms (incorporating gear ratio $G$ and efficiency $\eta$).
+
+\section{Parameter and Inference Discussion}
+
+\subsection{Observability Considerations for Simulation-Based Inference}
+
+Proprioceptive vehicle signals are modulated by wheel--terrain interaction and
+carry substantial information for characterizing the supporting surface;
+Bayesian and physics-based parameter identification have previously been used to
+infer terrain and vehicle properties under uncertainty
+\cite{dimastrogiovanni2020terrain, zarei2022advancements}. Integrating
+normal-load scaling into a Simulation-Based Inference (SBI) parameter
+identification pipeline introduces three important observability properties:
+
+\subsubsection{Payload- and Terrain-Invariant Posteriors}
+
+Identifying normalized stiffnesses $(\bar{c}_\kappa, \bar{c}_\alpha)$ rather
+than raw stiffnesses $(C_\kappa, C_\alpha)$ decouples tire--surface interaction
+properties from vehicle mass and static weight distribution. Posterior
+distributions learned under one payload or slope condition remain physically
+valid when payload mass or terrain inclination changes.
+
+\subsubsection{Enhanced Observability of COG Height ($h_{\text{cog}}$)}
+
+In constant-stiffness tire models, $h_{\text{cog}}$ affects tire forces only
+through the saturation boundary ($\sigma_i \gtrsim 1$), leading to wide
+posterior uncertainty in $h_{\text{cog}}$ during moderate maneuvers. With
+normal-scaled stiffnesses, longitudinal and lateral load transfer directly
+modulate per-wheel stiffnesses even in the linear slip regime
+($\sigma_i \ll 1$), strengthening the sensitivity of lateral acceleration and
+yaw rate trajectories to $h_{\text{cog}}$.
+
+\subsubsection{Regime-Dependent Observability of Friction Coefficient}
+
+The friction coefficient $\mu$ enters the dynamics strictly through saturation
+($\sigma_i \gtrsim 1$). If the excitation maneuver remains predominantly in the
+linear slip regime, $\mu$ is weakly observable and will exhibit a flat posterior
+\cite{ljung1999system, aster2018parameter}. In such cases, $\mu$ should either
+be fixed to a nominal terrain value or assigned a tight prior while SBI
+identifies $(\bar{c}_\kappa, \bar{c}_\alpha, l_f, h_{\text{cog}})$ alongside
+steering and drivetrain actuator parameters.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\section{Appendix}
+
+\begin{table*}[t]
+  \centering
+  \small
+  \caption{Summary of physical, actuator, and discretization parameters across
+    all rover subsystems.}
+  \label{tab:all_params}
+  \begin{tabular}{@{}lll@{}}
+    \toprule \textbf{Symbol} & \textbf{Description} & \textbf{Units} \\
+    \midrule \multicolumn{3}{@{}l}{\textit{Chassis Dynamics}} \\
+    $m$ & Vehicle total mass & kg \\
+    $\mathbf{J}$ & Body-frame inertia tensor & $\text{kg} \cdot \text{m}^2$ \\
+    $g$ & Gravitational acceleration & $\text{m/s}^2$ \\
+    $l_f, l_r$ & Longitudinal distance from COG to front / rear axle & m \\
+    $L$ & Wheelbase ($l_f + l_r$) & m \\
+    $t_f, t_r$ & Front / rear track width & m \\
+    $h_{\text{cog}}$ & Nominal COG height ($z_i = -h_{\text{cog}}$) & m \\
+
+    \midrule
+    \multicolumn{3}{@{}l}{\textit{Four-Wheel Normal-Scaled Pacejka Tire Model}}
+    \\
+    $\bar{c}_\kappa$ & Normalized longitudinal stiffness ($C_\kappa / F_z$) & --
+    \\
+    $\bar{c}_\alpha$ & Normalized cornering stiffness ($C_\alpha / F_z$) &
+    $\text{rad}^{-1}$ \\
+    $\mu$ & Tire--ground friction coefficient & -- \\
+    $C$ & Pacejka Magic Formula shape factor & -- \\
+    $E$ & Pacejka Magic Formula curvature factor (optional; $E = 0$ baseline) &
+    -- \\
+    $C_{\kappa,0}, C_{\alpha,0}$ & Nominal longitudinal / cornering stiffness
+    (optional sublinear) & N, N/rad \\
+    $F_{z0}$ & Nominal static wheel load (optional sublinear) & N \\
+    $\gamma$ & Load-sensitivity exponent (optional; $\gamma = 1$ for linear) &
+    -- \\
+    $\sigma_l$ & Tire relaxation length & m \\
+    $R_{\text{eff},i}$ & Effective rolling radius of wheel $i$ & m \\
+    $I_w$ & Effective wheel rotational inertia & $\text{kg} \cdot \text{m}^2$ \\
+    $v_\epsilon$ & Standstill slip regularization speed & m/s \\
+
+    \midrule \multicolumn{3}{@{}l}{\textit{Autopilot: Steering Subsystem}} \\
+    $K_\delta$ & Steering DC gain & -- \\
+    $\mathcal{T}_\delta$ & Steering lag time constant & s \\
+    $\theta_\delta$ & Steering continuous transport delay & s \\
+    $d_\delta$ & Steering discrete sample delay & samples \\
+    $\delta_{\min}, \delta_{\max}$ & Steering angle saturation limits & rad \\
+
+    \midrule \multicolumn{3}{@{}l}{\textit{Autopilot: Drivetrain Subsystem}} \\
+    $K_u$ & Throttle / drivetrain DC gain & -- \\
+    $\mathcal{T}_u$ & Drivetrain lag time constant & s \\
+    $\theta_u$ & Drivetrain continuous transport delay & s \\
+    $d_u$ & Drivetrain discrete sample delay & samples \\
+    $u_{\max}$ & Normalized throttle saturation limit & -- \\
+    $K_T$ & Lumped wheel-side torque gain & $\text{N} \cdot \text{m}$ \\
+    $b_\omega$ & Lumped back-EMF damping &
+    $\text{N} \cdot \text{m} \cdot \text{s/rad}$ \\
+    $T_{\max}$ & ESC current / drive torque limit & $\text{N} \cdot \text{m}$ \\
+
+    \midrule \multicolumn{3}{@{}l}{\textit{Discretization}} \\
+    $T_s$ & Fixed-step simulation sampling period & s \\
+
+    \midrule
+    \multicolumn{3}{@{}l}{\textit{Four-Wheel Suspension and Terrain Contact}} \\
+    $k_{s,i}$ & Suspension spring stiffness at wheel $i$ & N/m \\
+    $c_{s,i}$ & Suspension damping coefficient at wheel $i$ &
+    $\text{N} \cdot \text{s/m}$ \\
+    $l_{0,i}$ & Unloaded mount-to-ground strut length & m \\
+    $z_{g}(x,y)$ & Terrain elevation heightfield & m \\
+    $m_{u,i}$ & Unsprung wheel/hub mass (optional 2-DOF) & kg \\
+    $k_{t,i}, c_{t,i}$ & Tire vertical stiffness / damping (optional 2-DOF) &
+    N/m, $\text{N} \cdot \text{s/m}$ \\
+
+    \bottomrule
+  \end{tabular}
+\end{table*}
+\end{document}

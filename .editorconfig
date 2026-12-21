@@ -10,7 +10,7 @@ trim_trailing_whitespace = true
 indent_style = space
 indent_size = 4
 
-[*.{c,cc,cpp,cxx,h,hh,hpp,hxx}]
+[*.{c,cc,cpp,cxx,h,hh,hpp,hxx,tex}]
 indent_style = space
 indent_size = 2
 

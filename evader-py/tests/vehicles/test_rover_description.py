@@ -16,21 +16,14 @@ import numpy as np
 import pytest
 
 from evader_py.estimation.defaults import DEFAULT_ROVER_MODEL, HEAVY_ROVER_MODEL, rover_platform
-from evader_py.estimation.rover_config import (
-    FROM_DESCRIPTION,
-    FROM_PARAMETER,
-    description_relpath,
-    resolve_rover,
-    resolved_config_record,
-    rover_geometry_from_urdf,
-)
+from evader_py.estimation.description import rover_geometry_from_urdf
 
 PACKAGE = Path(__file__).resolve().parents[2] / "ros" / "src" / "evader_description"
 MODELS = (DEFAULT_ROVER_MODEL, HEAVY_ROVER_MODEL)
 
 
 def _urdf(model: str) -> str:
-    path = PACKAGE / description_relpath(model)
+    path = PACKAGE / "models" / model / "model.urdf"
     if not path.is_file():
         pytest.skip(f"rover URDF not in this tree ({path})")
     return path.read_text()
@@ -56,29 +49,8 @@ def test_model_urdf_is_the_xacro_output(model: str) -> None:
         [xacro, f"urdf/{model}.urdf.xacro"], cwd=PACKAGE, capture_output=True, text=True, check=True
     ).stdout
     assert out == text, (
-        f"regenerate: cd {PACKAGE} && xacro urdf/{model}.urdf.xacro > {description_relpath(model)}"
+        f"regenerate: cd {PACKAGE} && xacro urdf/{model}.urdf.xacro > models/{model}/model.urdf"
     )
-
-
-@pytest.mark.parametrize("model", MODELS)
-def test_urdf_is_the_runtime_source(model: str) -> None:
-    """With a URDF the nodes resolve geometry from it and record which file it was."""
-    rover = resolve_rover(model, description=_urdf(model))
-    assert rover.layout_source == FROM_DESCRIPTION
-    assert rover.beacon_height_source == FROM_DESCRIPTION
-    record = resolved_config_record(rover, node="/ugv/ugv_estimator", process_dt_s=1 / 30)
-    assert len(record["description_sha256"]) == 64
-    assert record["sources"]["led_layout_body_m"] == FROM_DESCRIPTION
-
-
-def test_parameter_still_replaces_urdf() -> None:
-    """An explicit node parameter wins over the URDF, and the record says so."""
-    rover = resolve_rover(
-        DEFAULT_ROVER_MODEL, description=_urdf(DEFAULT_ROVER_MODEL), beacon_height_m=0.2
-    )
-    assert rover.beacon_height_m == pytest.approx(0.2)
-    assert rover.beacon_height_source == FROM_PARAMETER
-    assert rover.layout_source == FROM_DESCRIPTION
 
 
 def _joint(child: str, xyz: str, *, parent: str = "base_link", kind: str = "fixed") -> str:
