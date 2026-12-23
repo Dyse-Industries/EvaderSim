@@ -272,3 +272,52 @@ def test_validate_saves_status_and_status_displays_verdicts(
     assert "pass=1  fail=1  error=0" in rendered
     assert "PASS  hover  status_code=0" in rendered
     assert "FAIL  follow  status_code=1  stopped_at=follow_check" in rendered
+
+
+def test_build_discovers_services_from_docker_compose(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Build help and choices come from docker compose config --profiles/--services."""
+    import subprocess
+
+    sim_dir = _make_sim_dir(tmp_path)
+    monkeypatch.setenv("EVADERSIM_SIM_DIR", str(sim_dir))
+
+    def fake_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if "--profiles" in argv:
+            return subprocess.CompletedProcess(argv, 0, stdout="test\nanalysis\n", stderr="")
+        if "--services" in argv:
+            assert "--profile" in argv and "test" in argv and "analysis" in argv
+            return subprocess.CompletedProcess(
+                argv, 0, stdout="sim\ncompanion\njupyter\n", stderr=""
+            )
+        raise AssertionError(f"unexpected subprocess call: {argv}")
+
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["build", "--help"])
+    assert exc.value.code == 0
+    assert "sim, companion, jupyter" in capsys.readouterr().out
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["build", "analysis"])
+    assert exc.value.code == 2
+    assert "invalid choice: 'analysis'" in capsys.readouterr().err
+
+
+def test_build_help_succeeds_when_docker_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Build help falls back cleanly if docker cannot run."""
+    sim_dir = _make_sim_dir(tmp_path)
+    monkeypatch.setenv("EVADERSIM_SIM_DIR", str(sim_dir))
+
+    def fail_run(*_args: object, **_kwargs: object) -> object:
+        raise PermissionError("docker blocked")
+
+    monkeypatch.setattr(cli.subprocess, "run", fail_run)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["build", "--help"])
+    assert exc.value.code == 0

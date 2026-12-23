@@ -31,19 +31,13 @@ from evadersim_py.scenario_orchestrator import (
 _WORLD_NAME_RE = re.compile(r'<world name="([^"]*)"')
 _VALIDATE_PROCEDURES = ("smoke", "launch", "latch", "track")
 _ROS_SOURCE = "source /opt/ros/jazzy/setup.bash && source /opt/evader/setup.bash"
-_ALL_PROFILES = (
-    "--profile",
-    "test",
-    "--profile",
-    "analysis",
-)
 
 
 def _err(msg: str) -> None:
     sys.stderr.write(f"{msg}\n")
 
 
-def _resolve_sim_dir() -> Path:
+def _find_sim_dir() -> Path | None:
     candidates = [Path(d) for d in [os.environ.get("EVADERSIM_SIM_DIR", "")] if d]
     candidates += [
         Path(__file__).resolve().parents[3] / "sim",
@@ -53,10 +47,42 @@ def _resolve_sim_dir() -> Path:
     for candidate in candidates:
         if (candidate / "compose.yaml").is_file():
             return candidate.resolve()
+    return None
+
+
+def _resolve_sim_dir() -> Path:
+    sim_dir = _find_sim_dir()
+    if sim_dir is not None:
+        return sim_dir
     _err(
         "evadersim: could not locate sim/ directory containing compose.yaml (set EVADERSIM_SIM_DIR)"
     )
     raise SystemExit(1)
+
+
+def _compose_lines(sim_dir: Path, *args: str) -> tuple[str, ...]:
+    compose = sim_dir / "compose.yaml"
+    try:
+        res = subprocess.run(
+            ["docker", "compose", "-f", str(compose), "-p", "sim", *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return ()
+    if res.returncode != 0:
+        return ()
+    return tuple(line.strip() for line in res.stdout.splitlines() if line.strip())
+
+
+def _compose_profile_args(sim_dir: Path) -> tuple[str, ...]:
+    profiles = _compose_lines(sim_dir, "config", "--profiles")
+    return tuple(arg for p in profiles for arg in ("--profile", p))
+
+
+def _compose_services(sim_dir: Path) -> tuple[str, ...]:
+    return _compose_lines(sim_dir, *_compose_profile_args(sim_dir), "config", "--services")
 
 
 def _require_docker(cmd: str) -> None:
@@ -132,9 +158,9 @@ def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Sce
     )
 
 
-def _cmd_build(_sim_dir: Path, ns: argparse.Namespace) -> None:
+def _cmd_build(sim_dir: Path, ns: argparse.Namespace) -> None:
     services = [] if list(ns.services) == ["all"] else list(ns.services)
-    _exec(["docker", "compose", "-p", "sim", *_ALL_PROFILES, "build", *services])
+    _exec(["docker", "compose", "-p", "sim", *_compose_profile_args(sim_dir), "build", *services])
 
 
 def _cmd_sim(sim_dir: Path, ns: argparse.Namespace) -> None:
@@ -424,7 +450,15 @@ def _cmd_stop(sim_dir: Path, _ns: argparse.Namespace) -> None:
         ["docker", "compose", "-p", "sim", "stop", "companion"], cwd=sim_dir, check=False
     )
     subprocess.run(
-        ["docker", "compose", "-p", "sim", *_ALL_PROFILES, "down", "--remove-orphans"],
+        [
+            "docker",
+            "compose",
+            "-p",
+            "sim",
+            *_compose_profile_args(sim_dir),
+            "down",
+            "--remove-orphans",
+        ],
         cwd=sim_dir,
         check=True,
     )
@@ -509,7 +543,7 @@ def _add_analysis_subcommands(nb: argparse.ArgumentParser) -> None:
     nb_exp.add_argument("notebooks", nargs="*")
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
     """Build the ``evadersim`` argument parser."""
     parser = argparse.ArgumentParser(
         prog="evadersim", description="Drive the Gazebo SITL simulation stack."
@@ -517,7 +551,21 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("build", help="Build compose images.")
-    p.add_argument("services", nargs="*", help="Services to build (default or 'all': all).")
+    if build_services:
+        p.add_argument(
+            "services",
+            nargs="*",
+            choices=(*build_services, "all"),
+            metavar="SERVICE",
+            help=f"Services to build: {', '.join(build_services)}, or 'all' (default: all).",
+        )
+    else:
+        p.add_argument(
+            "services",
+            nargs="*",
+            metavar="SERVICE",
+            help="Services to build (default or 'all': all).",
+        )
     p.set_defaults(func=_cmd_build)
 
     p = sub.add_parser("sim", help="Start the browser session in the background.")
@@ -588,7 +636,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> None:
     """Run the ``evadersim`` CLI."""
-    ns = build_parser().parse_args(sys.argv[1:] if argv is None else list(argv))
+    args = sys.argv[1:] if argv is None else list(argv)
+    build_services: tuple[str, ...] = ()
+    if args and args[0] == "build":
+        sim_dir = _find_sim_dir()
+        if sim_dir is not None:
+            build_services = _compose_services(sim_dir)
+    ns = build_parser(build_services=build_services).parse_args(args)
     sim_dir = _resolve_sim_dir()
     os.chdir(sim_dir)
     os.environ.setdefault("USERNAME", getpass.getuser())
