@@ -1,14 +1,15 @@
-# evader:gazebo. ArduPilot SITL, Gazebo Harmonic, and the shared Python packages.
+# evader:gazebo. ArduPilot 4.7+ SITL, Gazebo Harmonic, and the shared Python packages.
 #
-#   sitl      ArduPilot SITL, Rover and Copter, from a pinned commit.
+#   sitl      ArduPilot 4.7.3 SITL (Rover and Copter), from the pinned commit.
 #   gazebo    sitl plus Gazebo Harmonic, ardupilot_gazebo, and the Python packages.
 
 FROM ubuntu:24.04 AS sitl
 
 ARG DEBIAN_FRONTEND=noninteractive
-# Rover 4.5.7 / Plane-4.5.
-ARG ARDUPILOT_REPO=https://github.com/ArduPilot/ardupilot.git
-ARG ARDUPILOT_REF=5ddc3da537c569fbffc91fb2e70260e1ee7f61cd
+# Copter-4.7.3 / Rover-4.7.3 (kept in sync with firmware/ardupilot.lock).
+ARG ARDUPILOT_REPO=https://github.com/Dyse-Industries/ardupilot.git
+ARG ARDUPILOT_REF=63841147ce29107121c126f03e541c355b178d40
+ARG FIRMWARE_TARGETS="rover copter"
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -42,13 +43,12 @@ RUN git config --global --add safe.directory '*' \
  && git init /ardupilot \
  && git -C /ardupilot remote add origin ${ARDUPILOT_REPO} \
  && git -C /ardupilot fetch --depth 1 origin ${ARDUPILOT_REF} \
- && git -C /ardupilot checkout FETCH_HEAD \
+ && git -C /ardupilot checkout -B base FETCH_HEAD \
  && git -C /ardupilot submodule update --init --recursive --depth 1
 
 WORKDIR /ardupilot
 RUN ./waf configure --board sitl \
- && ./waf rover copter \
- && rm -rf build/sitl/ArduCopter build/sitl/Rover build/sitl/libraries/*.o
+ && ./waf ${FIRMWARE_TARGETS}
 
 ENV PATH=/ardupilot/Tools/autotest:$PATH
 
@@ -75,8 +75,8 @@ RUN apt-get update \
         iproute2 \
         libegl1 \
         libgl1-mesa-dri \
-        libgstreamer-plugins-base1.0-dev \
         libgstreamer1.0-dev \
+        libgstreamer-plugins-base1.0-dev \
         libgz-sim8-dev \
         libopencv-dev \
         libzmq3-dev \

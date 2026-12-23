@@ -38,7 +38,6 @@ from .channel_map import ChannelMap, VehicleInput
 from .gz_client import WorldControl
 from .mjpeg_camera_feeds import Cameras
 from .rover_radio import RoverRcRadio, UdpRoverRcRadio, make_rover_radio, select_rover_pwm
-from .shutdown_hold import install_shutdown_hold
 
 SEND_PERIOD = 0.02
 STATUS_PERIOD = 0.1
@@ -163,18 +162,16 @@ class OperatorConsole:
         self._vehicle_state[key] = {"connected": bool(connected), "armed": bool(armed)}
 
     async def fail(self, session: ControllerSession, reason: str) -> None:
-        """Record a controller error and pause the world."""
+        """Record a controller error."""
         if session.error is None:
             session.error = reason
-            log.error("rover controller error: %s; pausing", reason)
-        await self.world.set_paused(True)
+            log.error("rover controller error: %s", reason)
 
     async def recover(self, session: ControllerSession) -> None:
-        """Clear the rover controller error and resume the world."""
+        """Clear the rover controller error."""
         if session.error is not None:
             log.info("rover controller back; clearing error")
             session.error = None
-        await self.world.set_paused(False)
 
     async def release(self, session: ControllerSession) -> None:
         """The operator let go. Center the sticks and leave the world running."""
@@ -183,7 +180,6 @@ class OperatorConsole:
         session.error = None
         self._explicit_latch["ugv"] = False
         log.info("rover controller released")
-        await self.world.set_paused(False)
         self._publish_latches()
 
     async def handle_message(self, session: ControllerSession, msg: dict[str, Any]) -> None:
@@ -234,15 +230,8 @@ class OperatorConsole:
         """
         ok = False
         reason = ""
-        if action == "pause":
-            await self.world.set_paused(True)
-            return True, ""
-        if action == "resume":
-            await self.world.set_paused(False)
-            return True, ""
-        if action == "step":
-            ok = await self.world.step()
-            return ok, "" if ok else "gz step unavailable"
+        if action in ("pause", "resume", "step"):
+            return False, "gz controls removed"
         vehicle = self._action_vehicle(action)
         if vehicle is not None:
             if self.mission is None:
@@ -667,13 +656,10 @@ def start_ros(use_ros: bool) -> tuple[Any, Any, Any, threading.Event | None]:
     if not use_ros:
         return None, None, None, None
     import rclpy
-    from rclpy.signals import SignalHandlerOptions
     from std_msgs.msg import String
 
-    # Launch's SIGINT must not tear the page down while a goal server is still landing.
-    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    rclpy.init()
     node = rclpy.create_node("operator_bridge")
-    install_shutdown_hold(node, rclpy.try_shutdown)
     log.bind(node.get_logger())
     cameras = Cameras(node)
     gz_pub = node.create_publisher(String, "/sim/gz_controls/cmd", 10)
@@ -848,7 +834,7 @@ def main(argv: list[str] | None = None) -> None:
         device=args.rover_rc_device,
     )
     world = WorldControl(
-        enabled=args.gz_controls,
+        enabled=False,
         udp_host=args.gz_controls_host,
         udp_port=args.gz_controls_port,
         ros_pub=gz_pub,

@@ -36,6 +36,9 @@ _STATE_BGR = {"LOCKED": _LIME, "LOST": (0, 0, 255), "COASTING": _YELLOW, "ACQUIR
 # Bore RGB disks are ~3 px, so led_min_area stays 1. down_reliable is for a
 # reliable bore publisher (sim operator); best-effort drops whole frames.
 _PARAMS: dict[str, Any] = {
+    "camera_transport": "gz",
+    "gz_down_topic": "/borecam_rgb/image",
+    "gz_forward_topic": "/fwdcam_rgb/image",
     "down_topic": "/uav/bore_rgb/image_raw",
     "forward_topic": "/uav/fwd_rgb/image_raw",
     "out_bore_topic": "/uav/fpv/bore_rgb",
@@ -263,9 +266,11 @@ def _decode(msg: Any) -> np.ndarray:
     return buf.reshape(msg.height, msg.width, 3)
 
 
-def _encode(src: Any, frame: np.ndarray) -> Any:
-    out = type(src)()
-    out.header = src.header
+def _encode(src: Any, frame: np.ndarray, *, out_cls: type[Any] | None = None) -> Any:
+    cls = out_cls if out_cls is not None else type(src)
+    out = cls()
+    if out_cls is None and hasattr(src, "header"):
+        out.header = src.header
     out.height, out.width = frame.shape[0], frame.shape[1]
     out.encoding, out.is_bigendian, out.step = "rgb8", 0, frame.shape[1] * 3
     out.data = np.ascontiguousarray(frame).tobytes()
@@ -319,10 +324,24 @@ class Fpv:
             if bool(get("down_reliable").value)
             else sensor_qos
         )
+        self._image_cls = Image
         self.pub_bore = node.create_publisher(Image, str(get("out_bore_topic").value), 10)
         self.pub_mux = node.create_publisher(Image, str(get("out_mux_topic").value), 10)
-        node.create_subscription(Image, str(get("down_topic").value), self._on_down, down_qos)
-        node.create_subscription(Image, str(get("forward_topic").value), self._on_fwd, sensor_qos)
+        self.camera_transport = str(get("camera_transport").value)
+        self._gz_cam: Any = None
+        if self.camera_transport == "gz":
+            from .gz_camera_feed import GzCameraSubscriber
+
+            down_src = str(get("gz_down_topic").value)
+            fwd_src = str(get("gz_forward_topic").value)
+            self._gz_cam = GzCameraSubscriber()
+            self._gz_cam.subscribe(down_src, self._on_down)
+            self._gz_cam.subscribe(fwd_src, self._on_fwd)
+        else:
+            down_src = str(get("down_topic").value)
+            fwd_src = str(get("forward_topic").value)
+            node.create_subscription(Image, down_src, self._on_down, down_qos)
+            node.create_subscription(Image, fwd_src, self._on_fwd, sensor_qos)
         node.create_subscription(
             Odometry,
             str(get("quad_odom_topic").value),
@@ -336,7 +355,7 @@ class Fpv:
             10,
         )
         node.get_logger().info(
-            f"{get('down_topic').value} + {get('forward_topic').value} -> "
+            f"[{self.camera_transport}] {down_src} + {fwd_src} -> "
             f"{get('out_bore_topic').value}, {get('out_mux_topic').value} "
             f"attitude_stabilize={self.attitude_stabilize} ref={self.attitude_ref} "
             f"led_min_area={self.led_min_area} zoom_hold_s={get('zoom_hold_s').value}"
@@ -396,29 +415,29 @@ class Fpv:
             mark = [(0.5 * (cropped.shape[1] - 1), 0.5 * (cropped.shape[0] - 1))]
         label = self._track or None
         bore = annotate(_blur(cropped, self.sigma), label=label, points=mark)
-        self.pub_bore.publish(_encode(down, bore))
+        self.pub_bore.publish(_encode(down, bore, out_cls=self._image_cls))
         forward = self._fwd
         if forward is None:
             mux, seam_y = cropped, None
         else:
             mux, seam_y = _stack(cropped, _decode(forward), self.forward_trim)
         self.pub_mux.publish(
-            _encode(down, annotate(_blur(mux, self.sigma), label=label, seam_y=seam_y))
+            _encode(
+                down,
+                annotate(_blur(mux, self.sigma), label=label, seam_y=seam_y),
+                out_cls=self._image_cls,
+            )
         )
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Spin the FPV node. SIGINT waits until the goal servers have exited."""
+    """Spin the FPV node."""
     import rclpy
     from rclpy.executors import ExternalShutdownException
     from rclpy.node import Node
-    from rclpy.signals import SignalHandlerOptions
 
-    from .shutdown_hold import install_shutdown_hold
-
-    rclpy.init(args=argv, signal_handler_options=SignalHandlerOptions.NO)
+    rclpy.init(args=argv)
     node = Node("fpv")
-    install_shutdown_hold(node, rclpy.try_shutdown)
     Fpv(node)
     try:
         rclpy.spin(node)

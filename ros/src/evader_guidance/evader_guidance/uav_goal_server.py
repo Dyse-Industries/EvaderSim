@@ -203,7 +203,7 @@ class UavGoalServer(_Base):
 
     def _declare(self) -> None:
         self.declare_parameter("mavros_ns", "/uav/mavros")
-        self.declare_parameter("pose_rate_hz", 50.0)
+        self.declare_parameter("pose_rate_hz", 100.0)
         self.declare_parameter("setpoint_rate_hz", 10.0)
         self.declare_parameter("arm_timeout_s", 300.0)
         self.declare_parameter("mode_timeout_s", 10.0)

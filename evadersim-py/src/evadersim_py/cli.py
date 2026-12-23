@@ -33,6 +33,8 @@ _VALIDATE_PROCEDURES = ("smoke", "launch", "latch", "track")
 _ROS_SOURCE = "source /opt/ros/jazzy/setup.bash && source /opt/evader/setup.bash"
 _ALL_PROFILES = (
     "--profile",
+    "operator",
+    "--profile",
     "test",
     "--profile",
     "analysis",
@@ -140,7 +142,10 @@ def _cmd_build(_sim_dir: Path, ns: argparse.Namespace) -> None:
 def _cmd_sim(sim_dir: Path, ns: argparse.Namespace) -> None:
     os.environ["EVADER_ORCHESTRATOR_DEBUG"] = "true" if ns.debug else "false"
     prepare_scenario(sim_dir, _scenario_from_args(sim_dir, ns, "sim"))
-    subprocess.run(["docker", "compose", "-p", "sim", "up", "-d", *ns.compose_args], check=True)
+    subprocess.run(
+        ["docker", "compose", "-p", "sim", "--profile", "operator", "up", "-d", *ns.compose_args],
+        check=True,
+    )
     _exec(["docker", "compose", "-p", "sim", "logs", "-f"])
 
 
@@ -430,6 +435,13 @@ def _cmd_stop(sim_dir: Path, _ns: argparse.Namespace) -> None:
     )
 
 
+def _cmd_firmware(sim_dir: Path, ns: argparse.Namespace) -> None:
+    from evadersim_py.firmware import build_docker_args
+
+    repo = sim_dir.parent
+    _exec(build_docker_args(repo, ns.target, no_cache=ns.no_cache))
+
+
 def _add_validate_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--no-cache", action="store_true", help="Build the images without the cache.")
     _add_start_flags(p)
@@ -509,6 +521,24 @@ def _add_analysis_subcommands(nb: argparse.ArgumentParser) -> None:
     nb_exp.add_argument("notebooks", nargs="*")
 
 
+def _add_firmware_subcommands(fw: argparse.ArgumentParser) -> None:
+    from evadersim_py.firmware import FIRMWARE_TARGETS
+
+    fw_sub = fw.add_subparsers(dest="action", required=True)
+    fw_build = fw_sub.add_parser(
+        "build",
+        help="Compile copter, rover, or both SITL targets into evader:sitl.",
+    )
+    fw_build.add_argument(
+        "target",
+        nargs="?",
+        default="all",
+        choices=FIRMWARE_TARGETS,
+        help="Vehicle target to compile via waf (default: all).",
+    )
+    fw_build.add_argument("--no-cache", action="store_true", help="Build without Docker cache.")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the ``evadersim`` argument parser."""
     parser = argparse.ArgumentParser(
@@ -580,6 +610,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_analysis_subcommands(nb)
     nb.set_defaults(func=_cmd_analysis)
+
+    fw = sub.add_parser("firmware", help="Build ArduPilot SITL firmware.")
+    _add_firmware_subcommands(fw)
+    fw.set_defaults(func=_cmd_firmware)
 
     p = sub.add_parser("stop", aliases=["down"], help="Stop the stack.")
     p.set_defaults(func=_cmd_stop)

@@ -19,11 +19,6 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
-from evader_operator.shutdown_hold import HOLD_S, WRAPPER_PREFIX
-
-_HOLD_CMD = WRAPPER_PREFIX.split()
-_HOLD_TIMEOUT = str(int(HOLD_S))
-
 
 def _companion_yaml() -> Path:
     """The one parameter file, installed beside this launch file."""
@@ -47,27 +42,17 @@ def _env(name: str, fallback: str) -> str:
 
 
 def gz_bridge(context: LaunchContext) -> list:
-    """ros_gz_bridge for sim. An operator session uses the operator bridge file."""
+    """ros_gz_bridge for sim."""
     if context.launch_configurations["config"] != "sim":
         return []
-    name = (
-        "bridge_operator.yaml"
-        if os.environ.get("EVADER_ROS_PROC_ID", "sim") == "sim"
-        else "bridge.yaml"
-    )
     bridge_dir = Path(get_package_share_directory("evader_companion")) / "config" / "gz_bridge"
-    cfg = str(bridge_dir / name)
+    cfg = str(bridge_dir / "bridge.yaml")
     env = {
         "GZ_PARTITION": os.environ.get("GZ_PARTITION", "evader"),
-        "RMW_FASTRTPS_PUBLICATION_MODE": "ASYNCHRONOUS",
     }
-    profile = str(bridge_dir / "fastdds_bridge_images.xml")
-    if Path(profile).is_file():
-        env["FASTRTPS_DEFAULT_PROFILES_FILE"] = profile
     return [
         ExecuteProcess(
             cmd=[
-                *_HOLD_CMD,
                 "ros2",
                 "run",
                 "ros_gz_bridge",
@@ -78,7 +63,6 @@ def gz_bridge(context: LaunchContext) -> list:
             ],
             additional_env=env,
             output="screen",
-            sigterm_timeout=_HOLD_TIMEOUT,
         )
     ]
 
@@ -121,8 +105,6 @@ def mounts(context: LaunchContext) -> list:
                 package="tf2_ros",
                 executable="static_transform_publisher",
                 output="screen",
-                prefix=WRAPPER_PREFIX,
-                sigterm_timeout=_HOLD_TIMEOUT,
                 arguments=[
                     "--x",
                     str(x),
@@ -289,19 +271,14 @@ def recorder(context: LaunchContext) -> list:
     ]
 
 
-def field_node(*, hold: bool = True, **kwargs: object) -> Node:
+def field_node(**kwargs: object) -> Node:
     """Required field node: respawn on crash so a single death does not end the stack.
 
-    Every node takes the sim clock when ``config`` is sim. By default each node is
-    held on SIGINT until the goal servers exit; pass ``hold=False`` for the goal
-    servers themselves and nodes that call ``install_shutdown_hold`` directly.
+    Every node takes the sim clock when ``config`` is sim.
     """
     kwargs.setdefault("output", "screen")
     kwargs.setdefault("respawn", True)
-    kwargs.setdefault("respawn_delay", 2.0)
-    if hold:
-        kwargs.setdefault("prefix", WRAPPER_PREFIX)
-        kwargs.setdefault("sigterm_timeout", _HOLD_TIMEOUT)
+    kwargs.setdefault("respawn_delay", 0.5)
     parameters = list(kwargs.get("parameters") or [])
     parameters.append(_use_sim_time())
     kwargs["parameters"] = parameters
@@ -367,54 +344,6 @@ def generate_launch_description() -> LaunchDescription:
             ],
         )
 
-    def operator_ui(context: LaunchContext) -> list:
-        """Browser operator console and FPV publisher. Sim remaps rover RC to SITL UDP."""
-        cfg = context.launch_configurations["config"]
-        bridge_args = ["--host", "0.0.0.0", "--port", "8090"]
-        if cfg == "sim":
-            bridge_args += [
-                "--gz-controls",
-                "--gz-controls-host",
-                "127.0.0.1",
-                "--gz-controls-port",
-                "8091",
-                "--rover-rc-backend",
-                "udp",
-                "--rover-rc-udp-host",
-                "127.0.0.1",
-                "--rover-rc-udp-port",
-                "5511",
-            ]
-        else:
-            bridge_args += ["--rover-rc-backend", "radio", "--rover-rc-device", ""]
-        op_params = {
-            "follow_rover.duration_s": float(context.launch_configurations["follow_duration_s"]),
-        }
-        return [
-            field_node(
-                package="evader_operator",
-                executable="operator_bridge",
-                name="operator_bridge",
-                arguments=bridge_args,
-                parameters=[op_params],
-                hold=False,
-                # SIGINT holds the page until the goal servers exit. SIGTERM is this
-                # window, the same one the quad server uses to finish LAND.
-                sigterm_timeout=_HOLD_TIMEOUT,
-            ),
-            field_node(
-                package="evader_operator",
-                executable="fpv",
-                name="fpv",
-                parameters=[
-                    params,
-                    {"down_reliable": context.launch_configurations["fpv_reliable"] == "true"},
-                ],
-                hold=False,
-                sigterm_timeout=_HOLD_TIMEOUT,
-            ),
-        ]
-
     def rover_view_nodes(context: LaunchContext) -> list:
         """Beacon detector and rover estimator."""
         return [
@@ -476,9 +405,6 @@ def generate_launch_description() -> LaunchDescription:
                 name="goal_server",
                 namespace="uav",
                 parameters=[params, {"robot": context.launch_configurations["quad_model"]}],
-                hold=False,
-                # shutdown_land waits for disarm while the process is still up.
-                sigterm_timeout=_HOLD_TIMEOUT,
             ),
             field_node(
                 package="evader_guidance",
@@ -486,7 +412,6 @@ def generate_launch_description() -> LaunchDescription:
                 name="goal_server",
                 namespace="ugv",
                 parameters=[params, {"robot": rover_model(context)}],
-                hold=False,
             ),
         ]
 
@@ -530,13 +455,6 @@ def generate_launch_description() -> LaunchDescription:
                 ),
             ),
             DeclareLaunchArgument(
-                "fpv_reliable",
-                default_value="true"
-                if os.environ.get("EVADER_ROS_PROC_ID", "") == "sim"
-                else "false",
-                description="Reliable bore camera feed into the FPV node (operator sim session)",
-            ),
-            DeclareLaunchArgument(
                 "debug",
                 default_value=os.environ.get("EVADER_ROS_DEBUG", "false"),
                 choices=["true", "false"],
@@ -548,23 +466,16 @@ def generate_launch_description() -> LaunchDescription:
                 choices=["true", "false"],
                 description="Run foxglove_bridge on port 8765 (it sends only what a client subscribes to)",
             ),
-            DeclareLaunchArgument(
-                "follow_duration_s",
-                default_value="3600.0",
-                description="FollowRover duration_s for operator-started follows",
-            ),
             LogInfo(msg=["companion: config ", config, " params ", params]),
             OpaqueFunction(function=gz_bridge),
             ExecuteProcess(
-                cmd=[*_HOLD_CMD, "mavlink-routerd", "-c", router],
+                cmd=["mavlink-routerd", "-c", router],
                 output="screen",
-                sigterm_timeout=_HOLD_TIMEOUT,
             ),
             mavros("uav"),
             mavros("ugv"),
             OpaqueFunction(function=mounts),
             OpaqueFunction(function=recorder),
-            OpaqueFunction(function=operator_ui),
             OpaqueFunction(function=rover_view_nodes),
             OpaqueFunction(function=rover_description),
             OpaqueFunction(function=quad_description),

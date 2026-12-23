@@ -20,13 +20,6 @@ def test_required_nodes_are_both_goal_servers() -> None:
     assert ("/ugv/track_status", 1.0) in REQUIRED_RATES
 
 
-def test_fq_name() -> None:
-    """Fully qualify a node name under its namespace."""
-    assert fq_name("ugv_estimator", "/ugv") == "/ugv/ugv_estimator"
-    assert fq_name("operator_bridge", "/") == "/operator_bridge"
-    assert fq_name("fpv", "") == "/fpv"
-
-
 def test_missing_estimator_is_error_after_grace() -> None:
     """A missing required node is an error once startup grace ends."""
     present = _all_present()

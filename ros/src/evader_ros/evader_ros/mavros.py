@@ -256,6 +256,7 @@ class UavMavrosClient(VehicleMavrosClient):
         self._pose: PoseStamped | None = None
         self._velocity: TwistStamped | None = None
         self._rates_set = False
+        self._rates_inflight = False
         self._pose_rate_hz = float(pose_rate_hz)
         self._tol_cli = node.create_client(
             CommandTOL, f"{namespace}/cmd/takeoff", callback_group=callback_group
@@ -323,21 +324,40 @@ class UavMavrosClient(VehicleMavrosClient):
         with self._lock:
             if self._rates_set:
                 return True
-        ok = True
-        for message_id in (LOCAL_POSITION_NED, ATTITUDE_QUATERNION, EXTENDED_SYS_STATE):
-            resp = call_service(
-                self._interval_cli,
-                MessageInterval.Request(message_id=message_id, message_rate=float(hz)),
-            )
-            ok = ok and bool(resp and resp.success)
-        if not ok:
-            return False
-        with self._lock:
-            if not self._connected:
+            if self._rates_inflight:
                 return False
-            self._rates_set = True
-        self.node.get_logger().info(f"{self.namespace} local position stream at {float(hz):g} Hz")
-        return True
+            self._rates_inflight = True
+        try:
+            ok = True
+            denied = False
+            for message_id in (LOCAL_POSITION_NED, ATTITUDE_QUATERNION, EXTENDED_SYS_STATE):
+                resp = call_service(
+                    self._interval_cli,
+                    MessageInterval.Request(message_id=message_id, message_rate=float(hz)),
+                )
+                if resp is not None and not resp.success:
+                    denied = True
+                ok = ok and bool(resp and resp.success)
+            if not ok:
+                if denied:
+                    with self._lock:
+                        self._rates_set = True
+                    self.node.get_logger().warning(
+                        f"{self.namespace} FCU rejected {float(hz):g} Hz stream request; "
+                        "not retrying until reconnect"
+                    )
+                return False
+            with self._lock:
+                if not self._connected:
+                    return False
+                self._rates_set = True
+            self.node.get_logger().info(
+                f"{self.namespace} local position stream at {float(hz):g} Hz"
+            )
+            return True
+        finally:
+            with self._lock:
+                self._rates_inflight = False
 
     def _on_state(self, msg: State) -> None:
         super()._on_state(msg)
@@ -347,7 +367,7 @@ class UavMavrosClient(VehicleMavrosClient):
             return
         # The interval service appears after mavros. Skip until it does so this
         # callback does not block the state subscription on the wait.
-        if self._rates_set or not self._interval_cli.service_is_ready():
+        if self._rates_set or self._rates_inflight or not self._interval_cli.service_is_ready():
             return
         self.request_pose_rates(self._pose_rate_hz)
 

@@ -110,8 +110,6 @@ RUN mkdir -p /test/ros \
  && cd /test \
  && ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST PYTHONDONTWRITEBYTECODE=1 \
     python3 -m pytest -p no:cacheprovider \
-      --ignore=evader-py/tests/replay/test_evader_plotlib.py \
-      -k 'not test_compose_service_invariants' \
  && rm -rf /test
 
 # Host uid and gid, from the sim build. Unset stays root, which is the field image.

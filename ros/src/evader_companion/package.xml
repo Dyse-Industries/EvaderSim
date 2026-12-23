@@ -15,7 +15,6 @@
   <exec_depend>evader_guidance</exec_depend>
   <exec_depend>evader_perception</exec_depend>
   <exec_depend>evader_estimation</exec_depend>
-  <exec_depend>evader_operator</exec_depend>
   <exec_depend>evader_description</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>joint_state_publisher</exec_depend>
