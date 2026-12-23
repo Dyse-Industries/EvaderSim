@@ -255,7 +255,7 @@ def scan_finished_runs(sim_dir: Path) -> None:
         from evadersim_py.extract import scan_runs
 
         written = scan_runs(
-            sim_dir / "results" / "runs", ReplayStore(sim_dir / "results" / "replay")
+            sim_dir / "results" / "runs", ReplayStore(sim_dir / "results" / "replay"), False
         )
     except Exception as exc:
         sys.stderr.write(f"extract: skipped ({exc})\n")
