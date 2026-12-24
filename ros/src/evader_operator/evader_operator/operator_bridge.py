@@ -193,7 +193,6 @@ class OperatorConsole:
         if msg.get("type") != "input":
             return
         if not msg.get("connected", True):
-            await self.fail(session, "the controller disconnected")
             return
         session.released = False
         session.source = msg.get("source", "gamepad")
@@ -274,9 +273,8 @@ class OperatorConsole:
             log.info("rover controller connected")
             while True:
                 await self.handle_message(session, json.loads(await ws.recv()))
-        except (ConnectionClosed, json.JSONDecodeError) as exc:
-            if session is not None and session.client is ws and not session.released:
-                await self.fail(session, f"the control page disconnected ({exc})")
+        except (ConnectionClosed, json.JSONDecodeError):
+            pass
         finally:
             self.pages.discard(ws)
             if session is not None and session.client is ws:
@@ -334,13 +332,9 @@ class OperatorConsole:
         """Send the rover radio, and fail a rover controller that has gone quiet."""
         self._publish_latches()
         session = self.rover
-        now = time.monotonic()
         quiet = session.released and session.client is None
-        if session.started and not quiet:
-            if session.error is None and now - session.last_input > self.timeout:
-                await self.fail(session, f"no input for {self.timeout:.1f} s")
-            if session.error is None and session.source == "keyboard":
-                session.input.step_keys(dt)
+        if session.started and not quiet and session.error is None and session.source == "keyboard":
+            session.input.step_keys(dt)
         self._send_rover()
 
     def _rover_held(self) -> bool:

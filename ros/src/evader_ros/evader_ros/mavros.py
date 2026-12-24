@@ -329,23 +329,13 @@ class UavMavrosClient(VehicleMavrosClient):
             self._rates_inflight = True
         try:
             ok = True
-            denied = False
             for message_id in (LOCAL_POSITION_NED, ATTITUDE_QUATERNION, EXTENDED_SYS_STATE):
                 resp = call_service(
                     self._interval_cli,
                     MessageInterval.Request(message_id=message_id, message_rate=float(hz)),
                 )
-                if resp is not None and not resp.success:
-                    denied = True
                 ok = ok and bool(resp and resp.success)
             if not ok:
-                if denied:
-                    with self._lock:
-                        self._rates_set = True
-                    self.node.get_logger().warning(
-                        f"{self.namespace} FCU rejected {float(hz):g} Hz stream request; "
-                        "not retrying until reconnect"
-                    )
                 return False
             with self._lock:
                 if not self._connected:

@@ -61,6 +61,7 @@ _PARAMS: dict[str, Any] = {
     "attitude_alpha": 0.15,
     "down_mount_quat_xyzw": list(_MOUNT),
     "down_reliable": False,
+    "max_fps": 30.0,
 }
 
 
@@ -316,8 +317,12 @@ class Fpv:
         self._fwd: Any = None
         self._track = ""
         self._last_status = 0.0
+        self._last_frame = 0.0
+        self._max_fps = float(get("max_fps").value)
         self._frames = 0
         self._status_fail_logged = False
+        self._status_thread = threading.Thread(target=self._poll_status, daemon=True)
+        self._status_thread.start()
         sensor_qos = qos_profile_sensor_data
         down_qos = (
             QoSProfile(depth=5, reliability=ReliabilityPolicy.RELIABLE)
@@ -364,9 +369,8 @@ class Fpv:
     def _on_fwd(self, msg: Any) -> None:
         self._fwd = msg
 
-    def _on_down(self, msg: Any) -> None:
-        now = time.monotonic()
-        if now - self._last_status >= self.status_period:
+    def _poll_status(self) -> None:
+        while True:
             status = fetch_status(self.status_url)
             if status is None and not self._status_fail_logged:
                 self.node.get_logger().warn(
@@ -376,7 +380,13 @@ class Fpv:
             elif status is not None:
                 self._status_fail_logged = False
                 self._track = hud_from_status(status)
-            self._last_status = now
+            time.sleep(max(self.status_period, 0.05))
+
+    def _on_down(self, msg: Any) -> None:
+        now = time.monotonic()
+        if self._max_fps > 0.0 and (now - self._last_frame) < (1.0 / self._max_fps):
+            return
+        self._last_frame = now
         try:
             self._publish(msg)
         except Exception as exc:
@@ -416,6 +426,8 @@ class Fpv:
         label = self._track or None
         bore = annotate(_blur(cropped, self.sigma), label=label, points=mark)
         self.pub_bore.publish(_encode(down, bore, out_cls=self._image_cls))
+        if self.pub_mux.get_subscription_count() == 0:
+            return
         forward = self._fwd
         if forward is None:
             mux, seam_y = cropped, None

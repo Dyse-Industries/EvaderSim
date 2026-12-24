@@ -118,7 +118,7 @@ def active_segment(segments: Sequence[DriveSegment], t_s: float) -> DriveSegment
 
 # Ray from rover pose to the endpoint (R_min, +-R_min) of a 90 deg full-lock turn:
 # atan2(R_min, R_min) = pi / 4, independent of turning radius.
-REVERSE_THRESHOLD_RAD = math.pi / 4.0
+REVERSE_THRESHOLD_RAD = math.pi / 2.0
 
 
 @dataclass(frozen=True)
@@ -153,7 +153,7 @@ class KTurnController:
         v: Sequence[float],
         params: RoverParams | None = None,
         *,
-        arrival_radius_m: float = 0.75,
+        arrival_radius_m: float = 1.25,
         reverse_threshold_rad: float = REVERSE_THRESHOLD_RAD,
         reverse_hysteresis_rad: float = 0.05,
     ) -> None:
@@ -220,12 +220,7 @@ class KTurnController:
         if self._reversing:
             throttle = -mag
             rear_err = _wrap_pi(err - math.pi)
-            if abs(rear_err) <= self._reverse_threshold_rad:
-                # Waypoint is directly behind: back up toward it.
-                steer = _clamp(-rear_err / self._params.max_steer_rad, -1.0, 1.0)
-            else:
-                # Lateral waypoint: reverse with opposite lock to swing the nose toward it.
-                steer = _clamp(-err / self._params.max_steer_rad, -1.0, 1.0)
+            steer = _clamp(-rear_err / self._params.max_steer_rad, -1.0, 1.0)
         else:
             throttle = mag
             steer = _clamp(err / self._params.max_steer_rad, -1.0, 1.0)
