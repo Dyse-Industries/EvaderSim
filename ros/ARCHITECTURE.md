@@ -15,7 +15,7 @@ The companion is the software that runs on the quad's Raspberry Pi 5. In the sim
 
 ## Launch
 
-`companion.launch.py config:=sim|field`. `play.launch.py` plays a recorded MCAP into the same node builders; see `src/evader_companion/README.md`. Every node takes `config/companion.yaml`. A sim launch sets `use_sim_time`; a field launch uses the system clock. `config` selects the mavlink router, the Gazebo bridge, and the operator transport. At INFO, nodes log wiring and lifecycle edges (ready, configure/activate, first I/O, link up/down) plus events and errors. DEBUG adds throttled rates and idle reasons (`--ros-args --log-level debug`). Algorithm health stays on topics and the rqt plots, not in the log.
+`companion.launch.py config:=sim|field`. `play.launch.py` plays a recorded MCAP into the same node builders; see `src/evader_companion/README.md`. Every node takes `config/companion.yaml`. A sim launch sets `use_sim_time`; a field launch uses the system clock. `config` selects the mavlink router, the Gazebo bridge, and the operator transport. At INFO, nodes log wiring and lifecycle edges (ready, configure/activate, first I/O, link up/down) plus events and errors. DEBUG adds throttled rates and idle reasons (`--ros-args --log-level debug`). Algorithm health stays on topics and Foxglove, not in the log.
 
 | Started | Namespace / name | Package |
 | :--- | :--- | :--- |

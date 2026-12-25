@@ -12,7 +12,11 @@ Recorded-run cells use `evader_py.replay`: `ReplayStore` and `load_truth` read e
 
 | Notebook | Steps |
 | :--- | :--- |
-| `rover.ipynb` | `evader_py.vehicles.rover` |
+| `rover.ipynb` | `evader_py.vehicles.rover` (intro/onboarding reference & synthetic flat/hill drives) |
+| `rover_sysid_decoupled.ipynb` | `evader_py.vehicles.rover` (`ugv_cmd_vel -> rc -> joint_states -> world` polarity & delay audit, decoupled channel fit) |
+| `rover_sysid_lstsq.ipynb` | `evader_py.vehicles.rover` (direct tall linear least-squares `X_{k+1} = F X_k + G U_k` / DMDc closed-form fit) |
+| `rover_sysid_trajopt.ipynb` | `evader_py.vehicles.rover` (windowed multi-run forward-sensitivity `L-BFGS-B` trajectory fit) |
+| `low-fidelity-rover.ipynb` | 4-wheel PyTorch rover model & autograd trajectory fit (`analysis/reports/low-fidelity-rover.tex`) |
 | `quad.ipynb` | `evader_py.vehicles.quad` |
 | `camera.ipynb` | `evader_py.perception.model` (forward image projection & IR intensity) |
 | `detector.ipynb` | `evader_py.perception.solvers` (IR blob detection, pixel noise & dropout) |
@@ -20,3 +24,4 @@ Recorded-run cells use `evader_py.replay`: `ReplayStore` and `load_truth` read e
 | `estimator.ipynb` | `evader_py.vehicles.rover`, `evader_py.perception` (8-state EKF, NEES & NIS) |
 | `ground.ipynb` | `evader_py.estimation.ground` |
 | `waypoint.ipynb` | `evader_py.vehicles.rover`, `evader_py.goals` |
+| `planner.ipynb` | `evader_py.guidance.ilqr`, `evader_py.vehicles.rover`, `evader_py.goals` |

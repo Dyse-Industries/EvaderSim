@@ -59,9 +59,9 @@ class DrivePlaybackTest(unittest.TestCase):
         self.assertAlmostEqual(abs(seg.course_rad), math.pi)
 
     def test_track_shapes_are_commands(self) -> None:
-        """The track rectangle and seed-0 asterisk are speeds and directions, not a plan."""
+        """The track rectangle, seed-0 asterisk, and figure8 are speeds and directions, not a plan."""
         pose = {"n": 3.0, "e": 0.0, "yaw_deg": 0.0}
-        for shape, seed in (("rectangle", 0), ("asterisk", 0)):
+        for shape, seed in (("rectangle", 0), ("asterisk", 0), ("figure8", 0)):
             goals = GoalBuilder.guidance(shape, "small", "nominal", pose=pose, seed=seed)
             trajectory = next(
                 goal["content"]["trajectory"] for goal in goals if goal["name"] == "drive_path"

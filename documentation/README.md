@@ -4,7 +4,7 @@ Start the sim first: [`quickstart.md`](quickstart.md). Model derivations are the
 
 | Page | Covers |
 | :--- | :--- |
-| [`quickstart.md`](quickstart.md) | Docker build, browser driving session, rqt, and smoke/track tests |
+| [`quickstart.md`](quickstart.md) | Docker build, browser driving session, Foxglove, and smoke/track tests |
 | [`roadmap.md`](roadmap.md) | High-level project priorities: ConOps scenario gymnasium, operator training UI, fitting, and autonomy |
 | [`compose.md`](compose.md) | Docker Compose files, profiles, services, images, ports and raw commands |
 | [`conops/`](conops/README.md) | Field operational concepts |

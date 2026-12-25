@@ -145,7 +145,7 @@ jobs:
           mkdir -p sim/results
           evadersim sweep \
             --rover-models ${{ matrix.rover }} \
-            --shapes rectangle triangle asterisk \
+            --shapes rectangle triangle asterisk figure8 \
             --sizes small medium \
             --speeds nominal fast \
             --seeds 1 \

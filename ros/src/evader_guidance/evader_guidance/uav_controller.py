@@ -23,9 +23,9 @@ from rclpy.parameter import Parameter
 from evader_guidance.goal_server_base import ActionStep
 from evader_interfaces.action import FollowRover, HoverAt
 from evader_interfaces.msg import FlightPhase
-from evader_py.guidance.spectate import FollowGains, QuadState, SpectatorController
+from evader_py.guidance.spectate import FollowGains, SpectatorController
 from evader_ros.mavros import UavMavrosClient
-from evader_ros.msg_io import rover_estimate_from_odom, yaw_of
+from evader_ros.msg_io import rover_estimate_from_odom
 
 TAKEOFF_CLEARANCE_M = 1.0  # follow takeoff only leaves the ground; the follow command climbs
 _FOLLOW_DEFAULTS: dict[str, float | list[float]] = {
@@ -360,31 +360,26 @@ class FollowController(Ros2UavControllerBase):
             self._send_follow()
 
     def _send_follow(self) -> None:
-        """Compute one SpectatorController command and send it through MAVROS."""
-        if not (self._uav.is_armed() and self._uav.mode() == "GUIDED"):
+        """Send one MAVLink FOLLOW_TARGET message for the rover through MAVROS."""
+        if not self._uav.is_armed():
             return
-        pose = self._uav.pose()
-        vel = self._uav.velocity()
+        if self._uav.mode() != "FOLLOW":
+            self._uav.command_mode("FOLLOW")
         with self._lock:
             rover = self._rover
-        if pose is None or vel is None or rover is None:
+        if rover is None:
             return
         now = self._now_s()
         with self._cmd_lock:
             if now - self._last_cmd_s < 1.0 / self._max_cmd_rate_hz:
                 return
             self._last_cmd_s = now
-            spectator = self._goal_spectator or self._spectator
-        if spectator is None:
+        r = rover[0]
+        target = self._uav.local_enu_to_global(r.x, r.y, 0.0)
+        if target is None:
             return
-        p = pose.pose.position
-        quad = QuadState(
-            p.x,
-            p.y,
-            p.z,
-            yaw_of(pose.pose.orientation),
-            vel.twist.linear.x,
-            vel.twist.linear.y,
-        )
-        cmd = spectator.step(rover[0], quad, now - rover[1])
-        self._uav.send_vel_alt(cmd.vx, cmd.vy, cmd.z_m, cmd.yaw_rate)
+        lat, lon, alt = target
+        speed = r.speed if math.isfinite(r.speed) else 0.0
+        vx_n = speed * math.sin(r.heading)
+        vy_e = speed * math.cos(r.heading)
+        self._uav.send_follow_target(lat, lon, alt, vx_n=vx_n, vy_e=vy_e, vz_d=0.0)

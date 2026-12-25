@@ -226,58 +226,6 @@ def _cmd_sweep(sim_dir: Path, ns: argparse.Namespace) -> None:
     raise SystemExit(run_sweep(sim_dir, build_sweep_scenarios(ns), dry_run=ns.dry_run))
 
 
-def _cmd_rqt(sim_dir: Path, _ns: argparse.Namespace) -> None:
-    entries = _docker_ps(
-        "label=com.docker.compose.service=sim", "label=com.docker.compose.project=sim"
-    )
-    if len(entries) != 1:
-        _err(
-            "no sim is running. Start one with: evadersim sim"
-            if not entries
-            else "more than one Gazebo container is running."
-        )
-        raise SystemExit(1)
-    _require_companion_image()
-    if (
-        shutil.which("xhost") is None
-        or subprocess.run(["xhost", "+localhost"], check=False).returncode != 0
-    ):
-        _err(
-            "XQuartz unavailable or refused display. Enable network clients in XQuartz Settings and retry."
-        )
-        raise SystemExit(1)
-    persp = (
-        sim_dir.parent
-        / "ros"
-        / "src"
-        / "evader_companion"
-        / "perspectives"
-        / "evadersim.perspective"
-    )
-    _exec(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--network",
-            f"container:{entries[0][0]}",
-            "-e",
-            "ROS_DOMAIN_ID=11",
-            "-e",
-            "FASTDDS_BUILTIN_TRANSPORTS=UDPv4",
-            "-e",
-            "DISPLAY=host.docker.internal:0",
-            "-v",
-            f"{persp}:/opt/evader/share/evader_companion/perspectives/evadersim.perspective:rw",
-            "evader:ros",
-            "ros2",
-            "launch",
-            "evader_companion",
-            "rqt.launch.py",
-        ]
-    )
-
-
 _PLAY_DOMAIN = "12"
 # Host 8765 is the live sim's foxglove_bridge, so the replay's bridge goes on 8766.
 _PLAY_PORT = "127.0.0.1:8766:8765"
@@ -467,11 +415,25 @@ def _cmd_stop(sim_dir: Path, _ns: argparse.Namespace) -> None:
     )
 
 
-def _cmd_firmware(sim_dir: Path, ns: argparse.Namespace) -> None:
-    from evadersim_py.firmware import build_docker_args
+def _cmd_ardupilot(sim_dir: Path, ns: argparse.Namespace) -> None:
+    from evadersim_py.ardupilot import build_docker_args, test_docker_args, update_fork_base
 
     repo = sim_dir.parent
-    _exec(build_docker_args(repo, ns.target, no_cache=ns.no_cache))
+    if ns.action == "build":
+        _exec(build_docker_args(repo, ns.target, no_cache=ns.no_cache))
+    elif ns.action == "test":
+        _exec(test_docker_args(ns.test_args))
+    elif ns.action == "update":
+        patch_dir = update_fork_base(
+            Path(ns.repo),
+            ns.base,
+            ns.new_ref,
+            upstream_url=ns.upstream,
+        )
+        sys.stdout.write(
+            f"Updated {ns.repo} onto {ns.new_ref} (patches saved in {patch_dir}).\n"
+            "Push your branch and update ARDUPILOT_REF in ardupilot.lock.\n"
+        )
 
 
 def _add_validate_flags(p: argparse.ArgumentParser) -> None:
@@ -553,22 +515,51 @@ def _add_analysis_subcommands(nb: argparse.ArgumentParser) -> None:
     nb_exp.add_argument("notebooks", nargs="*")
 
 
-def _add_firmware_subcommands(fw: argparse.ArgumentParser) -> None:
-    from evadersim_py.firmware import FIRMWARE_TARGETS
+def _add_ardupilot_subcommands(ap: argparse.ArgumentParser) -> None:
+    from evadersim_py.ardupilot import FIRMWARE_TARGETS, UPSTREAM_ARDUPILOT_REPO
 
-    fw_sub = fw.add_subparsers(dest="action", required=True)
-    fw_build = fw_sub.add_parser(
+    ap_sub = ap.add_subparsers(dest="action", required=True)
+    ap_build = ap_sub.add_parser(
         "build",
         help="Compile copter, rover, or both SITL targets into evader:sitl.",
     )
-    fw_build.add_argument(
+    ap_build.add_argument(
         "target",
         nargs="?",
         default="all",
         choices=FIRMWARE_TARGETS,
         help="Vehicle target to compile via waf (default: all).",
     )
-    fw_build.add_argument("--no-cache", action="store_true", help="Build without Docker cache.")
+    ap_build.add_argument("--no-cache", action="store_true", help="Build without Docker cache.")
+
+    ap_test = ap_sub.add_parser(
+        "test",
+        help="Run ArduPilot autotest inside evader:sitl.",
+    )
+    ap_test.add_argument(
+        "test_args",
+        nargs=argparse.REMAINDER,
+        help="Arguments forwarded to Tools/autotest/autotest.py.",
+    )
+
+    ap_update = ap_sub.add_parser(
+        "update",
+        help="Update a local ArduPilot fork onto a new upstream ref via patches.",
+    )
+    ap_update.add_argument("base", help="Current upstream base commit/tag in the fork.")
+    ap_update.add_argument("new_ref", help="New upstream commit/tag to update onto.")
+    ap_update.add_argument(
+        "--repo",
+        default=".",
+        metavar="PATH",
+        help="Path to the local ArduPilot fork checkout (default: current directory).",
+    )
+    ap_update.add_argument(
+        "--upstream",
+        default=UPSTREAM_ARDUPILOT_REPO,
+        metavar="URL",
+        help=f"Upstream ArduPilot git URL (default: {UPSTREAM_ARDUPILOT_REPO}).",
+    )
 
 
 def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
@@ -643,10 +634,6 @@ def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
     p.add_argument("rest", nargs=argparse.REMAINDER, help="[name] [command...]")
     p.set_defaults(func=_cmd_attach)
 
-    sub.add_parser("rqt", help="Open the rqt viewer on the Mac through XQuartz.").set_defaults(
-        func=_cmd_rqt
-    )
-
     p = sub.add_parser("play", help="Replay a MCAP bag in a one-off companion container.")
     _add_play_flags(p)
     p.set_defaults(func=_cmd_play)
@@ -657,9 +644,9 @@ def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
     _add_analysis_subcommands(nb)
     nb.set_defaults(func=_cmd_analysis)
 
-    fw = sub.add_parser("firmware", help="Build ArduPilot SITL firmware.")
-    _add_firmware_subcommands(fw)
-    fw.set_defaults(func=_cmd_firmware)
+    ap = sub.add_parser("ardupilot", help="Build, test, or update ArduPilot SITL firmware.")
+    _add_ardupilot_subcommands(ap)
+    ap.set_defaults(func=_cmd_ardupilot)
 
     p = sub.add_parser("stop", aliases=["down"], help="Stop the stack.")
     p.set_defaults(func=_cmd_stop)

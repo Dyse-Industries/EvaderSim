@@ -23,10 +23,10 @@ from evader_py.guidance.goal_core import (
     GoalOutcome,
     HoldPoseOnce,
     LogPhase,
-    PublishDriveFF,
     PublishFlightPhase,
     ScheduleDisarm,
     SetManagedNodes,
+    StopDrive,
     UavConfig,
     UavGoalCore,
     UavPhase,
@@ -161,7 +161,7 @@ class UavGoalFailureTest(RuleBasedStateMachine):
             if running and latched:
                 assert _finished(effects) == FinishGoal(GoalOutcome.PREEMPT, "operator latch")
             if running and CommandLand() in effects:
-                assert low_power and not latched and snap.guided_armed
+                assert low_power and not latched and snap.autonomous_armed
             self.apply(effects, data)
 
     @rule(held=st.booleans(), data=st.data())
@@ -259,7 +259,7 @@ class UgvGoalFailureTest(RuleBasedStateMachine):
     def teardown_shape(self, effects: list[Effect], latched: bool) -> None:
         """Teardown neutrals the drive, clears debug, then schedules or drops the disarm."""
         assert effects[-4:-1] == [
-            PublishDriveFF(False, 0.0, 0.0),
+            StopDrive(),
             ClearDriveDebug(),
             CancelDisarm() if latched else ScheduleDisarm(),
         ]

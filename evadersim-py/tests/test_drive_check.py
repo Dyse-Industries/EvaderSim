@@ -50,10 +50,10 @@ def test_triangles_are_scenario_paths() -> None:
 
 
 def test_track_and_default_sweep_drives_are_admissible() -> None:
-    """Validate track and the default rectangle and seed-0 asterisk sweeps are commands."""
+    """Validate track and the default rectangle, seed-0 asterisk, and figure8 sweeps are commands."""
     faults = [
         f"{shape}/{size}/{speed}: {err}"
-        for shape in ("rectangle", "asterisk")
+        for shape in ("rectangle", "asterisk", "figure8")
         for size in SWEEP_SIZES
         for speed in SWEEP_SPEEDS
         if (err := _fault(shape, size, speed, 0, 0.0))

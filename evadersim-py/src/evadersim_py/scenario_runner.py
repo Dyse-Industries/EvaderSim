@@ -26,6 +26,7 @@ from evadersim_py.ros_flight import (
     wait_clock,
     wait_companion_health,
 )
+from evadersim_py.track_check import evaluate_tracking
 
 log = logging.getLogger(__name__)
 
@@ -63,7 +64,12 @@ def _attach_rtf(run: dict[str, Any], tru: str, t_wall_start: float, t_wall_end: 
 
 
 def _status_code(run: dict[str, Any]) -> int:
-    if run.get("rtf_fail") or run.get("lock_fail"):
+    if (
+        run.get("rtf_fail")
+        or run.get("lock_fail")
+        or run.get("waypoint_fail")
+        or run.get("quad_dist_fail")
+    ):
         return 3
     if "disarmed" in run and not run["disarmed"]:
         return 3
@@ -98,6 +104,28 @@ def _wait_until(node: Any, origin_s: float, timestamp_s: float) -> bool:
     return wait_clock(node, lambda: clock_s(node) >= target, remain)
 
 
+def _apply_tracking_check(
+    tru: str,
+    waypoints_ne: list[tuple[float, float]],
+    run: dict[str, Any],
+) -> bool:
+    """Evaluate rover waypoint proximity/order and quad horizontal distance from truth."""
+    res = evaluate_tracking(
+        tru,
+        waypoints_ne,
+        run.get("drive_start_sim"),
+        run.get("drive_end_sim"),
+    )
+    run["tracking_check"] = res
+    if not res["waypoint_ok"]:
+        run["waypoint_fail"] = True
+        run.setdefault("stopped_at", "waypoint_proximity")
+    if not res["quad_dist_ok"]:
+        run["quad_dist_fail"] = True
+        run.setdefault("stopped_at", "quad_distance")
+    return bool(res["waypoint_ok"] and res["quad_dist_ok"])
+
+
 def _finish_follow(node: Any, flight: Flight, run: dict[str, Any], *, ok: bool) -> None:
     """Cancel the follow goal and record the lock. ``ok`` is the goal loop's result."""
     flight.cancel_uav()
@@ -106,7 +134,13 @@ def _finish_follow(node: Any, flight: Flight, run: dict[str, Any], *, ok: bool) 
     run.update(flight.lock.snapshot())
     if not flight.lock.ok:
         run["lock_fail"] = True
-    if ok and "stopped_at" not in run and not run.get("lock_fail"):
+    if (
+        ok
+        and "stopped_at" not in run
+        and not run.get("lock_fail")
+        and not run.get("waypoint_fail")
+        and not run.get("quad_dist_fail")
+    ):
         run["stage"] = "done"
 
 
@@ -165,7 +199,15 @@ def _run_goals(scenario: Scenario, tru: str, run: dict[str, Any]) -> None:
                 failed = not _follow(flight, content, run)
                 follow_started = follow_started or flight.goal_active or flight.done
             elif name == "drive_path":
-                failed = not _drive(node, flight, scenario.pose, content, tru, run)
+                failed = not _drive(
+                    node,
+                    flight,
+                    scenario.pose,
+                    content,
+                    tru,
+                    run,
+                    check_tracking=follow_started,
+                )
             else:
                 run["stage"] = f"unknown_goal:{name}"
                 run["stopped_at"] = run["stage"]
@@ -284,6 +326,56 @@ def _follow(flight: Flight, content: dict[str, Any], run: dict[str, Any]) -> boo
     return True
 
 
+def _publish_waypoints(node: Any, xs: list[float], ys: list[float]) -> None:
+    """Publish scenario drive waypoints as a latched ``MarkerArray`` for Foxglove."""
+    from geometry_msgs.msg import Point
+    from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+    from std_msgs.msg import ColorRGBA
+    from visualization_msgs.msg import Marker, MarkerArray
+
+    qos = QoSProfile(
+        depth=1,
+        durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        reliability=ReliabilityPolicy.RELIABLE,
+    )
+    pub = node.create_publisher(MarkerArray, "/sim/waypoints", qos)
+    stamp = node.get_clock().now().to_msg()
+    markers: list[Marker] = []
+
+    if len(xs) >= 2:
+        line = Marker()
+        line.header.stamp = stamp
+        line.header.frame_id = "map"
+        line.ns = "runner_waypoints_path"
+        line.id = 0
+        line.type = Marker.LINE_STRIP
+        line.action = Marker.ADD
+        line.scale.x = 0.08
+        line.color = ColorRGBA(r=1.0, g=0.45, b=0.1, a=0.8)
+        line.points = [
+            Point(x=float(px), y=float(py), z=0.1) for px, py in zip(xs, ys, strict=True)
+        ]
+        markers.append(line)
+
+    for idx, (px, py) in enumerate(zip(xs, ys, strict=True)):
+        sphere = Marker()
+        sphere.header.stamp = stamp
+        sphere.header.frame_id = "map"
+        sphere.ns = "runner_waypoints"
+        sphere.id = idx
+        sphere.type = Marker.SPHERE
+        sphere.action = Marker.ADD
+        sphere.pose.position = Point(x=float(px), y=float(py), z=0.1)
+        sphere.pose.orientation.w = 1.0
+        sphere.scale.x = 0.28
+        sphere.scale.y = 0.28
+        sphere.scale.z = 0.28
+        sphere.color = ColorRGBA(r=1.0, g=0.45, b=0.1, a=0.95)
+        markers.append(sphere)
+
+    pub.publish(MarkerArray(markers=markers))
+
+
 def _drive(
     node: Any,
     flight: Flight,
@@ -291,6 +383,8 @@ def _drive(
     content: dict[str, Any],
     tru: str,
     run: dict[str, Any],
+    *,
+    check_tracking: bool = False,
 ) -> bool:
     """Send DriveTrajectory and record whether its own result succeeded.
 
@@ -305,6 +399,7 @@ def _drive(
         else float(content.get("speed_mps", content.get("v", 1.5)))
     )
     x, y, v, course = enu_drive(pose, trajectory, speed_mps, float(content.get("distance_m", 4.0)))
+    _publish_waypoints(node, x, y)
     run["stage"] = "drive"
     st0 = rover_state(tru)
     run["drive_start_sim"] = st0[0] if st0 else None
@@ -345,6 +440,10 @@ def _drive(
     if not flight.drive_done or not flight.drive_succeeded():
         run.setdefault("stopped_at", "drive")
         return False
+    if check_tracking:
+        waypoints_ne = [(float(n), float(e)) for e, n in zip(x[1:], y[1:], strict=True)]
+        if not _apply_tracking_check(tru, waypoints_ne, run):
+            return False
     return True
 
 

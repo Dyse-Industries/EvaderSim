@@ -31,7 +31,7 @@ covariance is the filter's as configured, not a measured uncertainty. Height abo
 comes from the PnP range alone and goes on /ugv/track_status only.
 
 The process command is the rover's manual command: its steering and throttle RC
-channels as the rover's flight controller reports them on /ugv/mavros/rc/in
+channels as the rover's flight controller outputs them on /ugv/mavros/rc/out
 (RC_CHANNELS, which carries an active RC override too), converted as ArduRover's
 Manual mode converts them (evader_py.estimation.rc_mapping). The RC_CHANNELS rate is the rover's
 SR1_RC_CHAN parameter (ugv.parm). Until the first message the command is (0, 0).
@@ -46,7 +46,7 @@ from builtin_interfaces.msg import Time as TimeMsg
 from diagnostic_msgs.msg import DiagnosticStatus
 from evader_description.client import Ros2ModelParamClient
 from geometry_msgs.msg import Point, TransformStamped
-from mavros_msgs.msg import RCIn
+from mavros_msgs.msg import RCOut
 from nav_msgs.msg import Odometry
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
@@ -245,7 +245,7 @@ class UgvEstimator(Node):
         self.ekf_debug_pub = self.create_publisher(EkfDebug, "~/ekf_debug", 10)
         self.create_subscription(BeaconObservation, "/uav/beacon/observation", self.on_obs, 10)
         self.create_subscription(CameraInfo, self._camera_info_topic, self.on_info, 10)
-        self.create_subscription(RCIn, "/ugv/mavros/rc/in", self.on_rc, 10)
+        self.create_subscription(RCOut, "/ugv/mavros/rc/out", self.on_rc, 10)
         self.diagnostics = DiagnosticsPublisher(self)
         self.command_rate = RateTracker()
         self.obs_rate = RateTracker()
@@ -261,8 +261,13 @@ class UgvEstimator(Node):
         self.create_timer(1.0, self.publish_diagnostics)
         self.create_timer(self._pair_period_s, self.pair)
 
-    def on_rc(self, msg: RCIn) -> None:
-        """Store the manual steer and throttle command from the rover's RC input."""
+    def on_rc(self, msg: RCOut) -> None:
+        """Store the steer and throttle command from the rover's servo output.
+
+        ``/ugv/mavros/rc/out`` reports post-mix physical servo PWM: ArduRover's
+        ``AP_MotorsUGV`` has already flipped steering when reversing, so do not
+        flip again here.
+        """
         n = max(self.steer_ch, self.throttle_ch)
         if len(msg.channels) < n:
             return
@@ -271,7 +276,7 @@ class UgvEstimator(Node):
             msg.channels[self.throttle_ch - 1],
             self.steer_rc,
             self.throttle_rc,
-            self.reverse_steer,
+            steering_reversed_when_reversing=False,
         )
         self.rover_command = np.array([steer, throttle], dtype=float)
         self.command_rate.tick(self.get_clock().now().nanoseconds)
@@ -467,7 +472,7 @@ class UgvEstimator(Node):
                     min_hz=self.command_min_hz,
                     stall_s=1.0,
                     error_on_stall=True,
-                    topic="/ugv/mavros/rc/in",
+                    topic="/ugv/mavros/rc/out",
                 ),
                 self._stream_status(
                     now_ns,
@@ -587,8 +592,8 @@ class UgvEstimator(Node):
         msg.header.stamp = stamp
         msg.header.frame_id = self.map
         msg.update_kind = int(kind)
-        msg.state = [float(v) for v in x]
-        msg.std = [float(v) for v in np.sqrt(np.maximum(np.diag(P), 0.0))]
+        msg.state = [float(v) for v in x[:8]]
+        msg.std = [float(v) for v in np.sqrt(np.maximum(np.diag(P)[:8], 0.0))]
         msg.innovation = [float(v) for v in (np.zeros(6) if innov is None else innov)]
         msg.nis = float(nis)
         msg.nis_gate = (

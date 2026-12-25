@@ -136,10 +136,39 @@ def _beacon_obs(msg: object, t: float) -> list[float]:
     ]
 
 
+_STEER_JOINTS = ("front_left_steering_joint", "front_right_steering_joint")
+_WHEEL_JOINTS = (
+    "front_left_wheel_joint",
+    "front_right_wheel_joint",
+    "rear_left_wheel_joint",
+    "rear_right_wheel_joint",
+)
+
+
+def _rc_channels(msg: object, t: float) -> list[float]:
+    ch = list(getattr(msg, "channels", ()))
+    return [t, *(float(ch[i]) if i < len(ch) else 0.0 for i in range(4))]
+
+
+def _joint_states(msg: object, t: float) -> list[float]:
+    names = list(getattr(msg, "name", ()))
+    pos = list(getattr(msg, "position", ()))
+    vel = list(getattr(msg, "velocity", ()))
+    pos_by_name = {n: float(pos[i]) for i, n in enumerate(names) if i < len(pos)}
+    vel_by_name = {n: float(vel[i]) for i, n in enumerate(names) if i < len(vel)}
+    steer = [pos_by_name.get(j, math.nan) for j in _STEER_JOINTS]
+    wheels = [vel_by_name.get(j, math.nan) for j in _WHEEL_JOINTS]
+    return [t, *steer, *wheels]
+
+
 _ROWS: dict[str, tuple[str, _Row]] = {
     "/ugv/odom": ("ugv_odom", _odom),
     "/uav/mavros/local_position/pose": ("uav_pose", _pose),
     "/uav/mavros/setpoint_raw/local": ("uav_cmd_vel", _position_target),
+    "/ugv/mavros/setpoint_raw/local": ("ugv_cmd_vel", _position_target),
+    "/ugv/mavros/rc/in": ("ugv_rc_in", _rc_channels),
+    "/ugv/mavros/rc/out": ("ugv_rc_out", _rc_channels),
+    "/ugv/joint_states": ("ugv_joint_states", _joint_states),
     "/ugv/track_status": ("ugv_track", _track),
     "/ugv/drive_ff": ("ugv_drive", _drive),
     "/uav/flight_phase": ("uav_flight_phase", _flight_phase),

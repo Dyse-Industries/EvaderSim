@@ -15,7 +15,8 @@ def test_rover_ekf_predict_and_update_pose() -> None:
     rover = Rover()
     noise = EkfNoiseParams()
     ekf = RoverEkf(rover, noise, use_rk4=True)
-    x0 = np.array([0.0, 0.0, 0.13, 0.0, 0.0, 0.1, 0.0, 0.0], dtype=float)
+    x0 = np.zeros(NX, dtype=float)
+    x0[2], x0[IYAW] = 0.13, 0.1
     ekf.reset(x0)
 
     u = np.array([0.2, 0.5], dtype=float)

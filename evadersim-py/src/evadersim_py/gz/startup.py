@@ -86,6 +86,20 @@ def udp_port_bound(port: int) -> bool:
     return False
 
 
+def tcp_port_bound(port: int) -> bool:
+    """True when a local TCP socket is listening on ``port`` (IPv4) without connecting."""
+    target = f"{port:04X}"
+    try:
+        lines = Path("/proc/net/tcp").read_text().splitlines()
+    except OSError:
+        return False
+    for line in lines[1:]:
+        parts = line.split()
+        if len(parts) >= 4 and parts[1].upper().endswith(f":{target}") and parts[3] == "0A":
+            return True
+    return False
+
+
 def wait_for(pred: Callable[[], bool], timeout: float) -> bool:
     """Poll ``pred`` once a second and return whether it became true before timeout."""
     end = time.time() + timeout
@@ -226,18 +240,35 @@ class Ports:
 
 def boot(world: str) -> Ports | None:
     """Wait for the world, ensure the rover (and 9012) exist, and hold serial 0."""
+    from pymavlink import mavutil
+
     if not wait_for(lambda: gz_world_up(world), 300):
         log.error("Gazebo world did not come up")
         return None
     if not wait_for(lambda: udp_port_bound(9012), 120):
         log.error("rover ArduPilotPlugin port 9012 not bound")
         return None
-    if not wait_for(lambda: tcp_up("127.0.0.1", 5770), 120):
+    if not wait_for(lambda: tcp_port_bound(5770), 120):
+        log.error("rover SERIAL0 port 5770 not bound")
         return None
-    if not wait_for(lambda: tcp_up("127.0.0.1", 5760), 120):
+    if not wait_for(lambda: tcp_port_bound(5760), 120):
+        log.error("copter SERIAL0 port 5760 not bound")
         return None
-    rover = mavlink_connect("tcp:127.0.0.1:5770")
-    copter = mavlink_connect("tcp:127.0.0.1:5760")
+    # Open both SERIAL0 TCP links before waiting for heartbeats: SITL's default
+    # tcp:0:wait blocks in accept(), and Gazebo locksteps both vehicles, so waiting
+    # on one heartbeat before connecting the other deadlocks Gazebo for the timeout.
+    rover = mavutil.mavlink_connection("tcp:127.0.0.1:5770", source_system=255)
+    copter = mavutil.mavlink_connection("tcp:127.0.0.1:5760", source_system=255)
+    if rover.wait_heartbeat(timeout=120) is None:
+        log.error("timed out waiting for rover heartbeat")
+        rover.close()
+        copter.close()
+        return None
+    if copter.wait_heartbeat(timeout=120) is None:
+        log.error("timed out waiting for copter heartbeat")
+        rover.close()
+        copter.close()
+        return None
     log.info("serial 0 open on both vehicles")
     return Ports(copter, rover)
 

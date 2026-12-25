@@ -1,0 +1,12 @@
+# Quad (ArduCopter) vehicle configuration: the same settings go on the field flight controller.
+# ArduCopter FOLLOW mode tracks MAVLink FOLLOW_TARGET (msg 144) sent by the companion
+# for the rover (MAV_SYSID 2).
+FOLL_ENABLE 1
+FOLL_SYSID 2
+FOLL_OFS_TYPE 0
+FOLL_OFS_X 0
+FOLL_OFS_Y 0
+FOLL_OFS_Z -20
+FOLL_YAW_BEHAVE 0
+# Override gazebo-iris.parm PLND_ENABLED=1 so LAND descends without pausing for a precision-landing target.
+PLND_ENABLED 0

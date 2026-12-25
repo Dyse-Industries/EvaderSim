@@ -22,20 +22,20 @@
 \begin{abstract}
   The expected operating environment for an EvaderSim rover is non-flat and
   contains regions where tires will experience external forces and the terrain
-  alters traction behavior. Single-point tire contact models struggle to discriminate between the effects
-  of tires and the terrain, whereas full finite-element models are too expensive
-  for trajectory optimizations or realtime planning. This study formulates a rover
-  and terrain model to accomplish advanced dynamic maneuvers in initially unmapped
-  environments.
+  alters traction behavior. Single-point tire contact models struggle to
+  discriminate between the effects of tires and the terrain, whereas full
+  finite-element models are too expensive for trajectory optimizations or
+  realtime planning. This study formulates a rover and terrain model to
+  accomplish advanced dynamic maneuvers in initially unmapped environments.
 \end{abstract}
 
 \section{Related Work}
 
-Classical Winkler elastic-foundation theory~\cite{johnson1985contact} and hydroelastic
-pressure-field contact~\cite{elandt2019pressure} resolve this by integrating
-penetration-proportional pressure over the overlapping geometry to yield
-continuous forces, moments, and a smoothly shifting center of pressure. While
-Pacejka's effective road-plane concept~\cite{pacejka2012tire} condenses
+Classical Winkler elastic-foundation theory~\cite{johnson1985contact} and
+hydroelastic pressure-field contact~\cite{elandt2019pressure} resolve this by
+integrating penetration-proportional pressure over the overlapping geometry to
+yield continuous forces, moments, and a smoothly shifting center of pressure.
+While Pacejka's effective road-plane concept~\cite{pacejka2012tire} condenses
 distributed terrain contact into a single local frame for friction evaluation.
 Combining these principles with differentiable heightfield
 sampling~\cite{agishev2025monoforce}, each tire is modeled as a discretized

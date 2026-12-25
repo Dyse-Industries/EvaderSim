@@ -1,14 +1,12 @@
 #!/usr/bin/env python
-"""Rover goal server: one DriveTrajectory at a time.
+"""Rover goal server: shared model-based iLQR planner driving ArduRover MANUAL via MAVROS.
 
 Startup cancels a pending disarm and arms through MAVROS. Taking the operator
 control latch also arms a connected, healthy rover (and retries on health ticks).
-The run loop steps the waypoint playback on the rover pose and publishes latched
-``/ugv/drive_ff``. Teardown resets to neutral drive and disarms after a short
-delay unless a new goal is accepted or the operator holds the latch. A
-disconnected ``/ugv/mavros`` link fails the arm or disarm and returns.
-``~/low_power`` aborts the running trajectory, or with none running sets neutral
-drive and disarms.
+The run loop plans a rover-feasible trajectory with ``RoverPlanner``, tracks it
+closed-loop on ``/ugv/odom``, and sends ``MANUAL_CONTROL`` steer and throttle to
+ArduRover in ``MANUAL`` mode. Teardown releases manual control and disarms after
+a short delay unless a new goal is accepted or the operator holds the latch.
 """
 
 from __future__ import annotations
@@ -18,6 +16,7 @@ from typing import Any
 
 import rclpy
 from evader_description.node import VehicleDescription
+from rcl_interfaces.msg import SetParametersResult
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 
@@ -32,21 +31,27 @@ from evader_py.guidance.goal_core import (
     Effect,
     FinishGoal,
     Log,
-    PublishDriveFF,
     ScheduleDisarm,
+    StopDrive,
     UgvGoalCore,
     UgvPhase,
     UgvSnapshot,
 )
-from evader_py.guidance.playback import DriveCommand, KTurnController
-from evader_ros.mavros import DelayedDisarm, VehicleMavrosClient
+from evader_py.guidance.ilqr import (
+    IlqrConfig,
+    PlanStepCommand,
+    PlanTracker,
+    RoverPlanner,
+    TrajectoryPlan,
+)
+from evader_ros.mavros import DelayedDisarm, UgvMavrosClient
 
 
 class UgvGoalServer(_Base):
-    """Play a DriveTrajectory as latched steer and throttle."""
+    """Plan and track rover trajectories using ArduRover MANUAL mode via MAVROS ``manual_control``."""
 
     def __init__(self) -> None:
-        """Create the MAVROS client, rover inputs, drive publisher, and the action server."""
+        """Create the MAVROS client, shared rover planner, inputs, and action server."""
         super().__init__(
             "ugv_goal_server", "/operator/ugv_control_latch", "/uav/goal_server/low_power"
         )
@@ -55,12 +60,16 @@ class UgvGoalServer(_Base):
         self.declare_parameter("mode_timeout_s", 10.0)
         # Bring-up placeholder. Not a measured post-goal disarm delay.
         self.declare_parameter("disarm_delay_s", 2.0)
+        self._ilqr_defaults = IlqrConfig().as_dict()
+        for name, value in self._ilqr_defaults.items():
+            self.declare_parameter(f"ilqr.{name}", value)
+        self._ilqr_config = self._build_ilqr_config()
         robot = str(self.declare_parameter("robot", "").value)
         self.description = (
             VehicleDescription(self, robot, models=("rover", "beacon")) if robot else None
         )
         cb = self.callback_group
-        self.ugv = VehicleMavrosClient(
+        self.ugv = UgvMavrosClient(
             self,
             str(self.get_parameter("mavros_ns").value),
             float(self.get_parameter("arm_timeout_s").value),
@@ -68,7 +77,12 @@ class UgvGoalServer(_Base):
             callback_group=cb,
         )
         self.battery = self.ugv.battery
-        self.inputs = RoverInputs(self, cb)
+        self.planner = RoverPlanner(config=self._ilqr_config)
+        self.inputs = RoverInputs(
+            self,
+            cb,
+            on_rover=self.planner.update_params,
+        )
         self.controller = Ros2UgvController(self)
         self.disarm = DelayedDisarm(
             self,
@@ -77,8 +91,10 @@ class UgvGoalServer(_Base):
             blocked=lambda: self.is_busy() or self.operator_latch(),
             callback_group=cb,
         )
-        self._playback: KTurnController | None = None
-        self._last_cmd: DriveCommand | None = None
+        self._pending_plan: TrajectoryPlan | None = None
+        self._tracker: PlanTracker | None = None
+        self._last_cmd: PlanStepCommand | None = None
+        self._last_step_s: float | None = None
         self._core = UgvGoalCore(self.ugv.arm_timeout_s, self.ugv.namespace)
         ActionServer(
             self,
@@ -89,12 +105,42 @@ class UgvGoalServer(_Base):
             cancel_callback=lambda _goal: CancelResponse.ACCEPT,
             callback_group=cb,
         )
-        self.controller.publish(False, 0.0, 0.0)
+        self.add_on_set_parameters_callback(self._on_parameters)
+
+    def _build_ilqr_config(self, overrides: dict[str, object] | None = None) -> IlqrConfig:
+        """Build a validated ``IlqrConfig`` from declared ``ilqr.*`` ROS parameters."""
+        ov = overrides or {}
+        kwargs: dict[str, float | int] = {}
+        for name, default in self._ilqr_defaults.items():
+            raw = ov[name] if name in ov else self.get_parameter(f"ilqr.{name}").value
+            kwargs[name] = int(raw) if isinstance(default, int) else float(raw)
+        return IlqrConfig(**kwargs)  # type: ignore[arg-type]
+
+    def _on_parameters(self, params: list[Any]) -> SetParametersResult:
+        """Validate and atomically apply ``ilqr.*`` ROS parameter updates."""
+        overrides: dict[str, object] = {}
+        for p in params:
+            if p.name.startswith("ilqr."):
+                key = p.name.removeprefix("ilqr.")
+                if key in self._ilqr_defaults:
+                    overrides[key] = p.value
+        if not overrides:
+            return SetParametersResult(successful=True)
+        try:
+            cfg = self._build_ilqr_config(overrides)
+        except (TypeError, ValueError) as exc:
+            return SetParametersResult(successful=False, reason=str(exc))
+        with self._lock:
+            self._ilqr_config = cfg
+            self.planner.update_config(cfg)
+            if self._tracker is not None:
+                self._tracker.update_config(cfg)
+        return SetParametersResult(successful=True)
 
     # Slot, latch, and health. The core owns the state; effects run outside the lock.
 
     def goal_phase(self) -> str:
-        """DRIVE while a segment is playing, otherwise idle."""
+        """DRIVE while a trajectory is running, otherwise idle."""
         with self._lock:
             return self._core.goal_phase
 
@@ -116,22 +162,27 @@ class UgvGoalServer(_Base):
         return level, message, values
 
     def destroy_node(self) -> bool:
-        """Neutral the drive command and drop a pending disarm before the node exits."""
+        """Release manual control and drop a pending disarm before the node exits."""
         self.disarm.cancel()
         with contextlib.suppress(Exception):
-            self.controller.publish(False, 0.0, 0.0)
+            self.ugv.release_manual_control()
         return super().destroy_node()
 
     # Goal.
 
     def _on_goal(self, goal: DriveTrajectory.Goal) -> GoalResponse:
         why = self.inputs.not_ready()
-        if why is None and isinstance(plan := self._plan(goal), str):
-            why = plan
+        plan: TrajectoryPlan | str | None = None
+        if why is None:
+            plan = self._plan_waypoints(goal)
+            if isinstance(plan, str):
+                why = plan
         with self._lock:
             error, effects = self._core.on_goal(
                 valid=why is None, why=why or "", name="DriveTrajectory"
             )
+            if error is None and isinstance(plan, TrajectoryPlan):
+                self._pending_plan = plan
         self._apply_effects(effects)
         if error is None:
             return GoalResponse.ACCEPT
@@ -143,17 +194,27 @@ class UgvGoalServer(_Base):
         return GoalResponse.REJECT
 
     def _execute(self, goal: Any) -> DriveTrajectory.Result:
-        plan = self._plan(goal.request)
-        if isinstance(plan, str):
-            self.release()
-            return finish_action(goal, DriveTrajectory.Result(), GoalOutcome.ABORT, plan)
-        self._playback = plan
+        with self._lock:
+            plan = self._pending_plan
+            self._pending_plan = None
+        if plan is None:
+            built = self._plan_waypoints(goal.request)
+            if isinstance(built, str):
+                self.release()
+                return finish_action(goal, DriveTrajectory.Result(), GoalOutcome.ABORT, built)
+            plan = built
+        with self._lock:
+            cfg = self._ilqr_config
+        self._tracker = PlanTracker(plan, config=cfg)
+        self._last_step_s = None
         finished = self._run(goal)
+        self._tracker = None
         self._last_cmd = None
+        self._last_step_s = None
         return finish_action(goal, DriveTrajectory.Result(), finished.outcome, finished.reason)
 
     def _run(self, goal: Any) -> FinishGoal:
-        """Arm, then step the playback until the core finishes the goal."""
+        """Arm, then track the planned trajectory until the core finishes the goal."""
         try:
             snap = self._snapshot()
             with self._lock:
@@ -188,11 +249,44 @@ class UgvGoalServer(_Base):
         return finished or FinishGoal(GoalOutcome.ABORT, "shutdown")
 
     def _step(self) -> ActionStep:
-        pose = self.inputs.pose
-        if self._playback is None or pose is None:
+        if self._tracker is None:
             return ActionStep(done=True, phase="DRIVE")
-        self._last_cmd = self.controller.step_feedback(self._playback, *pose)
-        return ActionStep(done=self._last_cmd is None, phase="DRIVE")
+        now_s = self.now_s()
+        dt_s = (
+            self.step_period_s()
+            if self._last_step_s is None
+            else max(0.0, now_s - self._last_step_s)
+        )
+        self._last_step_s = now_s
+        if self.ugv.mode() != "MANUAL":
+            self.ugv.command_mode("MANUAL")
+        pose = self.inputs.pose
+        if self.inputs.track_locked and pose is not None:
+            odom_stamp = self.inputs.odom_stamp_s
+            odom_age_s = 0.0 if odom_stamp is None else max(0.0, min(0.5, now_s - odom_stamp))
+            lead_s = odom_age_s + self.step_period_s()
+            with self._lock:
+                cfg = self._ilqr_config
+            allow_replan = (
+                self.inputs.pos_std_m <= cfg.replan_max_pos_std_m
+                and self.inputs.yaw_std_rad <= cfg.replan_max_yaw_std_rad
+            )
+            self._last_cmd = self._tracker.step(
+                *pose,
+                self.inputs.speed,
+                dt_s=dt_s,
+                lead_s=lead_s,
+                allow_replan=allow_replan,
+            )
+        else:
+            self._last_cmd = self._tracker.step_open_loop(dt_s)
+        if self._last_cmd is None:
+            self.controller.clear_debug()
+            return ActionStep(done=True, phase="DRIVE")
+        self.ugv.send_manual_control(self._last_cmd.steer, self._last_cmd.throttle)
+        if pose is not None:
+            self.controller.publish_debug(self._tracker, *pose, self._last_cmd)
+        return ActionStep(done=False, phase="DRIVE")
 
     def _feedback(self, goal: Any) -> None:
         cmd = self._last_cmd
@@ -202,7 +296,7 @@ class UgvGoalServer(_Base):
             DriveTrajectory.Feedback(
                 index=cmd.index,
                 course_rad=cmd.course_rad,
-                speed_mps=cmd.speed_mps,
+                speed_mps=cmd.vx_mps,
                 steer=cmd.steer,
                 throttle=cmd.throttle,
             )
@@ -238,8 +332,8 @@ class UgvGoalServer(_Base):
 
     def _dispatch(self, effect: Effect) -> None:
         match effect:
-            case PublishDriveFF(active=active, steer=steer, throttle=throttle):
-                self.controller.publish(active, steer, throttle)
+            case StopDrive():
+                self.ugv.release_manual_control()
             case ClearDriveDebug():
                 self.controller.clear_debug()
             case CommandArm(arm=arm):
@@ -257,10 +351,13 @@ class UgvGoalServer(_Base):
             case _:
                 raise TypeError(f"unexpected effect {effect!r}")
 
-    def _plan(self, req: Any) -> KTurnController | str:
-        """The trajectory's playback, or why it cannot be built."""
+    def _plan_waypoints(self, req: Any) -> TrajectoryPlan | str:
+        """Plan a trajectory through the request's waypoints using the shared planner."""
+        x0 = self.inputs.initial_state()
+        if x0 is None:
+            return "no rover pose: /ugv/odom not received"
         try:
-            return KTurnController(req.x, req.y, req.v, self.inputs.drive_params)
+            return self.planner.plan_waypoints(x0, req.x, req.y, req.v)
         except ValueError as exc:
             return str(exc)
 

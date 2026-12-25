@@ -11,7 +11,7 @@ A quadcopter (ArduCopter) flies above a 1/8 scale RC rover (ArduRover) and track
 
 | Document | Covers |
 | :--- | :--- |
-| [`documentation/quickstart.md`](documentation/quickstart.md) | Build containers, run the sim, drive the rover, open rqt, and run smoke/track tests |
+| [`documentation/quickstart.md`](documentation/quickstart.md) | Build containers, run the sim, drive the rover, open Foxglove, and run smoke/track tests |
 | [`documentation/roadmap.md`](documentation/roadmap.md) | High-level project roadmap: ConOps scenario gymnasium, operator training UI, fitting, and autonomy |
 | [`sim/README.md`](sim/README.md) | The stack that runs, and who owns the orchestrator, runner, and goal servers |
 | [`ros/ARCHITECTURE.md`](ros/ARCHITECTURE.md) | Companion nodes, interfaces, and open items |

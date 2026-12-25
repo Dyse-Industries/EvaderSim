@@ -9,14 +9,17 @@ percentage, and ``DelayedDisarm`` disarms one vehicle after a delay.
 
 from __future__ import annotations
 
+import contextlib
 import math
+import os
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
 import rclpy
 from geometry_msgs.msg import PoseStamped, TwistStamped
-from mavros_msgs.msg import ExtendedState, PositionTarget, State
+from mavros_msgs.msg import ExtendedState, ManualControl, PositionTarget, State
 from mavros_msgs.srv import CommandBool, CommandTOL, MessageInterval, SetMode
 from rclpy.duration import Duration
 from rclpy.node import Node
@@ -26,8 +29,145 @@ from sensor_msgs.msg import BatteryState
 from evader_ros.msg_io import Ros2PosePub
 
 LOCAL_POSITION_NED = 32
+GLOBAL_POSITION_INT = 33
 ATTITUDE_QUATERNION = 31
+SERVO_OUTPUT_RAW = 36
 EXTENDED_SYS_STATE = 245
+FOLLOW_TARGET_SYSID = 2
+FOLLOW_TARGET_COMPID = 191
+ARDUCOPTER_MODE_FOLLOW = 23
+_FOLLOW_CMODE = f"CMODE({ARDUCOPTER_MODE_FOLLOW})"
+_MAV_CMD_DO_SET_MODE = 176
+_MAV_MODE_FLAG_CUSTOM_MODE_ENABLED = 1
+MAVLINK_ROUTER_ENDPOINT = "tcp:127.0.0.1:5790"
+_UAV_SYSID = 1
+_EARTH_RADIUS_M = 6378137.0
+
+
+class _MavlinkRouterFollowLink:
+    """``pymavlink`` client on ``mavlink-routerd``: reads UAV ``GLOBAL_POSITION_INT``, sends ``FOLLOW_TARGET``."""
+
+    def __init__(
+        self,
+        endpoint: str = MAVLINK_ROUTER_ENDPOINT,
+        *,
+        now_s: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._endpoint = endpoint
+        self._now_s = now_s
+        self._lock = threading.Lock()
+        self._conn: Any = None
+        self._global_fix: tuple[float, float, float, float] | None = None
+        self._last_mode_cmd_s = -1.0
+        self._thread = threading.Thread(target=self._read_loop, daemon=True)
+        self._thread.start()
+
+    def send_follow_mode(self) -> bool:
+        """Command ArduCopter mode 23 (FOLLOW) via MAV_CMD_DO_SET_MODE, throttled to 0.5 s."""
+        now = self._now_s()
+        with self._lock:
+            conn = self._conn
+            if conn is None or now - self._last_mode_cmd_s < 0.5:
+                return False
+            self._last_mode_cmd_s = now
+        try:
+            conn.mav.command_long_send(
+                _UAV_SYSID,
+                1,
+                _MAV_CMD_DO_SET_MODE,
+                0,
+                _MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,
+                ARDUCOPTER_MODE_FOLLOW,
+                0,
+                0,
+                0,
+                0,
+                0,
+            )
+            return True
+        except OSError:
+            self._drop(conn)
+            return False
+
+    def global_fix(self) -> tuple[float, float, float, float] | None:
+        """Latest UAV ``(lat_deg, lon_deg, alt_amsl_m, home_alt_amsl_m)``, or None."""
+        with self._lock:
+            return self._global_fix
+
+    def send_follow_target(
+        self,
+        lat_deg: float,
+        lon_deg: float,
+        alt_amsl_m: float,
+        vx_n: float = 0.0,
+        vy_e: float = 0.0,
+        vz_d: float = 0.0,
+    ) -> bool:
+        """Send one ``FOLLOW_TARGET`` (msg 144) stamped with Vehicle B's sysid."""
+        with self._lock:
+            conn = self._conn
+        if conn is None:
+            return False
+        ts_ms = int(self._now_s() * 1000.0) & 0xFFFFFFFFFFFFFFFF
+        try:
+            conn.mav.follow_target_send(
+                ts_ms,
+                0x03,  # est_capabilities: position + velocity
+                round(lat_deg * 1e7),
+                round(lon_deg * 1e7),
+                float(alt_amsl_m),
+                [float(vx_n), float(vy_e), float(vz_d)],
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                0,
+            )
+            return True
+        except OSError:
+            self._drop(conn)
+            return False
+
+    def _drop(self, conn: Any) -> None:
+        with self._lock:
+            if self._conn is conn:
+                self._conn = None
+        with contextlib.suppress(Exception):
+            conn.close()
+
+    def _read_loop(self) -> None:
+        os.environ.setdefault("MAVLINK20", "1")
+        from pymavlink import mavutil
+
+        while True:
+            try:
+                conn = mavutil.mavlink_connection(
+                    self._endpoint,
+                    source_system=FOLLOW_TARGET_SYSID,
+                    source_component=FOLLOW_TARGET_COMPID,
+                )
+            except OSError:
+                time.sleep(1.0)
+                continue
+            with self._lock:
+                self._conn = conn
+            try:
+                while True:
+                    msg = conn.recv_match(type="GLOBAL_POSITION_INT", blocking=True, timeout=2.0)
+                    if msg is None:
+                        continue
+                    if msg.get_srcSystem() != _UAV_SYSID:
+                        continue
+                    if msg.lat == 0 and msg.lon == 0:
+                        continue
+                    alt_amsl = msg.alt * 1e-3
+                    home_amsl = (msg.alt - msg.relative_alt) * 1e-3
+                    with self._lock:
+                        self._global_fix = (msg.lat * 1e-7, msg.lon * 1e-7, alt_amsl, home_amsl)
+            except OSError:
+                pass
+            finally:
+                self._drop(conn)
 
 
 def battery_is_low(percentage: float, fraction: float) -> bool:
@@ -229,6 +369,105 @@ class VehicleMavrosClient:
             self._inflight[cli] = future
 
 
+class UgvMavrosClient(VehicleMavrosClient):
+    """Rover client: arming, MANUAL mode ``manual_control``, and ``SERVO_OUTPUT_RAW`` rate request."""
+
+    _MANUAL_RELEASE = 32767.0
+
+    def __init__(
+        self,
+        node: Node,
+        namespace: str,
+        arm_timeout_s: float,
+        mode_timeout_s: float,
+        *,
+        rc_out_rate_hz: float = 20.0,
+        callback_group: object | None = None,
+    ) -> None:
+        """Add the manual-control publisher and RC output rate client."""
+        super().__init__(
+            node,
+            namespace,
+            arm_timeout_s,
+            mode_timeout_s,
+            callback_group=callback_group,
+        )
+        self._rates_set = False
+        self._rates_inflight = False
+        self._rc_out_rate_hz = float(rc_out_rate_hz)
+        self._interval_cli = node.create_client(
+            MessageInterval, f"{namespace}/set_message_interval", callback_group=callback_group
+        )
+        self._manual_pub = node.create_publisher(
+            ManualControl, f"{namespace}/manual_control/send", 10
+        )
+
+    def request_rc_out_rate(self, hz: float) -> bool:
+        """Ask MAVROS for ``SERVO_OUTPUT_RAW`` at ``hz`` so ``/ugv/mavros/rc/out`` tracks turns."""
+        with self._lock:
+            if self._rates_set:
+                return True
+            if self._rates_inflight:
+                return False
+            self._rates_inflight = True
+        try:
+            resp = call_service(
+                self._interval_cli,
+                MessageInterval.Request(message_id=SERVO_OUTPUT_RAW, message_rate=float(hz)),
+            )
+            if not (resp and resp.success):
+                return False
+            with self._lock:
+                if not self._connected:
+                    return False
+                self._rates_set = True
+            self.node.get_logger().info(f"{self.namespace} rc/out stream at {float(hz):g} Hz")
+            return True
+        finally:
+            with self._lock:
+                self._rates_inflight = False
+
+    def _on_state(self, msg: State) -> None:
+        super()._on_state(msg)
+        if not msg.connected:
+            with self._lock:
+                self._rates_set = False
+            return
+        if self._rates_set or self._rates_inflight or not self._interval_cli.service_is_ready():
+            return
+        self.request_rc_out_rate(self._rc_out_rate_hz)
+
+    def send_manual_control(self, steer: float, throttle: float) -> None:
+        """Send normalized rover steer (+left) and throttle (+forward) via ``MANUAL_CONTROL``.
+
+        Under ArduRover default ``PILOT_STEER_TYPE 0``, the reverse-steer flip
+        in ``Mode::get_pilot_desired_steering_and_throttle`` cancels the flip in
+        ``AP_MotorsUGV::output_regular``, so ``y = -1000 * steer`` maps directly
+        to physical wheel steer across forward, slew, and reverse.
+        """
+        throttle_cmd = max(-1.0, min(1.0, float(throttle)))
+        steer_cmd = max(-1.0, min(1.0, -float(steer)))
+        msg = ManualControl()
+        msg.header.stamp = self.node.get_clock().now().to_msg()
+        msg.x = 0.0
+        msg.y = float(round(1000.0 * steer_cmd))
+        msg.z = float(round(1000.0 * throttle_cmd))
+        msg.r = 0.0
+        msg.buttons = 0
+        self._manual_pub.publish(msg)
+
+    def release_manual_control(self) -> None:
+        """Clear MAVLink ``MANUAL_CONTROL`` overrides (INT16_MAX) so RC/neutral takes over."""
+        msg = ManualControl()
+        msg.header.stamp = self.node.get_clock().now().to_msg()
+        msg.x = self._MANUAL_RELEASE
+        msg.y = self._MANUAL_RELEASE
+        msg.z = self._MANUAL_RELEASE
+        msg.r = self._MANUAL_RELEASE
+        msg.buttons = 0
+        self._manual_pub.publish(msg)
+
+
 class UavMavrosClient(VehicleMavrosClient):
     """Quad client: local pose, message rates, takeoff, and land.
 
@@ -255,6 +494,7 @@ class UavMavrosClient(VehicleMavrosClient):
         )
         self._pose: PoseStamped | None = None
         self._velocity: TwistStamped | None = None
+        self._follow_link = _MavlinkRouterFollowLink(now_s=self._now)
         self._rates_set = False
         self._rates_inflight = False
         self._pose_rate_hz = float(pose_rate_hz)
@@ -304,6 +544,11 @@ class UavMavrosClient(VehicleMavrosClient):
         with self._lock:
             return self._armed and self._mode == "GUIDED"
 
+    def is_autonomous_armed(self) -> bool:
+        """Armed in GUIDED or FOLLOW."""
+        with self._lock:
+            return self._armed and self._mode in ("GUIDED", "FOLLOW")
+
     def pose_ready(self) -> bool:
         """True once a local pose has arrived."""
         return self.pose() is not None
@@ -329,7 +574,12 @@ class UavMavrosClient(VehicleMavrosClient):
             self._rates_inflight = True
         try:
             ok = True
-            for message_id in (LOCAL_POSITION_NED, ATTITUDE_QUATERNION, EXTENDED_SYS_STATE):
+            for message_id in (
+                LOCAL_POSITION_NED,
+                GLOBAL_POSITION_INT,
+                ATTITUDE_QUATERNION,
+                EXTENDED_SYS_STATE,
+            ):
                 resp = call_service(
                     self._interval_cli,
                     MessageInterval.Request(message_id=message_id, message_rate=float(hz)),
@@ -349,8 +599,18 @@ class UavMavrosClient(VehicleMavrosClient):
             with self._lock:
                 self._rates_inflight = False
 
+    def command_mode(self, target_mode: str) -> None:
+        """Request ``target_mode``. FOLLOW (mode 23) is sent directly since MAVROS omits it."""
+        if target_mode == "FOLLOW":
+            self._follow_link.send_follow_mode()
+            return
+        super().command_mode(target_mode)
+
     def _on_state(self, msg: State) -> None:
         super()._on_state(msg)
+        if msg.mode == _FOLLOW_CMODE:
+            with self._lock:
+                self._mode = "FOLLOW"
         if not msg.connected:
             with self._lock:
                 self._rates_set = False
@@ -400,6 +660,38 @@ class UavMavrosClient(VehicleMavrosClient):
         msg.velocity.y = float(vy)
         msg.yaw_rate = float(yaw_rate)
         self._raw_pub.publish(msg)
+
+    def send_follow_target(
+        self,
+        lat_deg: float,
+        lon_deg: float,
+        alt_m: float,
+        vx_n: float = 0.0,
+        vy_e: float = 0.0,
+        vz_d: float = 0.0,
+    ) -> None:
+        """Send one MAVLink ``FOLLOW_TARGET`` (msg 144) frame through ``mavlink-routerd``."""
+        self._follow_link.send_follow_target(
+            lat_deg, lon_deg, alt_m, vx_n=vx_n, vy_e=vy_e, vz_d=vz_d
+        )
+
+    def local_enu_to_global(
+        self, x_e: float, y_n: float, z_u: float
+    ) -> tuple[float, float, float] | None:
+        """Convert local ENU to WGS84 ``(lat, lon, alt_amsl)`` using UAV ``GLOBAL_POSITION_INT``."""
+        with self._lock:
+            pose = self._pose
+        fix = self._follow_link.global_fix()
+        if pose is None or fix is None:
+            return None
+        uav_lat, uav_lon, _uav_alt_amsl, home_amsl = fix
+        de = float(x_e) - float(pose.pose.position.x)
+        dn = float(y_n) - float(pose.pose.position.y)
+        lat = uav_lat + math.degrees(dn / _EARTH_RADIUS_M)
+        cos_lat = math.cos(math.radians(uav_lat))
+        lon = uav_lon + math.degrees(de / (_EARTH_RADIUS_M * max(abs(cos_lat), 1e-6)))
+        alt_amsl = home_amsl + float(z_u)
+        return lat, lon, alt_amsl
 
     def _on_pose(self, msg: PoseStamped) -> None:
         with self._lock:

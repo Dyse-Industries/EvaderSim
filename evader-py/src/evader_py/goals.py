@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-SWEEP_SHAPES = ("rectangle", "triangle", "asterisk")
+SWEEP_SHAPES = ("rectangle", "triangle", "asterisk", "figure8")
 SWEEP_SIZES = {"small": 4.0, "medium": 8.0, "large": 12.0}
 SWEEP_SPEEDS = {"slow": 0.8, "nominal": 1.5, "fast": 2.4}
 
@@ -31,6 +31,16 @@ def _shape_points(shape: str, size_m: float, seed: int) -> list[tuple[float, flo
             pts.append((size_m / 2.0 * math.cos(angle), size_m / 2.0 * math.sin(angle)))
             pts.append((0.0, 0.0))
         return pts
+    if shape == "figure8":
+        half = size_m / 2.0
+        n = 16
+        return [
+            (
+                half * math.sin(2.0 * math.pi * k / n),
+                half * math.sin(2.0 * math.pi * k / n) * math.cos(2.0 * math.pi * k / n),
+            )
+            for k in range(1, n + 1)
+        ]
     raise ValueError(f"unknown shape: {shape!r}")
 
 

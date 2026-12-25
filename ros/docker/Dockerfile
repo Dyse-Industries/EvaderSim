@@ -39,7 +39,6 @@ ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         geographiclib-tools \
-        libxcb-xinerama0 \
         python3-numpy \
         python3-pip \
         python3-setuptools \
@@ -48,21 +47,14 @@ RUN apt-get update \
         ros-jazzy-foxglove-bridge \
         ros-jazzy-joint-state-publisher \
         ros-jazzy-mavros \
+        ros-jazzy-mavros-extras \
         ros-jazzy-mavros-msgs \
         ros-jazzy-robot-state-publisher \
         ros-jazzy-ros-gz-bridge \
         ros-jazzy-rosbag2-storage-mcap \
-        ros-jazzy-rqt \
-        ros-jazzy-rqt-common-plugins \
-        ros-jazzy-rqt-graph \
-        ros-jazzy-rqt-image-view \
-        ros-jazzy-rqt-plot \
-        ros-jazzy-rqt-tf-tree \
-        ros-jazzy-rqt-topic \
         ros-jazzy-tf2-ros-py \
         ros-jazzy-vision-msgs \
         ros-jazzy-visualization-msgs \
-        x11-apps \
  && rm -rf /var/lib/apt/lists/*
 
 # mavros exits at startup without this geoid.
@@ -85,7 +77,7 @@ COPY evader-py /src/evader-py
 COPY evadersim-py /src/evadersim-py
 RUN chmod -R a+rX /src \
  && pip install --no-cache-dir --ignore-installed \
-       -e '/src/evader-py[companion]' -e /src/evadersim-py 'xacro==2.1.2'
+       -e '/src/evader-py[companion]' -e /src/evadersim-py 'xacro==2.1.2' pymavlink
 
 # Symlink install: a node imports /ws/build, which links at /ws/src. The sim
 # mounts the host tree on /ws/src, so the next start of that process imports
@@ -138,6 +130,63 @@ USER ${USERNAME}
 # Docker USER does not export USER. The ide image and rebuild-from-container
 # need it in the environment so localEnv:USER is non-empty when inherited.
 ENV USER=${USERNAME}
+WORKDIR /ws
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["bash"]
+
+
+# Slim headless companion image for constrained ARM64 targets (e.g. Arduino UNO Q
+# in companion_hitl mode). Keeps foxglove_bridge; omits ros_gz_bridge,
+# rosbag2-mcap, mavros-extras, evadersim-py, and pytest.
+FROM ${ROS_BASE} AS companion-headless
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+        geographiclib-tools \
+        python3-numpy \
+        python3-pip \
+        python3-setuptools \
+        python3-wheel \
+        ros-jazzy-cv-bridge \
+        ros-jazzy-foxglove-bridge \
+        ros-jazzy-joint-state-publisher \
+        ros-jazzy-mavros \
+        ros-jazzy-mavros-msgs \
+        ros-jazzy-robot-state-publisher \
+        ros-jazzy-tf2-ros-py \
+        ros-jazzy-vision-msgs \
+        ros-jazzy-visualization-msgs \
+ && rm -rf /var/lib/apt/lists/*
+
+# mavros exits at startup without this geoid.
+RUN geographiclib-get-geoids egm96-5
+
+COPY --from=mavlink-router /usr/local/bin/mavlink-routerd /usr/local/bin/mavlink-routerd
+
+ENV RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
+    PIP_BREAK_SYSTEM_PACKAGES=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+COPY evader-py /src/evader-py
+RUN chmod -R a+rX /src \
+ && pip install --no-cache-dir --ignore-installed \
+       -e /src/evader-py 'xacro==2.1.2' pymavlink
+
+COPY ros/src /ws/src
+RUN chmod -R a+rX /ws/src \
+ && . /opt/ros/jazzy/setup.sh \
+ && cd /ws \
+ && colcon build --merge-install --symlink-install --install-base /opt/evader \
+        --packages-ignore evader_operator \
+        --cmake-args -DCMAKE_BUILD_TYPE=Release
+
+COPY ros/docker/entrypoint.sh /entrypoint.sh
+COPY ros/docker/companion-healthy /usr/local/bin/companion-healthy
+RUN chmod +x /entrypoint.sh /usr/local/bin/companion-healthy \
+ && chmod -R a+rX /src /ws/src
+
 WORKDIR /ws
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["bash"]

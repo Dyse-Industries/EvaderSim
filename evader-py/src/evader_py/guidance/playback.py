@@ -220,10 +220,20 @@ class KTurnController:
         if self._reversing:
             throttle = -mag
             rear_err = _wrap_pi(err - math.pi)
-            steer = _clamp(-rear_err / self._params.max_steer_rad, -1.0, 1.0)
+            g_rev = (
+                self._params.steer_gain_rev_left
+                if -rear_err >= 0.0
+                else self._params.steer_gain_rev_right
+            )
+            steer = _clamp(-rear_err / (self._params.max_steer_rad * g_rev), -1.0, 1.0)
         else:
             throttle = mag
-            steer = _clamp(err / self._params.max_steer_rad, -1.0, 1.0)
+            g_fwd = (
+                self._params.steer_gain_fwd_left
+                if err >= 0.0
+                else self._params.steer_gain_fwd_right
+            )
+            steer = _clamp(err / (self._params.max_steer_rad * g_fwd), -1.0, 1.0)
 
         return DriveCommand(
             index=wp.index,

@@ -1,0 +1,72 @@
+# Target-side stack for companion_hitl mode (e.g. Arduino UNO Q).
+# Connects over Wi-Fi TCP to the sim host's Zenoh router (:7447) and SITL MAVLink (:5762, :5772).
+#
+# On the target board (from ~/evader/ros):
+#   SIM_HOST=<sim-host-lan-ip> docker compose -f compose.companion_hitl.yaml up -d
+#   docker compose -f compose.companion_hitl.yaml logs -f companion
+#   docker compose -f compose.companion_hitl.yaml down
+
+name: companion_hitl
+
+services:
+  zenoh:
+    image: eclipse/zenoh-bridge-ros2dds:latest
+    container_name: companion_hitl_zenoh
+    init: true
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:8765:8765"
+    environment:
+      ROS_DOMAIN_ID: "11"
+      FASTDDS_BUILTIN_TRANSPORTS: UDPv4
+      RUST_LOG: info
+    command:
+      - -d
+      - "11"
+      - -m
+      - client
+      - -e
+      - tcp/${SIM_HOST:?Set SIM_HOST to the sim host LAN IP}:7447
+      - --no-multicast-scouting
+
+  companion:
+    image: evader:ros-headless
+    container_name: companion_hitl
+    build:
+      context: ..
+      dockerfile: ros/docker/Dockerfile
+      target: companion-headless
+    init: true
+    network_mode: service:zenoh
+    ipc: service:zenoh
+    depends_on:
+      - zenoh
+    stop_signal: SIGINT
+    stop_grace_period: 90s
+    volumes:
+      - "../ros/src:/ws/src:ro"
+      - "../evader-py:/src/evader-py:ro"
+    environment:
+      PYTHONUNBUFFERED: "1"
+      ROS_DOMAIN_ID: "11"
+      FASTDDS_BUILTIN_TRANSPORTS: UDPv4
+      EVADER_ROS_GZ_BRIDGE: "false"
+      EVADER_ROS_MAVLINK_HOST: "${SIM_HOST:?Set SIM_HOST to the sim host LAN IP}"
+      EVADER_ROS_RECORD: "${EVADER_ROS_RECORD:-false}"
+      EVADER_ROS_DEBUG: "${EVADER_ROS_DEBUG:-false}"
+      EVADER_ROS_ROVER_MODEL: "${EVADER_ROS_ROVER_MODEL:-}"
+      EVADER_ROS_QUAD_MODEL: "${EVADER_ROS_QUAD_MODEL:-}"
+    command:
+      - ros2
+      - launch
+      - evader_companion
+      - companion.launch.py
+      - config:=sim
+      - gz_bridge:=false
+      - record:=false
+    healthcheck:
+      test: ["CMD", "companion-healthy"]
+      interval: 5s
+      timeout: 20s
+      retries: 30
+      start_period: 20s

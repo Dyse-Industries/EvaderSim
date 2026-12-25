@@ -1,9 +1,11 @@
-"""Rover I/O for the goal server: pose and model inputs, the drive publisher, and Foxglove debug markers."""
+"""Rover I/O for the goal server: odom/model inputs and Foxglove plan debug markers."""
 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 
+import numpy as np
 from evader_description.client import Ros2ModelParamClient
 from geometry_msgs.msg import Point
 from nav_msgs.msg import Odometry
@@ -11,14 +13,10 @@ from rclpy.node import Node
 from std_msgs.msg import ColorRGBA
 from visualization_msgs.msg import Marker, MarkerArray
 
-from evader_interfaces.msg import RoverDriveCommand
-from evader_py.guidance.playback import (
-    DriveCommand,
-    KTurnController,
-)
-from evader_py.vehicles.rover import RoverParams
+from evader_interfaces.msg import TrackStatus
+from evader_py.guidance.ilqr import PlanStepCommand, PlanTracker
+from evader_py.vehicles.rover import IV, IX, IY, IYAW, NX, RoverParams
 from evader_ros.msg_io import yaw_of
-from evader_ros.qos import LATCHED
 
 _DEBUG_TOPIC = "/_debug/ugv/playback"
 _MAP_FRAME = "map"
@@ -35,15 +33,36 @@ def _point(x: float, y: float, z: float = _MARKER_Z_M) -> Point:
 
 
 class RoverInputs:
-    """Latest rover pose from ``/ugv/odom`` and drive limits from ``/ugv/description/models``."""
+    """Latest rover pose/speed from ``/ugv/odom`` and ``RoverParams`` from ``/ugv/description/models``."""
 
-    def __init__(self, node: Node, callback_group: object | None = None) -> None:
+    def __init__(
+        self,
+        node: Node,
+        callback_group: object | None = None,
+        *,
+        on_odom: Callable[[Odometry], None] | None = None,
+        on_rover: Callable[[RoverParams], None] | None = None,
+    ) -> None:
         """Subscribe to the rover odometry and the ``rover`` model."""
         self._logger = node.get_logger()
+        self._on_odom_cb = on_odom
+        self._on_rover_cb = on_rover
         self.pose: tuple[float, float, float] | None = None
+        self.speed: float = 0.0
+        self.odom_stamp_s: float | None = None
+        self.pos_std_m: float = 0.0
+        self.yaw_std_rad: float = 0.0
+        self.track_locked: bool = False
         self.drive_params: RoverParams | None = None
         node.create_subscription(
             Odometry, "/ugv/odom", self._on_odom, 10, callback_group=callback_group
+        )
+        node.create_subscription(
+            TrackStatus,
+            "/ugv/track_status",
+            self._on_track_status,
+            10,
+            callback_group=callback_group,
         )
         self.models = Ros2ModelParamClient(node, callback_group=callback_group)
         self.models.on_update("rover", self._on_rover)
@@ -56,13 +75,36 @@ class RoverInputs:
             return "no rover pose: /ugv/odom not received"
         return None
 
+    def initial_state(self) -> np.ndarray | None:
+        """Current 8-state ``Rover`` vector built from ``/ugv/odom``, or None before first odom."""
+        if self.pose is None:
+            return None
+        state = np.zeros(NX, dtype=float)
+        state[IX], state[IY], state[IYAW] = self.pose
+        state[IV] = self.speed
+        return state
+
+    def _on_track_status(self, msg: TrackStatus) -> None:
+        """Track whether the beacon estimator currently has a locked visual fix."""
+        self.track_locked = int(msg.state) == TrackStatus.LOCKED
+
     def _on_odom(self, msg: Odometry) -> None:
-        """Record the rover's latest ENU pose ``(x, y, yaw_rad)``."""
+        """Record the rover's latest ENU pose ``(x, y, yaw_rad)``, speed, stamp, and stds."""
         p = msg.pose.pose.position
         self.pose = (float(p.x), float(p.y), float(yaw_of(msg.pose.pose.orientation)))
+        self.speed = float(msg.twist.twist.linear.x)
+        stamp = msg.header.stamp
+        self.odom_stamp_s = float(stamp.sec) + float(stamp.nanosec) * 1e-9
+        cov = msg.pose.covariance
+        if len(cov) >= 36:
+            var_xy = max(0.0, float(cov[0])) + max(0.0, float(cov[7]))
+            self.pos_std_m = math.sqrt(var_xy)
+            self.yaw_std_rad = math.sqrt(max(0.0, float(cov[35])))
+        if self._on_odom_cb is not None:
+            self._on_odom_cb(msg)
 
     def _on_rover(self, text: str) -> None:
-        """Take the schedule's drive limits from the active ``rover`` model."""
+        """Update active ``RoverParams`` from the ``rover`` model."""
         try:
             params = RoverParams.from_json(text)
         except (KeyError, TypeError, ValueError) as exc:
@@ -70,6 +112,8 @@ class RoverInputs:
             self._logger.error(f"invalid rover model: {exc}")
             return
         self.drive_params = params
+        if self._on_rover_cb is not None:
+            self._on_rover_cb(params)
         self._logger.info(
             f"drive limits top_speed_mps={params.top_speed_mps:g} "
             f"max_steer_rad={params.max_steer_rad:g}"
@@ -77,36 +121,12 @@ class RoverInputs:
 
 
 class Ros2UgvController:
-    """Owns latched ``/ugv/drive_ff`` and ``/_debug/ugv/playback`` markers."""
+    """Owns ``/_debug/ugv/playback`` Foxglove markers for the active planned trajectory."""
 
     def __init__(self, node: Node) -> None:
-        """Create the latched drive publisher and Foxglove debug marker publisher."""
+        """Create the Foxglove debug marker publisher."""
         self._node = node
-        self._pub = node.create_publisher(RoverDriveCommand, "/ugv/drive_ff", LATCHED)
         self._debug_pub = node.create_publisher(MarkerArray, _DEBUG_TOPIC, 10)
-
-    def step_feedback(
-        self, playback: KTurnController, x: float, y: float, yaw_rad: float
-    ) -> DriveCommand | None:
-        """Step pose-feedback playback, publish ``/ugv/drive_ff`` and debug markers."""
-        cmd = playback.step(x, y, yaw_rad)
-        if cmd is None:
-            self.clear_debug()
-            return None
-        self.publish(True, cmd.steer, cmd.throttle)
-        self._publish_debug(playback, x, y, yaw_rad, cmd)
-        return cmd
-
-    def publish(self, active: bool, steer: float, throttle: float) -> None:
-        """One drive command. Teardown and startup send it inactive and neutral."""
-        msg = RoverDriveCommand()
-        header = getattr(msg, "header", None)
-        if header is not None:
-            header.stamp = self._node.get_clock().now().to_msg()
-        msg.active = active
-        msg.steer = float(steer)
-        msg.throttle = float(throttle)
-        self._pub.publish(msg)
 
     def clear_debug(self) -> None:
         """Clear all playback debug markers in Foxglove."""
@@ -116,56 +136,46 @@ class Ros2UgvController:
         marker.action = Marker.DELETEALL
         self._debug_pub.publish(MarkerArray(markers=[marker]))
 
-    def _publish_debug(
+    def publish_debug(
         self,
-        playback: KTurnController,
+        tracker: PlanTracker,
         x: float,
         y: float,
         yaw_rad: float,
-        cmd: DriveCommand,
+        cmd: PlanStepCommand,
     ) -> None:
+        """Publish the planned trajectory, active target point, and steer arrow."""
         stamp = self._node.get_clock().now().to_msg()
+        states = tracker.plan.states
         markers: list[Marker] = []
 
-        # Polyline connecting all waypoints
-        if len(playback.waypoints) >= 2:
+        if len(states) >= 2:
             line = Marker()
             line.header.stamp = stamp
             line.header.frame_id = _MAP_FRAME
-            line.ns = "waypoints_path"
+            line.ns = "planned_path"
             line.id = 0
             line.type = Marker.LINE_STRIP
             line.action = Marker.ADD
             line.scale.x = 0.08
-            line.color = _rgba(0.2, 0.8, 1.0, 0.7)
-            line.points = [_point(wp.x, wp.y) for wp in playback.waypoints]
+            line.color = _rgba(0.2, 0.8, 1.0, 0.85)
+            line.points = [_point(float(s[IX]), float(s[IY])) for s in states]
             markers.append(line)
 
-        # Individual waypoint spheres: passed=green, active=yellow, upcoming=cyan
-        for wp in playback.waypoints:
-            sphere = Marker()
-            sphere.header.stamp = stamp
-            sphere.header.frame_id = _MAP_FRAME
-            sphere.ns = "waypoints"
-            sphere.id = wp.index
-            sphere.type = Marker.SPHERE
-            sphere.action = Marker.ADD
-            sphere.pose.position = _point(wp.x, wp.y)
-            sphere.pose.orientation.w = 1.0
-            diameter = 0.35 if wp.index == playback.index else 0.22
-            sphere.scale.x = diameter
-            sphere.scale.y = diameter
-            sphere.scale.z = diameter
-            if wp.index < playback.index:
-                sphere.color = _rgba(0.2, 0.8, 0.2, 0.5)
-            elif wp.index == playback.index:
-                sphere.color = _rgba(1.0, 0.85, 0.1, 1.0)
-            else:
-                sphere.color = _rgba(0.2, 0.8, 1.0, 0.8)
-            markers.append(sphere)
+        target = Marker()
+        target.header.stamp = stamp
+        target.header.frame_id = _MAP_FRAME
+        target.ns = "active_target"
+        target.id = 0
+        target.type = Marker.SPHERE
+        target.action = Marker.ADD
+        target.pose.position = _point(float(states[cmd.index, IX]), float(states[cmd.index, IY]))
+        target.pose.orientation.w = 1.0
+        target.scale.x = target.scale.y = target.scale.z = 0.3
+        target.color = _rgba(1.0, 0.85, 0.1, 1.0)
+        markers.append(target)
 
-        # Steer vector arrow anchored at rover pose
-        steer_angle = yaw_rad + cmd.steer * playback.params.max_steer_rad
+        steer_angle = yaw_rad + cmd.steer * tracker.plan.params.max_steer_rad
         arrow = Marker()
         arrow.header.stamp = stamp
         arrow.header.frame_id = _MAP_FRAME
@@ -180,10 +190,12 @@ class Ros2UgvController:
                 y + _STEER_ARROW_LEN_M * math.sin(steer_angle),
             ),
         ]
-        arrow.scale.x = 0.08  # shaft diameter
-        arrow.scale.y = 0.18  # head diameter
-        arrow.scale.z = 0.25  # head length
-        arrow.color = _rgba(1.0, 0.25, 0.2, 0.95) if cmd.reversing else _rgba(0.2, 0.95, 0.3, 0.95)
+        arrow.scale.x = 0.08
+        arrow.scale.y = 0.18
+        arrow.scale.z = 0.25
+        arrow.color = (
+            _rgba(1.0, 0.25, 0.2, 0.95) if cmd.vx_mps < 0.0 else _rgba(0.2, 0.95, 0.3, 0.95)
+        )
         markers.append(arrow)
 
         self._debug_pub.publish(MarkerArray(markers=markers))

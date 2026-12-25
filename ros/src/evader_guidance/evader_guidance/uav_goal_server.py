@@ -187,7 +187,7 @@ class UavGoalServer(_Base):
             if self.request_low_power():
                 _wall_wait(self.is_busy, end)
                 return
-            if not self.uav.is_guided_armed():
+            if not self.uav.is_autonomous_armed():
                 return
             snap = self._snapshot()
             with self._lock:

@@ -2,8 +2,7 @@
 
 The quad carries the radio that the rover's receiver hears. In sim, launch remaps
 that radio to UDP ``127.0.0.1:5511`` (ArduRover SITL instance 1). Operator sticks
-win while the rover session is held. Otherwise an active ``/ugv/drive_ff`` maps
-steer and throttle, and every other case centers those two channels.
+win while the rover session is held; otherwise steering and throttle are centered.
 """
 
 from __future__ import annotations
@@ -11,7 +10,7 @@ from __future__ import annotations
 import socket
 from typing import Protocol
 
-from evader_py.rc_channels import CHANNEL_COUNT, PWM_CENTER, PWM_UNSET, axis_to_pwm, rc_packet
+from evader_py.rc_channels import CHANNEL_COUNT, PWM_CENTER, PWM_UNSET, rc_packet
 
 from . import operator_logger as log
 
@@ -74,31 +73,17 @@ _STEER = 0  # RC channel 1
 _THROTTLE = 2  # RC channel 3
 
 
-def select_rover_pwm(
-    *,
-    operator_pwm: list[int] | None,
-    drive_active: bool,
-    steer: float,
-    throttle: float,
-) -> list[int]:
+def select_rover_pwm(*, operator_pwm: list[int] | None) -> list[int]:
     """Pick the 16-channel frame this radio transmits.
 
-    Operator sticks win while the rover session is held. Otherwise an active
-    ``RoverDriveCommand`` maps steer (-1..1) and forward throttle (0..1) onto
-    channels 1 and 3. Every other case centers those two channels. Untouched
-    channels are 0, which SITL treats as "no change", so the mode switch is left
-    where the operator or the flight controller put it.
+    Operator sticks win while the rover session is held; otherwise channels 1
+    and 3 are centered and untouched channels are 0 (no change in SITL).
     """
     if operator_pwm is not None:
         if len(operator_pwm) != CHANNEL_COUNT:
             raise ValueError(f"expected {CHANNEL_COUNT} channels, got {len(operator_pwm)}")
         return list(operator_pwm)
     out = [PWM_UNSET] * CHANNEL_COUNT
-    if drive_active:
-        # RoverDriveCommand.steer is ENU (+left); ArduRover RC1 is +right (d).
-        out[_STEER] = axis_to_pwm(-steer)
-        out[_THROTTLE] = axis_to_pwm(min(1.0, max(-1.0, throttle)))
-    else:
-        out[_STEER] = PWM_CENTER
-        out[_THROTTLE] = PWM_CENTER
+    out[_STEER] = PWM_CENTER
+    out[_THROTTLE] = PWM_CENTER
     return out

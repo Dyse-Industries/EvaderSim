@@ -45,6 +45,8 @@ def gz_bridge(context: LaunchContext) -> list:
     """ros_gz_bridge for sim."""
     if context.launch_configurations["config"] != "sim":
         return []
+    if context.launch_configurations["gz_bridge"] != "true":
+        return [LogInfo(msg=["companion: ros_gz_bridge disabled (gz_bridge:=false)"])]
     bridge_dir = Path(get_package_share_directory("evader_companion")) / "config" / "gz_bridge"
     cfg = str(bridge_dir / "bridge.yaml")
     env = {
@@ -325,19 +327,43 @@ def slot_node(
     )
 
 
+def mavlink_router(context: LaunchContext) -> list:
+    """mavlink-routerd. In sim, ``mavlink_host`` retargets the SITL TCP upstreams."""
+    cfg = context.launch_configurations["config"]
+    share = Path(get_package_share_directory("evader_companion"))
+    router = share / "config" / "mavlink-router" / f"{cfg}.conf"
+    host = context.launch_configurations["mavlink_host"].strip()
+    if cfg == "sim" and host and host != "127.0.0.1":
+        lines = []
+        section = ""
+        for line in router.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("[") and stripped.endswith("]"):
+                section = stripped
+            elif section.startswith("[TcpEndpoint ") and stripped.startswith("Address"):
+                line = f"Address = {host}"
+            lines.append(line)
+        rendered = Path("/tmp/mavlink-router-hitl.conf")
+        rendered.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return [
+            LogInfo(msg=[f"companion: mavlink-routerd -> {host} ({rendered})"]),
+            ExecuteProcess(cmd=["mavlink-routerd", "-c", str(rendered)], output="screen"),
+        ]
+    return [ExecuteProcess(cmd=["mavlink-routerd", "-c", str(router)], output="screen")]
+
+
 def generate_launch_description() -> LaunchDescription:
     """Build the companion launch description."""
     config = LaunchConfiguration("config")
     share = FindPackageShare("evader_companion")
     params = PathJoinSubstitution([share, "config", "companion.yaml"])
-    router = PathJoinSubstitution([share, "config", "mavlink-router", [config, ".conf"]])
 
     def mavros(vehicle: str) -> Node:
         return field_node(
             package="mavros",
             executable="mavros_node",
             name="mavros",
-            namespace=vehicle,
+            namespace=f"{vehicle}/mavros",
             parameters=[
                 params,
                 PathJoinSubstitution([share, "config", "mavros", f"{vehicle}.yaml"]),
@@ -466,12 +492,20 @@ def generate_launch_description() -> LaunchDescription:
                 choices=["true", "false"],
                 description="Run foxglove_bridge on port 8765 (it sends only what a client subscribes to)",
             ),
+            DeclareLaunchArgument(
+                "gz_bridge",
+                default_value=_env("EVADER_ROS_GZ_BRIDGE", "true"),
+                choices=["true", "false"],
+                description="Run ros_gz_bridge in sim (set false for companion_hitl where the sim host runs it)",
+            ),
+            DeclareLaunchArgument(
+                "mavlink_host",
+                default_value=_env("EVADER_ROS_MAVLINK_HOST", "127.0.0.1"),
+                description="SITL MAVLink TCP host for config:=sim (set to sim host IP for companion_hitl)",
+            ),
             LogInfo(msg=["companion: config ", config, " params ", params]),
             OpaqueFunction(function=gz_bridge),
-            ExecuteProcess(
-                cmd=["mavlink-routerd", "-c", router],
-                output="screen",
-            ),
+            OpaqueFunction(function=mavlink_router),
             mavros("uav"),
             mavros("ugv"),
             OpaqueFunction(function=mounts),

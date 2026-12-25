@@ -7,6 +7,7 @@ import sys
 _ASSET_FILES = (
     "assets/worlds/air_ground.sdf",
     "assets/worlds/offroad_drive.sdf",
+    "assets/params/uav.parm",
     "assets/params/ugv.parm",
     "assets/params/ugv_sim.parm",
     "assets/params/sitl_nolog.parm",

@@ -13,6 +13,7 @@ from evader_py.vehicles.rover import (
     IPITCH,
     IROLL,
     ISTEER,
+    IV_LAG,
     IYAW,
     NX,
     Rover,
@@ -20,31 +21,38 @@ from evader_py.vehicles.rover import (
 )
 
 ANGLE_IDX = (IROLL, IPITCH, IYAW)
-H_POSE = np.hstack([np.eye(6, dtype=float), np.zeros((6, 2), dtype=float)])
+H_POSE = np.hstack([np.eye(6, dtype=float), np.zeros((6, NX - 6), dtype=float)])
 
 
 @dataclass(frozen=True)
 class EkfNoiseParams(JsonParams):
     """Process and 6DoF PnP measurement noise standard deviations."""
 
-    # Continuous-time process noise std per sqrt(s): [px, py, pz, roll, pitch, yaw, v, steer]
-    q_std_per_sqrt_s: tuple[float, ...] = (0.05, 0.05, 0.03, 0.03, 0.03, 0.08, 0.35, 0.08)
+    # Continuous-time process noise std per sqrt(s): [px, py, pz, roll, pitch, yaw, v, steer, u_v_lag]
+    q_std_per_sqrt_s: tuple[float, ...] = (0.05, 0.05, 0.03, 0.03, 0.03, 0.08, 0.35, 0.08, 0.15)
     # 6DoF PnP pose measurement std: [px, py, pz, roll, pitch, yaw]
     r_pose_std: tuple[float, ...] = (0.12, 0.12, 0.20, 0.08, 0.08, 0.09)
-    # Initial state std: [px, py, pz, roll, pitch, yaw, v, steer]
-    p0_std: tuple[float, ...] = (0.25, 0.25, 0.25, 0.10, 0.10, 0.20, 0.50, 0.10)
+    # Initial state std: [px, py, pz, roll, pitch, yaw, v, steer, u_v_lag]
+    p0_std: tuple[float, ...] = (0.25, 0.25, 0.25, 0.10, 0.10, 0.20, 0.50, 0.10, 0.20)
     # 6-DoF chi2 outlier gate (None disables gating; chi2.ppf(0.99, 6) = 16.81)
     nis_gate: float | None = float(chi2.ppf(0.99, 6))
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> EkfNoiseParams:
-        """Load known fields from a dict, converting list values to tuples."""
+        """Load known fields from a dict, padding legacy 8-state vectors to ``NX``."""
         valid = {f.name for f in fields(cls)}
+        defaults = cls()
         kwargs: dict[str, Any] = {}
         for k, v in data.items():
             if k not in valid:
                 continue
-            if k in ("q_std_per_sqrt_s", "r_pose_std", "p0_std"):
+            if k in ("q_std_per_sqrt_s", "p0_std"):
+                vals = tuple(float(x) for x in v)
+                default_vec = getattr(defaults, k)
+                if len(vals) < NX:
+                    vals = vals + default_vec[len(vals) :]
+                kwargs[k] = vals[:NX]
+            elif k == "r_pose_std":
                 kwargs[k] = tuple(float(x) for x in v)
             elif k == "nis_gate":
                 kwargs[k] = None if v is None or float(v) <= 0.0 else float(v)
@@ -105,6 +113,8 @@ class RoverEkf:
             self.x[idx] = float(wrap_pi(self.x[idx]))
         max_st = 1.5 * self.rover.params.max_steer_rad
         self.x[ISTEER] = float(np.clip(self.x[ISTEER], -max_st, max_st))
+        min_v_lag = -1.0 if self.rover.params.reverse else 0.0
+        self.x[IV_LAG] = float(np.clip(self.x[IV_LAG], min_v_lag, 1.0))
         self.P = (self.noise.P0 if P0 is None else np.asarray(P0, dtype=float)).copy()
 
     def predict(self, u: np.ndarray, dt: float, max_substep_s: float = 0.05) -> None:
@@ -158,6 +168,8 @@ class RoverEkf:
             self.x[idx] = float(wrap_pi(self.x[idx]))
         max_st = 1.5 * self.rover.params.max_steer_rad
         self.x[ISTEER] = float(np.clip(self.x[ISTEER], -max_st, max_st))
+        min_v_lag = -1.0 if self.rover.params.reverse else 0.0
+        self.x[IV_LAG] = float(np.clip(self.x[IV_LAG], min_v_lag, 1.0))
         I_KH = np.eye(NX) - K @ H_POSE
         self.P = I_KH @ self.P @ I_KH.T + K @ R_mat @ K.T
         self.P = 0.5 * (self.P + self.P.T)

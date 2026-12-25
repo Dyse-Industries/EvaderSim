@@ -76,7 +76,39 @@
 
 # Rover goal server. disarm_delay_s is a bring-up placeholder, not a measured delay.
 # Arms automatically on DriveTrajectory or when the operator takes the UGV latch.
+# ilqr (evader_py.guidance.ilqr): planner/tracker weights, horizons, and replan thresholds.
 /ugv/goal_server:
   ros__parameters:
     battery_low_fraction: 0.2
     disarm_delay_s: 2.0
+    ilqr:
+      dt: 0.1
+      max_iterations: 35
+      q_pos: 1.0
+      q_wp: 20.0
+      q_v: 0.5
+      r_steer: 0.1
+      r_throttle: 0.05
+      q_term_pos: 50.0
+      q_term_v: 1.0
+      track_q_pos: 10.0
+      track_q_yaw: 2.0
+      track_q_v: 1.0
+      track_r_steer: 0.1
+      track_r_throttle: 0.05
+      track_q_term_pos: 30.0
+      track_q_term_yaw: 5.0
+      track_q_term_v: 2.0
+      arrival_radius_m: 0.75
+      search_window: 25
+      horizon_steps: 20
+      replan_stride: 5
+      local_max_iterations: 8
+      global_max_iterations: 25
+      local_replan_pos_m: 0.35
+      local_replan_yaw_rad: 0.3
+      global_replan_pos_m: 1.5
+      global_replan_yaw_rad: 1.2
+      global_replan_cooldown_steps: 15
+      replan_max_pos_std_m: 0.5
+      replan_max_yaw_std_rad: 0.35

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -123,6 +124,24 @@ class RunView:
         return None
 
 
+def _rover_params_from_meta(meta: RunMeta) -> RoverParams | None:
+    """Extract ``RoverParams`` from ``meta.models`` (preferring ``/ugv/ugv_estimator``, then ``/ugv/description``)."""
+    models = meta.models or {}
+    for node in ("/ugv/ugv_estimator", "/ugv/description", *models.keys()):
+        entries = models.get(node)
+        if not entries:
+            continue
+        for _stamp, payload in reversed(entries):
+            if not isinstance(payload, Mapping) or "rover" not in payload:
+                continue
+            raw = payload["rover"]
+            if isinstance(raw, str):
+                raw = json.loads(raw)
+            if isinstance(raw, Mapping):
+                return RoverParams.from_dict(dict(raw))
+    return None
+
+
 def load_run(
     replay_root: str | Path = "sim/results/replay",
     *,
@@ -147,11 +166,13 @@ def load_run(
         plat = rover_platform(meta.tags.rover or tag)
     except KeyError:
         plat = rover_platform()
-    p = plat.parameters()
-    wb = float(p.lf + p.lr)
-    rp = RoverParams(
-        wheelbase_m=wb, track_m=round(wb * 0.78125, 4), beacon_height_m=plat.beacon_height_m
-    )
+    rp = _rover_params_from_meta(meta)
+    if rp is None:
+        p = plat.parameters()
+        wb = float(p.lf + p.lr)
+        rp = RoverParams(
+            wheelbase_m=wb, track_m=round(wb * 0.78125, 4), beacon_height_m=plat.beacon_height_m
+        )
     leds = tuple((float(r[0]), float(r[1]), float(r[2])) for r in plat.led_layout_body)
     return RunView(run_id, resolved, meta, signals, truth, rp, BeaconParams(leds, SIM_LED_RADIUS_M))
 

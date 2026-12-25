@@ -7,7 +7,6 @@ each goal server's ``/diagnostics`` status.
 
 from __future__ import annotations
 
-import time
 from collections import deque
 from collections.abc import Callable
 from typing import Any
@@ -43,9 +42,9 @@ class CompanionHealth(Node):
     def __init__(self) -> None:
         """Subscribe to the rated topics and start the check timer."""
         super().__init__("companion_health")
-        self._started = time.monotonic()
+        self._started: float | None = None
         self._last_log_level: str | None = None
-        self._last_log_mono = 0.0
+        self._last_log_s = -LOG_THROTTLE_S
         self._arrivals: dict[str, deque[float]] = {topic: deque() for topic, _hz in REQUIRED_RATES}
 
         self._pub = self.create_publisher(String, "/companion/health", LATCHED)
@@ -58,9 +57,12 @@ class CompanionHealth(Node):
             f"(startup grace {STARTUP_GRACE_S:g} s)"
         )
 
+    def _now_s(self) -> float:
+        return self.get_clock().now().nanoseconds * 1e-9
+
     def _make_rx(self, topic: str) -> Callable[[Any], None]:
         def _on_msg(_msg: Any) -> None:
-            self._arrivals[topic].append(time.monotonic())
+            self._arrivals[topic].append(self._now_s())
 
         return _on_msg
 
@@ -71,7 +73,7 @@ class CompanionHealth(Node):
         return names
 
     def _rates(self) -> dict[str, float | None]:
-        now = time.monotonic()
+        now = self._now_s()
         out: dict[str, float | None] = {}
         for topic, _min_hz in REQUIRED_RATES:
             q = self._arrivals[topic]
@@ -88,7 +90,11 @@ class CompanionHealth(Node):
         return out
 
     def _tick(self) -> None:
-        grace = STARTUP_GRACE_S - (time.monotonic() - self._started)
+        now = self._now_s()
+        if self._started is None and now > 0.0:
+            self._started = now
+        elapsed = 0.0 if self._started is None else max(0.0, now - self._started)
+        grace = STARTUP_GRACE_S - elapsed
         snap = evaluate(self._graph_names(), self._rates(), grace_remaining_s=grace)
         msg = String()
         msg.data = snap.to_json()
@@ -102,13 +108,13 @@ class CompanionHealth(Node):
                 self.get_logger().info("all required nodes healthy")
             self._last_log_level = "ok"
             return
-        now = time.monotonic()
+        now = self._now_s()
         changed = snap.level != self._last_log_level
-        due = (now - self._last_log_mono) >= LOG_THROTTLE_S
+        due = (now - self._last_log_s) >= LOG_THROTTLE_S
         if not changed and not due:
             return
         self._last_log_level = snap.level
-        self._last_log_mono = now
+        self._last_log_s = now
         if snap.level == "error":
             self.get_logger().error(f"required field stack failed: {problems}")
         else:

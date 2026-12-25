@@ -11,8 +11,8 @@ REQUIRED_NODES: tuple[tuple[str, str], ...] = (
     ("ugv_estimator", "/ugv"),
     ("goal_server", "/uav"),
     ("goal_server", "/ugv"),
-    ("mavros", "/uav"),
-    ("mavros", "/ugv"),
+    ("mavros", "/uav/mavros"),
+    ("mavros", "/ugv/mavros"),
 )
 
 # Topics that publish for the life of the stack, and the minimum rate in Hz.

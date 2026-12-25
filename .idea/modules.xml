@@ -3,6 +3,7 @@
   <component name="ProjectModuleManager">
     <modules>
       <module fileurl="file://$PROJECT_DIR$/.idea/EvaderSim.iml" filepath="$PROJECT_DIR$/.idea/EvaderSim.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/dronecan.iml" filepath="$PROJECT_DIR$/.idea/dronecan.iml" />
       <module fileurl="file://$PROJECT_DIR$/.idea/evader-py.iml" filepath="$PROJECT_DIR$/.idea/evader-py.iml" />
       <module fileurl="file://$PROJECT_DIR$/.idea/evadersim-py.iml" filepath="$PROJECT_DIR$/.idea/evadersim-py.iml" />
     </modules>

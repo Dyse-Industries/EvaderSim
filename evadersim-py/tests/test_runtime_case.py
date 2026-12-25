@@ -190,10 +190,10 @@ def test_sweep_builder_counts() -> None:
     """The builder returns one scenario per rover, world, shape, size, speed, and seed."""
     parser = cli.build_parser()
     default = build_sweep_scenarios(parser.parse_args(["sweep"]))
-    assert len(default) == 1 * 1 * 3 * 3 * 3 * 1
+    assert len(default) == 1 * 1 * 4 * 3 * 3 * 1
 
     overnight = build_sweep_scenarios(parser.parse_args(["sweep", "--overnight"]))
-    assert len(overnight) == 2 * 2 * 3 * 3 * 3 * 1
+    assert len(overnight) == 2 * 2 * 4 * 3 * 3 * 1
 
     narrowed = build_sweep_scenarios(parser.parse_args(_NARROWED_OVERNIGHT))
     assert len(narrowed) == 2 * 2 * 2 * 1 * 1

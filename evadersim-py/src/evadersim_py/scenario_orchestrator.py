@@ -168,7 +168,12 @@ def procedure_status(sim_dir: Path, run_id: str | None = None) -> int:
             return int(data["status_code"])
         except (TypeError, ValueError):
             return 3
-    if data.get("rtf_fail") or data.get("lock_fail"):
+    if (
+        data.get("rtf_fail")
+        or data.get("lock_fail")
+        or data.get("waypoint_fail")
+        or data.get("quad_dist_fail")
+    ):
         return 3
     return 0 if _run_stage(data) == "done" else 3
 

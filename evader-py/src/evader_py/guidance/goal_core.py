@@ -54,13 +54,16 @@ def admission_error(*, latch: bool, busy: bool, valid: bool, why: str) -> str | 
     return None
 
 
+AUTONOMOUS_MODES = frozenset({"GUIDED", "FOLLOW"})
+
+
 def land_on_exit(reason: str, armed: bool, mode: str) -> bool:
-    """Land for a low-power request while armed in GUIDED.
+    """Land for a low-power request while armed in an autonomous mode (GUIDED or FOLLOW).
 
     A finished or canceled goal leaves an airborne quad hovering. Arrival at the
     hover point is not a land condition.
     """
-    if not armed or mode != "GUIDED":
+    if not armed or mode not in AUTONOMOUS_MODES:
         return False
     return reason == "low power"
 
@@ -155,12 +158,8 @@ class PublishUavFeedback:
 
 
 @dataclass(frozen=True)
-class PublishDriveFF:
-    """Publish the latched drive command."""
-
-    active: bool
-    steer: float
-    throttle: float
+class StopDrive:
+    """Stop driving the rover and release manual control."""
 
 
 @dataclass(frozen=True)
@@ -200,7 +199,7 @@ Effect = (
     | BeginControllerRun
     | DisarmController
     | PublishUavFeedback
-    | PublishDriveFF
+    | StopDrive
     | ClearDriveDebug
     | ScheduleDisarm
     | CancelDisarm
@@ -379,7 +378,7 @@ class UgvGoalCore(_Slot):
             return False, "operator latch", []
         if self.request_low_power():
             return True, "low power requested", []
-        effects: list[Effect] = [PublishDriveFF(False, 0.0, 0.0), CancelDisarm(), CommandArm(False)]
+        effects: list[Effect] = [StopDrive(), CancelDisarm(), CommandArm(False)]
         return True, "neutral, disarm sent", effects
 
     def _arm_if_healthy(self, snap: UgvSnapshot) -> list[Effect]:
@@ -390,7 +389,7 @@ class UgvGoalCore(_Slot):
     def _teardown(self, stop: GoalStopReason) -> list[Effect]:
         self.phase = UgvPhase.IDLE
         effects: list[Effect] = [
-            PublishDriveFF(False, 0.0, 0.0),
+            StopDrive(),
             ClearDriveDebug(),
             CancelDisarm() if self.latch else ScheduleDisarm(),
             FinishGoal(stop.outcome, stop.reason),
@@ -445,6 +444,11 @@ class UavSnapshot:
     def guided_armed(self) -> bool:
         """Armed in GUIDED."""
         return self.armed and self.mode == "GUIDED"
+
+    @property
+    def autonomous_armed(self) -> bool:
+        """Armed in GUIDED or FOLLOW."""
+        return self.armed and self.mode in AUTONOMOUS_MODES
 
 
 # Phase name logged while the core waits in each phase.
@@ -501,7 +505,11 @@ class UavGoalCore(_Slot):
             return []
         if self.phase is UavPhase.LANDING:
             return self._tick_landing(snap)
-        lost = "quad left GUIDED or disarmed" if self.airborne and not snap.guided_armed else None
+        lost = (
+            "quad left GUIDED/FOLLOW or disarmed"
+            if self.airborne and not snap.autonomous_armed
+            else None
+        )
         stop = self._guard(snap.cancel, lost)
         if stop is not None:
             return self._teardown(stop, snap)
@@ -645,9 +653,13 @@ class UavGoalCore(_Slot):
             not land
             and stop.outcome is not GoalOutcome.PREEMPT
             and self.airborne
-            and snap.guided_armed
+            and snap.autonomous_armed
         )
-        effects: list[Effect] = [HoldPoseOnce()] if hold else []
+        effects: list[Effect] = []
+        if hold:
+            if snap.mode != "GUIDED":
+                effects.append(CommandMode("GUIDED"))
+            effects.append(HoldPoseOnce())
         effects.append(DisarmController())
         if land:
             self._stop = stop

@@ -6,8 +6,8 @@
 FROM ubuntu:24.04 AS sitl
 
 ARG DEBIAN_FRONTEND=noninteractive
-# Copter-4.7.3 / Rover-4.7.3 (kept in sync with firmware/ardupilot.lock).
-ARG ARDUPILOT_REPO=https://github.com/Dyse-Industries/ardupilot.git
+# Copter-4.7.3 / Rover-4.7.3 (kept in sync with ardupilot.lock).
+ARG ARDUPILOT_REPO=https://github.com/ArduPilot/ardupilot.git
 ARG ARDUPILOT_REF=63841147ce29107121c126f03e541c355b178d40
 ARG FIRMWARE_TARGETS="rover copter"
 

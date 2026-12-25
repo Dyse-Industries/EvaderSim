@@ -66,8 +66,14 @@ def _start_sitl(run: Path, logs: list[Any], children: list[Any]) -> None:
         _sitl(
             "/ardupilot/build/sitl/bin/arducopter",
             "-I0",
-            f"{_PARAM_DIR}/copter.parm,{_PARAM_DIR}/gazebo-iris.parm,"
-            f"{CONTAINER_ASSETS}/params/sitl_nolog.parm",
+            ",".join(
+                (
+                    f"{_PARAM_DIR}/copter.parm",
+                    f"{_PARAM_DIR}/gazebo-iris.parm",
+                    f"{CONTAINER_ASSETS}/params/uav.parm",
+                    f"{CONTAINER_ASSETS}/params/sitl_nolog.parm",
+                )
+            ),
         ),
         "copter.log",
         run / "copter",

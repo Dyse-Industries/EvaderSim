@@ -6,8 +6,10 @@ from evader_py.guidance.goal_core import (
     ActionStep,
     CommandArm,
     CommandLand,
+    CommandMode,
     FinishGoal,
     GoalOutcome,
+    HoldPoseOnce,
     PublishFlightPhase,
     SetManagedNodes,
     UavConfig,
@@ -97,3 +99,32 @@ def test_rover_arm_requests_are_half_a_second_apart() -> None:
     assert core.tick(UgvSnapshot(now_s=0.2, connected=True)) == []
     assert core.tick(UgvSnapshot(now_s=0.4, connected=True)) == []
     assert core.tick(UgvSnapshot(now_s=0.5, connected=True)) == [CommandArm(True)]
+
+
+def test_follow_mode_stays_active_and_returns_to_guided_on_hold() -> None:
+    """Airborne FOLLOW is not a mode loss; canceling switches back to GUIDED to hold."""
+    following = {**FLYING, "mode": "FOLLOW"}
+    core = _running_core()
+    effects = core.tick(UavSnapshot(now_s=1.0, sample=ActionStep(phase="FOLLOW"), **following))
+    assert (
+        core.busy
+        and core.phase is UavPhase.RUN
+        and not any(isinstance(e, FinishGoal) for e in effects)
+    )
+
+    effects = core.tick(
+        UavSnapshot(now_s=2.0, cancel=True, sample=ActionStep(phase="FOLLOW"), **following)
+    )
+    assert CommandMode("GUIDED") in effects
+    assert HoldPoseOnce() in effects
+    assert effects.index(CommandMode("GUIDED")) < effects.index(HoldPoseOnce())
+    assert effects[-1] == FinishGoal(GoalOutcome.CANCEL, "canceled")
+
+
+def test_low_power_in_follow_mode_lands() -> None:
+    """Low power while armed in FOLLOW commands LAND."""
+    following = {**FLYING, "mode": "FOLLOW"}
+    core = _running_core()
+    core.request_low_power()
+    effects = core.tick(UavSnapshot(now_s=1.0, sample=ActionStep(phase="FOLLOW"), **following))
+    assert effects[-1] == CommandLand() and core.busy

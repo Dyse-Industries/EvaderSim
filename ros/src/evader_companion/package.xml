@@ -2,7 +2,7 @@
 <package format="3">
   <name>evader_companion</name>
   <version>0.1.0</version>
-  <description>Companion assembly: launch, sim/field config, and the rqt perspective.</description>
+  <description>Companion assembly: launch, sim/field config, and the Foxglove layout.</description>
   <maintainer email="noreply@example.com">EvaderSim</maintainer>
   <license>Proprietary</license>
 
@@ -21,13 +21,6 @@
   <exec_depend>foxglove_bridge</exec_depend>
   <exec_depend>tf2_ros</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
-  <exec_depend>rqt</exec_depend>
-  <exec_depend>rqt_common_plugins</exec_depend>
-  <exec_depend>rqt_graph</exec_depend>
-  <exec_depend>rqt_image_view</exec_depend>
-  <exec_depend>rqt_plot</exec_depend>
-  <exec_depend>rqt_tf_tree</exec_depend>
-  <exec_depend>rqt_topic</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

@@ -2,8 +2,7 @@
 
 The page controls the rover. Every 20 ms the console sends that rover's pulse widths
 through the quad-mounted RC radio (UDP to SITL in sim). While the rover session is
-held, those are the operator's sticks. Otherwise the frame is ``/ugv/drive_ff``
-while a drive is active, and neutral otherwise.
+held, those are the operator's sticks; otherwise the channels are centered.
 
 Follow, hover, cancel, and land are actions on the quad goal server. Sending one
 clears the quad latch first. The rover latch is held while the rover session is
@@ -94,10 +93,6 @@ class OperatorConsole:
         self.phase: str | None = None
         self._logs: deque[dict[str, str]] = deque(maxlen=LOG_LIMIT)
         self._log_lock = threading.Lock()
-        self._drive_lock = threading.Lock()
-        self._drive_active = False
-        self._drive_steer = 0.0
-        self._drive_throttle = 0.0
         self._uav_latch_pub: Any | None = None
         self._ugv_latch_pub: Any | None = None
         self._latch_sent: dict[str, bool | None] = {"uav": None, "ugv": None}
@@ -316,13 +311,6 @@ class OperatorConsole:
         if was_held:
             await asyncio.sleep(LATCH_SETTLE_S)
 
-    def set_drive(self, active: bool, steer: float, throttle: float) -> None:
-        """Latch the latest ``/ugv/drive_ff`` command for the rover radio."""
-        with self._drive_lock:
-            self._drive_active = bool(active)
-            self._drive_steer = float(steer)
-            self._drive_throttle = float(throttle)
-
     def bind_latches(self, uav_pub: Any, ugv_pub: Any) -> None:
         """Publish ``/operator/uav_control_latch`` and ``/operator/ugv_control_latch``."""
         self._uav_latch_pub = uav_pub
@@ -354,18 +342,12 @@ class OperatorConsole:
             self._latch_sent[key] = current[key]
 
     def _send_rover(self) -> None:
-        """Operator sticks, the drive feedforward, or neutral, on the rover radio."""
+        """Operator sticks, or neutral, on the rover radio."""
         rover = self.rover
         if rover.radio is None:
             return
-        with self._drive_lock:
-            active, steer, throttle = self._drive_active, self._drive_steer, self._drive_throttle
         operator = rover.input.pwm() if self._rover_held() else None
-        rover.radio.send(
-            select_rover_pwm(
-                operator_pwm=operator, drive_active=active, steer=steer, throttle=throttle
-            )
-        )
+        rover.radio.send(select_rover_pwm(operator_pwm=operator))
         rover.sent += 1
 
     def _vehicle_status(self, key: str) -> dict[str, bool | None]:
@@ -758,7 +740,7 @@ def attach_ros(node: Any, console: OperatorConsole) -> None:
     _subscribe_rosout(node, console)
 
     try:
-        from evader_interfaces.msg import FlightPhase, RoverDriveCommand, TrackStatus
+        from evader_interfaces.msg import FlightPhase, TrackStatus
 
         def _on_track(msg: TrackStatus) -> None:
             console.set_track(int(msg.state))
@@ -766,14 +748,10 @@ def attach_ros(node: Any, console: OperatorConsole) -> None:
         def _on_phase(msg: FlightPhase) -> None:
             console.set_phase(str(msg.phase))
 
-        def _on_drive(msg: RoverDriveCommand) -> None:
-            console.set_drive(bool(msg.active), float(msg.steer), float(msg.throttle))
-
         node.create_subscription(TrackStatus, "/ugv/track_status", _on_track, 10)
         node.create_subscription(FlightPhase, "/uav/flight_phase", _on_phase, latch)
-        node.create_subscription(RoverDriveCommand, "/ugv/drive_ff", _on_drive, latch)
     except ImportError:
-        log.warn("evader_interfaces unavailable; track/phase/drive status omitted")
+        log.warn("evader_interfaces unavailable; track/phase status omitted")
 
 
 async def run_console(
