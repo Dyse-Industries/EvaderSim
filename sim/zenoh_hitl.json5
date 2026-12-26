@@ -1,0 +1,53 @@
+// Zenoh ROS 2 DDS bridge allowlist for the sim host (Mac) in companion_hitl mode.
+// Only bridges topics/actions/services required between sim/operator/foxglove and the remote companion.
+{
+  plugins: {
+    ros2dds: {
+      allow: {
+        // Outbound: sim host -> remote companion
+        publishers: [
+          "/clock",
+          "/uav/bore_ir/image_raw",
+          "/uav/bore_ir/camera_info",
+          "/operator/uav_control_latch",
+          "/operator/ugv_control_latch",
+        ],
+        // Inbound: remote companion -> sim host (operator + Foxglove)
+        subscribers: [
+          "/tf",
+          "/tf_static",
+          "/diagnostics",
+          "/companion/health",
+          "/companion/run_stats",
+          "/uav/beacon/observation",
+          "/uav/flight_phase",
+          "/uav/robot_description",
+          "/uav/mavros/state",
+          "/uav/mavros/local_position/odom",
+          "/ugv/drive_ff",
+          "/ugv/odom",
+          "/ugv/track_status",
+          "/ugv/robot_description",
+          "/ugv/mavros/state",
+        ],
+        service_servers: [],
+        service_clients: [
+          "/uav/goal_server/land",
+        ],
+        action_servers: [],
+        action_clients: [
+          "/uav/goal_server/follow_rover",
+          "/uav/goal_server/hover_at",
+          "/ugv/goal_server/drive_trajectory",
+        ],
+      },
+      // uav_goal_server activates beacon_detector during send_goal, which can exceed the 5 s default on UNO Q.
+      queries_timeout: {
+        actions: {
+          send_goal: [".*=30.0"],
+          cancel_goal: [".*=15.0"],
+        },
+      },
+    },
+  },
+}

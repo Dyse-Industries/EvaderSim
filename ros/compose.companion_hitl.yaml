@@ -12,22 +12,25 @@ services:
   zenoh:
     image: eclipse/zenoh-bridge-ros2dds:latest
     container_name: companion_hitl_zenoh
+    ipc: shareable
     init: true
     restart: unless-stopped
-    ports:
-      - "0.0.0.0:8765:8765"
+    mem_limit: 64m
+    volumes:
+      - "./zenoh_hitl.json5:/etc/zenoh/hitl.json5:ro"
     environment:
+      ROS_DISTRO: jazzy
       ROS_DOMAIN_ID: "11"
-      FASTDDS_BUILTIN_TRANSPORTS: UDPv4
       RUST_LOG: info
     command:
+      - -c
+      - /etc/zenoh/hitl.json5
       - -d
       - "11"
-      - -m
-      - client
       - -e
       - tcp/${SIM_HOST:?Set SIM_HOST to the sim host LAN IP}:7447
       - --no-multicast-scouting
+      - client
 
   companion:
     image: evader:ros-headless
@@ -37,6 +40,7 @@ services:
       dockerfile: ros/docker/Dockerfile
       target: companion-headless
     init: true
+    mem_limit: 1250m
     network_mode: service:zenoh
     ipc: service:zenoh
     depends_on:
@@ -49,7 +53,7 @@ services:
     environment:
       PYTHONUNBUFFERED: "1"
       ROS_DOMAIN_ID: "11"
-      FASTDDS_BUILTIN_TRANSPORTS: UDPv4
+      RMW_IMPLEMENTATION: rmw_cyclonedds_cpp
       EVADER_ROS_GZ_BRIDGE: "false"
       EVADER_ROS_MAVLINK_HOST: "${SIM_HOST:?Set SIM_HOST to the sim host LAN IP}"
       EVADER_ROS_RECORD: "${EVADER_ROS_RECORD:-false}"
@@ -64,9 +68,6 @@ services:
       - config:=sim
       - gz_bridge:=false
       - record:=false
+    # Disabled on 2 GB targets: companion-healthy spawns ros2 topic echo + ros2-daemon (~330 MiB).
     healthcheck:
-      test: ["CMD", "companion-healthy"]
-      interval: 5s
-      timeout: 20s
-      retries: 30
-      start_period: 20s
+      disable: true

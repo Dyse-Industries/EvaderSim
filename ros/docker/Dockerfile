@@ -49,6 +49,7 @@ RUN apt-get update \
         ros-jazzy-mavros \
         ros-jazzy-mavros-extras \
         ros-jazzy-mavros-msgs \
+        ros-jazzy-rmw-cyclonedds-cpp \
         ros-jazzy-robot-state-publisher \
         ros-jazzy-ros-gz-bridge \
         ros-jazzy-rosbag2-storage-mcap \
@@ -154,6 +155,7 @@ RUN apt-get update \
         ros-jazzy-joint-state-publisher \
         ros-jazzy-mavros \
         ros-jazzy-mavros-msgs \
+        ros-jazzy-rmw-cyclonedds-cpp \
         ros-jazzy-robot-state-publisher \
         ros-jazzy-tf2-ros-py \
         ros-jazzy-vision-msgs \
