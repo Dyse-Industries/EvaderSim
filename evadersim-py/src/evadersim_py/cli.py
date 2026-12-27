@@ -111,15 +111,6 @@ def _exec(argv: Sequence[str]) -> None:
     os.execvp(argv[0], list(argv))
 
 
-def _resolve_relpath(sim_dir: Path, raw: str, label: str) -> tuple[str, Path]:
-    if raw.startswith("/sim/"):
-        return raw, sim_dir / raw[5:]
-    if raw.startswith("/"):
-        _err(f"{label} must be under sim/: {raw}")
-        raise SystemExit(2)
-    return f"/sim/{raw}", sim_dir / raw
-
-
 def _resolve_world(sim_dir: Path, raw: str) -> tuple[str, str]:
     host_path = assets_dir() / raw.removeprefix("assets/")
 
@@ -284,15 +275,39 @@ def _require_companion_image() -> None:
         raise SystemExit(1)
 
 
+def _bag_arg(raw: str) -> str:
+    """Make a path absolute while still in the caller's directory; leave a run id as typed."""
+    return str(Path(raw).resolve()) if raw and Path(raw).exists() else raw
+
+
+def _find_bag(sim_dir: Path, raw: str) -> Path:
+    """Bag folder for a path or the start of a run id. Blank is the newest finished run."""
+    path = Path(raw)
+    if raw and path.exists():
+        path = path.parent if path.is_file() else path
+        found = [*path.glob("metadata.yaml"), *path.glob("*/metadata.yaml")]
+    else:
+        runs = (sim_dir / "results" / "runs").glob("*/*/metadata.yaml")
+        found = [m for m in runs if m.parts[-3].startswith(raw)]
+        if raw and len(found) > 1:
+            _err(f"{len(found)} runs start with {raw}, newest first:")
+            for m in sorted(found, key=lambda m: m.stat().st_mtime, reverse=True):
+                ended = datetime.datetime.fromtimestamp(m.stat().st_mtime)
+                _err(f"  {m.parts[-3]}  {ended:%Y-%m-%d %H:%M}")
+            if "EVADERSIM_COMPLETION" not in os.environ:
+                shell = "zsh" if os.environ.get("SHELL", "").endswith("zsh") else "bash"
+                _err(f"tab completion: source {sim_dir.parent}/evadersim-py/evadersim.{shell}")
+            raise SystemExit(2)
+    if not found:
+        _err(f"no finished bag for {raw!r}" if raw else "no finished bag in sim/results/runs")
+        raise SystemExit(2)
+    return max(found, key=lambda m: m.stat().st_mtime).parent
+
+
 def _cmd_play(sim_dir: Path, ns: argparse.Namespace) -> None:
     """Replay one bag through the companion nodes in a one-off container on ROS domain 12."""
     _require_companion_image()
-    bag = _resolve_relpath(sim_dir, ns.bag, "bag")[1]
-    if bag.is_file():
-        bag = bag.parent
-    if not (bag / "metadata.yaml").is_file():
-        _err(f"bag directory has no metadata.yaml: {bag}")
-        raise SystemExit(2)
+    bag = _find_bag(sim_dir, ns.bag)
     repo = sim_dir.parent
     src = repo / "ros" / "src"
     mounts = [f"{src}:/ws/src:ro"]
@@ -551,7 +566,13 @@ def _add_sweep_flags(p: argparse.ArgumentParser) -> None:
 
 
 def _add_play_flags(p: argparse.ArgumentParser) -> None:
-    p.add_argument("bag", help="Bag directory under sim/ (the folder that contains metadata.yaml).")
+    p.add_argument(
+        "bag",
+        nargs="?",
+        default="",
+        type=_bag_arg,
+        help="Start of a run id, or a path to a run or bag. Default is the newest finished run.",
+    )
     p.add_argument(
         "--nodes",
         default=None,

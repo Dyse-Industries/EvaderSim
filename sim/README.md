@@ -14,12 +14,14 @@ Run commands from this `sim/` directory.
 | `evadersim validate all` | `smoke`, then `launch`, then `latch`, then `track`, each on a fresh stack |
 | `evadersim validate --no-cache …` | Rebuild the images without the build cache before each procedure |
 | `evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
-| `evadersim play BAG` | Replay that MCAP in a one-off companion container (ROS domain 12).|
+| `evadersim play [RUN]` | Replay a run in a one-off companion container (ROS domain 12). `RUN` is the start of a run id or a path; the default is the newest finished run. |
 | `evadersim sweep` | Closed-path track grid. Each run is a new `results/runs/<id>/`. The scan writes `results/replay/runs/<id>.h5` for each closed bag (`--overnight` runs every rover model and world) |
 | `evadersim extract` | Scan `results/runs` again and write a replay file for each closed bag that does not have one yet |
 | `evadersim stop` / `down` | Stop the containers |
 | `evadersim build && evadersim sim && evadersim log` | Chain commands with `&&`; the shell stops at the first failure |
 | `evadersim analysis {start,stop,export}` | Start/stop Jupyter and the live LaTeX build of `analysis/reports`, or export notebooks via `nbconvert` (default HTML). `start` opens Jupyter in the browser unless `--no-browser` |
+
+Tab completion for subcommands and run ids: `source evadersim-py/evadersim.zsh` or `source evadersim-py/evadersim.bash`, from the repository root.
 
 ```mermaid
 flowchart LR
