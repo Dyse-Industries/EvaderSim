@@ -175,6 +175,9 @@ def _cmd_sim(sim_dir: Path, ns: argparse.Namespace) -> None:
     else:
         profile = "operator"
     subprocess.run([*compose, "--profile", profile, "up", "-d", *ns.compose_args], check=True)
+    if ns.detach:
+        wait = [*compose, "--profile", profile, "up", "-d", "--wait"]
+        raise SystemExit(subprocess.run(wait, check=False).returncode)
     ready = subprocess.run([*compose, "--profile", profile, "up", "-d", "--wait", "operator"])
     if ready.returncode == 0:
         webbrowser.open("http://localhost:8090/")
@@ -495,6 +498,14 @@ def _cmd_stop(sim_dir: Path, _ns: argparse.Namespace) -> None:
         cwd=sim_dir,
         check=True,
     )
+    profiles = _compose_profile_args(sim_dir)
+    left = _compose_lines(sim_dir, *profiles, "ps", "-a", "--format", "{{.Name}}")
+    label = "label=com.docker.compose.project=sim"
+    nets = ["docker", "network", "ls", "--filter", label, "--format", "{{.Name}}"]
+    left += tuple(subprocess.run(nets, capture_output=True, text=True, check=True).stdout.split())
+    if left:
+        _err(f"stop: left behind: {', '.join(left)}")
+        raise SystemExit(1)
 
 
 def _cmd_ardupilot(sim_dir: Path, ns: argparse.Namespace) -> None:
@@ -759,6 +770,12 @@ def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
         "--debug",
         action="store_true",
         help="Start debug nodes (bore_debug_view, foxglove_debug, foxglove_bridge).",
+    )
+    p.add_argument(
+        "-d",
+        "--detach",
+        action="store_true",
+        help="Return once the stack is healthy: no browser, no logs. Fails if it is not.",
     )
     p.add_argument(
         "--hitl",

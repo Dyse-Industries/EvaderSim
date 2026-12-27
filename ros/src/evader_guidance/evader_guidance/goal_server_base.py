@@ -56,15 +56,19 @@ def finish_action(goal: Any, result: Any, outcome: GoalOutcome, reason: str) -> 
     """Write the result and move the goal handle to the matching terminal state.
 
     The outcome decides the transition. A cancel that arrives during teardown
-    does not turn a preempt or an abort into ``canceled``.
+    does not turn a preempt or an abort into ``canceled``. A cross-client
+    ``~/cancel`` leaves the action handle in ``EXECUTING`` (not ``CANCELING``),
+    where ``rcl_action`` only allows ``abort`` for a non-success terminal state.
     """
     result.success = outcome is GoalOutcome.SUCCESS
     result.message = reason
     if rclpy.ok():
-        method = {GoalOutcome.SUCCESS: "succeed", GoalOutcome.CANCEL: "canceled"}.get(
-            outcome, "abort"
-        )
-        getattr(goal, method)()
+        if outcome is GoalOutcome.SUCCESS:
+            goal.succeed()
+        elif outcome is GoalOutcome.CANCEL and goal.is_cancel_requested:
+            goal.canceled()
+        else:
+            goal.abort()
     return result
 
 

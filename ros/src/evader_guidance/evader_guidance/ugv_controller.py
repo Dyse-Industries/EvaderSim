@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
@@ -140,12 +140,68 @@ class Ros2UgvController:
         self._debug_pub = node.create_publisher(MarkerArray, _DEBUG_TOPIC, 10)
 
     def clear_debug(self) -> None:
-        """Clear all playback debug markers in Foxglove."""
+        """Clear all playback and waypoint debug markers in Foxglove."""
         marker = Marker()
         marker.header.stamp = self._node.get_clock().now().to_msg()
         marker.header.frame_id = _MAP_FRAME
         marker.action = Marker.DELETEALL
         self._debug_pub.publish(MarkerArray(markers=[marker]))
+
+    def publish_waypoints(
+        self,
+        xs: Sequence[float],
+        ys: Sequence[float],
+        *,
+        active_index: int | None = None,
+    ) -> None:
+        """Publish goal waypoints (spheres + connecting line) on ``/_debug/ugv/playback``."""
+        if self._debug_pub.get_subscription_count() == 0 or not xs:
+            return
+        stamp = self._node.get_clock().now().to_msg()
+        pts = [_point(float(x), float(y)) for x, y in zip(xs, ys, strict=True)]
+        markers: list[Marker] = []
+
+        spheres = Marker()
+        spheres.header.stamp = stamp
+        spheres.header.frame_id = _MAP_FRAME
+        spheres.ns = "waypoints"
+        spheres.id = 0
+        spheres.type = Marker.SPHERE_LIST
+        spheres.action = Marker.ADD
+        spheres.pose.orientation.w = 1.0
+        spheres.scale.x = spheres.scale.y = spheres.scale.z = 0.35
+        spheres.color = _rgba(1.0, 0.9, 0.1, 0.95)
+        spheres.points = pts
+        markers.append(spheres)
+
+        if len(pts) >= 2:
+            line = Marker()
+            line.header.stamp = stamp
+            line.header.frame_id = _MAP_FRAME
+            line.ns = "waypoint_path"
+            line.id = 0
+            line.type = Marker.LINE_STRIP
+            line.action = Marker.ADD
+            line.scale.x = 0.06
+            line.color = _rgba(1.0, 0.9, 0.1, 0.65)
+            line.points = pts
+            markers.append(line)
+
+        if active_index is not None and 0 <= active_index < len(pts):
+            active = Marker()
+            active.header.stamp = stamp
+            active.header.frame_id = _MAP_FRAME
+            active.ns = "active_waypoint"
+            active.id = 0
+            active.type = Marker.SPHERE
+            active.action = Marker.ADD
+            active.pose.position = pts[active_index]
+            active.pose.orientation.w = 1.0
+            active.scale.x = active.scale.y = active.scale.z = 0.45
+            active.color = _rgba(0.1, 1.0, 0.9, 0.95)
+            markers.append(active)
+
+        self._debug_pub.publish(MarkerArray(markers=markers))
 
     def publish_debug(
         self,
@@ -314,6 +370,7 @@ class UgvManualController(Ros2UgvControllerBase):
         self._tracker = PlanTracker(plan, config=self._get_config())
         self._last_cmd = None
         self._last_step_s = None
+        self._debug.publish_waypoints(request.x, request.y)
         return None
 
     def update_config(self, cfg: IlqrConfig) -> None:
@@ -375,7 +432,8 @@ class UgvManualController(Ros2UgvControllerBase):
         )
 
     def disarm(self) -> None:
-        """Drop tracker state on teardown."""
+        """Drop tracker state and clear waypoint markers on teardown."""
+        self._debug.clear_debug()
         self._tracker = None
         self._last_cmd = None
         self._last_step_s = None
@@ -409,10 +467,12 @@ class UgvGuidedController(Ros2UgvControllerBase):
         return None
 
     def prepare(self, request: UgvGuided.Goal) -> str | None:
-        """Store target pose and deadline."""
+        """Store target pose and deadline, and publish the target marker."""
         self._target = request.target
         self._timeout_s = float(request.timeout_s)
         self._start_s = self._now_s()
+        p = request.target.pose.position
+        self._debug.publish_waypoints([float(p.x)], [float(p.y)], active_index=0)
         return None
 
     def _distance_m(self) -> float:
@@ -426,9 +486,13 @@ class UgvGuidedController(Ros2UgvControllerBase):
         if self._target is None:
             return ActionStep(done=True, phase="GUIDED")
         self._ugv.send_pose(self._target)
+        p = self._target.pose.position
+        self._debug.publish_waypoints([float(p.x)], [float(p.y)], active_index=0)
         dist = self._distance_m()
         arrived = math.isfinite(dist) and dist <= self._arrival_radius_m()
         timed_out = self._timeout_s > 0.0 and (self._now_s() - self._start_s) >= self._timeout_s
+        if arrived or timed_out:
+            self._debug.clear_debug()
         return ActionStep(done=arrived or timed_out, phase="GUIDED", distance_m=dist)
 
     def publish_feedback(self, goal: Any) -> None:
@@ -436,7 +500,8 @@ class UgvGuidedController(Ros2UgvControllerBase):
         goal.publish_feedback(UgvGuided.Feedback(phase="GUIDED", distance_m=self._distance_m()))
 
     def disarm(self) -> None:
-        """Clear target on teardown."""
+        """Clear target and waypoint markers on teardown."""
+        self._debug.clear_debug()
         self._target = None
 
 
@@ -469,6 +534,7 @@ class UgvAutoController(Ros2UgvControllerBase):
         self._ys = [float(v) for v in request.y]
         if not self._ugv.push_enu_mission(self._xs, self._ys):
             return "ugv mission push failed"
+        self._debug.publish_waypoints(self._xs, self._ys, active_index=0)
         return None
 
     def _current_seq(self) -> int:
@@ -488,6 +554,10 @@ class UgvAutoController(Ros2UgvControllerBase):
         """Check whether ArduRover reported reaching the final waypoint."""
         reached = self._ugv.mission_reached_seq()
         done = bool(self._xs) and reached is not None and reached >= len(self._xs) - 1
+        if done:
+            self._debug.clear_debug()
+        elif self._xs:
+            self._debug.publish_waypoints(self._xs, self._ys, active_index=self._current_seq())
         return ActionStep(done=done, phase="AUTO", distance_m=self._distance_m())
 
     def publish_feedback(self, goal: Any) -> None:
@@ -502,6 +572,7 @@ class UgvAutoController(Ros2UgvControllerBase):
         )
 
     def disarm(self) -> None:
-        """Clear local waypoint list on teardown."""
+        """Clear local waypoint list and markers on teardown."""
+        self._debug.clear_debug()
         self._xs = []
         self._ys = []

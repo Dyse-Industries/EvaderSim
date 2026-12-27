@@ -163,6 +163,15 @@ class FinishActionTest(unittest.TestCase):
         self.assertEqual(succeeded.terminal, "succeed")
         self.assertTrue(result.success)
 
+    def test_cross_client_cancel_aborts_executing_handle(self) -> None:
+        """``~/cancel`` leaves ``is_cancel_requested`` false, so ``abort`` is used."""
+        goal = _Goal(cancel=False)
+        result = _Result()
+        finish_action(goal, result, GoalOutcome.CANCEL, "canceled")
+        self.assertEqual(goal.terminal, "abort")
+        self.assertFalse(result.success)
+        self.assertEqual(result.message, "canceled")
+
 
 class BatteryAndLandTest(unittest.TestCase):
     """Low battery is a finite non-negative percentage. Only a failsafe lands the quad."""

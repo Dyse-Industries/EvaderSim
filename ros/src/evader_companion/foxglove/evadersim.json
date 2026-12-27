@@ -132,11 +132,16 @@
       "topics": {
         "/_debug/ugv/path_actual": {
           "visible": true,
-          "type": "line",
-          "lineWidth": 0.025,
+          "type": "arrow",
+          "lineWidth": 0.01,
           "gradient": [
-            "#ff3d00ff",
-            "#ffbf00ff"
+            "#449d0166",
+            "#00ff2666"
+          ],
+          "arrowScale": [
+            0.225,
+            0.0225,
+            0.0225
           ]
         },
         "/_debug/ugv/path_estimate": {
@@ -153,13 +158,60 @@
             0.0225
           ]
         },
+        "/_debug/ugv/path_companion": {
+          "visible": true,
+          "type": "arrow",
+          "lineWidth": 0.01,
+          "gradient": [
+            "#ff6d00ff",
+            "#ffca28ff"
+          ],
+          "arrowScale": [
+            0.225,
+            0.0225,
+            0.0225
+          ]
+        },
+        "/_debug/ugv/path_rover_ekf3": {
+          "visible": true,
+          "type": "arrow",
+          "lineWidth": 0.01,
+          "gradient": [
+            "#aa00ffff",
+            "#ea80fcff"
+          ],
+          "arrowScale": [
+            0.225,
+            0.0225,
+            0.0225
+          ]
+        },
         "/_debug/uav/path": {
-          "visible": false,
-          "type": "line",
-          "lineWidth": 0.1,
+          "visible": true,
+          "type": "arrow",
+          "lineWidth": 0.01,
           "gradient": [
             "#000cffff",
             "#00dcffff"
+          ],
+          "arrowScale": [
+            0.225,
+            0.0225,
+            0.0225
+          ]
+        },
+        "/_debug/uav/path_actual": {
+          "visible": true,
+          "type": "arrow",
+          "lineWidth": 0.01,
+          "gradient": [
+            "#000cff66",
+            "#00dcff66"
+          ],
+          "arrowScale": [
+            0.225,
+            0.0225,
+            0.0225
           ]
         },
         "/_debug/beacon/pose": {
@@ -177,6 +229,9 @@
           "visible": false
         },
         "/_debug/beacon/odom": {
+          "visible": true
+        },
+        "/_debug/ugv/playback": {
           "visible": true
         },
         "/sim/overview/image_raw": {
@@ -414,20 +469,58 @@
       "topics": {
         "/_debug/ugv/path_actual": {
           "visible": true,
-          "type": "line",
-          "lineWidth": 0.01,
+          "type": "arrow",
+          "lineWidth": 0.025,
           "gradient": [
-            "#ff3d00ff",
-            "#ffbf00ff"
+            "#449d0166",
+            "#00ff2666"
+          ],
+          "arrowScale": [
+            0.1,
+            0.01,
+            0.01
           ]
         },
         "/_debug/ugv/path_estimate": {
           "visible": true,
-          "type": "line",
-          "lineWidth": 0.01,
+          "type": "arrow",
+          "lineWidth": 0.025,
           "gradient": [
             "#449d01ff",
             "#00ff26ff"
+          ],
+          "arrowScale": [
+            0.1,
+            0.01,
+            0.01
+          ]
+        },
+        "/_debug/ugv/path_companion": {
+          "visible": true,
+          "type": "arrow",
+          "lineWidth": 0.025,
+          "gradient": [
+            "#ff6d00ff",
+            "#ffca28ff"
+          ],
+          "arrowScale": [
+            0.1,
+            0.01,
+            0.01
+          ]
+        },
+        "/_debug/ugv/path_rover_ekf3": {
+          "visible": true,
+          "type": "arrow",
+          "lineWidth": 0.025,
+          "gradient": [
+            "#aa00ffff",
+            "#ea80fcff"
+          ],
+          "arrowScale": [
+            0.1,
+            0.01,
+            0.01
           ]
         },
         "/_debug/uav/path": {
@@ -437,6 +530,20 @@
           "gradient": [
             "#000cffff",
             "#00dcffff"
+          ],
+          "arrowScale": [
+            0.1,
+            0.01,
+            0.01
+          ]
+        },
+        "/_debug/uav/path_actual": {
+          "visible": true,
+          "type": "arrow",
+          "lineWidth": 0.025,
+          "gradient": [
+            "#000cff66",
+            "#00dcff66"
           ],
           "arrowScale": [
             0.1,
@@ -459,6 +566,9 @@
           "visible": false
         },
         "/_debug/beacon/odom": {
+          "visible": true
+        },
+        "/_debug/ugv/playback": {
           "visible": true
         },
         "/uav/bore_ir/image_raw": {
@@ -691,11 +801,16 @@
       "topics": {
         "/_debug/ugv/path_actual": {
           "visible": true,
-          "type": "line",
-          "lineWidth": 0.25,
+          "type": "arrow",
+          "lineWidth": 0.05,
           "gradient": [
-            "#ff3d00ff",
-            "#ffbf00ff"
+            "#449d0166",
+            "#00ff2666"
+          ],
+          "arrowScale": [
+            0.1,
+            0.05,
+            0.05
           ]
         },
         "/_debug/ugv/path_estimate": {
@@ -712,18 +827,60 @@
             0.05
           ]
         },
+        "/_debug/ugv/path_companion": {
+          "visible": true,
+          "type": "arrow",
+          "lineWidth": 0.05,
+          "gradient": [
+            "#ff6d00ff",
+            "#ffca28ff"
+          ],
+          "arrowScale": [
+            0.1,
+            0.05,
+            0.05
+          ]
+        },
+        "/_debug/ugv/path_rover_ekf3": {
+          "visible": true,
+          "type": "arrow",
+          "lineWidth": 0.05,
+          "gradient": [
+            "#aa00ffff",
+            "#ea80fcff"
+          ],
+          "arrowScale": [
+            0.1,
+            0.05,
+            0.05
+          ]
+        },
         "/_debug/uav/path": {
           "visible": true,
-          "type": "line",
-          "lineWidth": 0.25,
+          "type": "arrow",
+          "lineWidth": 0.05,
           "gradient": [
             "#000cffff",
             "#00dcffff"
           ],
           "arrowScale": [
             0.1,
-            0.025,
-            0.025
+            0.05,
+            0.05
+          ]
+        },
+        "/_debug/uav/path_actual": {
+          "visible": true,
+          "type": "arrow",
+          "lineWidth": 0.05,
+          "gradient": [
+            "#000cff66",
+            "#00dcff66"
+          ],
+          "arrowScale": [
+            0.1,
+            0.05,
+            0.05
           ]
         },
         "/_debug/beacon/pose": {
@@ -742,6 +899,9 @@
           "trail": "line"
         },
         "/_debug/beacon/odom": {
+          "visible": true
+        },
+        "/_debug/ugv/playback": {
           "visible": true
         },
         "/ugv/odom": {

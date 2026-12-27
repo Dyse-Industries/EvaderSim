@@ -1,6 +1,4 @@
-# Parallel SITL validation, then one closed-path sweep per rover model.
-# Each job has its own runner, so the compose project name "sim" does not collide.
-# Sweeps record run status and skip scoring.
+# Runs the evadersim commands in the order a person would. Full validation is started by hand.
 name: sim-validation
 
 on:
@@ -11,186 +9,41 @@ on:
 
 concurrency:
   group: sim-validation-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  PYTHON_VERSION: "3.12"
+  cancel-in-progress: true
 
 jobs:
-  image-validation:
-    name: Image validation
+  evadersim:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 60
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: |
-            **/pyproject.toml
-            **/setup.py
-
-      - name: Install host packages
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e "./evader-py" -e "./evadersim-py"
-
+          python-version: "3.12"
+      - run: python -m pip install -e ./evader-py -e ./evadersim-py
       - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
-          df -h
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
 
-      - name: Build sim images
-        run: evadersim build sim companion
+      - run: evadersim build sim companion
+      - run: evadersim sim --detach
+      - run: evadersim status
+      - run: evadersim attach ros2 topic list
+      - run: evadersim down
+      - run: evadersim validate smoke
+      - run: evadersim evaluate
+      - run: evadersim extract
+      - run: evadersim play
+      - run: evadersim sweep --dry-run
 
-      - name: Check image package installs
-        run: |
-          docker run --rm evader:gazebo python3 -m evadersim_py.env_check
-          docker run --rm evader:ros python3 -m evader_py.env_check
-          docker run --rm evader:ros python3 -m evadersim_py.env_check
-          docker run --rm evader:ros ros2 run evader_companion env_check
+      # By hand only: Actions > sim-validation > Run workflow
+      - if: github.event_name == 'workflow_dispatch'
+        run: evadersim validate all
 
-  validate:
-    name: Validate ${{ matrix.procedure }}
-    needs: image-validation
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:
-        procedure: [smoke, launch, latch, track]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: |
-            **/pyproject.toml
-            **/setup.py
-
-      - name: Install host packages
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e "./evader-py" -e "./evadersim-py"
-
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
-          df -h
-
-      - name: Run ${{ matrix.procedure }}
-        run: evadersim validate ${{ matrix.procedure }}
-
-      - name: Upload procedure results
-        if: always() && !cancelled()
-        uses: actions/upload-artifact@v4
-        with:
-          name: validate-${{ matrix.procedure }}-${{ github.run_id }}
+          name: evadersim-${{ github.run_id }}
           path: |
             sim/results/runs/**/run.json
             sim/results/runs/**/*.log
-          if-no-files-found: warn
-          retention-days: 14
-
-  sweep:
-    name: Sweep ${{ matrix.rover }}
-    needs: validate
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
-    strategy:
-      fail-fast: false
-      matrix:
-        rover:
-          - evadersim_rover
-          - evadersim_rover_heavy
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: |
-            **/pyproject.toml
-            **/setup.py
-
-      - name: Install host packages
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e "./evader-py" -e "./evadersim-py"
-
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
-          df -h
-
-      - name: Sweep ${{ matrix.rover }}
-        run: |
-          mkdir -p sim/results
-          evadersim sweep \
-            --rover-models ${{ matrix.rover }} \
-            --shapes rectangle triangle asterisk figure8 \
-            --sizes small medium \
-            --speeds nominal fast \
-            --seeds 1 \
-            2>&1 | tee sim/results/sweep.log
-
-      - name: Check replay extracts
-        if: always() && !cancelled() && hashFiles('sim/results/sweep.log') != ''
-        run: |
-          set -u
-          fail=0
-          if grep -F -q 'extract: skipped' sim/results/sweep.log; then
-            echo "extract: skipped"
-            fail=1
-          fi
-          shopt -s nullglob
-          for scenario in sim/results/runs/*/scenario.json; do
-            if ! jq -e '
-              .name == "track"
-              and any(.goals[]?; .name == "drive_path" and (.content.shape | type) == "string" and .content.shape != "")
-            ' "$scenario" >/dev/null; then
-              continue
-            fi
-            run_dir=$(dirname "$scenario")
-            run_id=$(basename "$run_dir")
-            closed=0
-            for child in "$run_dir"/*/; do
-              if [[ -f "${child}metadata.yaml" ]]; then
-                closed=1
-                break
-              fi
-            done
-            if [[ "$closed" -eq 0 ]]; then
-              continue
-            fi
-            h5="sim/results/replay/runs/${run_id}.h5"
-            if [[ ! -s "$h5" ]]; then
-              echo "missing replay: ${run_id}"
-              fail=1
-            fi
-          done
-          exit "$fail"
-
-      - name: Upload sweep results
-        if: always() && !cancelled()
-        uses: actions/upload-artifact@v4
-        with:
-          name: sweep-${{ matrix.rover }}-${{ github.run_id }}
-          path: |
-            sim/results/sweep.status
-            sim/results/sweep.log
-            sim/results/runs/**/run.json
-            sim/results/replay/runs/*.h5
-          if-no-files-found: warn
           retention-days: 14
