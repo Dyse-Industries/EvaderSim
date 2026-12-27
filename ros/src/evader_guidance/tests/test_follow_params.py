@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -51,6 +52,25 @@ class FollowParamsTest(unittest.TestCase):
         self.assertFalse(result[0].successful)
         self.assertIs(node.follow._spectator, before)
         self.assertEqual(node.get_parameter("follow.height_m").value, 14.0)
+
+    def test_no_target_is_sent_for_a_lost_or_old_estimate(self) -> None:
+        """A fresh estimate is sent. A LOST track or an estimate older than stale_s is not."""
+        follow = self.node.follow
+        uav, now, rover = follow._uav, follow._now_s, law.RoverEstimate(1.0, 2.0, 0.0, 1.0)
+        stale_s = self.node.get_parameter("follow.stale_s").value
+        try:
+            for lost, age_s, sent in ((False, 0.0, 1), (True, 0.0, 0), (False, stale_s + 1.0, 0)):
+                follow._uav = MagicMock()
+                follow._uav.local_enu_to_global.return_value = (0.0, 0.0, 0.0)
+                follow._now_s = lambda: 1000.0
+                follow._last_cmd_s = 0.0
+                self.node.track._lost = lost
+                follow._rover = (rover, 1000.0 - age_s)
+                follow._send_follow()
+                self.assertEqual(follow._uav.send_follow_target.call_count, sent)
+        finally:
+            follow._uav, follow._now_s, follow._rover = uav, now, None
+            self.node.track._lost = False
 
     def test_bad_setpoint_rate_is_refused(self) -> None:
         """Non-positive setpoint_rate_hz is rejected."""

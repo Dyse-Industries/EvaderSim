@@ -277,14 +277,6 @@ _PLAY_DOMAIN = "12"
 _PLAY_PORT = "127.0.0.1:8766:8765"
 
 
-def _replace_token(raw: str) -> str:
-    slot, _, target = raw.partition(":")
-    pkg, _, exe = target.partition("/")
-    if not (slot and pkg and exe) or ":" in target:
-        raise argparse.ArgumentTypeError(f"replace must be slot:package/executable, got {raw!r}")
-    return raw
-
-
 def _require_companion_image() -> None:
     inspect = ["docker", "image", "inspect", "evader:ros"]
     if subprocess.run(inspect, capture_output=True, check=False).returncode != 0:
@@ -304,7 +296,7 @@ def _cmd_play(sim_dir: Path, ns: argparse.Namespace) -> None:
     repo = sim_dir.parent
     src = repo / "ros" / "src"
     mounts = [f"{src}:/ws/src:ro"]
-    launch = ["bag:=/bag", "config:=sim"]
+    launch = ["bag:=/bag"]
     if ns.params:
         params = (repo / ns.params).resolve()
         if not params.is_file() or not params.is_relative_to(repo.resolve()):
@@ -312,11 +304,9 @@ def _cmd_play(sim_dir: Path, ns: argparse.Namespace) -> None:
             raise SystemExit(2)
         mounts.append(f"{params}:/replay/params.yaml:ro")
         launch.append("params:=/replay/params.yaml")
-    for arg in ("nodes", "rover_model", "quad_model"):
+    for arg in ("nodes", "rover_model"):
         if getattr(ns, arg):
             launch.append(f"{arg}:={getattr(ns, arg)}")
-    if ns.replace:
-        launch.append("replace:=" + ",".join(ns.replace))
     # rosbag2 unzips a .mcap.zstd beside itself, so play a copy and never write the source run.
     # The copy sits under sim/ because Docker Desktop shares it (not the macOS temp folder).
     out_dir = sim_dir / "results" / "play" / datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
@@ -568,15 +558,11 @@ def _add_play_flags(p: argparse.ArgumentParser) -> None:
         help="Comma-separated slots to start. Default is the launch file's.",
     )
     p.add_argument(
-        "--replace", action="append", type=_replace_token, default=[], metavar="SLOT:PKG/EXE"
-    )
-    p.add_argument(
         "--params",
         default=None,
         help="YAML overlay under the repository, appended to each live node.",
     )
     p.add_argument("--rover-model", default=None)
-    p.add_argument("--quad-model", default=None)
 
 
 def _add_analysis_subcommands(nb: argparse.ArgumentParser) -> None:

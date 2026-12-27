@@ -134,7 +134,7 @@ class UavGoalServer(_Base):
             "log_phase": self.phases.log,
         }
         self.hover = HoverController(self, self.uav, cb, **hooks)
-        self.follow = FollowController(self, self.uav, cb, **hooks)
+        self.follow = FollowController(self, self.uav, cb, track=self.track, **hooks)
         self._controllers: tuple[Ros2UavControllerBase, ...] = (self.hover, self.follow)
         for ctrl in self._controllers:
             ctrl.declare_parameters()

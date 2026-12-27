@@ -38,6 +38,6 @@ Each `assets/<model>.json` is one model's parameters: `rover.json` (`RoverParams
 
 The frame, rotors, lift-drag, IMU and ArduPilot plugin are ported from ardupilot_gazebo's `iris_with_standoffs` plus the `iris_with_ardupilot` overlay, with flat names (`rotor_0_joint`, `imu_link::imu_sensor`). Each camera is a link `<name>_link` (Gazebo camera convention) with an `<optical>_optical` child frame (`bore_ir_optical`, `bore_rgb_optical`, `fwd_rgb_optical`, `fwd_ir_optical`).
 
-The companion publishes it on `/uav/robot_description` (frame prefix `uav/`) with `quad_model:=evadersim_quad`, and then takes the camera mounts from it instead of `config/mounts/sim.yaml`.
+The companion publishes it on `/uav/robot_description` (frame prefix `uav/`) with `quad_model:=evadersim_quad` (the default in sim). It is the only source of the camera mounts.
 
 Gazebo spawns it like the rover: `evadersim_py.gz.stack` creates model `quad` from `/opt/evader/share/evader_description/models/$EVADER_GZ_QUAD_MODEL/model.urdf` at the world origin, nose north, legs on the ground, and waits for UDP 9002; copter SITL starts after it. The worlds no longer include a quad. Visuals are simple shapes (hub box, arm rods, rotor discs) so RViz and Foxglove can draw them; only the base collision keeps the Iris mesh (Gazebo only).

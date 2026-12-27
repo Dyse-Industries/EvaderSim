@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from evader_py.estimation.rover_ekf import (
+    CorrectionFade,
     EkfNoiseParams,
     RoverEkf,
     _discrete_F,
@@ -89,3 +90,22 @@ def test_fast_discrete_F_matches_expm_linearize() -> None:
     F_exact, _ = rover.linearize(x, u, 0.0333333333)
     F_fast = _discrete_F(rover, x, u, 0.0333333333)
     np.testing.assert_allclose(F_fast, F_exact, rtol=1e-4, atol=1e-5)
+
+
+def test_correction_fade_hides_a_step_then_decays() -> None:
+    """The output starts at the old pose, decays by e per fade_s, and carries the offset in P."""
+    before, after = np.zeros(NX), np.zeros(NX)
+    before[IYAW], after[IX], after[IYAW] = 3.1, 2.0, -3.1
+    P = np.eye(NX)
+    fade = CorrectionFade(0.5)
+    fade.output(before, P, 0.0)
+    fade.add(before, after)
+    x, P_out = fade.output(after, P, 0.0)
+    np.testing.assert_allclose(x[:6], before[:6], atol=1e-12)
+    assert np.isclose(P_out[IX, IX], 1.0 + 2.0**2)
+    x, _ = fade.output(after, P, 0.5)
+    assert np.isclose(x[IX], 2.0 * (1.0 - np.exp(-1.0)))
+    np.testing.assert_array_equal(P, np.eye(NX))
+    off = CorrectionFade(0.0)
+    off.add(before, after)
+    np.testing.assert_array_equal(off.output(after, P, 1.0)[0], after)

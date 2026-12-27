@@ -19,6 +19,7 @@ evader-py/notebooks/data/
 analysis/notebooks/*.pdf
 analysis/reports/*.pdf
 analysis/notebooks/*.html
+analysis/notebooks/cache/
 
 # Python
 .venv/

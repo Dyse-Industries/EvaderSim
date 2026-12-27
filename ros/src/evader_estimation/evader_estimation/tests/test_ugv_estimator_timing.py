@@ -29,8 +29,8 @@ except ImportError:
 
 from scipy.spatial.transform import Rotation
 
-from evader_estimation.ugv_estimator import UgvEstimator
-from evader_py.estimation.rover_ekf import EkfNoiseParams, RoverEkf
+from evader_estimation.ugv_estimator import TrackStatus, UgvEstimator
+from evader_py.estimation.rover_ekf import CorrectionFade, EkfNoiseParams, RoverEkf
 from evader_py.vehicles.rover import IROLL, IV, IX, IYAW, IZ, NX, Rover
 
 START_NS = 1_000_000_000
@@ -55,7 +55,8 @@ def _make_estimator() -> tuple[UgvEstimator, _FakeClock, list[float], list[tuple
     node.height = 0.0
     node.lost_after_ns = int(30e9)
     node.locked_hold_ns = int(1.5e9)
-    node.first_reject_ns = None
+    node.rejects = 0
+    node.fade = CorrectionFade(0.0)
     node.nis_count = 0
     node.nis_accepted_count = 0
     node.last_nis = float("nan")
@@ -77,8 +78,7 @@ def _make_estimator() -> tuple[UgvEstimator, _FakeClock, list[float], list[tuple
     node.ekf.predict = spy  # type: ignore[method-assign]
     published: list[tuple[int, float]] = []
 
-    def publish_odom(stamp: TimeMsg, x: np.ndarray | None = None, P: object = None) -> None:
-        x = node.ekf.x if x is None else x
+    def publish_odom(stamp: TimeMsg, x: np.ndarray, P: np.ndarray) -> None:
         published.append((Time.from_msg(stamp).nanoseconds, float(x[IX])))
 
     node.publish_odom = publish_odom  # type: ignore[method-assign]
@@ -114,7 +114,7 @@ def _identity_tf() -> TransformStamped:
 def test_timer_steps_filter_and_late_frame_rewinds() -> None:
     """The timer moves the filter; a frame one period late is updated at its own stamp."""
     node, clock, predict_dts, published = _make_estimator()
-    cam_tf, uav_tf = _identity_tf(), _identity_tf()
+    cam_tf = _identity_tf()
 
     for k in range(1, 6):
         clock.now_ns = START_NS + (k + 1) * DT_NS
@@ -127,7 +127,7 @@ def test_timer_steps_filter_and_late_frame_rewinds() -> None:
         assert x_pub == node.ekf.x[IX]
 
         frame_ns = clock.now_ns - DT_NS
-        node.on_frame(_make_obs(frame_ns, x_pub), Time(nanoseconds=frame_ns), cam_tf, uav_tf)
+        node.on_frame(_make_obs(frame_ns, x_pub), Time(nanoseconds=frame_ns), cam_tf)
         assert node.last_fix_ns == frame_ns
         assert node.history[-1][0] == clock.now_ns
         assert [t for t, *_ in node.history] == sorted(t for t, *_ in node.history)
@@ -162,9 +162,7 @@ def test_rewind_replays_recorded_commands() -> None:
         ref.predict(np.array(u), DT_NS * 1e-9)
     head = ref.x.copy()
     node.rover_command = np.zeros(2)
-    node.on_frame(
-        _make_obs(frame_ns, 0.0, mid.x), Time(nanoseconds=frame_ns), _identity_tf(), _identity_tf()
-    )
+    node.on_frame(_make_obs(frame_ns, 0.0, mid.x), Time(nanoseconds=frame_ns), _identity_tf())
     assert node.last_fix_ns == frame_ns
     assert node.history[-1][0] == clock.now_ns
     np.testing.assert_allclose(node.ekf.x, head, atol=1e-9)
@@ -180,38 +178,54 @@ def test_frame_older_than_history_is_dropped() -> None:
     assert oldest > START_NS
     x, n = node.ekf.x.copy(), len(node.history)
     frame_ns = oldest - DT_NS
-    node.on_frame(
-        _make_obs(frame_ns, 0.0), Time(nanoseconds=frame_ns), _identity_tf(), _identity_tf()
-    )
+    node.on_frame(_make_obs(frame_ns, 0.0), Time(nanoseconds=frame_ns), _identity_tf())
     np.testing.assert_array_equal(node.ekf.x, x)
     assert len(node.history) == n
     assert node.nis_count == 0
 
 
-def test_rejected_fixes_for_locked_hold_reacquire() -> None:
-    """Fixes the gate rejects for locked_hold_s reset the filter to the fix; fewer do not."""
+def test_second_rejected_fix_resets_and_keeps_speed() -> None:
+    """One rejected fix ends LOCKED and leaves the estimate; the second resets to the fix."""
     node, clock, _, _ = _make_estimator()
     node.ekf.noise = EkfNoiseParams()  # default chi2 gate
     far_m = 20.0
-    hold_frames = node.locked_hold_ns // DT_NS
-    for k in range(1, hold_frames + 3):
+    assert node._track_state(START_NS) == TrackStatus.LOCKED
+    for k in (1, 2):
         clock.now_ns = START_NS + (k + 1) * DT_NS
         node.on_predict_timer()
+        speed = node.ekf.x[IV]
         frame_ns = clock.now_ns - DT_NS
-        node.on_frame(
-            _make_obs(frame_ns, far_m), Time(nanoseconds=frame_ns), _identity_tf(), _identity_tf()
-        )
-        if frame_ns - START_NS - DT_NS < node.locked_hold_ns:
+        node.on_frame(_make_obs(frame_ns, far_m), Time(nanoseconds=frame_ns), _identity_tf())
+        if k == 1:
             assert node.ekf.x[IX] < 1.0
             assert node.last_fix_ns == START_NS
+            assert node._track_state(clock.now_ns) == TrackStatus.COASTING
     assert node.ekf.x[IX] == pytest.approx(far_m, abs=0.2)
+    assert node.ekf.x[IV] == pytest.approx(speed)
+    assert node.history[-1][0] == clock.now_ns
     assert node.last_fix_ns == frame_ns
-    assert node.first_reject_ns is None
+    assert node.rejects == 0
     assert node.nis_accepted_count == 0
+    assert node._track_state(clock.now_ns) == TrackStatus.LOCKED
+
+
+def test_correction_fades_into_odometry() -> None:
+    """With a fade time, a reset moves the filter at once and the odometry gradually."""
+    node, clock, _, published = _make_estimator()
+    node.ekf.noise = EkfNoiseParams()
+    node.fade = CorrectionFade(1.0)
+    for k in range(1, 4):
+        clock.now_ns = START_NS + (k + 1) * DT_NS
+        node.on_predict_timer()
+        if k < 3:
+            frame_ns = clock.now_ns - DT_NS
+            node.on_frame(_make_obs(frame_ns, 20.0), Time(nanoseconds=frame_ns), _identity_tf())
+    assert node.ekf.x[IX] == pytest.approx(20.0, abs=0.2)
+    assert published[-1][1] < 2.0
 
 
 def test_accepted_fix_clears_rejection_streak() -> None:
-    """An accepted fix inside the streak restarts the locked_hold_s span."""
+    """An accepted fix inside the streak clears the count of rejected fixes."""
     node, clock, _, _ = _make_estimator()
     node.ekf.noise = EkfNoiseParams()
     clock.now_ns = START_NS + 2 * DT_NS
@@ -220,15 +234,13 @@ def test_accepted_fix_clears_rejection_streak() -> None:
         _make_obs(START_NS + DT_NS, 20.0),
         Time(nanoseconds=START_NS + DT_NS),
         _identity_tf(),
-        _identity_tf(),
     )
-    assert node.first_reject_ns == START_NS + DT_NS
+    assert node.rejects == 1
     good_ns = START_NS + 2 * DT_NS
     node.on_frame(
         _make_obs(good_ns, node.ekf.x[IX]),
         Time(nanoseconds=good_ns),
         _identity_tf(),
-        _identity_tf(),
     )
     assert node.last_fix_ns == good_ns
-    assert node.first_reject_ns is None
+    assert node.rejects == 0

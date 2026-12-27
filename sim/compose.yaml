@@ -86,7 +86,7 @@ services:
     environment:
       <<: [*run, *ros-env]
       ROS_DOMAIN_ID: "11"
-      FASTDDS_BUILTIN_TRANSPORTS: UDPv4
+      FASTDDS_BUILTIN_TRANSPORTS: "UDPv4?sockets_size=4MB"
       GZ_PARTITION: evader
     command: ["ros2", "launch", "evader_companion", "companion.launch.py", "config:=sim"]
     healthcheck:

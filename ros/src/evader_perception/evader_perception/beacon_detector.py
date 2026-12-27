@@ -37,6 +37,7 @@ class BeaconDetector(LifecycleNode):
         self.declare_parameter("max_reproj_px", 5.0)
         # Padding (m, at the beacon's range) around the LEDs in the published crop region.
         self.declare_parameter("crop_pad_m", 0.29)
+        self.declare_parameter("autostart", False)
         p = lambda n: self.get_parameter(n).value  # noqa: E731
         self.frame = p("camera_frame")
         self.thr, self.amin, self.amax = (
@@ -62,6 +63,8 @@ class BeaconDetector(LifecycleNode):
         self.record = ModelRecord(self)
         self.models = Ros2ModelParamClient(self)
         self.models.on_update("beacon", self.on_beacon)
+        if self.get_parameter("autostart").value:
+            self.get_logger().info("autostart: waiting for the LED layout from /ugv/description")
 
     def _rebuild_solver(self) -> None:
         if self.beacon is not None and self.cam_params is not None:
@@ -79,6 +82,12 @@ class BeaconDetector(LifecycleNode):
         self.layout = self.beacon.points
         self._rebuild_solver()
         self.get_logger().info(f"led_layout_m: {np.round(self.layout, 4).tolist()}")
+        if (
+            self.get_parameter("autostart").value
+            and not self.configured
+            and self.trigger_configure() == TransitionCallbackReturn.SUCCESS
+        ):
+            self.trigger_activate()
 
     def on_configure(self, state: LifecycleState) -> TransitionCallbackReturn:
         """Subscribe to camera info and create the observation publisher."""

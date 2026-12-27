@@ -15,14 +15,15 @@ The companion is the software that runs on the quad's Raspberry Pi 5. In the sim
 
 ## Launch
 
-`companion.launch.py config:=sim|field`. `play.launch.py` plays a recorded MCAP into the same node builders; see `src/evader_companion/README.md`. Every node takes `config/companion.yaml`. A sim launch sets `use_sim_time`; a field launch uses the system clock. `config` selects the mavlink router, the Gazebo bridge, and the operator transport. At INFO, nodes log wiring and lifecycle edges (ready, configure/activate, first I/O, link up/down) plus events and errors. DEBUG adds throttled rates and idle reasons (`--ros-args --log-level debug`). Algorithm health stays on topics and Foxglove, not in the log.
+`companion.launch.py config:=sim|field`. `play.launch.py` plays a recorded MCAP into the live detector and estimator; see `src/evader_companion/README.md`. Every node takes `config/companion.yaml`. A sim launch sets `use_sim_time`; a field launch uses the system clock. `config` selects the mavlink router, the Gazebo bridge, and the operator transport. At INFO, nodes log wiring and lifecycle edges (ready, configure/activate, first I/O, link up/down) plus events and errors. DEBUG adds throttled rates and idle reasons (`--ros-args --log-level debug`). Algorithm health stays on topics and Foxglove, not in the log.
 
 | Started | Namespace / name | Package |
 | :--- | :--- | :--- |
 | `mavlink-routerd` | process | from the image |
 | mavros | `/uav/mavros` | mavros |
 | mavros | `/ugv/mavros` | mavros |
-| static transform per camera mount | from `config/mounts/<config>.yaml` | tf2_ros |
+| robot_state_publisher | `/uav/robot_state_publisher` (camera mounts) | robot_state_publisher |
+| robot_state_publisher | `/ugv/robot_state_publisher` | robot_state_publisher |
 | `beacon_detector` | `/uav/beacon_detector` | `evader_perception` |
 | `ugv_estimator` | `/ugv/ugv_estimator` | `evader_estimation` |
 | `uav_goal_server` | `/uav/goal_server` | `evader_guidance` |
@@ -31,7 +32,7 @@ The companion is the software that runs on the quad's Raspberry Pi 5. In the sim
 | `fpv` | `/fpv` | `evader_operator` |
 | `companion_health` | `/companion/health` | `evader_estimation` |
 
-`companion_health` publishes a latched JSON snapshot on `/companion/health`: the required nodes are up, and `/ugv/track_status` is at 1 Hz. `evadersim validate` waits until that snapshot is ok. The launch fails if `config/mounts/<config>.yaml` is missing. Only `config/mounts/sim.yaml` exists: the field camera mounts are unmeasured. On shutdown the operator page and FPV ignore the first SIGINT until `/uav/goal_server` and `/ugv/goal_server` have exited. Launch sends them SIGTERM after 50 s, the quad server's landing window. The Gazebo image bridge stays up until the companion container exits.
+`companion_health` publishes a latched JSON snapshot on `/companion/health`: the required nodes are up, and `/ugv/track_status` is at 1 Hz. `evadersim validate` waits until that snapshot is ok. A field launch fails without `quad_model`, whose URDF has the camera mounts. The field camera mounts are unmeasured. On shutdown the operator page and FPV ignore the first SIGINT until `/uav/goal_server` and `/ugv/goal_server` have exited. Launch sends them SIGTERM after 50 s, the quad server's landing window. The Gazebo image bridge stays up until the companion container exits.
 
 ## Operator console (`evader_operator`)
 
@@ -69,7 +70,7 @@ In: `/uav/bore_ir/image_raw`, `/uav/bore_ir/camera_info`. Out: `/uav/beacon/obse
 - On a later frame it calls `predict` with the held RC command, in steps of `process_dt_s`, up to the frame stamp, then a pixel update (`pixel_draft`, `pixel_innovation`, `apply`) on centroids that associate inside `gate_px` (default / sim bring-up 12 px). A start frame is published before that pixel update. `predict` adds `PROCESS_NOISE_STD`.
 - A timer also predicts at `process_dt_s` between beacon frames and publishes `/ugv/odom`, so the RC command coasts the estimate when detections are sparse.
 - Publishes `/ugv/odom` and the TF `map` → `ugv/base_link` after a start, after each later frame, and on the predict timer. `x`, `y`, and yaw come from the filter. `z` is `beacon_height_m` (0.13 m in sim, the beacon origin in the rover model). Pose covariance is the filter's on `x`, `y`, and yaw; `z`, roll, and pitch are `-1`. Twist `linear.x` is the filter speed with its variance; the other twist entries are `-1`.
-- Publishes `/ugv/track_status` at 10 Hz: ACQUIRING before the first start; LOCKED while an association is newer than `locked_hold_s` (1.5 s in sim); COASTING while the estimate is held on RC predict without a fresh association; LOST after `lost_after_s` without an associated frame.
+- Publishes `/ugv/track_status` at 10 Hz: ACQUIRING before the first start; LOCKED while an association is newer than `locked_hold_s` (1.5 s in sim) and no fix has been rejected since; COASTING while the estimate is held on RC predict otherwise; LOST after `lost_after_s` without an associated frame.
 - Pixel updates prefer detector `led_ids` when the solve labeled the blobs; otherwise they fall back to nearest-centroid pairing inside `gate_px`.
 - Height above the beacon on that status is the quad height minus the pose-fix height, from the PnP range alone, and only when the frame has a valid pose. Baro fusion is not in the node. Height variance is `-1`.
 - Builds the rover filter (`evader_py.estimation.rover_ekf.RoverEkf` on `evader_py.vehicles.rover.Rover`) from the `rover` and `beacon` parameters of `/ugv/description` (`Ros2ModelParamClient`), and starts its subscriptions and timers once both have arrived. A later value replaces the LED layout or the filter's rover. `process_dt_s` has no default; sim sets the bore IR frame period, 1/30 s.

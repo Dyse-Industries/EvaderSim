@@ -1,9 +1,12 @@
 """Tests for the FPV crop on the detector's beacon region."""
 
+import math
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
-from evader_operator.fpv import center_crop, crop_view_px
+from evader_operator.fpv import OdomRates, center_crop, crop_view_px
 from evader_py.estimation.camera_attitude import rpy_to_R
 
 F_PX, WIDTH, HEIGHT = 500.0, 640, 360
@@ -46,3 +49,21 @@ def test_crop_size_changes_the_view() -> None:
     large = center_crop(img, (319.5, 179.5), 0.75)
     assert small.shape == large.shape == img.shape
     assert np.count_nonzero(small) > 4 * np.count_nonzero(large)
+
+
+def test_odom_velocity_is_rotated_into_enu() -> None:
+    """A vehicle heading north at 2 m/s forward has ENU velocity (0, 2)."""
+    msg = SimpleNamespace(
+        pose=SimpleNamespace(
+            pose=SimpleNamespace(
+                position=SimpleNamespace(x=0.0, y=0.0, z=0.0),
+                orientation=SimpleNamespace(
+                    x=0.0, y=0.0, z=math.sin(math.pi / 4), w=math.cos(math.pi / 4)
+                ),
+            )
+        ),
+        twist=SimpleNamespace(twist=SimpleNamespace(linear=SimpleNamespace(x=2.0, y=0.0, z=0.0))),
+    )
+    rates = OdomRates()
+    rates.on_odom("rover", msg)
+    np.testing.assert_allclose(rates.vel["rover"], (0.0, 2.0), atol=1e-12)

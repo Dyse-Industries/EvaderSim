@@ -22,6 +22,7 @@ Recorded-run cells use `evader_py.replay`: `ReplayStore` and `load_truth` read e
 | `detector.ipynb` | `evader_py.perception.solvers` (IR blob detection, pixel noise & dropout) |
 | `reprojection.ipynb` | `evader_py.perception.model`, `evader_py.perception.solvers` (inverse 6DoF PnP pose) |
 | `estimator.ipynb` | `evader_py.vehicles.rover`, `evader_py.perception` (8-state EKF, NEES & NIS) |
+| `estimator_jumps.ipynb` | `evader_py.estimation.rover_ekf`, `evader_py.replay` (dataset of every jump in the recorded rover estimate, cached in `analysis/notebooks/cache/`, and the same routines run on each) |
 | `ground.ipynb` | `evader_py.estimation.ground` |
 | `waypoint.ipynb` | `evader_py.vehicles.rover`, `evader_py.goals` |
 | `planner.ipynb` | `evader_py.guidance.ilqr`, `evader_py.vehicles.rover`, `evader_py.goals` |

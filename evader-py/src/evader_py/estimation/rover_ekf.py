@@ -198,6 +198,49 @@ class RoverEkf:
         return nis, True, innov
 
 
+class CorrectionFade:
+    """Fades each pose correction into the output with time constant ``fade_s``.
+
+    The output is the filter pose plus an offset that starts at the size of the
+    correction and decays, so motion between corrections has no lag. The offset is a
+    known error of the output, so its square is added to the covariance.
+    ``fade_s`` 0 outputs the filter as is.
+    """
+
+    def __init__(self, fade_s: float) -> None:
+        """Start with no offset."""
+        if not math.isfinite(fade_s) or fade_s < 0.0:
+            raise ValueError("fade_s must be finite and non-negative")
+        self.fade_s = float(fade_s)
+        self.offset = np.zeros(6, dtype=float)
+        self._t_s: float | None = None
+
+    def clear(self) -> None:
+        """Drop the offset: the next output is the filter pose."""
+        self.offset = np.zeros(6, dtype=float)
+
+    def add(self, before: np.ndarray, after: np.ndarray) -> None:
+        """Hide the correction from ``before`` to ``after``, two states at the same time."""
+        if self.fade_s > 0.0:
+            self.offset = self.offset + before[:6] - after[:6]
+            for idx in ANGLE_IDX:
+                self.offset[idx] = _wrap_pi_scalar(float(self.offset[idx]))
+
+    def output(self, x: np.ndarray, P: np.ndarray, t_s: float) -> tuple[np.ndarray, np.ndarray]:
+        """``(x, P)`` to publish at ``t_s``. The inputs are unchanged."""
+        if self.fade_s <= 0.0:
+            return x, P
+        dt = 0.0 if self._t_s is None else max(0.0, t_s - self._t_s)
+        self._t_s = t_s
+        self.offset = self.offset * math.exp(-dt / self.fade_s)
+        x, P = x.copy(), P.copy()
+        x[:6] += self.offset
+        for idx in ANGLE_IDX:
+            x[idx] = _wrap_pi_scalar(float(x[idx]))
+        P[:6, :6] += np.outer(self.offset, self.offset)
+        return x, P
+
+
 def state_error(x_est: np.ndarray, x_true: np.ndarray) -> np.ndarray:
     """Wrapped state error ``x_est - x_true``."""
     err = np.asarray(x_est, dtype=float) - np.asarray(x_true, dtype=float)

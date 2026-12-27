@@ -1,499 +1,158 @@
 #!/usr/bin/env python
-"""Companion graph. Sim and field share one parameter file.
-
-``config`` selects the mavlink router, the Gazebo bridge, the operator transport,
-and the clock. A sim launch sets ``use_sim_time``. A field launch leaves the
-system clock.
-"""
+"""Live companion, in sim and in the field. ``config`` is ``sim`` or ``field``."""
 
 import os
 import time
 from pathlib import Path
 
-import yaml
-from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchContext, LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, LogInfo, OpaqueFunction
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
 from launch_ros.actions import Node
-from launch_ros.parameter_descriptions import ParameterValue
-from launch_ros.substitutions import FindPackageShare
+from launch_ros.substitutions import ExecutableInPackage
+
+CONFIG = Path(get_package_share_directory("evader_companion")) / "config"
+MODELS = Path(get_package_share_directory("evader_description")) / "models"
 
 
-def _companion_yaml() -> Path:
-    """The one parameter file, installed beside this launch file."""
-    return Path(get_package_share_directory("evader_companion")) / "config" / "companion.yaml"
+def companion(context: LaunchContext) -> list:
+    """Every process of the live companion."""
+    cfg = context.launch_configurations
+    sim = cfg["config"] == "sim"
+    params = str(CONFIG / "companion.yaml")
+    clock = {"use_sim_time": sim}
+    rover = cfg["rover_model"]
+    quad = cfg["quad_model"] or ("evadersim_quad" if sim else "")
+    if not quad:
+        raise RuntimeError("config:=field needs quad_model:=<name>; its URDF has the camera mounts")
 
+    # sim.conf has no autopilot link; the two SITL ports are added here because the host varies.
+    router = ["mavlink-routerd", "-c", str(CONFIG / "mavlink-router" / f"{cfg['config']}.conf")]
+    if sim:
+        router += ["-p", f"{cfg['mavlink_host']}:5762", "-p", f"{cfg['mavlink_host']}:5772"]
+    actions: list = [ExecuteProcess(cmd=router, output="screen")]
 
-def _use_sim_time() -> dict:
-    """True when ``config`` is sim. Field leaves the parameter false."""
-    return {
-        "use_sim_time": ParameterValue(
-            PythonExpression(["'", LaunchConfiguration("config"), "' == 'sim'"]),
-            value_type=bool,
-        )
-    }
-
-
-def _env(name: str, fallback: str) -> str:
-    """Launch-argument default from the environment evadersim sets. Blank keeps the fallback."""
-    value = os.environ.get(name, "").strip()
-    return value or fallback
-
-
-def gz_bridge(context: LaunchContext) -> list:
-    """ros_gz_bridge for sim."""
-    if context.launch_configurations["config"] != "sim":
-        return []
-    if context.launch_configurations["gz_bridge"] != "true":
-        return [LogInfo(msg=["companion: ros_gz_bridge disabled (gz_bridge:=false)"])]
-    bridge_dir = Path(get_package_share_directory("evader_companion")) / "config" / "gz_bridge"
-    cfg = str(bridge_dir / "bridge.yaml")
-    env = {
-        "GZ_PARTITION": os.environ.get("GZ_PARTITION", "evader"),
-    }
-    return [
-        ExecuteProcess(
-            cmd=[
-                "ros2",
-                "run",
-                "ros_gz_bridge",
-                "parameter_bridge",
-                "--ros-args",
-                "-p",
-                f"config_file:={cfg}",
-            ],
-            additional_env=env,
-            output="screen",
-        )
-    ]
-
-
-def description_path(model: str) -> Path | None:
-    """models/<model>/model.urdf in evader_description, or None when it is not there."""
-    if not model:
-        return None
-    try:
-        share = Path(get_package_share_directory("evader_description"))
-    except PackageNotFoundError:
-        return None
-    path = share / "models" / model / "model.urdf"
-    return path if path.is_file() else None
-
-
-def mounts(context: LaunchContext) -> list:
-    """Static camera mounts for this config, unless the quad's URDF carries them.
-
-    With a quad description, robot_state_publisher puts the camera frames on TF
-    (uav/bore_ir_optical and the others). The field mounts are not measured yet.
-    """
-    quad = context.launch_configurations["quad_model"]
-    if description_path(quad) is not None:
-        return [LogInfo(msg=[f"companion: camera mounts from the {quad} description"])]
-    name = context.launch_configurations["config"]
-    path = (
-        Path(get_package_share_directory("evader_companion")) / "config" / "mounts" / f"{name}.yaml"
-    )
-    if not path.exists():
-        raise RuntimeError(f"no camera mount calibration for config:={name} ({path})")
-    with path.open() as f:
-        cams = yaml.safe_load(f)
-    out: list = [LogInfo(msg=[f"companion: mounts {path} ({len(cams)} cameras)"])]
-    for cam in cams.values():
-        x, y, z = cam["xyz"]
-        qx, qy, qz, qw = cam["quat_xyzw"]
-        out.append(
+    if sim and cfg["gz_bridge"] == "true":
+        actions.append(
             Node(
-                package="tf2_ros",
-                executable="static_transform_publisher",
+                package="ros_gz_bridge",
+                executable="parameter_bridge",
                 output="screen",
-                arguments=[
-                    "--x",
-                    str(x),
-                    "--y",
-                    str(y),
-                    "--z",
-                    str(z),
-                    "--qx",
-                    str(qx),
-                    "--qy",
-                    str(qy),
-                    "--qz",
-                    str(qz),
-                    "--qw",
-                    str(qw),
-                    "--frame-id",
-                    cam["parent"],
-                    "--child-frame-id",
-                    cam["child"],
-                ],
-                parameters=[_use_sim_time()],
+                parameters=[{"config_file": str(CONFIG / "gz_bridge" / "bridge.yaml")}],
             )
         )
-    return out
 
-
-def rover_model(context: LaunchContext) -> str:
-    """The rover_model argument, else the description node's robot in the config yaml, else ""."""
-    arg = context.launch_configurations["rover_model"]
-    if arg:
-        return arg
-    path = _companion_yaml()
-    with path.open() as f:
-        cfg = yaml.safe_load(f) or {}
-    node = cfg.get("/ugv/description") or {}
-    return str((node.get("ros__parameters") or {}).get("robot") or "")
-
-
-def description_nodes(
-    context: LaunchContext, model: str, namespace: str, urdf_topic: str = "robot_description"
-) -> list:
-    """robot_state_publisher on /<ns>/robot_description (TF frames <ns>/*).
-
-    The URDF is the file Gazebo spawns (evader_description). Fixed links come from
-    robot_state_publisher; dynamic joint states are omitted for now.
-    """
-    if not model:
-        return [
-            LogInfo(msg=[f"companion: no {namespace} model, so no /{namespace}/robot_description"])
-        ]
-    path = description_path(model)
-    if path is None:
-        return [
-            LogInfo(msg=[f"companion: no description for {model} in evader_description (rebuild?)"])
-        ]
-    params = str(_companion_yaml())
-    return [
-        LogInfo(msg=[f"companion: /{namespace}/robot_description from {path}"]),
-        field_node(
-            package="robot_state_publisher",
-            executable="robot_state_publisher",
-            name="robot_state_publisher",
-            namespace=namespace,
-            parameters=[
-                params,
-                {"robot_description": path.read_text(), "frame_prefix": f"{namespace}/"},
-            ],
-            remappings=[("robot_description", urdf_topic)],
-        ),
-    ]
-
-
-def rover_description(context: LaunchContext) -> list:
-    """robot_state_publisher + joint_state_publisher for the rover.
-
-    ``/ugv/description`` (hosted on ``ugv_goal_server``'s executor) publishes the URDF on
-    ``/ugv/robot_description`` and the rover/beacon models on ``/ugv/description/models``;
-    robot_state_publisher's copy is moved aside.
-    """
-    model = rover_model(context)
-    if not model:
-        return description_nodes(context, model, "ugv")
-    return description_nodes(context, model, "ugv", "robot_state_publisher/robot_description")
-
-
-def description_node(robot: str, *, respawn: bool = True) -> Node:
-    """/ugv/description: builds the robot's xacro and serves the model assets."""
-    return field_node(
-        package="evader_description",
-        executable="description_node",
-        name="description",
-        namespace="ugv",
-        respawn=respawn,
-        parameters=[{"robot": robot}],
-    )
-
-
-def quad_description(context: LaunchContext) -> list:
-    """robot_state_publisher + joint_state_publisher for the quad.
-
-    ``/uav/description`` (hosted on ``uav_goal_server``'s executor) publishes the URDF on
-    ``/uav/robot_description`` and the camera model on ``/uav/description/models``.
-    """
-    model = context.launch_configurations["quad_model"]
-    if not model:
-        return description_nodes(context, model, "uav")
-    return description_nodes(context, model, "uav", "robot_state_publisher/robot_description")
-
-
-# RGB streams stay live for the operator. The sim model poses are Foxglove-only. The
-# generated IR views (reproduction, semantic image) are left out too: replay draws them
-# again from the recorded inputs. The foxglove_debug views need no entry here: their
-# /_debug/ topics are hidden, and ros2 bag record skips hidden topics.
-_BAG_EXCLUDE = (
-    "/uav/bore_ir/reproduction",
-    "/uav/bore_ir/semantic_image",
-    "/uav/bore_rgb/image_raw",
-    "/uav/fwd_rgb/image_raw",
-    "/uav/fpv/bore_rgb",
-    "/uav/fpv/mux_rgb",
-    "/sim/overview/image_raw",
-    "/sim/ugv/pose",
-    "/sim/uav/pose",
-)
-
-
-def recorder(context: LaunchContext) -> list:
-    """MCAP bag (zstd chunks) of all topics except RGB streams, sim model poses and generated views.
-
-    Bore IR stays full rate for detector replay. Same in sim and field.
-    """
-    if context.launch_configurations["record"] != "true":
-        return [LogInfo(msg=["companion: bag recording disabled (record:=false)"])]
-    cfg = context.launch_configurations
-    stamp = cfg["bag_stamp"] or time.strftime("%Y-%m-%d_%H-%M-%S")
-    out = str(Path(cfg["bag_dir"]) / stamp)
-    cmd = [
-        "ros2",
-        "bag",
-        "record",
-        "--storage",
-        "mcap",
-        "--output",
-        out,
-        "--storage-preset-profile",
-        "zstd_fast",
-        "--all-topics",
-        "--exclude-topics",
-        *_BAG_EXCLUDE,
-    ]
-    if context.launch_configurations["config"] == "sim":
-        cmd.append("--use-sim-time")
-    return [
-        LogInfo(msg=[f"companion: bag {out}"]),
-        # Outlives the goal servers' 50 s window so the bag closes with its footer.
-        ExecuteProcess(cmd=cmd, output="screen", sigterm_timeout="60"),
-    ]
-
-
-def field_node(**kwargs: object) -> Node:
-    """Required field node: respawn on crash so a single death does not end the stack.
-
-    Every node takes the sim clock when ``config`` is sim.
-    """
-    kwargs.setdefault("output", "screen")
-    kwargs.setdefault("respawn", True)
-    kwargs.setdefault("respawn_delay", 0.5)
-    parameters = list(kwargs.get("parameters") or [])
-    parameters.append(_use_sim_time())
-    kwargs["parameters"] = parameters
-    return Node(**kwargs)
-
-
-SLOTS = {
-    "beacon_detector": {
-        "package": "evader_perception",
-        "executable": "beacon_detector",
-        "namespace": "uav",
-        "remappings": [
-            ("image_raw", "/uav/bore_ir/image_raw"),
-            ("camera_info", "/uav/bore_ir/camera_info"),
-            ("observation", "/uav/beacon/observation"),
-            ("crop", "/uav/beacon/crop"),
-        ],
-    },
-    "ugv_estimator": {
-        "package": "evader_estimation",
-        "executable": "ugv_estimator",
-        "namespace": "ugv",
-        "remappings": [],
-    },
-}
-
-
-def slot_node(
-    slot: str,
-    parameters: list,
-    package: str | None = None,
-    executable: str | None = None,
-    **kwargs: object,
-) -> Node:
-    """One companion node by slot. package/executable swap the program; name, namespace, remaps stay."""
-    s = SLOTS[slot]
-    return field_node(
-        package=package or s["package"],
-        executable=executable or s["executable"],
-        name=slot,
-        namespace=s["namespace"],
-        parameters=parameters,
-        remappings=s["remappings"],
-        **kwargs,
-    )
-
-
-def mavlink_router(context: LaunchContext) -> list:
-    """mavlink-routerd. In sim, ``mavlink_host`` retargets the SITL TCP upstreams."""
-    cfg = context.launch_configurations["config"]
-    share = Path(get_package_share_directory("evader_companion"))
-    router = share / "config" / "mavlink-router" / f"{cfg}.conf"
-    host = context.launch_configurations["mavlink_host"].strip()
-    if cfg == "sim" and host and host != "127.0.0.1":
-        lines = []
-        section = ""
-        for line in router.read_text(encoding="utf-8").splitlines():
-            stripped = line.strip()
-            if stripped.startswith("[") and stripped.endswith("]"):
-                section = stripped
-            elif section.startswith("[TcpEndpoint ") and stripped.startswith("Address"):
-                line = f"Address = {host}"
-            lines.append(line)
-        rendered = Path("/tmp/mavlink-router-hitl.conf")
-        rendered.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        return [
-            LogInfo(msg=[f"companion: mavlink-routerd -> {host} ({rendered})"]),
-            ExecuteProcess(cmd=["mavlink-routerd", "-c", str(rendered)], output="screen"),
-        ]
-    return [ExecuteProcess(cmd=["mavlink-routerd", "-c", str(router)], output="screen")]
-
-
-def generate_launch_description() -> LaunchDescription:
-    """Build the companion launch description."""
-    config = LaunchConfiguration("config")
-    share = FindPackageShare("evader_companion")
-    params = PathJoinSubstitution([share, "config", "companion.yaml"])
-
-    def mavros(vehicle: str) -> Node:
-        return field_node(
-            package="mavros",
-            executable="mavros_node",
-            name="mavros",
-            namespace=f"{vehicle}/mavros",
-            parameters=[
-                params,
-                PathJoinSubstitution([share, "config", "mavros", f"{vehicle}.yaml"]),
-            ],
-        )
-
-    def evasion_sw_process(context: LaunchContext) -> list:
-        """Single Python process hosting perception, estimation, guidance, health, and debug."""
-        cfg = context.launch_configurations
-        installed = Path("/opt/evader/lib/evader_companion/evasion_sw")
-        source = Path("/ws/src/evader_companion/scripts/evasion_sw.py")
-        entry = [str(installed)] if installed.is_file() else ["python3", str(source)]
-        cmd = [
-            *entry,
-            "--params-file",
-            str(_companion_yaml()),
-            "--quad-model",
-            cfg["quad_model"],
-            "--rover-model",
-            rover_model(context),
-        ]
-        if cfg["config"] == "sim":
-            cmd.append("--use-sim-time")
-        if cfg["debug"] == "true":
-            cmd.append("--debug")
-        return [
-            ExecuteProcess(
-                cmd=cmd,
-                name="evasion_sw",
+    for vehicle, model in (("uav", quad), ("ugv", rover)):
+        actions += [
+            Node(
+                package="mavros",
+                executable="mavros_node",
+                name="mavros",
+                namespace=f"{vehicle}/mavros",
                 output="screen",
                 respawn=True,
                 respawn_delay=0.5,
-            )
+                parameters=[params, str(CONFIG / "mavros" / f"{vehicle}.yaml"), clock],
+            ),
+            # TF of the fixed links. The goal server publishes /<vehicle>/robot_description.
+            Node(
+                package="robot_state_publisher",
+                executable="robot_state_publisher",
+                name="robot_state_publisher",
+                namespace=vehicle,
+                output="screen",
+                respawn=True,
+                respawn_delay=0.5,
+                parameters=[
+                    {
+                        "robot_description": (MODELS / model / "model.urdf").read_text(),
+                        "frame_prefix": f"{vehicle}/",
+                    },
+                    clock,
+                ],
+                remappings=[("robot_description", "robot_state_publisher/robot_description")],
+            ),
         ]
 
-    def debug_view(context: LaunchContext) -> list:
-        """Foxglove bridge when debug and foxglove are enabled (Python debug views live in evasion_sw)."""
-        if (
-            context.launch_configurations["debug"] != "true"
-            or context.launch_configurations["foxglove"] != "true"
-        ):
-            return []
-        return [
-            field_node(
+    # Detector, estimator, goal servers, health and debug views, in one process.
+    evasion_sw = [ExecutableInPackage("evasion_sw", "evader_companion"), "--params-file", params]
+    evasion_sw += ["--quad-model", quad, "--rover-model", rover]
+    if sim:
+        evasion_sw.append("--use-sim-time")
+    if cfg["debug"] == "true":
+        evasion_sw.append("--debug")
+    actions.append(
+        ExecuteProcess(
+            cmd=evasion_sw, name="evasion_sw", output="screen", respawn=True, respawn_delay=0.5
+        )
+    )
+
+    if cfg["debug"] == "true":
+        actions.append(
+            Node(
                 package="foxglove_bridge",
                 executable="foxglove_bridge",
                 name="foxglove_bridge",
-                # include_hidden: the foxglove_debug views are on hidden /_debug/ topics.
+                output="screen",
+                respawn=True,
+                respawn_delay=0.5,
                 parameters=[
-                    params,
                     {
                         "port": 8765,
-                        "include_hidden": True,
-                        "capabilities": [
-                            "clientPublish",
-                            "services",
-                            "connectionGraph",
-                            "assets",
-                        ],
+                        "include_hidden": True,  # the debug views are on hidden /_debug/ topics
+                        "capabilities": ["clientPublish", "services", "connectionGraph", "assets"],
                     },
+                    clock,
                 ],
             )
-        ]
+        )
 
-    # Every node added here takes `parameters=[params]`.
+    if cfg["record"] == "true":
+        record = ["ros2", "bag", "record", "--storage", "mcap"]
+        record += ["--storage-preset-profile", "zstd_fast"]
+        record += ["--output", str(Path(cfg["bag_dir"]) / cfg["bag_stamp"])]
+        if sim:
+            record.append("--use-sim-time")
+        # RGB streams, sim truth poses, and IR views that replay draws again.
+        record += ["--all-topics", "--exclude-topics"]
+        record += ["/uav/bore_rgb/image_raw", "/uav/fwd_rgb/image_raw", "/sim/overview/image_raw"]
+        record += ["/uav/fpv/bore_rgb", "/uav/fpv/mux_rgb", "/sim/ugv/pose", "/sim/uav/pose"]
+        record += ["/uav/bore_ir/reproduction", "/uav/bore_ir/semantic_image"]
+        # Outlives the goal servers' 50 s window so the bag closes with its footer.
+        actions.append(ExecuteProcess(cmd=record, output="screen", sigterm_timeout="60"))
+
+    return actions
+
+
+def generate_launch_description() -> LaunchDescription:
+    """Arguments default to the environment that compose sets; blank means the fallback."""
+    env = os.environ.get
+    flag = ["true", "false"]
     return LaunchDescription(
         [
+            DeclareLaunchArgument("config", choices=["sim", "field"]),
             DeclareLaunchArgument(
-                "config", choices=["sim", "field"], description="Environment config: sim or field"
+                "rover_model", default_value=env("EVADER_ROS_ROVER_MODEL") or "evadersim_rover"
+            ),
+            DeclareLaunchArgument("quad_model", default_value=env("EVADER_ROS_QUAD_MODEL") or ""),
+            DeclareLaunchArgument(
+                "debug", default_value=env("EVADER_ROS_DEBUG") or "false", choices=flag
             ),
             DeclareLaunchArgument(
-                "record",
-                default_value=_env("EVADER_ROS_RECORD", "true"),
-                choices=["true", "false"],
-                description="Record a bag of the companion's topics",
+                "record", default_value=env("EVADER_ROS_RECORD") or "true", choices=flag
             ),
-            DeclareLaunchArgument(
-                "bag_dir",
-                default_value=_env("EVADER_ROS_BAG_DIR", "/log"),
-                description="Folder for the bag",
-            ),
+            DeclareLaunchArgument("bag_dir", default_value=env("EVADER_ROS_BAG_DIR") or "/log"),
             DeclareLaunchArgument(
                 "bag_stamp",
-                default_value=_env("EVADER_ROS_RUN_ID", ""),
-                description="Run id in the bag name; empty uses the time at launch",
+                default_value=env("EVADER_ROS_RUN_ID") or time.strftime("%Y-%m-%d_%H-%M-%S"),
+            ),
+            # The next two change only when the companion runs on a board and the sim elsewhere.
+            DeclareLaunchArgument(
+                "gz_bridge", default_value=env("EVADER_ROS_GZ_BRIDGE") or "true", choices=flag
             ),
             DeclareLaunchArgument(
-                "rover_model",
-                default_value=_env("EVADER_ROS_ROVER_MODEL", ""),
-                description=(
-                    "Rover registry name for the detector and estimator "
-                    "(evadersim_rover, evadersim_rover_heavy); empty keeps the config's"
-                ),
+                "mavlink_host", default_value=env("EVADER_ROS_MAVLINK_HOST") or "127.0.0.1"
             ),
-            DeclareLaunchArgument(
-                "quad_model",
-                default_value=_env("EVADER_ROS_QUAD_MODEL", ""),
-                description=(
-                    "Quad description in evader_description (evadersim_quad): published on "
-                    "/uav/robot_description and the source of the camera mounts; empty uses "
-                    "config/mounts/<config>.yaml"
-                ),
-            ),
-            DeclareLaunchArgument(
-                "debug",
-                default_value=os.environ.get("EVADER_ROS_DEBUG", "false"),
-                choices=["true", "false"],
-                description="Run debug nodes (bore_debug_view, foxglove_debug, foxglove_bridge)",
-            ),
-            DeclareLaunchArgument(
-                "foxglove",
-                default_value="true",
-                choices=["true", "false"],
-                description="Run foxglove_bridge on port 8765 (it sends only what a client subscribes to)",
-            ),
-            DeclareLaunchArgument(
-                "gz_bridge",
-                default_value=_env("EVADER_ROS_GZ_BRIDGE", "true"),
-                choices=["true", "false"],
-                description="Run ros_gz_bridge in sim (set false for companion_hitl where the sim host runs it)",
-            ),
-            DeclareLaunchArgument(
-                "mavlink_host",
-                default_value=_env("EVADER_ROS_MAVLINK_HOST", "127.0.0.1"),
-                description="SITL MAVLink TCP host for config:=sim (set to sim host IP for companion_hitl)",
-            ),
-            LogInfo(msg=["companion: config ", config, " params ", params]),
-            OpaqueFunction(function=gz_bridge),
-            OpaqueFunction(function=mavlink_router),
-            mavros("uav"),
-            mavros("ugv"),
-            OpaqueFunction(function=mounts),
-            OpaqueFunction(function=recorder),
-            OpaqueFunction(function=rover_description),
-            OpaqueFunction(function=quad_description),
-            OpaqueFunction(function=debug_view),
-            OpaqueFunction(function=evasion_sw_process),
+            OpaqueFunction(function=companion),
         ]
     )

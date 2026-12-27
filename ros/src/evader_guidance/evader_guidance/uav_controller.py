@@ -21,6 +21,7 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 
 from evader_guidance.goal_server_base import ActionStep
+from evader_guidance.track_watch import TrackWatch
 from evader_interfaces.action import FollowRover, HoverAt
 from evader_interfaces.msg import FlightPhase
 from evader_py.guidance.spectate import FollowGains, SpectatorController
@@ -219,9 +220,10 @@ class FollowController(Ros2UavControllerBase):
     goal_name = "FollowRover"
     run_phase = "FOLLOW"
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, track: TrackWatch, **kwargs: Any) -> None:
         """Subscribe to ``/ugv/odom`` and initialize follow state."""
         super().__init__(*args, **kwargs)
+        self._track = track
         self._lock = threading.Lock()
         self._cmd_lock = threading.Lock()
         self._rover: Any = None
@@ -360,7 +362,10 @@ class FollowController(Ros2UavControllerBase):
             self._send_follow()
 
     def _send_follow(self) -> None:
-        """Send one MAVLink FOLLOW_TARGET message for the rover through MAVROS."""
+        """Send one MAVLink FOLLOW_TARGET message for the rover through MAVROS.
+
+        Nothing is sent while the track is LOST or the estimate is older than ``stale_s``.
+        """
         if not self._uav.is_armed():
             return
         if self._uav.mode() != "FOLLOW":
@@ -371,6 +376,9 @@ class FollowController(Ros2UavControllerBase):
             return
         now = self._now_s()
         with self._cmd_lock:
+            stale_s = (self._goal_spectator or self._spectator).stale_s
+            if self._track.snapshot()[0] or now - rover[1] > stale_s:
+                return
             if now - self._last_cmd_s < 1.0 / self._max_cmd_rate_hz:
                 return
             self._last_cmd_s = now

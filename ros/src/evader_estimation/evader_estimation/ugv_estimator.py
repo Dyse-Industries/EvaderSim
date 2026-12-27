@@ -7,20 +7,21 @@ UAV pose has passed their stamp, and are dropped if it hasn't within tf_wait_s o
 
 For each paired frame with a valid detector pose, in stamp order:
 1. Map the detector pose through the camera pose into a 6DoF fix [x, y, z, roll, pitch, yaw].
-2. With no estimate, after lost_after_s without an accepted fix, or when every fix has been
-   rejected for locked_hold_s, reset the RoverEkf (evader_py.estimation.rover_ekf) from the
-   fix with roll and pitch zeroed.
+2. With no estimate, after lost_after_s without an accepted fix, or on the second rejected fix
+   in a row, reset the RoverEkf (evader_py.estimation.rover_ekf) to the fix with roll and
+   pitch zeroed. Speed and steering are kept.
 3. Otherwise move the filter to the frame stamp and apply the pose update there. A fix whose
    NIS exceeds ekf.nis_gate is rejected and leaves the estimate unchanged.
 4. Publish ~/ekf_debug and ~/reprojection at the frame stamp.
 
 A timer predicts the filter every process_dt_s on the RC command held over that step and
-publishes /ugv/odom, the TF map -> rover and ~/ekf_debug. Each step is kept for history_s. A
+publishes /ugv/odom, the TF map -> rover and ~/ekf_debug. The odometry and TF fade each
+correction in over correction_fade_s; ~/ekf_debug is the filter itself. Each step is kept for history_s. A
 frame older than the latest step rewinds to the last step before its stamp, is predicted to
 its stamp on the command of the step that spans it, is updated, and the later steps are
 re-predicted on their own commands. A frame older than the history is dropped.
 /ugv/track_status reports ACQUIRING before the first fix, LOCKED within locked_hold_s of an
-accepted fix, COASTING after that, and LOST after lost_after_s.
+accepted fix with no fix rejected since, COASTING otherwise, and LOST after lost_after_s.
 
 The rover and beacon models come from the description node's ``rover`` and ``beacon``
 parameters. The node subscribes to its inputs and starts its timers once both have arrived.
@@ -61,7 +62,7 @@ from tf2_ros import Buffer, TransformBroadcaster, TransformException, TransformL
 from evader_interfaces.msg import BeaconObservation, EkfDebug, RoverReprojection, TrackStatus
 from evader_py.estimation.beacon_detector import quat_to_matrix
 from evader_py.estimation.rc_mapping import RcChannel, manual_command
-from evader_py.estimation.rover_ekf import EkfNoiseParams, RoverEkf
+from evader_py.estimation.rover_ekf import CorrectionFade, EkfNoiseParams, RoverEkf
 from evader_py.perception.model import BeaconParams, CameraModel, CameraParams
 from evader_py.vehicles.rover import (
     IPITCH,
@@ -80,6 +81,8 @@ from evader_ros.diagnostics import DiagnosticsPublisher, RateTracker
 from evader_ros.models import ModelRecord
 from evader_ros.msg_io import Ros2TrackStatusPub
 
+REJECTS_TO_RESET = 2  # rejected fixes in a row: the estimate, not the detector, is wrong
+
 # TrackStatus message constant names for diagnostics.
 STATUS_NAMES = {
     TrackStatus.ACQUIRING: "ACQUIRING",
@@ -87,16 +90,6 @@ STATUS_NAMES = {
     TrackStatus.COASTING: "COASTING",
     TrackStatus.LOST: "LOST",
 }
-
-
-def _pair(value: object | None, name: str) -> tuple[float, float]:
-    """A (u, v) pixel std pair from a parameter; (0, 0) when unset."""
-    if value is None:
-        return (0.0, 0.0)
-    pair = [float(v) for v in value]
-    if len(pair) != 2 or not all(math.isfinite(v) and v >= 0.0 for v in pair):
-        raise ValueError(f"{name} must be two finite non-negative pixel stds (u, v)")
-    return (pair[0], pair[1])
 
 
 def _rate_text(rate_hz: float) -> str:
@@ -158,6 +151,8 @@ class UgvEstimator(Node):
         )  # drop estimate after this without an association
         # Age since last association still reported as LOCKED; after that COASTING until lost.
         self.declare_parameter("locked_hold_s", 1.5)
+        # Time constant that fades corrections into /ugv/odom and TF; 0 publishes the filter as is.
+        self.declare_parameter("correction_fade_s", 0.0)
         self.declare_parameter("status_rate_hz", 10.0)
         self.declare_parameter("pair_rate_hz", 30.0)  # retry rate while frames wait for TF
         # Filter steps kept to rewind to a late frame's stamp; covers detector latency plus tf_wait_s.
@@ -169,7 +164,6 @@ class UgvEstimator(Node):
         self.declare_parameter("throttle_channel", Parameter.Type.INTEGER)
         self.declare_parameter("steer_rc", Parameter.Type.INTEGER_ARRAY)
         self.declare_parameter("throttle_rc", Parameter.Type.INTEGER_ARRAY)
-        self.declare_parameter("steering_reversed_when_reversing", True)  # Rover PILOT_STEER_T 0
         # Filter. No default where the value is a property of the vehicle or the camera.
         # process_dt_s: the process step (the camera frame period in the sim).
         self.declare_parameter("process_dt_s", Parameter.Type.DOUBLE)
@@ -188,7 +182,6 @@ class UgvEstimator(Node):
         p = lambda n: self.get_parameter(n).value  # noqa: E731
         self.steer_ch, self.throttle_ch = p("steer_channel"), p("throttle_channel")
         self.steer_rc, self.throttle_rc = RcChannel(*p("steer_rc")), RcChannel(*p("throttle_rc"))
-        self.reverse_steer = p("steering_reversed_when_reversing")
         self.map, self.uav, self.ugv = p("map_frame"), p("uav_frame"), p("ugv_frame")
         self.tf_wait_ns = int(p("tf_wait_s") * 1e9)
         self.lost_after_ns = int(float(p("lost_after_s")) * 1e9)
@@ -209,7 +202,8 @@ class UgvEstimator(Node):
         self.history: deque[tuple[int, np.ndarray, np.ndarray, np.ndarray]] = deque()
         self.history_ns = int(float(p("history_s")) * 1e9)
         self.last_fix_ns: int | None = None
-        self.first_reject_ns: int | None = None  # first rejected fix since the last accepted one
+        self.rejects = 0  # fixes rejected since the last accepted one
+        self.fade = CorrectionFade(float(p("correction_fade_s")))
         self.nis_count = 0
         self.nis_accepted_count = 0
         self.last_nis = math.nan
@@ -317,7 +311,7 @@ class UgvEstimator(Node):
         )
 
     def on_obs(self, obs: BeaconObservation) -> None:
-        """Hold the frame until its camera pose and quad pose are in TF."""
+        """Hold the frame until its camera pose is in TF."""
         self._camera_frame = obs.header.frame_id
         self.obs_rate.tick(self.get_clock().now().nanoseconds)
         self.waiting.append(obs)
@@ -339,7 +333,6 @@ class UgvEstimator(Node):
             stamp = Time.from_msg(obs.header.stamp)
             try:
                 cam = self.tf.lookup_transform(self.map, obs.header.frame_id, stamp)
-                uav = self.tf.lookup_transform(self.map, self.uav, stamp)
             except TransformException as e:
                 if now_ns - stamp.nanoseconds <= self.tf_wait_ns:
                     return
@@ -349,7 +342,7 @@ class UgvEstimator(Node):
             self._tf_miss = ""
             self.tf_rate.tick(now_ns)
             self.waiting.popleft()
-            self.on_frame(obs, stamp, cam, uav)
+            self.on_frame(obs, stamp, cam)
         pair_timer = getattr(self, "_pair_timer", None)
         if pair_timer is not None and not pair_timer.is_canceled():
             pair_timer.cancel()
@@ -360,7 +353,7 @@ class UgvEstimator(Node):
         age = now_ns - self.last_fix_ns
         if age > self.lost_after_ns:
             return TrackStatus.LOST
-        if age <= self.locked_hold_ns:
+        if age <= self.locked_hold_ns and self.rejects == 0:
             return TrackStatus.LOCKED
         return TrackStatus.COASTING
 
@@ -371,12 +364,14 @@ class UgvEstimator(Node):
         now = self.get_clock().now()
         if now.nanoseconds > self.history[-1][0]:
             self._step_to(now.nanoseconds, self.rover_command)
-        self.publish_odom(now.to_msg())
+        self.publish_odom(
+            now.to_msg(), *self.fade.output(self.ekf.x, self.ekf.P, now.nanoseconds * 1e-9)
+        )
         self.publish_ekf_debug(now.to_msg(), EkfDebug.KIND_PREDICT)
 
     def _reset(self, stamp_ns: int, z_pose6: np.ndarray) -> None:
-        """Restart the filter at ``stamp_ns`` from the fix, roll and pitch zeroed."""
-        x0 = np.zeros(NX, dtype=float)
+        """Restart the filter at ``stamp_ns`` from the fix, keeping speed and steering."""
+        x0 = np.zeros(NX, dtype=float) if self.ekf.x is None else self.ekf.x.copy()
         x0[:6] = z_pose6
         x0[IROLL] = 0.0
         x0[IPITCH] = 0.0
@@ -384,7 +379,7 @@ class UgvEstimator(Node):
         self.history.clear()
         self.history.append((stamp_ns, self.ekf.x, self.ekf.P, self.rover_command.copy()))
         self.last_fix_ns = stamp_ns
-        self.first_reject_ns = None
+        self.rejects = 0
 
     def _step_to(self, t_ns: int, u: np.ndarray) -> None:
         """Predict the filter from the newest step to ``t_ns`` on ``u`` and record the step."""
@@ -412,9 +407,7 @@ class UgvEstimator(Node):
         self._step_to(stamp_ns, u)
         return replay
 
-    def on_frame(
-        self, obs: BeaconObservation, stamp: Time, cam: TransformStamped, uav: TransformStamped
-    ) -> None:
+    def on_frame(self, obs: BeaconObservation, stamp: Time, cam: TransformStamped) -> None:
         """Run one paired beacon frame through the 8-state EKF and publish outputs."""
         if self.cam_model is None:
             return
@@ -444,17 +437,18 @@ class UgvEstimator(Node):
             yaw_w = float(math.atan2(R_wr[1, 0], R_wr[0, 0]))
             z_pose6 = np.array([pos_w[0], pos_w[1], pos_w[2], roll_w, pitch_w, yaw_w], dtype=float)
 
-            reset = (
-                self.ekf.x is None
-                or self.last_fix_ns is None
-                or (stamp_ns - self.last_fix_ns) > self.lost_after_ns
-            )
+            head = self.ekf.x
+            lost = head is not None and stamp_ns - self.last_fix_ns > self.lost_after_ns
             replay: list[tuple[int, np.ndarray]] = []
-            if not reset:
+            if head is not None:
                 rewound = self._rewind(stamp_ns)
                 if rewound is None:
                     return
                 replay = rewound
+                if not replay:
+                    head = self.ekf.x
+            reset = head is None or lost
+            if not reset:
                 nis_val, nis_ok, innov = self.ekf.update_pose(z_pose6)
                 t, _, _, u = self.history[-1]
                 self.history[-1] = (t, self.ekf.x, self.ekf.P, u)
@@ -463,10 +457,10 @@ class UgvEstimator(Node):
                 if nis_ok:
                     self.nis_accepted_count += 1
                     self.last_fix_ns = stamp_ns
-                    self.first_reject_ns = None
+                    self.rejects = 0
                     updated = True
-                elif self.first_reject_ns is None:
-                    self.first_reject_ns = stamp_ns
+                else:
+                    self.rejects += 1
                 self.publish_ekf_debug(
                     obs.header.stamp,
                     EkfDebug.KIND_POSE_6DOF,
@@ -474,18 +468,18 @@ class UgvEstimator(Node):
                     nis=nis_val,
                     accepted=nis_ok,
                 )
-                # Fixes rejected for locked_hold_s: the estimate, not the detector, has drifted.
-                reset = (
-                    self.first_reject_ns is not None
-                    and stamp_ns - self.first_reject_ns >= self.locked_hold_ns
-                )
+                reset = self.rejects >= REJECTS_TO_RESET
             if reset:
                 self._reset(stamp_ns, z_pose6)
                 self.publish_ekf_debug(obs.header.stamp, EkfDebug.KIND_RESET, accepted=True)
-                replay, updated, nis_ok, nis_val = [], True, True, math.nan
+                updated, nis_ok, nis_val = True, True, math.nan
             self.publish_reprojection(obs.header, R_mc, t_mc, updated, nis_val, nis_ok)
             for t, u in replay:
                 self._step_to(t, u)
+            if head is None or lost:
+                self.fade.clear()
+            else:
+                self.fade.add(head, self.ekf.x)
             return
 
         if self.ekf.x is not None:
@@ -610,15 +604,11 @@ class UgvEstimator(Node):
         innov: np.ndarray | None = None,
         nis: float = math.nan,
         accepted: bool = False,
-        state: tuple[np.ndarray, np.ndarray] | None = None,
     ) -> None:
-        """Publish 8-state EKF mean, marginal std, innovation, and NIS gate result.
-
-        ``state`` is a coast prediction ``(x, P)``; the default is the filter's own state.
-        """
+        """Publish 8-state EKF mean, marginal std, innovation, and NIS gate result."""
         if self.ekf_debug_pub.get_subscription_count() == 0:
             return
-        x, P = state if state is not None else (self.ekf.x, self.ekf.P)
+        x, P = self.ekf.x, self.ekf.P
         if x is None or P is None:
             return
         msg = EkfDebug()
@@ -666,17 +656,8 @@ class UgvEstimator(Node):
         msg.rms_residual_px = float("nan")
         self.reprojection_pub.publish(msg)
 
-    def publish_odom(
-        self, stamp: TimeMsg, x: np.ndarray | None = None, P: np.ndarray | None = None
-    ) -> None:
-        """Publish full 6DoF rover odometry and the map-to-rover transform.
-
-        ``x``, ``P`` are a coast prediction; the default is the filter's own state.
-        """
-        if x is None or P is None:
-            x, P = self.ekf.x, self.ekf.P
-        if x is None or P is None:
-            return
+    def publish_odom(self, stamp: TimeMsg, x: np.ndarray, P: np.ndarray) -> None:
+        """Publish full 6DoF rover odometry and the map-to-rover transform."""
         qx, qy, qz, qw = _euler_xyz_to_quat(float(x[IROLL]), float(x[IPITCH]), float(x[IYAW]))
         od = Odometry()
         od.header.stamp = stamp

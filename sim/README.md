@@ -14,7 +14,7 @@ Run commands from this `sim/` directory.
 | `evadersim validate all` | `smoke`, then `launch`, then `latch`, then `track`, each on a fresh stack |
 | `evadersim validate --no-cache …` | Rebuild the images without the build cache before each procedure |
 | `evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
-| `evadersim play BAG` | Replay that MCAP in a one-off companion container (ROS domain 12). `--replace slot:package/executable` swaps a node. |
+| `evadersim play BAG` | Replay that MCAP in a one-off companion container (ROS domain 12).|
 | `evadersim sweep` | Closed-path track grid. Each run is a new `results/runs/<id>/`. The scan writes `results/replay/runs/<id>.h5` for each closed bag (`--overnight` runs every rover model and world) |
 | `evadersim extract` | Scan `results/runs` again and write a replay file for each closed bag that does not have one yet |
 | `evadersim stop` / `down` | Stop the containers |

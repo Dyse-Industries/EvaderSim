@@ -195,7 +195,10 @@ class OdomRates:
         self._lock = threading.Lock()
 
     def on_odom(self, name: str, msg: Any) -> None:
-        """Cache one vehicle's ENU position, yaw, attitude, and horizontal velocity."""
+        """Cache one vehicle's ENU position, yaw, attitude, and horizontal velocity.
+
+        An odometry twist is in the vehicle's own frame, so it is rotated into ENU.
+        """
         position = msg.pose.pose.position
         orientation = msg.pose.pose.orientation
         linear = msg.twist.twist.linear
@@ -204,9 +207,10 @@ class OdomRates:
             2.0 * (orientation.w * orientation.z + orientation.x * orientation.y),
             1.0 - 2.0 * (orientation.y * orientation.y + orientation.z * orientation.z),
         )
+        velocity = rotation @ np.array([linear.x, linear.y, linear.z], dtype=float)
         with self._lock:
             self.pose[name] = (position.x, position.y, position.z, yaw)
-            self.vel[name] = (linear.x, linear.y)
+            self.vel[name] = (float(velocity[0]), float(velocity[1]))
             self.base_R[name] = rotation
 
     def base_rotation(self, name: str) -> np.ndarray | None:

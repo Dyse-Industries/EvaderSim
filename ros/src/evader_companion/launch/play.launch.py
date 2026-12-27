@@ -1,143 +1,111 @@
 #!/usr/bin/env python
-"""Play one MCAP into the companion's node builders."""
+"""Replay one bag through the live detector and estimator, with the debug views."""
 
-import importlib.util
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchContext, LaunchDescription
-from launch.actions import (
-    DeclareLaunchArgument,
-    EmitEvent,
-    ExecuteProcess,
-    OpaqueFunction,
-    RegisterEventHandler,
-)
-from launch.event_handlers import OnProcessExit
-from launch.events import Shutdown
-
-_spec = importlib.util.spec_from_file_location(
-    "companion_launch", Path(__file__).with_name("companion.launch.py")
-)
-companion = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(companion)
-
-LIFECYCLE = ("beacon_detector",)  # the goal server configures this live
-# Topics a slot publishes. Playback leaves them out so the live node is the only publisher.
-OUTPUTS = {
-    "beacon_detector": ["/uav/beacon/observation"],
-    "ugv_estimator": [
-        "/ugv/odom",
-        "/ugv/track_status",
-        "/ugv/ugv_estimator/reprojection",
-    ],
-}
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction, Shutdown
+from launch_ros.actions import Node
 
 
 def play(context: LaunchContext) -> list:
-    """Live slot nodes, lifecycle bring-up, and the bag player."""
+    """The live nodes and the bag player. The bag supplies everything that is not live."""
     cfg = context.launch_configurations
     share = Path(get_package_share_directory("evader_companion"))
-    yaml_path = share / "config" / "companion.yaml"
-    slots = [s for s in cfg["nodes"].split(",") if s]
-    replace = dict(r.split(":", 1) for r in cfg["replace"].split(",") if r)
-    bad = (set(slots) - set(companion.SLOTS)) | (set(replace) - set(slots))
-    if bad:
-        raise RuntimeError(f"play: unknown or unstarted slots {sorted(bad)}")
-    out: list = []
-    exclude: list = []
-    for slot in slots:
-        params: list = [str(yaml_path)]
-        if cfg["params"]:
-            params.append(cfg["params"])
-        pkg, exe = replace[slot].split("/", 1) if slot in replace else (None, None)
-        out.append(companion.slot_node(slot, params, package=pkg, executable=exe, respawn=False))
-        exclude += OUTPUTS[slot]
-        if slot in LIFECYCLE:
-            node = f"/{companion.SLOTS[slot]['namespace']}/{slot}"
-            out.append(
-                ExecuteProcess(
-                    cmd=[
-                        "bash",
-                        "-c",
-                        f"for i in $(seq 30); do ros2 lifecycle set {node} configure && break;"
-                        f" sleep 1; done && ros2 lifecycle set {node} activate",
-                    ],
-                    output="screen",
-                )
-            )
-    # A live description node serves the models; the bag's parameter events and URDF stay out.
-    out.append(companion.description_node(companion.rover_model(context), respawn=False))
-    exclude += ["/parameter_events", "/ugv/robot_description"]
-    player = ExecuteProcess(
-        cmd=[
-            "ros2",
-            "bag",
-            "play",
-            cfg["bag"],
-            "--clock",
-            "--delay",
-            "5",
-            *(["--exclude-topics", *exclude] if exclude else []),
-        ],
-        output="screen",
-    )
+    params: list = [str(share / "config" / "companion.yaml")]
+    if cfg["params"]:
+        params.append(cfg["params"])
+    params.append({"use_sim_time": True})  # the player publishes /clock
 
-    # Developer views, as in companion.launch.py debug_view. Neither is in the bag: the IR
-    # images are excluded from recording and the /_debug topics are hidden.
-    debug_params: list = [str(yaml_path)]
-    out += [
-        companion.field_node(
+    actions: list = [
+        Node(
+            package="evader_description",
+            executable="description_node",
+            name="description",
+            namespace="ugv",
+            output="screen",
+            parameters=[*params, {"robot": cfg["rover_model"]}],
+        ),
+        Node(
             package="evader_perception",
             executable="bore_debug_view",
             name="bore_debug_view",
             namespace="uav",
-            respawn=False,
-            parameters=debug_params,
+            output="screen",
+            parameters=params,
         ),
-        companion.field_node(
+        Node(
             package="evader_estimation",
             executable="foxglove_debug",
             name="foxglove_debug",
             namespace="companion",
-            respawn=False,
-            parameters=debug_params,
+            output="screen",
+            parameters=params,
         ),
-    ]
-    out += [
-        companion.field_node(
+        Node(
             package="foxglove_bridge",
             executable="foxglove_bridge",
             name="foxglove_bridge",
-            respawn=False,
-            parameters=[str(yaml_path), {"port": 8765, "include_hidden": True}],
-        ),
-        player,
-        RegisterEventHandler(
-            OnProcessExit(
-                target_action=player,
-                on_exit=[EmitEvent(event=Shutdown(reason="bag finished"))],
-            )
+            output="screen",
+            parameters=[*params, {"port": 8765, "include_hidden": True}],
         ),
     ]
-    return out
+    # Recorded copies of what the live nodes publish stay out of playback.
+    exclude = ["/parameter_events", "/ugv/robot_description", "/ugv/description/models"]
+
+    if "beacon_detector" in cfg["nodes"]:
+        actions.append(
+            Node(
+                package="evader_perception",
+                executable="beacon_detector",
+                name="beacon_detector",
+                namespace="uav",
+                output="screen",
+                parameters=[*params, {"autostart": True}],  # no goal server here to activate it
+                remappings=[
+                    ("image_raw", "/uav/bore_ir/image_raw"),
+                    ("camera_info", "/uav/bore_ir/camera_info"),
+                    ("observation", "/uav/beacon/observation"),
+                    ("crop", "/uav/beacon/crop"),
+                ],
+            )
+        )
+        exclude += ["/uav/beacon/observation", "/uav/beacon/crop"]
+
+    if "ugv_estimator" in cfg["nodes"]:
+        actions.append(
+            Node(
+                package="evader_estimation",
+                executable="ugv_estimator",
+                name="ugv_estimator",
+                namespace="ugv",
+                output="screen",
+                parameters=params,
+            )
+        )
+        exclude += ["/ugv/odom", "/ugv/track_status"]
+        exclude += ["/ugv/ugv_estimator/reprojection", "/ugv/ugv_estimator/ekf_debug"]
+
+    player = ["ros2", "bag", "play", cfg["bag"], "--clock", "--delay", "5"]
+    player += ["--exclude-topics", *exclude]
+    actions.append(
+        ExecuteProcess(cmd=player, output="screen", on_exit=Shutdown(reason="bag finished"))
+    )
+    return actions
 
 
 def generate_launch_description() -> LaunchDescription:
-    """Build the replay launch description."""
-    args = {
-        "bag": None,
-        "config": "sim",
-        "nodes": "beacon_detector,ugv_estimator",
-        "replace": "",
-        "params": "",
-        "rover_model": "",
-        "quad_model": "",
-    }
+    """``nodes`` picks what runs live; ``params`` is a YAML overlay on every live node."""
+    both = "beacon_detector,ugv_estimator"
     return LaunchDescription(
         [
-            DeclareLaunchArgument(k) if v is None else DeclareLaunchArgument(k, default_value=v)
-            for k, v in args.items()
+            DeclareLaunchArgument("bag"),
+            DeclareLaunchArgument(
+                "nodes", default_value=both, choices=[both, "beacon_detector", "ugv_estimator"]
+            ),
+            DeclareLaunchArgument("params", default_value=""),
+            DeclareLaunchArgument("rover_model", default_value="evadersim_rover"),
+            OpaqueFunction(function=play),
         ]
-        + [OpaqueFunction(function=play)]
     )
