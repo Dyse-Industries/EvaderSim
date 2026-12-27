@@ -191,7 +191,7 @@ def _cmd_log(_sim_dir: Path, ns: argparse.Namespace) -> None:
 def _cmd_status(sim_dir: Path, ns: argparse.Namespace) -> None:
     from evadersim_py.status import print_status
 
-    print_status(sim_dir, tail=ns.tail)
+    print_status(sim_dir, tail=ns.tail, verbose=ns.verbose, show_all=ns.show_all)
 
 
 def _cmd_validate(sim_dir: Path, ns: argparse.Namespace) -> None:
@@ -791,8 +791,27 @@ def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
     p.add_argument("services", nargs="*", help="Services to follow (default: all).")
     p.set_defaults(func=_cmd_log)
 
-    p = sub.add_parser("status", help="Dump git, Docker, sim run, and replay status.")
-    p.add_argument("--tail", type=int, default=5, help="Max recent runs/replays to show.")
+    p = sub.add_parser(
+        "status", help="Show latest sweep summary (use -v/--verbose for full diagnostics)."
+    )
+    p.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Show Docker, recent runs, sweep log tail, and replay details.",
+    )
+    p.add_argument(
+        "--all",
+        action="store_true",
+        dest="show_all",
+        help="Show all failing cases and entries without truncation.",
+    )
+    p.add_argument(
+        "--tail",
+        type=int,
+        default=None,
+        help="Max items to show in truncated lists (default: 20 failures, 5 in verbose).",
+    )
     p.set_defaults(func=_cmd_status)
 
     p = sub.add_parser("validate", help="Run one validation procedure on a fresh stack.")

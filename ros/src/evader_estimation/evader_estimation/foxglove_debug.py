@@ -29,6 +29,7 @@ is unmeasured, so that odometry carries a zero covariance and draws no ellipse.
 from __future__ import annotations
 
 import math
+from collections import deque
 from collections.abc import Callable
 
 import numpy as np
@@ -209,7 +210,7 @@ class FoxgloveDebug(Node):
         self.create_subscription(
             BeaconObservation, "/uav/beacon/observation", self.on_obs, qos_profile_sensor_data
         )
-        self.pending: tuple[BeaconObservation, int] | None = None
+        self.pending: deque[tuple[BeaconObservation, int]] = deque(maxlen=64)
         self.create_timer(0.05, self.tick)
         self.get_logger().info(f"foxglove_debug: /_debug topics, quad trail from {uav_topic}")
 
@@ -374,18 +375,23 @@ class FoxgloveDebug(Node):
         self.diameter = 2.0 * beacon.led_radius_m
 
     def on_obs(self, obs: BeaconObservation) -> None:
-        """Hold the latest observation until its camera pose arrives."""
+        """Queue the observation until its camera pose arrives in TF."""
         if self.layout is None:
             return
-        self.pending = (obs, self.get_clock().now().nanoseconds + self.wait_ns)
+        self.pending.append((obs, self.get_clock().now().nanoseconds + self.wait_ns))
+        self.tick()
 
     def tick(self) -> None:
-        """Publish the held observation, or drop it after ``tf_wait_s``."""
-        if self.pending is None or self.layout is None:
+        """Publish queued observations whose camera TF has arrived, dropping expired ones."""
+        if not self.pending or self.layout is None:
             return
-        obs, deadline = self.pending
-        if self.publish_beacon(obs) or self.get_clock().now().nanoseconds > deadline:
-            self.pending = None
+        now_ns = self.get_clock().now().nanoseconds
+        while self.pending:
+            obs, deadline = self.pending[0]
+            if self.publish_beacon(obs) or now_ns > deadline:
+                self.pending.popleft()
+                continue
+            break
 
     def publish_beacon(self, obs: BeaconObservation) -> bool:
         """Publish the detector pose for this observation. False when the camera TF is not in yet."""
