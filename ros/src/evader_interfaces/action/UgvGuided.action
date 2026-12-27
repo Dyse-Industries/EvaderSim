@@ -1,0 +1,11 @@
+# Put the UGV into ArduRover GUIDED mode and command a map-frame ENU target pose.
+uint8 authority 0               # GoalAuthority: MISSION=0, AUTONOMY=1, OPERATOR=2
+geometry_msgs/PoseStamped target
+float64 speed_mps 0.0           # 0 uses ArduRover default speed
+float64 timeout_s 0.0           # 0 uses server default
+---
+bool success
+string message
+---
+string phase                    # MODE, ARM, GUIDED
+float64 distance_m

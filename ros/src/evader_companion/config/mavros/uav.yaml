@@ -11,7 +11,8 @@
     # No param plugin: full PARAM_REQUEST_LIST on connect races SITL baro/INS cal and
     # floods "unsolicited param value". Mode-switch labels come from the operator maps.
     # local_position takes its attitude from the imu plugin.
-    plugin_allowlist: [sys_status, sys_time, command, local_position, imu, setpoint_position, setpoint_raw]
+    # global_position exposes gp_origin so the companion can align the UGV EKF3 origin.
+    plugin_allowlist: [sys_status, sys_time, command, local_position, imu, setpoint_position, setpoint_raw, global_position]
 /**/local_position:
   ros__parameters:
     frame_id: map

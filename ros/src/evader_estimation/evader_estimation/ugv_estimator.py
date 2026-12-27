@@ -46,7 +46,7 @@ import rclpy
 from builtin_interfaces.msg import Time as TimeMsg
 from diagnostic_msgs.msg import DiagnosticStatus
 from evader_description.client import Ros2ModelParamClient
-from geometry_msgs.msg import Point, TransformStamped
+from geometry_msgs.msg import Point, PoseWithCovarianceStamped, TransformStamped
 from mavros_msgs.msg import RCOut
 from nav_msgs.msg import Odometry
 from rclpy.duration import Duration
@@ -143,6 +143,8 @@ class UgvEstimator(Node):
         self.declare_parameter("uav_frame", "uav/base_link")
         self.declare_parameter("ugv_frame", "ugv/base_link")
         self.declare_parameter("camera_info_topic", "/uav/bore_ir/camera_info")
+        self.declare_parameter("vision_pose_topic", "/ugv/mavros/vision_pose/pose_cov")
+        self.declare_parameter("publish_tf", False)
         self.declare_parameter(
             "tf_wait_s", 0.2
         )  # sim seconds an observation may wait for the UAV pose
@@ -208,6 +210,8 @@ class UgvEstimator(Node):
         self.nis_accepted_count = 0
         self.last_nis = math.nan
         self._camera_info_topic = p("camera_info_topic")
+        self._vision_pose_topic = str(p("vision_pose_topic"))
+        self._publish_tf = bool(p("publish_tf"))
         self._pair_period_s = 1.0 / p("pair_rate_hz")
         self.record = ModelRecord(self)
         self.record.record("ekf", self.noise)
@@ -250,8 +254,13 @@ class UgvEstimator(Node):
         else:
             self.tf = Buffer(cache_time=Duration(seconds=10.0))
             self.listener = TransformListener(self.tf, self, spin_thread=True)
-        self.tf_broadcaster = TransformBroadcaster(self)
-        self.odom_pub = self.create_publisher(Odometry, "/ugv/odom", 10)
+        self.tf_broadcaster = TransformBroadcaster(self) if self._publish_tf else None
+        self.odom_pub = self.create_publisher(Odometry, "~/odom", 10)
+        self.vision_pose_pub = (
+            self.create_publisher(PoseWithCovarianceStamped, self._vision_pose_topic, 10)
+            if self._vision_pose_topic
+            else None
+        )
         self.status = Ros2TrackStatusPub(self, "/ugv/track_status", frame_id=self.map)
         self.reprojection_pub = self.create_publisher(RoverReprojection, "~/reprojection", 10)
         self.ekf_debug_pub = self.create_publisher(EkfDebug, "~/ekf_debug", 10)
@@ -407,6 +416,23 @@ class UgvEstimator(Node):
         self._step_to(stamp_ns, u)
         return replay
 
+    def _beacon_pose_in_map(
+        self, obs: BeaconObservation, R_mc: np.ndarray, t_mc: np.ndarray
+    ) -> tuple[np.ndarray, float]:
+        """Map one detector pose from the camera frame into ``[x, y, z, roll, pitch, yaw]``."""
+        o = obs.pose.pose
+        t_cr = np.array([o.position.x, o.position.y, o.position.z], dtype=float)
+        R_cr = quat_to_matrix(o.orientation.x, o.orientation.y, o.orientation.z, o.orientation.w)
+        t_map = R_mc @ t_cr
+        pos_w = t_mc + t_map
+        R_wr = R_mc @ R_cr
+        roll_w = float(math.atan2(R_wr[2, 1], R_wr[2, 2]))
+        pitch_w = float(math.asin(max(-1.0, min(1.0, float(-R_wr[2, 0])))))
+        yaw_w = float(math.atan2(R_wr[1, 0], R_wr[0, 0]))
+        return np.array([pos_w[0], pos_w[1], pos_w[2], roll_w, pitch_w, yaw_w], dtype=float), float(
+            -t_map[2]
+        )
+
     def on_frame(self, obs: BeaconObservation, stamp: Time, cam: TransformStamped) -> None:
         """Run one paired beacon frame through the 8-state EKF and publish outputs."""
         if self.cam_model is None:
@@ -423,19 +449,7 @@ class UgvEstimator(Node):
         updated = False
 
         if obs.pose_valid:
-            o = obs.pose.pose
-            t_cr = np.array([o.position.x, o.position.y, o.position.z], dtype=float)
-            R_cr = quat_to_matrix(
-                o.orientation.x, o.orientation.y, o.orientation.z, o.orientation.w
-            )
-            t_map = R_mc @ t_cr
-            self.height = float(-t_map[2])
-            pos_w = t_mc + t_map
-            R_wr = R_mc @ R_cr
-            roll_w = float(math.atan2(R_wr[2, 1], R_wr[2, 2]))
-            pitch_w = float(math.asin(max(-1.0, min(1.0, float(-R_wr[2, 0])))))
-            yaw_w = float(math.atan2(R_wr[1, 0], R_wr[0, 0]))
-            z_pose6 = np.array([pos_w[0], pos_w[1], pos_w[2], roll_w, pitch_w, yaw_w], dtype=float)
+            z_pose6, self.height = self._beacon_pose_in_map(obs, R_mc, t_mc)
 
             head = self.ekf.x
             lost = head is not None and stamp_ns - self.last_fix_ns > self.lost_after_ns
@@ -473,6 +487,8 @@ class UgvEstimator(Node):
                 self._reset(stamp_ns, z_pose6)
                 self.publish_ekf_debug(obs.header.stamp, EkfDebug.KIND_RESET, accepted=True)
                 updated, nis_ok, nis_val = True, True, math.nan
+            if updated:
+                self.publish_vision_pose(obs.header.stamp, z_pose6, self.ekf.noise.R_pose)
             self.publish_reprojection(obs.header, R_mc, t_mc, updated, nis_val, nis_ok)
             for t, u in replay:
                 self._step_to(t, u)
@@ -656,8 +672,27 @@ class UgvEstimator(Node):
         msg.rms_residual_px = float("nan")
         self.reprojection_pub.publish(msg)
 
+    def publish_vision_pose(self, stamp: TimeMsg, z_pose6: np.ndarray, R_pose: np.ndarray) -> None:
+        """Publish one gated, un-faded world-frame vision fix to ArduRover EKF3."""
+        pub = getattr(self, "vision_pose_pub", None)
+        if pub is None:
+            return
+        qx, qy, qz, qw = _euler_xyz_to_quat(float(z_pose6[3]), float(z_pose6[4]), float(z_pose6[5]))
+        msg = PoseWithCovarianceStamped()
+        msg.header.stamp = stamp
+        msg.header.frame_id = self.map
+        msg.pose.pose.position.x = float(z_pose6[0])
+        msg.pose.pose.position.y = float(z_pose6[1])
+        msg.pose.pose.position.z = float(z_pose6[2])
+        msg.pose.pose.orientation.x = qx
+        msg.pose.pose.orientation.y = qy
+        msg.pose.pose.orientation.z = qz
+        msg.pose.pose.orientation.w = qw
+        msg.pose.covariance = np.asarray(R_pose, dtype=float).reshape(-1).tolist()
+        pub.publish(msg)
+
     def publish_odom(self, stamp: TimeMsg, x: np.ndarray, P: np.ndarray) -> None:
-        """Publish full 6DoF rover odometry and the map-to-rover transform."""
+        """Publish full 6DoF rover odometry on ``~/odom`` and optionally the map-to-rover TF."""
         qx, qy, qz, qw = _euler_xyz_to_quat(float(x[IROLL]), float(x[IPITCH]), float(x[IYAW]))
         od = Odometry()
         od.header.stamp = stamp
@@ -677,15 +712,16 @@ class UgvEstimator(Node):
         od.twist.covariance = tc.reshape(-1).tolist()
         self.odom_pub.publish(od)
 
-        tf_msg = TransformStamped()
-        tf_msg.header.stamp = stamp
-        tf_msg.header.frame_id = self.map
-        tf_msg.child_frame_id = self.ugv
-        tf_msg.transform.translation.x = float(x[IX])
-        tf_msg.transform.translation.y = float(x[IY])
-        tf_msg.transform.translation.z = float(x[IZ])
-        tf_msg.transform.rotation = od.pose.pose.orientation
-        self.tf_broadcaster.sendTransform(tf_msg)
+        if self.tf_broadcaster is not None:
+            tf_msg = TransformStamped()
+            tf_msg.header.stamp = stamp
+            tf_msg.header.frame_id = self.map
+            tf_msg.child_frame_id = self.ugv
+            tf_msg.transform.translation.x = float(x[IX])
+            tf_msg.transform.translation.y = float(x[IY])
+            tf_msg.transform.translation.z = float(x[IZ])
+            tf_msg.transform.rotation = od.pose.pose.orientation
+            self.tf_broadcaster.sendTransform(tf_msg)
 
     def publish_status(self) -> None:
         """Publish ACQUIRING / LOCKED / COASTING / LOST and the height above the beacon."""

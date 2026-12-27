@@ -34,12 +34,17 @@
         service_servers: [],
         service_clients: [
           "/uav/goal_server/land",
+          "/uav/goal_server/cancel",
+          "/ugv/goal_server/cancel",
         ],
         action_servers: [],
         action_clients: [
-          "/uav/goal_server/follow_rover",
-          "/uav/goal_server/hover_at",
-          "/ugv/goal_server/drive_trajectory",
+          "/uav/goal_server/guided",
+          "/uav/goal_server/follow",
+          "/uav/goal_server/hover",
+          "/ugv/goal_server/manual",
+          "/ugv/goal_server/guided",
+          "/ugv/goal_server/auto",
         ],
       },
       // Drop stale frames instead of blocking TCP when Wi-Fi or the remote CPU falls behind.

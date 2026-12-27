@@ -1,0 +1,5 @@
+# Cancel the active goal if authority >= active goal's authority.
+uint8 authority 0     # GoalAuthority: MISSION=0, AUTONOMY=1, OPERATOR=2
+---
+bool success
+string message

@@ -47,6 +47,15 @@
     # 0.32 s, plus tf_wait_s 0.2 s.
     history_s: 1.0
 
+# Downstream UGV odometry fusion: selects ArduRover EKF3 (/ugv/mavros/local_position/odom)
+# with companion covariance when fresh and in agreement, else passes /ugv/ugv_estimator/odom.
+# Bring-up gate defaults; not tuned on field or sweep data.
+/ugv/odom_fusion:
+  ros__parameters:
+    rover_stale_s: 0.5
+    max_pos_diff_m: 2.0
+    max_yaw_diff_rad: 0.5
+
 # Quad goal server. battery_low_fraction is a bring-up placeholder (MAVROS 0..1).
 # follow (evader_py.guidance.spectate). kff is 1, so the command at the rover is
 # the rover's velocity. The other gains and the stale limit are bring-up values, not tuned.

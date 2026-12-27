@@ -7,17 +7,24 @@ from evader_py.guidance.goal_core import (
     CommandArm,
     CommandLand,
     CommandMode,
+    DisarmController,
     FinishGoal,
+    GoalAuthority,
     GoalOutcome,
     HoldPoseOnce,
     PublishFlightPhase,
+    ScheduleDisarm,
     SetManagedNodes,
+    StopDrive,
     UavConfig,
     UavGoalCore,
     UavPhase,
     UavSnapshot,
     UgvGoalCore,
+    UgvPhase,
     UgvSnapshot,
+    can_cancel,
+    can_preempt,
 )
 
 CONFIG = UavConfig(
@@ -119,6 +126,104 @@ def test_follow_mode_stays_active_and_returns_to_guided_on_hold() -> None:
     assert HoldPoseOnce() in effects
     assert effects.index(CommandMode("GUIDED")) < effects.index(HoldPoseOnce())
     assert effects[-1] == FinishGoal(GoalOutcome.CANCEL, "canceled")
+
+
+def test_authority_preemption_and_cancel_rules() -> None:
+    """MISSION never preempts; AUTONOMY preempts MISSION/AUTONOMY; OPERATOR preempts all."""
+    assert not can_preempt(GoalAuthority.MISSION, GoalAuthority.MISSION)
+    assert not can_preempt(GoalAuthority.MISSION, GoalAuthority.AUTONOMY)
+    assert can_preempt(GoalAuthority.AUTONOMY, GoalAuthority.MISSION)
+    assert can_preempt(GoalAuthority.AUTONOMY, GoalAuthority.AUTONOMY)
+    assert not can_preempt(GoalAuthority.AUTONOMY, GoalAuthority.OPERATOR)
+    assert can_preempt(GoalAuthority.OPERATOR, GoalAuthority.OPERATOR)
+
+    assert can_cancel(GoalAuthority.MISSION, GoalAuthority.MISSION)
+    assert not can_cancel(GoalAuthority.MISSION, GoalAuthority.AUTONOMY)
+    assert can_cancel(GoalAuthority.AUTONOMY, GoalAuthority.MISSION)
+    assert can_cancel(GoalAuthority.AUTONOMY, GoalAuthority.AUTONOMY)
+    assert not can_cancel(GoalAuthority.AUTONOMY, GoalAuthority.OPERATOR)
+    assert can_cancel(GoalAuthority.OPERATOR, GoalAuthority.OPERATOR)
+
+
+def test_ugv_preemption_hands_off_without_disarm() -> None:
+    """AUTONOMY preempting MISSION skips ScheduleDisarm and hands the slot directly to AUTONOMY."""
+    core = UgvGoalCore(arm_timeout_s=30.0)
+    err, _ = core.on_goal(valid=True, why="", name="UgvManual", authority=GoalAuthority.MISSION)
+    assert err is None
+    core.start(UgvSnapshot(now_s=0.0, connected=True, armed=True, mode="MANUAL"))
+    assert core.phase is UgvPhase.DRIVE
+
+    # Lower/equal MISSION is rejected.
+    err, _ = core.on_goal(valid=True, why="", name="UgvManual", authority=GoalAuthority.MISSION)
+    assert err == "another goal is running"
+
+    # AUTONOMY preempts MISSION.
+    err, _ = core.on_goal(valid=True, why="", name="UgvGuided", authority=GoalAuthority.AUTONOMY)
+    assert err is None
+    assert core.preempt_pending
+
+    effects = core.tick(UgvSnapshot(now_s=1.0, connected=True, armed=True, mode="MANUAL"))
+    assert StopDrive() in effects
+    assert ScheduleDisarm() not in effects
+    assert effects[-1] == FinishGoal(GoalOutcome.PREEMPT, "preempted")
+    # Slot is handed directly to the preempting goal.
+    assert core.busy and core.goal_name == "UgvGuided"
+    assert core.authority is GoalAuthority.AUTONOMY
+    assert not core.preempt_pending
+
+
+def test_uav_preemption_hands_off_without_idle_or_hold() -> None:
+    """OPERATOR preempting AUTONOMY keeps managed nodes active and skips HoldPoseOnce."""
+    core = UavGoalCore(CONFIG)
+    assert (
+        core.on_goal(valid=True, why="", name="UavFollow", authority=GoalAuthority.AUTONOMY) is None
+    )
+    snap = UavSnapshot(now_s=0.0, **FLYING)
+    core.start(snap, 5.0)
+    core.on_managed_up_result(None, snap)
+    assert core.phase is UavPhase.RUN
+
+    assert (
+        core.on_goal(valid=True, why="", name="UavHover", authority=GoalAuthority.OPERATOR) is None
+    )
+    effects = core.tick(UavSnapshot(now_s=1.0, sample=ActionStep(phase="FOLLOW"), **FLYING))
+    assert effects == [DisarmController(), FinishGoal(GoalOutcome.PREEMPT, "preempted")]
+    assert SetManagedNodes(False) not in effects
+    assert HoldPoseOnce() not in effects
+    assert core.busy and core.goal_name == "UavHover" and core.authority is GoalAuthority.OPERATOR
+
+
+def test_cross_client_cancel_respects_authority() -> None:
+    """Cross-client on_cancel requires caller authority >= active authority."""
+    core = UgvGoalCore(arm_timeout_s=30.0)
+    assert core.on_cancel(GoalAuthority.OPERATOR) == (False, "no active goal")
+    core.on_goal(valid=True, why="", name="UgvManual", authority=GoalAuthority.AUTONOMY)
+    core.start(UgvSnapshot(now_s=0.0, connected=True, armed=True, mode="MANUAL"))
+
+    assert core.on_cancel(GoalAuthority.MISSION) == (False, "insufficient authority")
+    assert core.on_cancel(GoalAuthority.OPERATOR) == (True, "cancel requested")
+    effects = core.tick(UgvSnapshot(now_s=1.0, connected=True, armed=True, mode="MANUAL"))
+    assert effects[-1] == FinishGoal(GoalOutcome.CANCEL, "canceled")
+
+
+def test_ugv_mode_transition_and_mode_loss_guard() -> None:
+    """UGV sets target_mode before arming and aborts if the rover leaves target_mode in DRIVE."""
+    core = UgvGoalCore(arm_timeout_s=30.0)
+    core.on_goal(valid=True, why="", name="UgvGuided", authority=GoalAuthority.MISSION)
+    effects = core.start(
+        UgvSnapshot(now_s=0.0, connected=True, armed=False, mode="HOLD"),
+        target_mode="GUIDED",
+    )
+    assert effects[-1] == CommandMode("GUIDED")
+    assert core.tick(UgvSnapshot(now_s=0.5, connected=True, armed=False, mode="GUIDED")) == [
+        CommandArm(True)
+    ]
+    assert core.tick(UgvSnapshot(now_s=1.0, connected=True, armed=True, mode="GUIDED")) == []
+    assert core.phase is UgvPhase.DRIVE and core.goal_phase == "GUIDED"
+
+    # Leaving GUIDED aborts the goal.
+    effects = core.tick(UgvSnapshot(now_s=1.5, connected=True, armed=True, mode="HOLD"))
+    assert effects[-1] == FinishGoal(GoalOutcome.ABORT, "ugv left GUIDED")
 
 
 def test_low_power_in_follow_mode_lands() -> None:

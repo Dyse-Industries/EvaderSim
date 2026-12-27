@@ -14,13 +14,28 @@ import math
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import rclpy
+from geographic_msgs.msg import GeoPointStamped
 from geometry_msgs.msg import PoseStamped, TwistStamped
-from mavros_msgs.msg import ExtendedState, ManualControl, PositionTarget, State
-from mavros_msgs.srv import CommandBool, CommandTOL, MessageInterval, SetMode
+from mavros_msgs.msg import (
+    ExtendedState,
+    ManualControl,
+    PositionTarget,
+    State,
+    Waypoint,
+    WaypointReached,
+)
+from mavros_msgs.srv import (
+    CommandBool,
+    CommandTOL,
+    MessageInterval,
+    SetMode,
+    WaypointClear,
+    WaypointPush,
+)
 from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -43,6 +58,24 @@ MAVLINK_ROUTER_ENDPOINT = "udpin:127.0.0.1:14542"
 _EXTENDED_STATE_RATE_HZ = 2.0
 _UAV_SYSID = 1
 _EARTH_RADIUS_M = 6378137.0
+
+
+def enu_to_wgs84(
+    x_e: float,
+    y_n: float,
+    z_u: float,
+    origin_lat_deg: float,
+    origin_lon_deg: float,
+    origin_alt_m: float,
+) -> tuple[float, float, float]:
+    """Convert local ENU meters relative to an EKF origin into WGS84 ``(lat, lon, alt_amsl)``."""
+    lat = float(origin_lat_deg) + math.degrees(float(y_n) / _EARTH_RADIUS_M)
+    cos_lat = math.cos(math.radians(float(origin_lat_deg)))
+    lon = float(origin_lon_deg) + math.degrees(
+        float(x_e) / (_EARTH_RADIUS_M * max(abs(cos_lat), 1e-6))
+    )
+    alt = float(origin_alt_m) + float(z_u)
+    return lat, lon, alt
 
 
 class _MavlinkRouterFollowLink:
@@ -371,9 +404,11 @@ class VehicleMavrosClient:
 
 
 class UgvMavrosClient(VehicleMavrosClient):
-    """Rover client: arming, MANUAL mode ``manual_control``, and ``SERVO_OUTPUT_RAW`` rate request."""
+    """Rover client: arming, MANUAL ``manual_control``, GUIDED pose, AUTO mission, origin, and rates."""
 
     _MANUAL_RELEASE = 32767.0
+    _FRAME_GLOBAL_RELATIVE_ALT = 3
+    _CMD_NAV_WAYPOINT = 16
 
     def __init__(
         self,
@@ -383,9 +418,11 @@ class UgvMavrosClient(VehicleMavrosClient):
         mode_timeout_s: float,
         *,
         rc_out_rate_hz: float = 20.0,
+        local_pose_rate_hz: float = 20.0,
+        uav_origin_topic: str = "/uav/mavros/global_position/gp_origin",
         callback_group: object | None = None,
     ) -> None:
-        """Add the manual-control publisher and RC output rate client."""
+        """Add manual-control, guided setpoint, mission, EKF origin, and stream rate interfaces."""
         super().__init__(
             node,
             namespace,
@@ -396,15 +433,95 @@ class UgvMavrosClient(VehicleMavrosClient):
         self._rates_set = False
         self._rates_inflight = False
         self._rc_out_rate_hz = float(rc_out_rate_hz)
+        self._local_pose_rate_hz = float(local_pose_rate_hz)
+        self._uav_origin: tuple[float, float, float] | None = None
+        self._ugv_origin: tuple[float, float, float] | None = None
+        self._mission_reached_seq: int | None = None
         self._interval_cli = node.create_client(
             MessageInterval, f"{namespace}/set_message_interval", callback_group=callback_group
         )
         self._manual_pub = node.create_publisher(
             ManualControl, f"{namespace}/manual_control/send", 10
         )
+        self._pose_pub = Ros2PosePub(node, f"{namespace}/setpoint_position/local")
+        self._set_origin_pub = node.create_publisher(
+            GeoPointStamped, f"{namespace}/global_position/set_gp_origin", 10
+        )
+        self._mission_push_cli = node.create_client(
+            WaypointPush, f"{namespace}/mission/push", callback_group=callback_group
+        )
+        self._mission_clear_cli = node.create_client(
+            WaypointClear, f"{namespace}/mission/clear", callback_group=callback_group
+        )
+        node.create_subscription(
+            WaypointReached,
+            f"{namespace}/mission/reached",
+            self._on_mission_reached,
+            10,
+            callback_group=callback_group,
+        )
+        node.create_subscription(
+            GeoPointStamped,
+            uav_origin_topic,
+            self._on_uav_origin,
+            10,
+            callback_group=callback_group,
+        )
+        node.create_subscription(
+            GeoPointStamped,
+            f"{namespace}/global_position/gp_origin",
+            self._on_ugv_origin,
+            10,
+            callback_group=callback_group,
+        )
+
+    def ekf_origin(self) -> tuple[float, float, float] | None:
+        """Active ``(lat_deg, lon_deg, alt_amsl_m)`` EKF origin, preferring the UGV's confirmed one."""
+        with self._lock:
+            return self._ugv_origin if self._ugv_origin is not None else self._uav_origin
+
+    def _publish_origin_if_needed(self) -> None:
+        with self._lock:
+            if not self._connected or self._ugv_origin is not None or self._uav_origin is None:
+                return
+            lat, lon, alt = self._uav_origin
+        msg = GeoPointStamped()
+        msg.header.stamp = self.node.get_clock().now().to_msg()
+        msg.position.latitude = lat
+        msg.position.longitude = lon
+        msg.position.altitude = alt
+        self._set_origin_pub.publish(msg)
+
+    def _on_uav_origin(self, msg: GeoPointStamped) -> None:
+        origin = (
+            float(msg.position.latitude),
+            float(msg.position.longitude),
+            float(msg.position.altitude),
+        )
+        if not all(math.isfinite(v) for v in origin):
+            return
+        with self._lock:
+            self._uav_origin = origin
+        self._publish_origin_if_needed()
+
+    def _on_ugv_origin(self, msg: GeoPointStamped) -> None:
+        origin = (
+            float(msg.position.latitude),
+            float(msg.position.longitude),
+            float(msg.position.altitude),
+        )
+        if not all(math.isfinite(v) for v in origin):
+            return
+        with self._lock:
+            prev = self._ugv_origin
+            self._ugv_origin = origin
+        if prev is None:
+            self.node.get_logger().info(
+                f"{self.namespace} EKF origin confirmed ({origin[0]:.6f}, {origin[1]:.6f})"
+            )
 
     def request_rc_out_rate(self, hz: float) -> bool:
-        """Ask MAVROS for ``SERVO_OUTPUT_RAW`` at ``hz`` so ``/ugv/mavros/rc/out`` tracks turns."""
+        """Ask MAVROS for ``SERVO_OUTPUT_RAW`` and local pose/attitude streams on connect."""
         with self._lock:
             if self._rates_set:
                 return True
@@ -412,17 +529,28 @@ class UgvMavrosClient(VehicleMavrosClient):
                 return False
             self._rates_inflight = True
         try:
-            resp = call_service(
-                self._interval_cli,
-                MessageInterval.Request(message_id=SERVO_OUTPUT_RAW, message_rate=float(hz)),
+            streams = (
+                (SERVO_OUTPUT_RAW, float(hz)),
+                (LOCAL_POSITION_NED, self._local_pose_rate_hz),
+                (ATTITUDE_QUATERNION, self._local_pose_rate_hz),
             )
-            if not (resp and resp.success):
+            ok = True
+            for message_id, rate in streams:
+                resp = call_service(
+                    self._interval_cli,
+                    MessageInterval.Request(message_id=message_id, message_rate=rate),
+                )
+                ok = ok and bool(resp and resp.success)
+            if not ok:
                 return False
             with self._lock:
                 if not self._connected:
                     return False
                 self._rates_set = True
-            self.node.get_logger().info(f"{self.namespace} rc/out stream at {float(hz):g} Hz")
+            self.node.get_logger().info(
+                f"{self.namespace} streams set (rc/out {float(hz):g} Hz, "
+                f"local_pose {self._local_pose_rate_hz:g} Hz)"
+            )
             return True
         finally:
             with self._lock:
@@ -434,6 +562,7 @@ class UgvMavrosClient(VehicleMavrosClient):
             with self._lock:
                 self._rates_set = False
             return
+        self._publish_origin_if_needed()
         if self._rates_set or self._rates_inflight or not self._interval_cli.service_is_ready():
             return
         self.request_rc_out_rate(self._rc_out_rate_hz)
@@ -467,6 +596,60 @@ class UgvMavrosClient(VehicleMavrosClient):
         msg.r = self._MANUAL_RELEASE
         msg.buttons = 0
         self._manual_pub.publish(msg)
+
+    def send_pose(self, target: PoseStamped) -> None:
+        """Publish one local ENU pose setpoint on ``setpoint_position/local`` for GUIDED mode."""
+        self._pose_pub.publish(
+            self.node.get_clock().now().to_msg(),
+            target.pose,
+            frame_id=target.header.frame_id or "map",
+        )
+
+    def push_enu_mission(self, xs: Sequence[float], ys: Sequence[float]) -> bool:
+        """Convert local ENU waypoints to WGS84 relative to EKF origin and upload via ``mission/push``."""
+        if self._refuse_if_down("mission push"):
+            return False
+        origin = self.ekf_origin()
+        if origin is None:
+            self.node.get_logger().warning(
+                f"{self.namespace} EKF origin unknown; cannot convert ENU mission to WGS84"
+            )
+            return False
+        waypoints: list[Waypoint] = []
+        for idx, (x, y) in enumerate(zip(xs, ys, strict=True)):
+            lat, lon, _ = enu_to_wgs84(float(x), float(y), 0.0, *origin)
+            wp = Waypoint()
+            wp.frame = self._FRAME_GLOBAL_RELATIVE_ALT
+            wp.command = self._CMD_NAV_WAYPOINT
+            wp.is_current = idx == 0
+            wp.autocontinue = True
+            wp.x_lat = lat
+            wp.y_long = lon
+            wp.z_alt = 0.0
+            waypoints.append(wp)
+        with self._lock:
+            self._mission_reached_seq = None
+        resp = call_service(
+            self._mission_push_cli,
+            WaypointPush.Request(start_index=0, waypoints=waypoints),
+        )
+        return bool(resp and resp.success)
+
+    def clear_mission(self) -> bool:
+        """Clear the onboard mission via ``mission/clear``."""
+        if not self.is_connected():
+            return False
+        resp = call_service(self._mission_clear_cli, WaypointClear.Request())
+        return bool(resp and resp.success)
+
+    def mission_reached_seq(self) -> int | None:
+        """Latest reached mission waypoint sequence index, or None."""
+        with self._lock:
+            return self._mission_reached_seq
+
+    def _on_mission_reached(self, msg: WaypointReached) -> None:
+        with self._lock:
+            self._mission_reached_seq = int(msg.wp_seq)
 
 
 class UavMavrosClient(VehicleMavrosClient):

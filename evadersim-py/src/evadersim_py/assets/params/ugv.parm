@@ -1,13 +1,14 @@
 # Rover (ArduRover) vehicle configuration: the same settings go on the field flight controller.
-# No GPS and no compass: position and heading come from the drone's overhead view.
+# No GPS and no compass: position and heading come from the drone's overhead vision stream.
 MAV_SYSID 2
 GPS_TYPE 0
 COMPASS_USE 0
 COMPASS_USE2 0
 COMPASS_USE3 0
-EK3_SRC1_POSXY 0
+VISO_TYPE 1
+EK3_SRC1_POSXY 6
 EK3_SRC1_VELXY 0
-EK3_SRC1_YAW 0
+EK3_SRC1_YAW 6
 # The companion link is SERIAL1 (TELEM1): SITL tcp 5762 + 10 x instance, which the sim
 # mavlink-router uses, and the port to wire the field SiK radio to. RC_CHANNELS feeds the
 # estimator's command; Rover's default is 1 Hz. 20 Hz is not a measured need.

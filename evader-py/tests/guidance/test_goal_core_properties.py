@@ -222,6 +222,7 @@ class UgvGoalFailureTest(RuleBasedStateMachine):
         self.now = 0.0
         self.connected = True
         self.armed = False
+        self.mode = "MANUAL"
         self.battery_low = False
         self.disarm_pending = False
         self.cancel = False
@@ -235,6 +236,7 @@ class UgvGoalFailureTest(RuleBasedStateMachine):
             now_s=self.now,
             connected=self.connected,
             armed=self.armed,
+            mode=self.mode,
             battery_low=self.battery_low,
             disarm_pending=self.disarm_pending,
             cancel=self.cancel,
@@ -245,7 +247,9 @@ class UgvGoalFailureTest(RuleBasedStateMachine):
         """Track disarm scheduling and count finished goals."""
         stop = _finished(effects)
         for effect in effects:
-            if isinstance(effect, CommandArm) and self.connected:
+            if isinstance(effect, CommandMode) and self.connected:
+                self.mode = effect.mode
+            elif isinstance(effect, CommandArm) and self.connected:
                 self.armed = effect.arm
             elif isinstance(effect, ScheduleDisarm):
                 self.disarm_pending = True

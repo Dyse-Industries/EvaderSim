@@ -116,7 +116,12 @@ services:
       ROS_DOMAIN_ID: "11"
       FASTDDS_BUILTIN_TRANSPORTS: UDPv4
       GZ_PARTITION: evader
-    command: ["ros2", "launch", "evader_operator", "operator.launch.py"]
+    command: [ "ros2", "launch", "evader_operator", "operator.launch.py" ]
+    healthcheck:
+      test: [ "CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/')" ]
+      interval: 2s
+      timeout: 5s
+      retries: 30
 
   test:
     image: evader:ros

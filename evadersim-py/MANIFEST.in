@@ -1,1 +1,2 @@
 recursive-include src/evadersim_py/assets *
+recursive-include src/evadersim_py/completions *

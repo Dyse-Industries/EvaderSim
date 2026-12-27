@@ -24,4 +24,4 @@ where = ["src"]
 include = ["evadersim_py*"]
 
 [tool.setuptools.package-data]
-evadersim_py = ["assets/**/*"]
+evadersim_py = ["assets/**/*", "completions/*"]

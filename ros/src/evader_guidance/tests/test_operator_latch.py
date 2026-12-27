@@ -28,15 +28,15 @@ FLYING = {"connected": True, "pose_ready": True, "armed": True, "mode": "GUIDED"
 def _driving() -> UgvGoalCore:
     """A rover core playing a segment."""
     core = UgvGoalCore(arm_timeout_s=30.0)
-    core.on_goal(valid=True, why="", name="DriveTrajectory")
-    core.start(UgvSnapshot(now_s=0.0, connected=True, armed=True))
+    core.on_goal(valid=True, why="", name="UgvManual")
+    core.start(UgvSnapshot(now_s=0.0, connected=True, armed=True, mode="MANUAL"))
     return core
 
 
 def _flying() -> UavGoalCore:
     """A quad core running its controller, airborne in GUIDED."""
     core = UavGoalCore(UavConfig(50.0, 300.0, 120.0, 45.0))
-    core.on_goal(valid=True, why="", name="HoverAt")
+    core.on_goal(valid=True, why="", name="UavHover")
     snap = UavSnapshot(now_s=0.0, **FLYING)
     core.start(snap, 5.0)
     core.on_managed_up_result(None, snap)

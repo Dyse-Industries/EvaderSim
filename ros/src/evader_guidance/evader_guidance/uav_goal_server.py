@@ -28,16 +28,22 @@ from rclpy.parameter import Parameter
 from std_srvs.srv import Trigger
 
 from evader_guidance.flight_phase import FlightPhaseReport
-from evader_guidance.goal_server_base import ActionStep, GoalOutcome, finish_action
+from evader_guidance.goal_server_base import (
+    ActionStep,
+    GoalOutcome,
+    finish_action,
+    parse_authority,
+)
 from evader_guidance.goal_server_base import GoalServerBase as _Base
 from evader_guidance.track_watch import TrackWatch
 from evader_guidance.uav_controller import (
     TAKEOFF_CLEARANCE_M,
     FollowController,
+    GuidedController,
     HoverController,
     Ros2UavControllerBase,
 )
-from evader_interfaces.action import FollowRover
+from evader_interfaces.action import UavFollow
 from evader_interfaces.msg import FlightPhase
 from evader_py.guidance.goal_core import (
     BeginControllerRun,
@@ -133,9 +139,14 @@ class UavGoalServer(_Base):
             "now_s": self.now_s,
             "log_phase": self.phases.log,
         }
+        self.guided = GuidedController(self, self.uav, cb, **hooks)
         self.hover = HoverController(self, self.uav, cb, **hooks)
         self.follow = FollowController(self, self.uav, cb, track=self.track, **hooks)
-        self._controllers: tuple[Ros2UavControllerBase, ...] = (self.hover, self.follow)
+        self._controllers: tuple[Ros2UavControllerBase, ...] = (
+            self.guided,
+            self.hover,
+            self.follow,
+        )
         for ctrl in self._controllers:
             ctrl.declare_parameters()
         self._last_goal_height_m = float(self.get_parameter("follow.height_m").value)
@@ -254,9 +265,19 @@ class UavGoalServer(_Base):
 
     def _on_goal(self, ctrl: Ros2UavControllerBase, request: Any) -> GoalResponse:
         why = ctrl.validate(request)
+        try:
+            authority = parse_authority(getattr(request, "authority", 0))
+        except ValueError as exc:
+            why = why or str(exc)
+            authority = parse_authority(0)
         with self._lock:
             invalid = why is not None or self._core.shutting_down
-            error = self._core.on_goal(valid=why is None, why=why or "", name=ctrl.goal_name)
+            error = self._core.on_goal(
+                valid=why is None,
+                why=why or "",
+                name=ctrl.goal_name,
+                authority=authority,
+            )
         if error is None:
             return GoalResponse.ACCEPT
         # Separate lines: rclpy records severity per call site and rejects a change.
@@ -267,11 +288,17 @@ class UavGoalServer(_Base):
         return GoalResponse.REJECT
 
     def _execute(self, ctrl: Ros2UavControllerBase, goal: Any) -> Any:
+        if not self.wait_handoff():
+            self.release()
+            return finish_action(
+                goal, ctrl.action_type.Result(), GoalOutcome.ABORT, "preemption handoff timeout"
+            )
         self._active = ctrl
         climb_m = ctrl.arm(goal.request, default_height_m=self._last_goal_height_m)
         self._last_goal_height_m = ctrl.goal_height_m
         self.phases.reset_log()
         finished = self._run(ctrl, goal, climb_m)
+        self.notify_slot()
         return finish_action(goal, ctrl.action_type.Result(), finished.outcome, finished.reason)
 
     def _run(self, ctrl: Ros2UavControllerBase, goal: Any, climb_m: float) -> FinishGoal:
@@ -280,7 +307,7 @@ class UavGoalServer(_Base):
             snap, config = self._snapshot(goal), self._config()
             with self._lock:
                 self._core.config = config
-                effects = self._core.start(snap, climb_m)
+                effects = self._core.start(snap, climb_m, run_modes=ctrl.run_modes)
             finished = self._apply_effects(effects, goal)
             while finished is None and rclpy.ok():
                 with self._lock:
@@ -326,7 +353,7 @@ class UavGoalServer(_Base):
         fb = (self._active or self.hover).make_feedback(sample)
         lost, state = self.track.snapshot()
         fb.track_lost = lost
-        if isinstance(fb, FollowRover.Feedback):
+        if isinstance(fb, UavFollow.Feedback):
             fb.track_state = state
         goal.publish_feedback(fb)
 

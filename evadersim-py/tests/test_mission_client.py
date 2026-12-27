@@ -1,4 +1,4 @@
-"""Unit tests for ``evadersim_py.ros_flight``."""
+"""Unit tests for ``evadersim_py.mission_client``."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from evadersim_py import ros_flight
-from evadersim_py.ros_flight import (
+from evadersim_py import mission_client
+from evadersim_py.mission_client import (
     LockHold,
     stamp_s,
     wait_clock,
@@ -76,7 +76,7 @@ def test_wait_clock_deadline_is_the_node_clock() -> None:
 
 def test_wait_clock_stops_when_the_node_clock_stalls(monkeypatch: pytest.MonkeyPatch) -> None:
     """A frozen clock ends the wait instead of blocking for the full sim deadline."""
-    monkeypatch.setattr(ros_flight, "CLOCK_START_S", 0.05)
+    monkeypatch.setattr(mission_client, "CLOCK_START_S", 0.05)
     node = _Node(10.0)
     started = time.monotonic()
     assert wait_clock(node, lambda: False, 100.0) is False

@@ -9,10 +9,13 @@ with its ``include_hidden`` parameter on (the companion launch sets it).
 
 Trails (``nav_msgs/Path`` in the map, decimated by distance, republished on a timer):
 
-- ``/_debug/ugv/path_estimate`` from ``/ugv/odom``
+- ``/_debug/ugv/path_estimate`` from ``/ugv/odom`` (final fused output)
+- ``/_debug/ugv/path_companion`` from ``/ugv/ugv_estimator/odom`` (companion RoverEkf)
+- ``/_debug/ugv/path_rover_ekf3`` from ``/ugv/mavros/local_position/odom`` (ArduRover EKF3)
 - ``/_debug/ugv/path_actual`` from ``/sim/ugv/pose`` (sim only; nothing arrives in the field)
 - ``/_debug/uav/path`` from ``/uav/mavros/local_position/odom``, or from ``/sim/uav/pose``
   with ``uav_path_source: sim``
+- ``/_debug/uav/path_actual`` from ``/sim/uav/pose`` (sim only; quad Gazebo truth)
 
 Detector pose: each beacon observation with a pose is placed in the map with the camera
 TF at its frame stamp, and published as ``/_debug/beacon/pose`` (an arrow on the beacon
@@ -138,6 +141,20 @@ class FoxgloveDebug(Node):
         self.create_subscription(
             Odometry, "/ugv/odom", self._on_ugv_odom(ugv_estimate), qos_profile_sensor_data
         )
+        ugv_companion = self._trail("/_debug/ugv/path_companion")
+        self.create_subscription(
+            Odometry,
+            "/ugv/ugv_estimator/odom",
+            self._on_odom(ugv_companion),
+            qos_profile_sensor_data,
+        )
+        ugv_ekf3 = self._trail("/_debug/ugv/path_rover_ekf3")
+        self.create_subscription(
+            Odometry,
+            "/ugv/mavros/local_position/odom",
+            self._on_odom(ugv_ekf3),
+            qos_profile_sensor_data,
+        )
         ugv_actual = self._trail("/_debug/ugv/path_actual")
         self.create_subscription(
             PoseStamped, "/sim/ugv/pose", self._on_pose_stamped(ugv_actual), qos_profile_sensor_data
@@ -146,6 +163,10 @@ class FoxgloveDebug(Node):
         uav = self._trail("/_debug/uav/path")
         on_uav = self._on_odom(uav) if uav_type is Odometry else self._on_pose_stamped(uav)
         self.create_subscription(uav_type, uav_topic, on_uav, qos_profile_sensor_data)
+        uav_actual = self._trail("/_debug/uav/path_actual")
+        self.create_subscription(
+            PoseStamped, "/sim/uav/pose", self._on_pose_stamped(uav_actual), qos_profile_sensor_data
+        )
         self.create_timer(float(self.get_parameter("publish_period_s").value), self.publish_trails)
 
         self.ugv_odom_pub = self.create_publisher(Odometry, "/_debug/ugv/odom", 10)

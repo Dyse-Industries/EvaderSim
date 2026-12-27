@@ -8,16 +8,22 @@ The other Python package, [`evader-py`](../../evader-py/README.md) (`evader_py`)
 # On the host:
 evadersim validate smoke|launch|latch|track
 evadersim sweep
+# Install tab completion for your shell:
+evadersim completion install bash
+# Or:
+evadersim completion install zsh
 # Inside the test container:
 python3 -m evadersim_py.scenario_runner
 ```
+
+For Zsh, add `fpath=(~/.zfunc $fpath)` before `compinit` in `~/.zshrc`. Bash completion requires `bash-completion` to be loaded. Set `EVADERSIM_SIM_DIR` to the repository's `sim/` directory if the CLI cannot locate it automatically.
 
 | Module | Role |
 | :--- | :--- |
 | `cli.py` | `evadersim` command |
 | `scenario_orchestrator.py` | Host: build the sweep, prepare run directories, start and stop compose, hand one scenario to the runner, extract |
 | `scenario_runner.py` | Container: one `scenario.json` in, goals out in timestamp order, `run.json` out |
-| `ros_flight.py` | Runner's goal client and vehicle-state monitor |
+| `mission_client.py` | Runner's goal client and vehicle-state monitor |
 | `mock_operator.py` | `path_length_m` and `rover_state` from `truth.jsonl`. The runner does not send rover RC |
 | `extract.py` | Bag to HDF5 replay store (`evader_py.replay`) |
 | `status.py` | Run status report |

@@ -709,9 +709,9 @@ def _mission(node: Any) -> Any:
     """Goal-server client, or none when the process has no ROS node."""
     if node is None:
         return None
-    from .mission_link import MissionLink
+    from .operator_client import OperatorClient
 
-    return MissionLink(node)
+    return OperatorClient(node)
 
 
 def attach_ros(node: Any, console: OperatorConsole) -> None:

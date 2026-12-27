@@ -162,7 +162,7 @@ class LockHold:
             }
 
 
-class Flight:
+class MissionClient:
     """Goal clients, ``FollowRover`` feedback, and the quad goal server's ``/diagnostics`` phase."""
 
     def __init__(self, node: Any) -> None:
@@ -174,7 +174,15 @@ class Flight:
         from rclpy.action import ActionClient
         from std_srvs.srv import Trigger
 
-        from evader_interfaces.action import DriveTrajectory, FollowRover, HoverAt
+        from evader_interfaces.action import (
+            UavFollow,
+            UavGuided,
+            UavHover,
+            UgvAuto,
+            UgvGuided,
+            UgvManual,
+        )
+        from evader_interfaces.srv import CancelGoal
 
         self.node = node
         self.connected = False
@@ -188,9 +196,13 @@ class Flight:
         self.goal_status: int | None = None
         self.lock = LockHold()
         self._GoalStatus = GoalStatus
-        self._FollowRover = FollowRover
-        self._HoverAt = HoverAt
-        self._DriveTrajectory = DriveTrajectory
+        self._FollowRover = UavFollow
+        self._HoverAt = UavHover
+        self._UavGuided = UavGuided
+        self._DriveTrajectory = UgvManual
+        self._UgvGuided = UgvGuided
+        self._UgvAuto = UgvAuto
+        self._CancelGoal = CancelGoal
         self._PoseStamped = PoseStamped
         self.uav_pose: Any = None
         self._goal_handle: Any = None
@@ -198,9 +210,9 @@ class Flight:
         self._drive_handle: Any = None
         self.drive_done = False
         self.drive_status: int | None = None
-        self._drive_client = ActionClient(
-            node, DriveTrajectory, "/ugv/goal_server/drive_trajectory"
-        )
+        self._drive_client = ActionClient(node, UgvManual, "/ugv/goal_server/manual")
+        self._ugv_guided_client = ActionClient(node, UgvGuided, "/ugv/goal_server/guided")
+        self._ugv_auto_client = ActionClient(node, UgvAuto, "/ugv/goal_server/auto")
         from rclpy.qos import (
             DurabilityPolicy,
             HistoryPolicy,
@@ -222,9 +234,12 @@ class Flight:
             for name in ("uav", "ugv")
         }
 
-        self._client = ActionClient(node, FollowRover, "/uav/goal_server/follow_rover")
-        self._hover_client = ActionClient(node, HoverAt, "/uav/goal_server/hover_at")
+        self._client = ActionClient(node, UavFollow, "/uav/goal_server/follow")
+        self._hover_client = ActionClient(node, UavHover, "/uav/goal_server/hover")
+        self._uav_guided_client = ActionClient(node, UavGuided, "/uav/goal_server/guided")
         self._land_client = node.create_client(Trigger, "/uav/goal_server/land")
+        self._uav_cancel_client = node.create_client(CancelGoal, "/uav/goal_server/cancel")
+        self._ugv_cancel_client = node.create_client(CancelGoal, "/ugv/goal_server/cancel")
         self._Trigger = Trigger
         node.create_subscription(State, "/uav/mavros/state", self._on_uav_state, 10)
         node.create_subscription(
@@ -329,17 +344,17 @@ class Flight:
         x: Sequence[float],
         y: Sequence[float],
         v: Sequence[float],
-        initial_course_rad: float,
+        initial_course_rad: float = 0.0,
         timeout_s: float = 30.0,
     ) -> bool:
-        """Send ``DriveTrajectory``. The goal server arms the rover."""
+        """Send ``UgvManual`` waypoints. The goal server puts ArduRover in MANUAL and arms."""
+        _ = initial_course_rad
         if not self._drive_client.wait_for_server(timeout_sec=timeout_s):
             return False
         goal = self._DriveTrajectory.Goal()
         goal.x = [float(value) for value in x]
         goal.y = [float(value) for value in y]
         goal.v = [float(value) for value in v]
-        goal.initial_course_rad = float(initial_course_rad)
         self.drive_done = False
         self.drive_status = None
         fut = self._drive_client.send_goal_async(goal)
@@ -394,14 +409,21 @@ class Flight:
         return wait_clock(self.node, lambda: not self.armed, timeout_s)
 
     def wait_servers(self, timeout_s: float) -> bool:
-        """Quad FCU connected and FollowRover, HoverAt, DriveTrajectory servers up."""
-        clients = (self._client, self._hover_client, self._drive_client)
+        """Quad FCU connected and UAV/UGV AP-mode action servers up."""
+        clients = (
+            self._client,
+            self._hover_client,
+            self._uav_guided_client,
+            self._drive_client,
+            self._ugv_guided_client,
+            self._ugv_auto_client,
+        )
         return wait_clock(self.node, lambda: self.connected, timeout_s) and all(
             c.wait_for_server(timeout_sec=timeout_s) for c in clients
         )
 
 
-def arm_start(flight: Flight, timeout_s: float = 120.0) -> bool:
+def arm_start(flight: MissionClient, timeout_s: float = 120.0) -> bool:
     """Wait until ``FollowRover`` feedback reports a phase that follows arming."""
     return wait_clock(flight.node, lambda: flight.follow_phase in FOLLOW_ARMED_PHASES, timeout_s)
 

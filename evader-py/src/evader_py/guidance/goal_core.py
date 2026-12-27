@@ -1,16 +1,49 @@
 """Goal-server state machines with no ROS dependency.
 
-A core holds the single goal slot, the operator latch and the goal phase. The
-caller passes a snapshot of the vehicle under its lock and applies the returned
-effects after releasing it. A blocking command (managed-node activation,
-takeoff, LAND) parks the core until the caller feeds its result back.
+A core holds the single goal slot, the operator latch, authority/preemption
+state, and the goal phase. The caller passes a snapshot of the vehicle under
+its lock and applies the returned effects after releasing it. A blocking command
+(managed-node activation, takeoff, LAND) parks the core until the caller feeds
+its result back.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, IntEnum
+
+
+class GoalAuthority(IntEnum):
+    """Authority tier for goal preemption and cross-client cancellation."""
+
+    MISSION = 0
+    AUTONOMY = 1
+    OPERATOR = 2
+
+
+def parse_authority(value: int | GoalAuthority) -> GoalAuthority:
+    """Validate and convert an integer or ``GoalAuthority`` to ``GoalAuthority``."""
+    try:
+        return GoalAuthority(int(value))
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"invalid goal authority {value!r}") from exc
+
+
+def can_preempt(incoming: GoalAuthority, active: GoalAuthority) -> bool:
+    """True when ``incoming`` may preempt an active goal at ``active`` authority.
+
+    ``AUTONOMY`` preempts ``MISSION`` and ``AUTONOMY``; ``OPERATOR`` preempts all.
+    ``MISSION`` never preempts an active goal.
+    """
+    if incoming is GoalAuthority.MISSION:
+        return False
+    return incoming >= active
+
+
+def can_cancel(caller: GoalAuthority, active: GoalAuthority) -> bool:
+    """True when ``caller`` may cancel an active goal at ``active`` authority."""
+    return caller >= active
 
 
 class GoalOutcome(Enum):
@@ -39,16 +72,30 @@ class ActionStep:
     distance_m: float = math.nan
 
 
-def admission_error(*, latch: bool, busy: bool, valid: bool, why: str) -> str | None:
-    """Rejection reason, or None when the goal may claim the single slot.
+def admission_error(
+    *,
+    latch: bool,
+    busy: bool,
+    valid: bool,
+    why: str,
+    authority: GoalAuthority = GoalAuthority.MISSION,
+    active_authority: GoalAuthority | None = None,
+    preempt_pending: bool = False,
+) -> str | None:
+    """Rejection reason, or None when the goal may claim or preempt the single slot.
 
-    The operator latch, a running goal, and a failed validation are checked in
+    The operator latch, slot/authority conflicts, and validation are checked in
     that order.
     """
     if latch:
         return "operator latch"
     if busy:
-        return "another goal is running"
+        if preempt_pending:
+            return "preemption already in progress"
+        if active_authority is None or not can_preempt(authority, active_authority):
+            if active_authority is not None and authority < active_authority:
+                return "higher authority goal is running"
+            return "another goal is running"
     if not valid:
         return why or "invalid"
     return None
@@ -57,13 +104,19 @@ def admission_error(*, latch: bool, busy: bool, valid: bool, why: str) -> str | 
 AUTONOMOUS_MODES = frozenset({"GUIDED", "FOLLOW"})
 
 
-def land_on_exit(reason: str, armed: bool, mode: str) -> bool:
-    """Land for a low-power request while armed in an autonomous mode (GUIDED or FOLLOW).
+def land_on_exit(
+    reason: str,
+    armed: bool,
+    mode: str,
+    *,
+    run_modes: frozenset[str] = AUTONOMOUS_MODES,
+) -> bool:
+    """Land for a low-power request while armed in an autonomous mode.
 
     A finished or canceled goal leaves an airborne quad hovering. Arrival at the
     hover point is not a land condition.
     """
-    if not armed or mode not in AUTONOMOUS_MODES:
+    if not armed or mode not in run_modes:
         return False
     return reason == "low power"
 
@@ -208,26 +261,66 @@ Effect = (
 
 
 class _Slot:
-    """One goal slot, the operator latch and a pending low-power request."""
+    """One goal slot with authority-based preemption, operator latch, cancel, and low power."""
 
     def __init__(self) -> None:
         self.busy = False
         self.latch = False
         self.low_power_requested = False
+        self.preempt_requested = False
+        self.cancel_requested = False
+        self.authority: GoalAuthority | None = None
         self._name = ""
+        self._pending: tuple[str, GoalAuthority] | None = None
 
     @property
     def goal_name(self) -> str:
         """The active goal's name, or ``idle`` when the slot is free."""
         return self._name if self.busy else "idle"
 
-    def admit(self, *, valid: bool, why: str, name: str) -> str | None:
-        """Claim the slot, or return why the goal is rejected."""
-        error = admission_error(latch=self.latch, busy=self.busy, valid=valid, why=why)
-        if error is None:
+    @property
+    def preempt_pending(self) -> bool:
+        """True while an accepted preempting goal is waiting for the active goal to exit."""
+        return self._pending is not None
+
+    def admit(
+        self,
+        *,
+        valid: bool,
+        why: str,
+        name: str,
+        authority: GoalAuthority = GoalAuthority.MISSION,
+    ) -> str | None:
+        """Claim or schedule preemption of the slot, or return why the goal is rejected."""
+        error = admission_error(
+            latch=self.latch,
+            busy=self.busy,
+            valid=valid,
+            why=why,
+            authority=authority,
+            active_authority=self.authority,
+            preempt_pending=self._pending is not None,
+        )
+        if error is not None:
+            return error
+        if self.busy:
+            self.preempt_requested = True
+            self._pending = (name, authority)
+        else:
             self.busy = True
             self._name = name
-        return error
+            self.authority = authority
+        return None
+
+    def on_cancel(self, authority: GoalAuthority) -> tuple[bool, str]:
+        """Request cancellation of the active goal if ``authority`` outranks or matches it."""
+        if not self.busy:
+            return False, "no active goal"
+        target = self._pending[1] if self._pending is not None else self.authority
+        if target is not None and not can_cancel(authority, target):
+            return False, "insufficient authority"
+        self.cancel_requested = True
+        return True, "cancel requested"
 
     def request_low_power(self) -> bool:
         """Ask the running goal to stop for low power. False when the slot is free."""
@@ -237,10 +330,18 @@ class _Slot:
         return True
 
     def release(self) -> None:
-        """Free the slot."""
-        self.busy = False
-        self._name = ""
+        """Free the slot, or hand it directly to a pending preempting goal."""
         self.low_power_requested = False
+        self.preempt_requested = False
+        self.cancel_requested = False
+        if self._pending is not None:
+            self._name, self.authority = self._pending
+            self._pending = None
+            self.busy = True
+        else:
+            self.busy = False
+            self._name = ""
+            self.authority = None
 
     def _set_latch(self, held: bool) -> list[Effect] | None:
         """Log line for a latch change, or None when it did not change."""
@@ -249,17 +350,23 @@ class _Slot:
         self.latch = held
         return [Log("info", "operator latch asserted" if held else "operator latch cleared")]
 
-    def _guard(self, cancel: bool, lost: str | None) -> GoalStopReason | None:
-        """Stop checks in priority order: latch, cancel, low power, vehicle lost."""
+    def _guard(self, cancel: bool, lost: str | None) -> tuple[GoalStopReason | None, bool]:
+        """Stop checks in priority order: latch, preempt, cancel, low power, vehicle lost.
+
+        Returns ``(stop_reason, handoff)`` where ``handoff`` is True only for a
+        same-vehicle goal preemption.
+        """
         if self.latch:
-            return GoalStopReason(GoalOutcome.PREEMPT, "operator latch")
-        if cancel:
-            return GoalStopReason(GoalOutcome.CANCEL, "canceled")
+            return GoalStopReason(GoalOutcome.PREEMPT, "operator latch"), False
+        if self.preempt_requested:
+            return GoalStopReason(GoalOutcome.PREEMPT, "preempted"), True
+        if cancel or self.cancel_requested:
+            return GoalStopReason(GoalOutcome.CANCEL, "canceled"), False
         if self.low_power_requested:
-            return GoalStopReason(GoalOutcome.ABORT, "low power")
+            return GoalStopReason(GoalOutcome.ABORT, "low power"), False
         if lost:
-            return GoalStopReason(GoalOutcome.ABORT, lost)
-        return None
+            return GoalStopReason(GoalOutcome.ABORT, lost), False
+        return None, False
 
 
 # Rover.
@@ -280,6 +387,7 @@ class UgvSnapshot:
     now_s: float
     connected: bool = False
     armed: bool = False
+    mode: str = "MANUAL"
     battery_low: bool = False
     disarm_pending: bool = False
     cancel: bool = False
@@ -287,7 +395,7 @@ class UgvSnapshot:
 
 
 class UgvGoalCore(_Slot):
-    """Arm, then drive until the playback is done. Teardown neutrals and disarms later."""
+    """Enter target mode, arm, and run until done. Teardown neutrals and disarms later."""
 
     ARM_RETRY_S = 0.5
 
@@ -297,21 +405,32 @@ class UgvGoalCore(_Slot):
         self.arm_timeout_s = arm_timeout_s
         self.link = link
         self.phase = UgvPhase.IDLE
+        self._target_mode = "MANUAL"
         self._deadline = 0.0
         self._next_arm = -math.inf
 
     @property
     def goal_phase(self) -> str:
-        """DRIVE while a segment is playing, otherwise idle."""
-        return "DRIVE" if self.phase is UgvPhase.DRIVE else "idle"
+        """Target AP mode (or DRIVE) while active, otherwise idle."""
+        if self.phase is UgvPhase.DRIVE:
+            return self._target_mode or "DRIVE"
+        return "idle"
 
-    def on_goal(self, *, valid: bool, why: str, name: str) -> tuple[str | None, list[Effect]]:
+    def on_goal(
+        self,
+        *,
+        valid: bool,
+        why: str,
+        name: str,
+        authority: GoalAuthority = GoalAuthority.MISSION,
+    ) -> tuple[str | None, list[Effect]]:
         """Admission. An accept drops a post-goal disarm."""
-        error = self.admit(valid=valid, why=why, name=name)
+        error = self.admit(valid=valid, why=why, name=name, authority=authority)
         return error, [] if error else [CancelDisarm()]
 
-    def start(self, snap: UgvSnapshot) -> list[Effect]:
-        """Begin the accepted goal: refuse a down link, otherwise wait to arm."""
+    def start(self, snap: UgvSnapshot, *, target_mode: str = "MANUAL") -> list[Effect]:
+        """Begin the accepted goal: refuse a down link, otherwise set mode and arm."""
+        self._target_mode = target_mode
         effects: list[Effect] = [CancelDisarm()]
         if not snap.connected:
             effects.append(Log("warning", f"{self.link} disconnected; arm refused"))
@@ -325,22 +444,28 @@ class UgvGoalCore(_Slot):
         """Stop guards, then the phase's own check."""
         if self.phase is UgvPhase.IDLE:
             return []
-        lost = "ugv disarmed" if self.phase is UgvPhase.DRIVE and not snap.armed else None
-        stop = self._guard(snap.cancel, lost)
+        lost: str | None = None
+        if self.phase is UgvPhase.DRIVE:
+            if not snap.armed:
+                lost = "ugv disarmed"
+            elif self._target_mode and snap.mode != self._target_mode:
+                lost = f"ugv left {self._target_mode}"
+        stop, handoff = self._guard(snap.cancel, lost)
         if stop is not None:
-            return self._teardown(stop)
+            return self._teardown(stop, handoff=handoff)
         if self.phase is UgvPhase.DRIVE:
             if snap.drive_done:
                 return self._teardown(GoalStopReason(GoalOutcome.SUCCESS, "complete"))
             return []
-        if snap.armed:
+        mode_ok = not self._target_mode or snap.mode == self._target_mode
+        if snap.armed and mode_ok:
             self.phase = UgvPhase.DRIVE
             return []
         if snap.now_s > self._deadline or not snap.connected:
             return self._teardown(GoalStopReason(GoalOutcome.ABORT, "ugv arm failed"))
         if snap.now_s >= self._next_arm:
             self._next_arm = snap.now_s + self.ARM_RETRY_S
-            return [CommandArm(True)]
+            return [CommandMode(self._target_mode) if not mode_ok else CommandArm(True)]
         return []
 
     def force_abort(self, reason: str, snap: UgvSnapshot) -> list[Effect]:
@@ -386,14 +511,12 @@ class UgvGoalCore(_Slot):
             return [CommandArm(True)]
         return []
 
-    def _teardown(self, stop: GoalStopReason) -> list[Effect]:
+    def _teardown(self, stop: GoalStopReason, *, handoff: bool = False) -> list[Effect]:
         self.phase = UgvPhase.IDLE
-        effects: list[Effect] = [
-            StopDrive(),
-            ClearDriveDebug(),
-            CancelDisarm() if self.latch else ScheduleDisarm(),
-            FinishGoal(stop.outcome, stop.reason),
-        ]
+        effects: list[Effect] = [StopDrive(), ClearDriveDebug()]
+        if not handoff:
+            effects.append(CancelDisarm() if self.latch else ScheduleDisarm())
+        effects.append(FinishGoal(stop.outcome, stop.reason))
         self.release()
         return effects
 
@@ -472,19 +595,27 @@ class UavGoalCore(_Slot):
         self.shutting_down = False
         self.land_ok: bool | None = None
         self._climb_m = 0.0
+        self._run_modes: frozenset[str] = AUTONOMOUS_MODES
         self._deadline = 0.0
         self._timeout_s = 0.0
         self._next_cmd = 0.0
         self._awaiting = False
         self._stop: GoalStopReason | None = None
 
-    def on_goal(self, *, valid: bool, why: str, name: str) -> str | None:
+    def on_goal(
+        self,
+        *,
+        valid: bool,
+        why: str,
+        name: str,
+        authority: GoalAuthority = GoalAuthority.MISSION,
+    ) -> str | None:
         """Admission. Shutdown and a landing refuse every goal."""
         if self.shutting_down:
             valid, why = False, "shutting down"
         elif self.phase is UavPhase.LANDING:
             valid, why = False, "landing"
-        return self.admit(valid=valid, why=why, name=name)
+        return self.admit(valid=valid, why=why, name=name, authority=authority)
 
     def begin_shutdown(self) -> bool:
         """Refuse new goals from now on. False when shutdown already began."""
@@ -493,10 +624,17 @@ class UavGoalCore(_Slot):
         self.shutting_down = True
         return True
 
-    def start(self, snap: UavSnapshot, climb_m: float) -> list[Effect]:
+    def start(
+        self,
+        snap: UavSnapshot,
+        climb_m: float,
+        *,
+        run_modes: frozenset[str] = AUTONOMOUS_MODES,
+    ) -> list[Effect]:
         """Begin the accepted goal at CONNECT."""
         self.airborne = False
         self._climb_m = climb_m
+        self._run_modes = run_modes
         return self._enter(UavPhase.CONNECT, snap, self.config.phase_timeout_s) + self.tick(snap)
 
     def tick(self, snap: UavSnapshot) -> list[Effect]:
@@ -505,14 +643,15 @@ class UavGoalCore(_Slot):
             return []
         if self.phase is UavPhase.LANDING:
             return self._tick_landing(snap)
+        in_run_mode = snap.armed and snap.mode in self._run_modes
         lost = (
-            "quad left GUIDED/FOLLOW or disarmed"
-            if self.airborne and not snap.autonomous_armed
+            f"quad left {'/'.join(sorted(self._run_modes))} or disarmed"
+            if self.airborne and not in_run_mode
             else None
         )
-        stop = self._guard(snap.cancel, lost)
+        stop, handoff = self._guard(snap.cancel, lost)
         if stop is not None:
-            return self._teardown(stop, snap)
+            return self._teardown(stop, snap, handoff=handoff)
         if self.phase is UavPhase.RUN:
             if snap.sample is None:
                 return []
@@ -647,13 +786,15 @@ class UavGoalCore(_Slot):
             return [CommandArm(True)]
         return []
 
-    def _teardown(self, stop: GoalStopReason, snap: UavSnapshot) -> list[Effect]:
-        land = land_on_exit(stop.reason, snap.armed, snap.mode)
+    def _teardown(
+        self, stop: GoalStopReason, snap: UavSnapshot, *, handoff: bool = False
+    ) -> list[Effect]:
+        if handoff:
+            return [DisarmController(), *self._finish(stop)]
+        land = land_on_exit(stop.reason, snap.armed, snap.mode, run_modes=self._run_modes)
+        in_run_mode = snap.armed and snap.mode in self._run_modes
         hold = (
-            not land
-            and stop.outcome is not GoalOutcome.PREEMPT
-            and self.airborne
-            and snap.autonomous_armed
+            not land and stop.outcome is not GoalOutcome.PREEMPT and self.airborne and in_run_mode
         )
         effects: list[Effect] = []
         if hold:

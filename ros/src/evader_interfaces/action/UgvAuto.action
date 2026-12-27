@@ -1,0 +1,13 @@
+# Upload map-frame ENU waypoints to ArduRover and run them in ArduRover AUTO mode.
+uint8 authority 0               # GoalAuthority: MISSION=0, AUTONOMY=1, OPERATOR=2
+float64[] x
+float64[] y
+float64[] v
+---
+bool success
+string message
+---
+string phase                    # UPLOAD, MODE, ARM, AUTO
+uint16 current_seq
+uint16 total_waypoints
+float64 distance_m

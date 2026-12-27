@@ -1,0 +1,16 @@
+# Put the UAV into ArduCopter FOLLOW mode (mode 23) and stream rover FOLLOW_TARGET updates.
+# height_m and coast_height_m: 0 (BUILTIN) uses the server's configured follow.* parameter.
+float64 BUILTIN = 0.0
+
+uint8 authority 0               # GoalAuthority: MISSION=0, AUTONOMY=1, OPERATOR=2
+float64 duration_s 0.0          # seconds on the ROS clock to follow after takeoff; 0 follows until canceled
+float64 height_m 0.0            # follow height above map origin (m); 0 uses server follow.height_m
+float64 coast_height_m 0.0      # coast height above map origin (m); 0 uses server follow.coast_height_m
+---
+bool success
+string message                  # phase reached and why it stopped
+---
+string phase                    # CONNECT, ARM, TAKEOFF, FOLLOW, HOLD, LAND
+float64 distance_m              # horizontal distance from the UAV to the rover
+bool track_lost
+uint8 track_state               # TrackStatus.state: ACQUIRING, LOCKED, COASTING, LOST

@@ -14,7 +14,7 @@ evadersim build
 
 That builds every image ([list](compose.md)). The first build takes a while because it compiles ArduPilot.
 
-A node or `evader-py` edit needs no rebuild: the next start of that process imports it. A new file, entry point, or message needs `evadersim build companion`.
+A node or `evader-py` edit needs no rebuild: the next start of that process imports it. A new file, entry point, or message needs `evadersim build`.
 
 ## 2. Start the containers
 

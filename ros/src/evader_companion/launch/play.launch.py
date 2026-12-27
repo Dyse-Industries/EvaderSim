@@ -74,17 +74,27 @@ def play(context: LaunchContext) -> list:
         exclude += ["/uav/beacon/observation", "/uav/beacon/crop"]
 
     if "ugv_estimator" in cfg["nodes"]:
-        actions.append(
-            Node(
-                package="evader_estimation",
-                executable="ugv_estimator",
-                name="ugv_estimator",
-                namespace="ugv",
-                output="screen",
-                parameters=params,
-            )
+        actions.extend(
+            [
+                Node(
+                    package="evader_estimation",
+                    executable="ugv_estimator",
+                    name="ugv_estimator",
+                    namespace="ugv",
+                    output="screen",
+                    parameters=params,
+                ),
+                Node(
+                    package="evader_estimation",
+                    executable="ugv_odom_fusion",
+                    name="odom_fusion",
+                    namespace="ugv",
+                    output="screen",
+                    parameters=params,
+                ),
+            ]
         )
-        exclude += ["/ugv/odom", "/ugv/track_status"]
+        exclude += ["/ugv/odom", "/ugv/ugv_estimator/odom", "/ugv/track_status"]
         exclude += ["/ugv/ugv_estimator/reprojection", "/ugv/ugv_estimator/ekf_debug"]
 
     player = ["ros2", "bag", "play", cfg["bag"], "--clock", "--delay", "5"]

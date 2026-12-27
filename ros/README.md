@@ -37,7 +37,7 @@ docker buildx build --platform linux/amd64,linux/arm64 -f docker/Dockerfile --ta
 
 ## Development loop
 
-The sim mounts `src/` at `/ws/src` over the `--symlink-install` workspace, so a node edit is what the next start of that process runs. A new file, a new entry point, or a message change needs `evadersim build companion`.
+The sim mounts `src/` at `/ws/src` over the `--symlink-install` workspace, so a node edit is what the next start of that process runs. A new file, a new entry point, or a message change needs `evadersim build`.
 
 ## Editor
 

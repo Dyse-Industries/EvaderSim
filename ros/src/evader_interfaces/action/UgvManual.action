@@ -1,0 +1,15 @@
+# Put the UGV into ArduRover MANUAL mode and track map-frame ENU waypoints via iLQR MANUAL_CONTROL.
+# x, y, v have equal length; v is the target speed on the segment ending at that waypoint.
+uint8 authority 0               # GoalAuthority: MISSION=0, AUTONOMY=1, OPERATOR=2
+float64[] x
+float64[] y
+float64[] v
+---
+bool success
+string message
+---
+uint32 index
+float64 course_rad
+float64 speed_mps
+float64 steer
+float64 throttle

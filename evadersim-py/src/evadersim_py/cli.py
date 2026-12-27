@@ -10,7 +10,9 @@ import re
 import shutil
 import subprocess
 import sys
+import webbrowser
 from collections.abc import Sequence
+from importlib.resources import files
 from pathlib import Path
 
 from evader_py.goals import SWEEP_SHAPES, SWEEP_SIZES, SWEEP_SPEEDS, GoalBuilder
@@ -158,6 +160,8 @@ def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Sce
 
 def _cmd_build(sim_dir: Path, ns: argparse.Namespace) -> None:
     services = [] if list(ns.services) == ["all"] else list(ns.services)
+    if services:
+        services.insert(0, "--no-cache")
     _exec(["docker", "compose", "-p", "sim", *_compose_profile_args(sim_dir), "build", *services])
 
 
@@ -171,6 +175,9 @@ def _cmd_sim(sim_dir: Path, ns: argparse.Namespace) -> None:
     else:
         profile = "operator"
     subprocess.run([*compose, "--profile", profile, "up", "-d", *ns.compose_args], check=True)
+    ready = subprocess.run([*compose, "--profile", profile, "up", "-d", "--wait", "operator"])
+    if ready.returncode == 0:
+        webbrowser.open("http://localhost:8090/")
     _exec([*compose, "logs", "-f"])
 
 
@@ -296,12 +303,36 @@ def _find_bag(sim_dir: Path, raw: str) -> Path:
                 _err(f"  {m.parts[-3]}  {ended:%Y-%m-%d %H:%M}")
             if "EVADERSIM_COMPLETION" not in os.environ:
                 shell = "zsh" if os.environ.get("SHELL", "").endswith("zsh") else "bash"
-                _err(f"tab completion: source {sim_dir.parent}/evadersim-py/evadersim.{shell}")
+                _err(f"tab completion: evadersim completion install {shell}")
             raise SystemExit(2)
     if not found:
         _err(f"no finished bag for {raw!r}" if raw else "no finished bag in sim/results/runs")
         raise SystemExit(2)
     return max(found, key=lambda m: m.stat().st_mtime).parent
+
+
+def _install_completion(shell: str) -> None:
+    filename = f"evadersim.{shell}"
+    source = files("evadersim_py").joinpath("completions", filename)
+    if shell == "bash":
+        user_dir = os.environ.get("BASH_COMPLETION_USER_DIR")
+        data_home = Path(os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local/share"))
+        root = Path(user_dir) if user_dir else data_home / "bash-completion"
+        destination = root / "completions" / "evadersim"
+    else:
+        destination = Path.home() / ".zfunc" / "_evadersim"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    sys.stdout.write(f"installed {shell} completion: {destination}\n")
+    if shell == "zsh":
+        sys.stdout.write("Add 'fpath=(~/.zfunc $fpath)' before compinit in ~/.zshrc.\n")
+
+
+def _completion_runs(sim_dir: Path) -> None:
+    metadata = (sim_dir / "results" / "runs").glob("*/*/metadata.yaml")
+    runs = sorted(metadata, key=lambda path: path.stat().st_mtime, reverse=True)
+    for path in runs:
+        sys.stdout.write(f"{path.parts[-3]}\n")
 
 
 def _cmd_play(sim_dir: Path, ns: argparse.Namespace) -> None:
@@ -704,7 +735,7 @@ def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p = sub.add_parser("build", help="Build compose images.")
+    p = sub.add_parser("build", help="Build compose images; naming a service skips the cache.")
     if build_services:
         p.add_argument(
             "services",
@@ -802,6 +833,12 @@ def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
 
     p = sub.add_parser("stop", aliases=["down"], help="Stop the stack.")
     p.set_defaults(func=_cmd_stop)
+
+    p = sub.add_parser("completion", help="Install shell tab completion.")
+    completion = p.add_subparsers(dest="completion_action", required=True)
+    completion.add_parser("runs", help=argparse.SUPPRESS)
+    install = completion.add_parser("install", help="Install shell completion for this user.")
+    install.add_argument("shell", choices=("bash", "zsh"))
     return parser
 
 
@@ -814,6 +851,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         if sim_dir is not None:
             build_services = _compose_services(sim_dir)
     ns = build_parser(build_services=build_services).parse_args(args)
+    if ns.command == "completion":
+        if ns.completion_action == "install":
+            _install_completion(ns.shell)
+        else:
+            _completion_runs(_resolve_sim_dir())
+        return
     sim_dir = _resolve_sim_dir()
     os.chdir(sim_dir)
     os.environ.setdefault("USERNAME", getpass.getuser())

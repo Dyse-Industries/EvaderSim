@@ -22,7 +22,7 @@ from rclpy.parameter import Parameter
 
 from evader_guidance.goal_server_base import ActionStep
 from evader_guidance.track_watch import TrackWatch
-from evader_interfaces.action import FollowRover, HoverAt
+from evader_interfaces.action import UavFollow, UavGuided, UavHover
 from evader_interfaces.msg import FlightPhase
 from evader_py.guidance.spectate import FollowGains, SpectatorController
 from evader_ros.mavros import UavMavrosClient
@@ -52,6 +52,7 @@ class Ros2UavControllerBase(ABC):
     action_name: str
     goal_name: str
     run_phase: str
+    run_modes: frozenset[str] = frozenset({"GUIDED"})
 
     def __init__(
         self,
@@ -133,13 +134,106 @@ class Ros2UavControllerBase(ABC):
         self._running = False
 
 
-class HoverController(Ros2UavControllerBase):
-    """``HoverAt`` controller: fly to a target pose and hold for ``hold_s``."""
+class GuidedController(Ros2UavControllerBase):
+    """``UavGuided`` controller: ArduCopter GUIDED pose or velocity setpoints."""
 
-    action_type = HoverAt
-    action_name = "~/hover_at"
-    goal_name = "HoverAt"
+    action_type = UavGuided
+    action_name = "~/guided"
+    goal_name = "UavGuided"
+    run_phase = "GUIDED"
+    run_modes = frozenset({"GUIDED"})
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize guided command state."""
+        super().__init__(*args, **kwargs)
+        self._command_type = int(UavGuided.Goal.COMMAND_POSE)
+        self._target: PoseStamped | None = None
+        self._vx = 0.0
+        self._vy = 0.0
+        self._yaw_rate = 0.0
+        self._duration_s = 0.0
+
+    def validate(self, request: UavGuided.Goal) -> str | None:
+        """Require valid command_type, finite altitude/velocity, and non-negative duration."""
+        cmd_type = int(request.command_type)
+        if cmd_type not in (
+            int(UavGuided.Goal.COMMAND_POSE),
+            int(UavGuided.Goal.COMMAND_VELOCITY),
+        ):
+            return f"unknown guided command_type {cmd_type}"
+        z = float(request.target.pose.position.z)
+        dur = float(request.duration_s)
+        if not math.isfinite(z) or z < 0.0:
+            return "guided height must be finite and non-negative"
+        if not math.isfinite(dur) or dur < 0.0:
+            return "duration_s must be finite and non-negative"
+        if cmd_type == int(UavGuided.Goal.COMMAND_VELOCITY):
+            for label, val in (
+                ("vx", float(request.velocity.linear.x)),
+                ("vy", float(request.velocity.linear.y)),
+                ("yaw_rate", float(request.velocity.angular.z)),
+            ):
+                if not math.isfinite(val):
+                    return f"guided {label} must be finite"
+        return None
+
+    def arm(self, request: UavGuided.Goal, *, default_height_m: float) -> float:
+        """Resolve builtin altitude/XY/yaw and return climb height."""
+        self._command_type = int(request.command_type)
+        self._duration_s = float(request.duration_s)
+        target = request.target
+        pose = self._uav.pose()
+        if getattr(request, "current_xy", False) and pose is not None:
+            target.pose.position.x = pose.pose.position.x
+            target.pose.position.y = pose.pose.position.y
+        if float(target.pose.position.z) == 0.0:
+            target.pose.position.z = float(default_height_m)
+        quat = target.pose.orientation
+        if quat.x == quat.y == quat.z == quat.w == 0.0 and pose is not None:
+            target.pose.orientation = pose.pose.orientation
+        self._target = target
+        self._vx = float(request.velocity.linear.x)
+        self._vy = float(request.velocity.linear.y)
+        self._yaw_rate = float(request.velocity.angular.z)
+        self._goal_height_m = float(target.pose.position.z)
+        return self._goal_height_m
+
+    def step(self, goal: Any) -> ActionStep:
+        """Stream one GUIDED pose or velocity setpoint and check duration_s."""
+        if self._command_type == int(UavGuided.Goal.COMMAND_VELOCITY):
+            self._set_phase(FlightPhase.VELOCITY, phase="GUIDED")
+            self._uav.send_vel_alt(self._vx, self._vy, self._goal_height_m, self._yaw_rate)
+            dist = math.nan
+        else:
+            self._set_phase(FlightPhase.POSE, phase="GUIDED", target=self._target)
+            if self._target is not None:
+                self._uav.send_pose(self._target)
+            dist = self.distance_m()
+        elapsed = self._now_s() - self._phase_t0
+        done = (
+            self._duration_s > 0.0 and elapsed >= self._duration_s and not goal.is_cancel_requested
+        )
+        return ActionStep(done=done, phase="GUIDED", distance_m=dist)
+
+    def distance_m(self) -> float:
+        """3D distance to target pose (NaN in velocity mode)."""
+        if self._command_type == int(UavGuided.Goal.COMMAND_VELOCITY):
+            return math.nan
+        pose, target = self._uav.pose(), self._target
+        if pose is None or target is None:
+            return math.nan
+        a, b = pose.pose.position, target.pose.position
+        return math.dist((a.x, a.y, a.z), (b.x, b.y, b.z))
+
+
+class HoverController(Ros2UavControllerBase):
+    """``UavHover`` controller: fly to a target pose in GUIDED and hold for ``hold_s``."""
+
+    action_type = UavHover
+    action_name = "~/hover"
+    goal_name = "UavHover"
     run_phase = "GOTO"
+    run_modes = frozenset({"GUIDED"})
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize hover target state."""
@@ -152,7 +246,7 @@ class HoverController(Ros2UavControllerBase):
         """Declare hover arrival radius."""
         self._node.declare_parameter("arrive_radius_m", 0.5)
 
-    def validate(self, request: HoverAt.Goal) -> str | None:
+    def validate(self, request: UavHover.Goal) -> str | None:
         """Require finite non-negative height (0 = builtin) and hold duration."""
         z = float(request.target.pose.position.z)
         hold = float(request.hold_s)
@@ -162,7 +256,7 @@ class HoverController(Ros2UavControllerBase):
             return "hold_s must be finite and non-negative"
         return None
 
-    def arm(self, request: HoverAt.Goal, *, default_height_m: float) -> float:
+    def arm(self, request: UavHover.Goal, *, default_height_m: float) -> float:
         """Resolve builtin XY, altitude, and yaw, then return climb height."""
         target = request.target
         pose = self._uav.pose()
@@ -213,12 +307,13 @@ class HoverController(Ros2UavControllerBase):
 
 
 class FollowController(Ros2UavControllerBase):
-    """``FollowRover`` controller: run ``SpectatorController`` and send velocity + altitude."""
+    """``UavFollow`` controller: enter ArduCopter FOLLOW (mode 23) and stream FOLLOW_TARGET."""
 
-    action_type = FollowRover
-    action_name = "~/follow_rover"
-    goal_name = "FollowRover"
+    action_type = UavFollow
+    action_name = "~/follow"
+    goal_name = "UavFollow"
     run_phase = "FOLLOW"
+    run_modes = frozenset({"GUIDED", "FOLLOW"})
 
     def __init__(self, *args: Any, track: TrackWatch, **kwargs: Any) -> None:
         """Subscribe to ``/ugv/odom`` and initialize follow state."""
@@ -296,7 +391,7 @@ class FollowController(Ros2UavControllerBase):
             self._max_cmd_rate_hz = max_rate
         return SetParametersResult(successful=True)
 
-    def validate(self, request: FollowRover.Goal) -> str | None:
+    def validate(self, request: UavFollow.Goal) -> str | None:
         """Require finite non-negative duration and optional altitude overrides."""
         dur = float(request.duration_s)
         height_m = float(getattr(request, "height_m", 0.0))
@@ -309,7 +404,7 @@ class FollowController(Ros2UavControllerBase):
             return "follow coast_height_m must be finite and non-negative"
         return None
 
-    def arm(self, request: FollowRover.Goal, *, default_height_m: float) -> float:
+    def arm(self, request: UavFollow.Goal, *, default_height_m: float) -> float:
         """Apply per-goal altitude overrides and return the follow takeoff altitude."""
         _ = default_height_m
         self._duration_s = float(request.duration_s)

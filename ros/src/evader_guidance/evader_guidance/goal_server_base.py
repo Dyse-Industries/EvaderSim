@@ -23,15 +23,18 @@ from rclpy.parameter import Parameter
 from std_msgs.msg import Bool
 from std_srvs.srv import Trigger
 
+from evader_interfaces.srv import CancelGoal
 from evader_py.guidance.goal_core import (
     ActionStep,
     Effect,
     FinishGoal,
+    GoalAuthority,
     GoalOutcome,
     GoalStopReason,
     UavGoalCore,
     UgvGoalCore,
     admission_error,
+    parse_authority,
 )
 from evader_ros.diagnostics import DiagnosticsPublisher
 from evader_ros.mavros import BatteryMonitor, battery_is_low
@@ -39,11 +42,13 @@ from evader_ros.qos import LATCHED
 
 __all__ = [
     "ActionStep",
+    "GoalAuthority",
     "GoalOutcome",
     "GoalServerBase",
     "GoalStopReason",
     "admission_error",
     "finish_action",
+    "parse_authority",
 ]
 
 
@@ -85,6 +90,7 @@ class GoalServerBase(Node):
         """
         super().__init__(node_name, **node_kwargs)
         self._lock = threading.Lock()
+        self._slot_cv = threading.Condition(self._lock)
         self.callback_group = ReentrantCallbackGroup()
         # Entities that omit a group join this one, so they are not stuck behind
         # the execute callback on the node's mutually exclusive default.
@@ -107,6 +113,9 @@ class GoalServerBase(Node):
         )
         self.create_service(
             Trigger, "~/low_power", self._on_low_power, callback_group=self.callback_group
+        )
+        self.create_service(
+            CancelGoal, "~/cancel", self._on_cancel_service, callback_group=self.callback_group
         )
         self._diagnostics = DiagnosticsPublisher(self)
         self._health_timer = self.create_timer(
@@ -150,6 +159,7 @@ class GoalServerBase(Node):
             "connected": self.vehicle_connected(),
             "goal_status": self.goal_name(),
             "goal_phase": self.goal_phase(),
+            "authority": self.goal_authority(),
             "latch": self.operator_latch(),
         }
         if self.battery_low():
@@ -185,10 +195,30 @@ class GoalServerBase(Node):
         with self._lock:
             return self._core.goal_name
 
-    def release(self) -> None:
-        """Free the slot."""
+    def goal_authority(self) -> str:
+        """The active goal's authority name, or ``none`` when idle."""
         with self._lock:
+            auth = self._core.authority
+            return auth.name if auth is not None else "none"
+
+    def release(self) -> None:
+        """Free the slot (or hand it to a pending preempting goal) and wake waiters."""
+        with self._slot_cv:
             self._core.release()
+            self._slot_cv.notify_all()
+
+    def notify_slot(self) -> None:
+        """Wake any preempting execute thread waiting for slot handoff."""
+        with self._slot_cv:
+            self._slot_cv.notify_all()
+
+    def wait_handoff(self, timeout_s: float = 10.0) -> bool:
+        """Wait until a preempted goal finishes releasing the slot."""
+        with self._slot_cv:
+            return self._slot_cv.wait_for(
+                lambda: not self._core.preempt_pending or not rclpy.ok(),
+                timeout=timeout_s,
+            )
 
     def request_low_power(self) -> bool:
         """Ask the running goal to stop for low power. False when the slot is free."""
@@ -244,6 +274,20 @@ class GoalServerBase(Node):
         with self._lock:
             res.success, res.message, effects = self._core.on_low_power(snap)
         self._apply_effects(effects)
+        return res
+
+    def _on_cancel_service(
+        self, req: CancelGoal.Request, res: CancelGoal.Response
+    ) -> CancelGoal.Response:
+        """Cancel the active goal if ``req.authority`` outranks or matches it."""
+        try:
+            authority = parse_authority(req.authority)
+        except ValueError as exc:
+            res.success = False
+            res.message = str(exc)
+            return res
+        with self._lock:
+            res.success, res.message = self._core.on_cancel(authority)
         return res
 
     def _on_latch(self, msg: Bool) -> None:

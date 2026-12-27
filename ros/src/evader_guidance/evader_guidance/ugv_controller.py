@@ -3,19 +3,30 @@
 from __future__ import annotations
 
 import math
+from abc import ABC, abstractmethod
 from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 from evader_description.client import Ros2ModelParamClient
-from geometry_msgs.msg import Point
+from geometry_msgs.msg import Point, PoseStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from std_msgs.msg import ColorRGBA
 from visualization_msgs.msg import Marker, MarkerArray
 
+from evader_guidance.goal_server_base import ActionStep
+from evader_interfaces.action import UgvAuto, UgvGuided, UgvManual
 from evader_interfaces.msg import TrackStatus
-from evader_py.guidance.ilqr import PlanStepCommand, PlanTracker
+from evader_py.guidance.ilqr import (
+    IlqrConfig,
+    PlanStepCommand,
+    PlanTracker,
+    RoverPlanner,
+    TrajectoryPlan,
+)
 from evader_py.vehicles.rover import IV, IX, IY, IYAW, NX, RoverParams
+from evader_ros.mavros import UgvMavrosClient
 from evader_ros.msg_io import yaw_of
 
 _DEBUG_TOPIC = "/_debug/ugv/playback"
@@ -201,3 +212,296 @@ class Ros2UgvController:
         markers.append(arrow)
 
         self._debug_pub.publish(MarkerArray(markers=markers))
+
+
+class Ros2UgvControllerBase(ABC):
+    """Thin AP-mode adapter for ``UgvGoalServer``."""
+
+    action_type: type[Any]
+    action_name: str
+    goal_name: str
+    target_mode: str
+
+    def __init__(
+        self,
+        ugv: UgvMavrosClient,
+        inputs: RoverInputs,
+        debug: Ros2UgvController,
+        *,
+        now_s: Callable[[], float],
+        step_period_s: Callable[[], float],
+    ) -> None:
+        """Bind MAVROS client, rover inputs, debug publisher, and clock hooks."""
+        self._ugv = ugv
+        self._inputs = inputs
+        self._debug = debug
+        self._now_s = now_s
+        self._step_period_s = step_period_s
+
+    @abstractmethod
+    def validate(self, request: Any) -> str | None:
+        """Validate goal options at admission. Return an error string or None."""
+
+    @abstractmethod
+    def prepare(self, request: Any) -> str | None:
+        """Prepare mode state (plan / upload) when execution begins. Return error or None."""
+
+    @abstractmethod
+    def step(self) -> ActionStep:
+        """Run one control/monitoring tick and return ``ActionStep(done, phase)``."""
+
+    @abstractmethod
+    def publish_feedback(self, goal: Any) -> None:
+        """Publish typed action feedback for the active goal."""
+
+    @abstractmethod
+    def disarm(self) -> None:
+        """Clear per-goal state on teardown."""
+
+
+class UgvManualController(Ros2UgvControllerBase):
+    """ArduRover ``MANUAL`` mode driven by closed-loop iLQR via ``MANUAL_CONTROL``."""
+
+    action_type = UgvManual
+    action_name = "~/manual"
+    goal_name = "UgvManual"
+    target_mode = "MANUAL"
+
+    def __init__(
+        self,
+        *args: Any,
+        planner: RoverPlanner,
+        get_config: Callable[[], IlqrConfig],
+        **kwargs: Any,
+    ) -> None:
+        """Hold the shared iLQR planner and dynamic config accessor."""
+        super().__init__(*args, **kwargs)
+        self._planner = planner
+        self._get_config = get_config
+        self._pending_plan: TrajectoryPlan | None = None
+        self._tracker: PlanTracker | None = None
+        self._last_cmd: PlanStepCommand | None = None
+        self._last_step_s: float | None = None
+
+    def _plan(self, req: UgvManual.Goal) -> TrajectoryPlan | str:
+        x0 = self._inputs.initial_state()
+        if x0 is None:
+            return "no rover pose: /ugv/odom not received"
+        try:
+            return self._planner.plan_waypoints(x0, req.x, req.y, req.v)
+        except ValueError as exc:
+            return str(exc)
+
+    def validate(self, request: UgvManual.Goal) -> str | None:
+        """Check rover inputs and build a feasible iLQR trajectory."""
+        why = self._inputs.not_ready()
+        if why is not None:
+            return why
+        plan = self._plan(request)
+        if isinstance(plan, str):
+            return plan
+        self._pending_plan = plan
+        return None
+
+    def prepare(self, request: UgvManual.Goal) -> str | None:
+        """Create the ``PlanTracker`` from the validated or freshly planned trajectory."""
+        plan, self._pending_plan = self._pending_plan, None
+        if plan is None:
+            built = self._plan(request)
+            if isinstance(built, str):
+                return built
+            plan = built
+        self._tracker = PlanTracker(plan, config=self._get_config())
+        self._last_cmd = None
+        self._last_step_s = None
+        return None
+
+    def update_config(self, cfg: IlqrConfig) -> None:
+        """Apply updated iLQR config to the active tracker if running."""
+        if self._tracker is not None:
+            self._tracker.update_config(cfg)
+
+    def step(self) -> ActionStep:
+        """Step the iLQR tracker and publish ``MANUAL_CONTROL``."""
+        if self._tracker is None:
+            return ActionStep(done=True, phase="MANUAL")
+        now_s = self._now_s()
+        dt_s = (
+            self._step_period_s()
+            if self._last_step_s is None
+            else max(0.0, now_s - self._last_step_s)
+        )
+        self._last_step_s = now_s
+        pose = self._inputs.pose
+        if self._inputs.track_locked and pose is not None:
+            odom_stamp = self._inputs.odom_stamp_s
+            odom_age_s = 0.0 if odom_stamp is None else max(0.0, min(0.5, now_s - odom_stamp))
+            lead_s = odom_age_s + self._step_period_s()
+            cfg = self._get_config()
+            allow_replan = (
+                self._inputs.pos_std_m <= cfg.replan_max_pos_std_m
+                and self._inputs.yaw_std_rad <= cfg.replan_max_yaw_std_rad
+            )
+            self._last_cmd = self._tracker.step(
+                *pose,
+                self._inputs.speed,
+                dt_s=dt_s,
+                lead_s=lead_s,
+                allow_replan=allow_replan,
+            )
+        else:
+            self._last_cmd = self._tracker.step_open_loop(dt_s)
+        if self._last_cmd is None:
+            self._debug.clear_debug()
+            return ActionStep(done=True, phase="MANUAL")
+        self._ugv.send_manual_control(self._last_cmd.steer, self._last_cmd.throttle)
+        if pose is not None:
+            self._debug.publish_debug(self._tracker, *pose, self._last_cmd)
+        return ActionStep(done=False, phase="MANUAL")
+
+    def publish_feedback(self, goal: Any) -> None:
+        """Publish ``UgvManual.Feedback`` from the latest tracker command."""
+        cmd = self._last_cmd
+        if cmd is None:
+            return
+        goal.publish_feedback(
+            UgvManual.Feedback(
+                index=cmd.index,
+                course_rad=cmd.course_rad,
+                speed_mps=cmd.vx_mps,
+                steer=cmd.steer,
+                throttle=cmd.throttle,
+            )
+        )
+
+    def disarm(self) -> None:
+        """Drop tracker state on teardown."""
+        self._tracker = None
+        self._last_cmd = None
+        self._last_step_s = None
+
+
+class UgvGuidedController(Ros2UgvControllerBase):
+    """ArduRover ``GUIDED`` mode forwarding a local ENU target pose via MAVROS."""
+
+    action_type = UgvGuided
+    action_name = "~/guided"
+    goal_name = "UgvGuided"
+    target_mode = "GUIDED"
+
+    def __init__(self, *args: Any, arrival_radius_m: Callable[[], float], **kwargs: Any) -> None:
+        """Initialize guided target state."""
+        super().__init__(*args, **kwargs)
+        self._arrival_radius_m = arrival_radius_m
+        self._target: PoseStamped | None = None
+        self._timeout_s = 0.0
+        self._start_s = 0.0
+
+    def validate(self, request: UgvGuided.Goal) -> str | None:
+        """Require finite target XY and non-negative speed/timeout."""
+        p = request.target.pose.position
+        if not (math.isfinite(float(p.x)) and math.isfinite(float(p.y))):
+            return "guided target x and y must be finite"
+        if not math.isfinite(float(request.speed_mps)) or float(request.speed_mps) < 0.0:
+            return "speed_mps must be finite and non-negative"
+        if not math.isfinite(float(request.timeout_s)) or float(request.timeout_s) < 0.0:
+            return "timeout_s must be finite and non-negative"
+        return None
+
+    def prepare(self, request: UgvGuided.Goal) -> str | None:
+        """Store target pose and deadline."""
+        self._target = request.target
+        self._timeout_s = float(request.timeout_s)
+        self._start_s = self._now_s()
+        return None
+
+    def _distance_m(self) -> float:
+        pose, target = self._inputs.pose, self._target
+        if pose is None or target is None:
+            return math.nan
+        return math.hypot(target.pose.position.x - pose[0], target.pose.position.y - pose[1])
+
+    def step(self) -> ActionStep:
+        """Send GUIDED pose setpoint and check arrival or timeout."""
+        if self._target is None:
+            return ActionStep(done=True, phase="GUIDED")
+        self._ugv.send_pose(self._target)
+        dist = self._distance_m()
+        arrived = math.isfinite(dist) and dist <= self._arrival_radius_m()
+        timed_out = self._timeout_s > 0.0 and (self._now_s() - self._start_s) >= self._timeout_s
+        return ActionStep(done=arrived or timed_out, phase="GUIDED", distance_m=dist)
+
+    def publish_feedback(self, goal: Any) -> None:
+        """Publish ``UgvGuided.Feedback``."""
+        goal.publish_feedback(UgvGuided.Feedback(phase="GUIDED", distance_m=self._distance_m()))
+
+    def disarm(self) -> None:
+        """Clear target on teardown."""
+        self._target = None
+
+
+class UgvAutoController(Ros2UgvControllerBase):
+    """ArduRover ``AUTO`` mode uploading local ENU waypoints via MAVROS ``mission/push``."""
+
+    action_type = UgvAuto
+    action_name = "~/auto"
+    goal_name = "UgvAuto"
+    target_mode = "AUTO"
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize AUTO mission tracking state."""
+        super().__init__(*args, **kwargs)
+        self._xs: list[float] = []
+        self._ys: list[float] = []
+
+    def validate(self, request: UgvAuto.Goal) -> str | None:
+        """Require non-empty equal-length finite waypoint arrays."""
+        n = len(request.x)
+        if n == 0 or len(request.y) != n or (len(request.v) not in (0, n)):
+            return "auto waypoints x, y (and optional v) must be non-empty and equal length"
+        if not all(math.isfinite(float(v)) for v in (*request.x, *request.y, *request.v)):
+            return "auto waypoints must be finite"
+        return None
+
+    def prepare(self, request: UgvAuto.Goal) -> str | None:
+        """Upload waypoints to ArduRover before entering AUTO mode."""
+        self._xs = [float(v) for v in request.x]
+        self._ys = [float(v) for v in request.y]
+        if not self._ugv.push_enu_mission(self._xs, self._ys):
+            return "ugv mission push failed"
+        return None
+
+    def _current_seq(self) -> int:
+        reached = self._ugv.mission_reached_seq()
+        if reached is None:
+            return 0
+        return min(reached + 1, len(self._xs))
+
+    def _distance_m(self) -> float:
+        pose = self._inputs.pose
+        if pose is None or not self._xs:
+            return math.nan
+        idx = min(self._current_seq(), len(self._xs) - 1)
+        return math.hypot(self._xs[idx] - pose[0], self._ys[idx] - pose[1])
+
+    def step(self) -> ActionStep:
+        """Check whether ArduRover reported reaching the final waypoint."""
+        reached = self._ugv.mission_reached_seq()
+        done = bool(self._xs) and reached is not None and reached >= len(self._xs) - 1
+        return ActionStep(done=done, phase="AUTO", distance_m=self._distance_m())
+
+    def publish_feedback(self, goal: Any) -> None:
+        """Publish ``UgvAuto.Feedback``."""
+        goal.publish_feedback(
+            UgvAuto.Feedback(
+                phase="AUTO",
+                current_seq=self._current_seq(),
+                total_waypoints=len(self._xs),
+                distance_m=self._distance_m(),
+            )
+        )
+
+    def disarm(self) -> None:
+        """Clear local waypoint list on teardown."""
+        self._xs = []
+        self._ys = []

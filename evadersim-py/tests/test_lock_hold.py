@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from evadersim_py.ros_flight import LockHold
+from evadersim_py.mission_client import LockHold
 
 TRACK_LOCKED, TRACK_COASTING, TRACK_LOST = 1, 2, 3
 

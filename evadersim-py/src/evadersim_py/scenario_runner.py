@@ -14,11 +14,9 @@ from typing import Any
 
 from evader_py.goals import enu_drive
 from evader_py.scenario import Scenario
-from evadersim_py.mock_operator import path_length_m
-from evadersim_py.paths import require_run_directory
-from evadersim_py.ros_flight import (
+from evadersim_py.mission_client import (
     GOAL_WAIT_S,
-    Flight,
+    MissionClient,
     arm_start,
     clock_is_running,
     clock_s,
@@ -27,6 +25,8 @@ from evadersim_py.ros_flight import (
     wait_clock,
     wait_companion_health,
 )
+from evadersim_py.mock_operator import path_length_m
+from evadersim_py.paths import require_run_directory
 from evadersim_py.scenario_orchestrator import run_status_code
 
 log = logging.getLogger(__name__)
@@ -108,7 +108,7 @@ def _wait_until(node: Any, origin_s: float, timestamp_s: float) -> bool:
     return wait_clock(node, lambda: clock_s(node) >= target, remain)
 
 
-def _finish_follow(node: Any, flight: Flight, run: dict[str, Any], *, ok: bool) -> None:
+def _finish_follow(node: Any, flight: MissionClient, run: dict[str, Any], *, ok: bool) -> None:
     """Cancel the follow goal and record the lock. ``ok`` is the goal loop's result."""
     run["follow_start_sim"] = getattr(flight, "follow_entered_sim_s", None)
     flight.lock.freeze()
@@ -122,7 +122,7 @@ def _finish_follow(node: Any, flight: Flight, run: dict[str, Any], *, ok: bool) 
         run["stage"] = "done"
 
 
-def _ensure_landed(flight: Flight, run: dict[str, Any]) -> None:
+def _ensure_landed(flight: MissionClient, run: dict[str, Any]) -> None:
     """Land the quad if armed and record ``disarmed`` for the scenario verdict."""
     disarmed = flight.land_uav() if flight.armed else True
     run["disarmed"] = disarmed
@@ -144,7 +144,7 @@ def _run_goals(scenario: Scenario, tru: str, run: dict[str, Any]) -> None:
 
     rclpy.init()
     node = create_sim_node("scenario_runner")
-    flight = Flight(node)
+    flight = MissionClient(node)
     executor = MultiThreadedExecutor()
     executor.add_node(node)
     threading.Thread(target=executor.spin, daemon=True).start()
@@ -208,7 +208,7 @@ def _run_goals(scenario: Scenario, tru: str, run: dict[str, Any]) -> None:
         rclpy.try_shutdown()
 
 
-def _link(flight: Flight, run: dict[str, Any]) -> bool:
+def _link(flight: MissionClient, run: dict[str, Any]) -> bool:
     """The quad FCU link is up and both goal servers offer their actions."""
     run["stage"] = "link"
     if not flight.wait_servers(30.0):
@@ -217,7 +217,9 @@ def _link(flight: Flight, run: dict[str, Any]) -> bool:
     return True
 
 
-def _set_latch(node: Any, flight: Flight, content: dict[str, Any], run: dict[str, Any]) -> bool:
+def _set_latch(
+    node: Any, flight: MissionClient, content: dict[str, Any], run: dict[str, Any]
+) -> bool:
     """Publish one vehicle's operator latch and wait for the servers to take it."""
     vehicle = str(content.get("vehicle") or "")
     if vehicle not in ("uav", "ugv"):
@@ -242,7 +244,7 @@ def _set_latch(node: Any, flight: Flight, content: dict[str, Any], run: dict[str
     return True
 
 
-def _cancel(node: Any, flight: Flight, content: dict[str, Any], run: dict[str, Any]) -> bool:
+def _cancel(node: Any, flight: MissionClient, content: dict[str, Any], run: dict[str, Any]) -> bool:
     """Cancel the open drive or quad goal and require the canceled result."""
     target = str(content.get("goal") or "")
     if target not in ("drive", "uav"):
@@ -269,7 +271,7 @@ def _cancel(node: Any, flight: Flight, content: dict[str, Any], run: dict[str, A
     return True
 
 
-def _hover(node: Any, flight: Flight, content: dict[str, Any], run: dict[str, Any]) -> bool:
+def _hover(node: Any, flight: MissionClient, content: dict[str, Any], run: dict[str, Any]) -> bool:
     """Send HoverAt and wait for it on the node clock. A timeout cancels the goal."""
     if not wait_clock(node, lambda: flight.connected and flight.uav_pose is not None, 60.0):
         run["stage"] = "uav_not_ready"
@@ -292,7 +294,7 @@ def _hover(node: Any, flight: Flight, content: dict[str, Any], run: dict[str, An
     return True
 
 
-def _follow(flight: Flight, content: dict[str, Any], run: dict[str, Any]) -> bool:
+def _follow(flight: MissionClient, content: dict[str, Any], run: dict[str, Any]) -> bool:
     """Start FollowRover, wait for feedback past ARM, then wait for the lock window."""
     run["stage"] = "follow_start"
     if not flight.start(duration_s=float(content.get("duration_s", 0.0))):
@@ -362,7 +364,7 @@ def _publish_waypoints(node: Any, xs: list[float], ys: list[float]) -> None:
 
 def _drive(
     node: Any,
-    flight: Flight,
+    flight: MissionClient,
     pose: dict[str, float],
     content: dict[str, Any],
     tru: str,

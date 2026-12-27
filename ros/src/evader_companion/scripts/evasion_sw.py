@@ -28,6 +28,7 @@ from tf2_ros import Buffer, TransformListener
 
 from evader_estimation.companion_health import CompanionHealth
 from evader_estimation.ugv_estimator import UgvEstimator
+from evader_estimation.ugv_odom_fusion import UgvOdomFusion
 from evader_guidance.uav_goal_server import UavGoalServer
 from evader_guidance.ugv_goal_server import UgvGoalServer
 from evader_perception.beacon_detector import BeaconDetector
@@ -111,6 +112,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         tf_buffer=tf_buffer,
         **_node_kwargs(params, namespace="/ugv", node_name="ugv_estimator", use_sim_time=sim_time),
     )
+    odom_fusion = UgvOdomFusion(
+        **_node_kwargs(params, namespace="/ugv", node_name="odom_fusion", use_sim_time=sim_time),
+    )
     _tf_listener = TransformListener(tf_buffer, estimator, spin_thread=False)
     uav_goal = UavGoalServer(
         **_node_kwargs(
@@ -131,7 +135,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         )
     )
 
-    fast_nodes: list[Node] = [detector, estimator]
+    fast_nodes: list[Node] = [detector, estimator, odom_fusion]
     goal_nodes: list[Node] = [uav_goal, ugv_goal]
     if ns.debug:
         from evader_estimation.foxglove_debug import FoxgloveDebug

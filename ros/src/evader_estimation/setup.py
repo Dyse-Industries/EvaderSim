@@ -16,6 +16,7 @@ setup(
     entry_points={
         "console_scripts": [
             "ugv_estimator = evader_estimation.ugv_estimator:main",
+            "ugv_odom_fusion = evader_estimation.ugv_odom_fusion:main",
             "companion_health = evader_estimation.companion_health:main",
             "foxglove_debug = evader_estimation.foxglove_debug:main",
         ]

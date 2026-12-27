@@ -1,4 +1,8 @@
-"""Action client for the quad goal server. The page posts registered actions, cancel, or land."""
+"""Action client for the quad and rover goal servers.
+
+The operator console dispatches registered AP-mode actions with OPERATOR
+authority, cross-client ``~/cancel``, or ``/uav/goal_server/land``.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +13,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from .action_schema import apply_options, describe_goal
+
+OPERATOR_AUTHORITY = 2
 
 
 @dataclass(frozen=True)
@@ -25,19 +31,28 @@ class ActionSpec:
     prepare: Callable[[Any, Mapping[str, Any]], None] | None = None
 
 
-class MissionLink:
-    """Sends registered actions on /uav/goal_server. Cancel ends the goal. Land calls ``~/land``."""
+class OperatorClient:
+    """Sends registered AP-mode actions on ``/uav/goal_server`` and ``/ugv/goal_server``."""
 
     def __init__(self, node: Any) -> None:
-        """Create the action clients and introspect each registered action's Goal schema."""
+        """Create the action/service clients and introspect each registered action's Goal schema."""
         from rclpy.action import ActionClient
         from std_srvs.srv import Trigger
 
-        from evader_interfaces.action import FollowRover, HoverAt
+        from evader_interfaces.action import (
+            UavFollow,
+            UavGuided,
+            UavHover,
+            UgvAuto,
+            UgvGuided,
+            UgvManual,
+        )
+        from evader_interfaces.srv import CancelGoal
 
         node.declare_parameter("follow_rover.duration_s", 3600.0)
         self._node = node
         self._Trigger = Trigger
+        self._CancelGoal = CancelGoal
         self.state = "idle"
         self.goal_phase = ""
         self._handle: Any = None
@@ -45,20 +60,24 @@ class MissionLink:
         self._gen = 0
         self._lock = threading.Lock()
         self._land = node.create_client(Trigger, "/uav/goal_server/land")
+        self._cancel_clients = {
+            "uav": node.create_client(CancelGoal, "/uav/goal_server/cancel"),
+            "ugv": node.create_client(CancelGoal, "/ugv/goal_server/cancel"),
+        }
 
         specs = (
             ActionSpec(
                 name="start_follow_rover",
-                label="Follow rover",
+                label="Follow (UAV)",
                 vehicle="uav",
                 kind="follow",
-                action_type=FollowRover,
-                client=ActionClient(node, FollowRover, "/uav/goal_server/follow_rover"),
+                action_type=UavFollow,
+                client=ActionClient(node, UavFollow, "/uav/goal_server/follow"),
                 schema=describe_goal(
                     "start_follow_rover",
-                    "Follow rover",
+                    "Follow (UAV)",
                     "uav",
-                    FollowRover.Goal,
+                    UavFollow.Goal,
                     builtin_hints={
                         "height_m": "server follow.height_m",
                         "coast_height_m": "server follow.coast_height_m",
@@ -68,19 +87,80 @@ class MissionLink:
             ),
             ActionSpec(
                 name="hover",
-                label="Hover",
+                label="Hover (UAV)",
                 vehicle="uav",
                 kind="hover",
-                action_type=HoverAt,
-                client=ActionClient(node, HoverAt, "/uav/goal_server/hover_at"),
+                action_type=UavHover,
+                client=ActionClient(node, UavHover, "/uav/goal_server/hover"),
                 schema=describe_goal(
                     "hover",
-                    "Hover",
+                    "Hover (UAV)",
                     "uav",
-                    HoverAt.Goal,
+                    UavHover.Goal,
                     builtin_hints={"target.pose.position.z": "last goal altitude"},
                 ),
                 prepare=self._prepare_hover,
+            ),
+            ActionSpec(
+                name="uav_guided",
+                label="Guided (UAV)",
+                vehicle="uav",
+                kind="guided",
+                action_type=UavGuided,
+                client=ActionClient(node, UavGuided, "/uav/goal_server/guided"),
+                schema=describe_goal(
+                    "uav_guided",
+                    "Guided (UAV)",
+                    "uav",
+                    UavGuided.Goal,
+                    builtin_hints={"target.pose.position.z": "last goal altitude"},
+                ),
+                prepare=self._prepare_uav_guided,
+            ),
+            ActionSpec(
+                name="ugv_manual",
+                label="Manual (UGV)",
+                vehicle="ugv",
+                kind="manual",
+                action_type=UgvManual,
+                client=ActionClient(node, UgvManual, "/ugv/goal_server/manual"),
+                schema=describe_goal(
+                    "ugv_manual",
+                    "Manual (UGV)",
+                    "ugv",
+                    UgvManual.Goal,
+                ),
+                prepare=self._prepare_operator_authority,
+            ),
+            ActionSpec(
+                name="ugv_guided",
+                label="Guided (UGV)",
+                vehicle="ugv",
+                kind="guided",
+                action_type=UgvGuided,
+                client=ActionClient(node, UgvGuided, "/ugv/goal_server/guided"),
+                schema=describe_goal(
+                    "ugv_guided",
+                    "Guided (UGV)",
+                    "ugv",
+                    UgvGuided.Goal,
+                ),
+                prepare=self._prepare_ugv_guided,
+            ),
+            ActionSpec(
+                name="ugv_auto",
+                label="Auto (UGV)",
+                vehicle="ugv",
+                kind="auto",
+                action_type=UgvAuto,
+                client=ActionClient(node, UgvAuto, "/ugv/goal_server/auto"),
+                schema=describe_goal(
+                    "ugv_auto",
+                    "Auto (UGV)",
+                    "ugv",
+                    UgvAuto.Goal,
+                ),
+                prepare=self._prepare_operator_authority,
             ),
         )
         self._specs: dict[str, ActionSpec] = {spec.name: spec for spec in specs}
@@ -93,6 +173,8 @@ class MissionLink:
         """Vehicle latch cleared before dispatching ``action``, or None."""
         if action in ("cancel", "land"):
             return "uav"
+        if action == "cancel_ugv":
+            return "ugv"
         spec = self._specs.get(action or "")
         return None if spec is None else spec.vehicle
 
@@ -110,11 +192,17 @@ class MissionLink:
         apply_options(goal, opts, spec.schema)
         return spec, goal
 
+    def _prepare_operator_authority(self, goal: Any, options: Mapping[str, Any]) -> None:
+        if hasattr(goal, "authority") and "authority" not in options:
+            goal.authority = OPERATOR_AUTHORITY
+
     def _prepare_follow(self, goal: Any, options: Mapping[str, Any]) -> None:
+        self._prepare_operator_authority(goal, options)
         if "duration_s" not in options or options["duration_s"] in (None, ""):
             goal.duration_s = float(self._node.get_parameter("follow_rover.duration_s").value)
 
     def _prepare_hover(self, goal: Any, options: Mapping[str, Any]) -> None:
+        self._prepare_operator_authority(goal, options)
         goal.target.header.frame_id = "map"
         if hasattr(goal, "current_xy") and "current_xy" not in options:
             goal.current_xy = True
@@ -126,17 +214,31 @@ class MissionLink:
             goal.target.pose.orientation.z = 0.0
             goal.target.pose.orientation.w = 0.0
 
+    def _prepare_uav_guided(self, goal: Any, options: Mapping[str, Any]) -> None:
+        self._prepare_operator_authority(goal, options)
+        goal.target.header.frame_id = "map"
+        if not any(k.startswith("target.pose.orientation.") for k in options):
+            goal.target.pose.orientation.x = 0.0
+            goal.target.pose.orientation.y = 0.0
+            goal.target.pose.orientation.z = 0.0
+            goal.target.pose.orientation.w = 0.0
+
+    def _prepare_ugv_guided(self, goal: Any, options: Mapping[str, Any]) -> None:
+        self._prepare_operator_authority(goal, options)
+        goal.target.header.frame_id = "map"
+
     async def call(self, action: str, options: Mapping[str, Any] | None = None) -> tuple[bool, str]:
         """Dispatch a registered action with optional ``options``, or cancel/land."""
         if action == "cancel":
-            return await self._cancel()
+            return await self._cancel("uav")
+        if action == "cancel_ugv":
+            return await self._cancel("ugv")
         if action == "land":
             return await self._request_land()
         try:
             spec, goal = self.build_goal(action, options)
         except ValueError as exc:
             return False, str(exc)
-        await self._finish_active()
         return await self._send(spec.client, goal, spec.kind)
 
     async def _send(self, client: Any, goal: Any, kind: str) -> tuple[bool, str]:
@@ -183,37 +285,27 @@ class MissionLink:
             self.state = "idle"
             self.goal_phase = ""
 
-    async def _finish_active(self) -> None:
-        """Cancel a running goal and wait until the server has released it."""
-        with self._lock:
-            active = self._handle is not None and not self._done
-        if active:
-            await self._cancel()
-
-    async def _cancel(self) -> tuple[bool, str]:
+    async def _cancel(self, vehicle: str = "uav") -> tuple[bool, str]:
+        """Cancel the active goal via cross-client ``~/cancel`` with OPERATOR authority."""
+        cli = self._cancel_clients[vehicle]
+        if cli.service_is_ready() or await asyncio.get_running_loop().run_in_executor(
+            None, cli.wait_for_service, 2.0
+        ):
+            fut = cli.call_async(self._CancelGoal.Request(authority=OPERATOR_AUTHORITY))
+            res = await self._wait(fut, 15.0)
+            if res is not None:
+                with self._lock:
+                    self._gen += 1
+                    self._handle = None
+                    self._done = True
+                    self.state = "idle"
+                    self.goal_phase = ""
+                return bool(res.success), str(res.message or "")
         with self._lock:
             handle, done = self._handle, self._done
         if handle is None or done:
-            with self._lock:
-                self._handle = None
-                self._done = True
-                self.state = "idle"
-                self.goal_phase = ""
             return True, "no goal"
         handle.cancel_goal_async()
-        loop = asyncio.get_running_loop()
-        end = loop.time() + 30.0
-        while loop.time() < end:
-            with self._lock:
-                if self._done:
-                    break
-            await asyncio.sleep(0.05)
-        with self._lock:
-            self._gen += 1
-            self._handle = None
-            self._done = True
-            self.state = "idle"
-            self.goal_phase = ""
         return True, "cancel requested"
 
     async def _request_land(self) -> tuple[bool, str]:

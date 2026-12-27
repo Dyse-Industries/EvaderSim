@@ -17,9 +17,14 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/RoverReprojection.msg"
   "msg/EkfDebug.msg"
   "msg/CropRegion.msg"
-  "action/HoverAt.action"
-  "action/FollowRover.action"
-  "action/DriveTrajectory.action"
+  "msg/GoalAuthority.msg"
+  "srv/CancelGoal.srv"
+  "action/UavGuided.action"
+  "action/UavFollow.action"
+  "action/UavHover.action"
+  "action/UgvManual.action"
+  "action/UgvGuided.action"
+  "action/UgvAuto.action"
   DEPENDENCIES action_msgs builtin_interfaces geometry_msgs std_msgs
 )
 

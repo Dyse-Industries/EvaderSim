@@ -1,0 +1,20 @@
+# Put the UAV into ArduCopter GUIDED mode and stream pose or velocity setpoints.
+# target: map frame (ENU, EKF origin); position.z == 0 (BUILTIN) uses the last goal's altitude.
+# velocity: ENU linear.{x,y} and angular.z (yaw rate); altitude comes from target.pose.position.z.
+float64 BUILTIN = 0.0
+uint8 COMMAND_POSE = 0
+uint8 COMMAND_VELOCITY = 1
+
+uint8 authority 0               # GoalAuthority: MISSION=0, AUTONOMY=1, OPERATOR=2
+uint8 command_type 0            # COMMAND_POSE or COMMAND_VELOCITY
+geometry_msgs/PoseStamped target
+geometry_msgs/Twist velocity
+float64 duration_s 0.0          # 0 runs until canceled/preempted; >0 holds after duration
+bool current_xy false           # true keeps current (x, y) for COMMAND_POSE
+---
+bool success
+string message
+---
+string phase                    # CONNECT, ARM, TAKEOFF, GUIDED, HOLD, LAND
+float64 distance_m
+bool track_lost
