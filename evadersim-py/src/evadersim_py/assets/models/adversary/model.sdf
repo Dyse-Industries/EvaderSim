@@ -5,12 +5,12 @@
     <static>true</static>
     <link name="base_link">
       <visual name="body">
-        <pose>0 0 0.14 0 0 0</pose>
+        <pose>0 0 0.09 0 0 0</pose>
         <cast_shadows>false</cast_shadows>
         <geometry>
           <cylinder>
             <radius>0.20</radius>
-            <length>0.28</length>
+            <length>0.18</length>
           </cylinder>
         </geometry>
         <material>
@@ -21,7 +21,7 @@
         </material>
       </visual>
       <visual name="nose">
-        <pose>0.14 0 0.285 0 0 0</pose>
+        <pose>0.14 0 0.185 0 0 0</pose>
         <cast_shadows>false</cast_shadows>
         <geometry>
           <box>

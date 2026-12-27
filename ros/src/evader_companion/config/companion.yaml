@@ -11,6 +11,11 @@
 /companion/foxglove_debug:
   ros__parameters:
     uav_path_source: autopilot
+    # Same channel map as /ugv/ugv_estimator below.
+    steer_channel: 1
+    throttle_channel: 3
+    steer_rc: [1000, 1500, 2000, 30]
+    throttle_rc: [1000, 1500, 2000, 30]
 
 # The rover estimator's RC input: the sim rover's channel map (evader_operator maps/rover.toml,
 # PWM 1000-2000) and the RCn_MIN/TRIM/MAX/DZ that SITL loads from ArduPilot's autotest

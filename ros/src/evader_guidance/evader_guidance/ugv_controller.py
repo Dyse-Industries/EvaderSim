@@ -31,7 +31,6 @@ from evader_ros.msg_io import yaw_of
 
 _DEBUG_TOPIC = "/_debug/ugv/playback"
 _MAP_FRAME = "map"
-_STEER_ARROW_LEN_M = 1.5
 _MARKER_Z_M = 0.2
 
 
@@ -169,7 +168,7 @@ class Ros2UgvController:
         spheres.type = Marker.SPHERE_LIST
         spheres.action = Marker.ADD
         spheres.pose.orientation.w = 1.0
-        spheres.scale.x = spheres.scale.y = spheres.scale.z = 0.35
+        spheres.scale.x = spheres.scale.y = spheres.scale.z = 0.10
         spheres.color = _rgba(1.0, 0.9, 0.1, 0.95)
         spheres.points = pts
         markers.append(spheres)
@@ -182,7 +181,7 @@ class Ros2UgvController:
             line.id = 0
             line.type = Marker.LINE_STRIP
             line.action = Marker.ADD
-            line.scale.x = 0.06
+            line.scale.x = 0.02
             line.color = _rgba(1.0, 0.9, 0.1, 0.65)
             line.points = pts
             markers.append(line)
@@ -197,7 +196,7 @@ class Ros2UgvController:
             active.action = Marker.ADD
             active.pose.position = pts[active_index]
             active.pose.orientation.w = 1.0
-            active.scale.x = active.scale.y = active.scale.z = 0.45
+            active.scale.x = active.scale.y = active.scale.z = 0.14
             active.color = _rgba(0.1, 1.0, 0.9, 0.95)
             markers.append(active)
 
@@ -206,12 +205,9 @@ class Ros2UgvController:
     def publish_debug(
         self,
         tracker: PlanTracker,
-        x: float,
-        y: float,
-        yaw_rad: float,
         cmd: PlanStepCommand,
     ) -> None:
-        """Publish the planned trajectory, active target point, and steer arrow."""
+        """Publish the planned trajectory and active target point."""
         if self._debug_pub.get_subscription_count() == 0:
             return
         stamp = self._node.get_clock().now().to_msg()
@@ -226,7 +222,7 @@ class Ros2UgvController:
             line.id = 0
             line.type = Marker.LINE_STRIP
             line.action = Marker.ADD
-            line.scale.x = 0.08
+            line.scale.x = 0.03
             line.color = _rgba(0.2, 0.8, 1.0, 0.85)
             line.points = [_point(float(s[IX]), float(s[IY])) for s in states]
             markers.append(line)
@@ -240,32 +236,9 @@ class Ros2UgvController:
         target.action = Marker.ADD
         target.pose.position = _point(float(states[cmd.index, IX]), float(states[cmd.index, IY]))
         target.pose.orientation.w = 1.0
-        target.scale.x = target.scale.y = target.scale.z = 0.3
+        target.scale.x = target.scale.y = target.scale.z = 0.10
         target.color = _rgba(1.0, 0.85, 0.1, 1.0)
         markers.append(target)
-
-        steer_angle = yaw_rad + cmd.steer * tracker.plan.params.max_steer_rad
-        arrow = Marker()
-        arrow.header.stamp = stamp
-        arrow.header.frame_id = _MAP_FRAME
-        arrow.ns = "steer"
-        arrow.id = 0
-        arrow.type = Marker.ARROW
-        arrow.action = Marker.ADD
-        arrow.points = [
-            _point(x, y),
-            _point(
-                x + _STEER_ARROW_LEN_M * math.cos(steer_angle),
-                y + _STEER_ARROW_LEN_M * math.sin(steer_angle),
-            ),
-        ]
-        arrow.scale.x = 0.08
-        arrow.scale.y = 0.18
-        arrow.scale.z = 0.25
-        arrow.color = (
-            _rgba(1.0, 0.25, 0.2, 0.95) if cmd.vx_mps < 0.0 else _rgba(0.2, 0.95, 0.3, 0.95)
-        )
-        markers.append(arrow)
 
         self._debug_pub.publish(MarkerArray(markers=markers))
 
@@ -412,8 +385,7 @@ class UgvManualController(Ros2UgvControllerBase):
             self._debug.clear_debug()
             return ActionStep(done=True, phase="MANUAL")
         self._ugv.send_manual_control(self._last_cmd.steer, self._last_cmd.throttle)
-        if pose is not None:
-            self._debug.publish_debug(self._tracker, *pose, self._last_cmd)
+        self._debug.publish_debug(self._tracker, self._last_cmd)
         return ActionStep(done=False, phase="MANUAL")
 
     def publish_feedback(self, goal: Any) -> None:

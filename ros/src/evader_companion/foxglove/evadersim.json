@@ -2,9 +2,9 @@
   "configById": {
     "3D!eiycmz": {
       "cameraState": {
-        "distance": 5.006881794846798,
+        "distance": 2.441730974735819,
         "perspective": true,
-        "phi": 73.70448900306793,
+        "phi": 65.75824808097337,
         "target": [
           0,
           0,
@@ -21,7 +21,7 @@
           0,
           1
         ],
-        "thetaOffset": 99.42861805791605,
+        "thetaOffset": 110.22319607288077,
         "fovy": 45,
         "near": 0.5,
         "far": 5000
@@ -127,6 +127,18 @@
         },
         "frame:uav/rotor_0": {
           "visible": false
+        },
+        "frame:ugv/base_link": {
+          "visible": false
+        },
+        "frame:map_ned": {
+          "visible": false
+        },
+        "frame:uav/base_link": {
+          "visible": false
+        },
+        "frame:map": {
+          "visible": false
         }
       },
       "topics": {
@@ -159,7 +171,7 @@
           ]
         },
         "/_debug/ugv/path_companion": {
-          "visible": true,
+          "visible": false,
           "type": "arrow",
           "lineWidth": 0.01,
           "gradient": [
@@ -258,6 +270,9 @@
           "axisScale": 0.3,
           "showCovariance": true,
           "covarianceColor": "#40e04066"
+        },
+        "/_debug/ugv/command": {
+          "visible": true
         }
       },
       "layers": {
@@ -674,9 +689,9 @@
     },
     "3D!x0s39h": {
       "cameraState": {
-        "distance": 43.16939043520435,
+        "distance": 8.802533373022017,
         "perspective": true,
-        "phi": 66.85022556696426,
+        "phi": 43.15271580134066,
         "target": [
           0,
           0,
@@ -693,7 +708,7 @@
           0,
           1
         ],
-        "thetaOffset": 132.7346061593455,
+        "thetaOffset": 129.99912890719727,
         "fovy": 45,
         "near": 0.5,
         "far": 5000
@@ -802,6 +817,12 @@
         },
         "frame:uav/rotor_3": {
           "visible": false
+        },
+        "frame:uav/base_link": {
+          "visible": false
+        },
+        "frame:ugv/base_link": {
+          "visible": false
         }
       },
       "topics": {
@@ -862,8 +883,8 @@
           ]
         },
         "/_debug/uav/path": {
-          "visible": true,
-          "type": "line",
+          "visible": false,
+          "type": "arrow",
           "lineWidth": 0.05,
           "gradient": [
             "#000cffff",
@@ -877,7 +898,7 @@
         },
         "/_debug/uav/path_actual": {
           "visible": true,
-          "type": "arrow",
+          "type": "line",
           "lineWidth": 0.05,
           "gradient": [
             "#000cff66",
@@ -919,6 +940,9 @@
           "axisScale": 3,
           "showCovariance": true,
           "covarianceColor": "#40e04066"
+        },
+        "/_debug/ugv/command": {
+          "visible": true
         }
       },
       "layers": {
@@ -1227,12 +1251,11 @@
   "layout": {
     "first": {
       "first": {
-        "first": "3D!eiycmz",
+        "first": "3D!x0s39h",
         "second": {
           "first": "3D!t02rtb",
-          "second": "3D!x0s39h",
-          "direction": "column",
-          "splitPercentage": 54.73372781065089
+          "second": "3D!eiycmz",
+          "direction": "column"
         },
         "direction": "row",
         "splitPercentage": 71.16022915263991
@@ -1261,6 +1284,6 @@
       "splitPercentage": 12.7102777442021
     },
     "direction": "column",
-    "splitPercentage": 61.50558697640863
+    "splitPercentage": 70.4761842247839
   }
 }

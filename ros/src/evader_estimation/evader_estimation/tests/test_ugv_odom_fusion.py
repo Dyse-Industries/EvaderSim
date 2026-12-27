@@ -36,14 +36,29 @@ def test_falls_back_when_rover_is_stale() -> None:
 
 
 def test_falls_back_when_rover_diverges_in_position_or_yaw() -> None:
-    """An uninitialized or diverged Rover EKF3 is rejected by the agreement gate."""
+    """A locked companion vetoes an uninitialized or diverged Rover EKF3."""
     core = OdomFusionCore(rover_stale_s=0.5, max_pos_diff_m=2.0, max_yaw_diff_rad=0.5)
+    core.update_companion_locked(True)
     core.update_companion(PoseSample(stamp_s=10.0, x=10.0, y=0.0, yaw_rad=0.0))
     core.update_rover(PoseSample(stamp_s=10.0, x=0.0, y=0.0, yaw_rad=0.0))
     assert core.select_source(10.0) == SOURCE_COMPANION
 
     core.update_rover(PoseSample(stamp_s=10.1, x=10.1, y=0.0, yaw_rad=1.0))
     assert core.select_source(10.1) == SOURCE_COMPANION
+
+
+def test_coasting_companion_cannot_veto_fresh_rover_ekf3() -> None:
+    """An unlocked (coasting/lost/acquiring) companion never overrides a fresh Rover EKF3."""
+    core = OdomFusionCore(rover_stale_s=0.5, max_pos_diff_m=2.0, max_yaw_diff_rad=0.5)
+    core.update_companion(PoseSample(stamp_s=10.0, x=10.0, y=0.0, yaw_rad=0.0))
+    core.update_rover(PoseSample(stamp_s=10.0, x=0.0, y=0.0, yaw_rad=1.5))
+    assert core.select_source(10.0) == SOURCE_ROVER_EKF3
+
+    # If companion was locked while diverged and then drops to COASTING, recover to Rover EKF3.
+    core.update_companion_locked(True)
+    assert core.select_source(10.1) == SOURCE_COMPANION
+    core.update_companion_locked(False)
+    assert core.select_source(10.2) == SOURCE_ROVER_EKF3
 
 
 def test_ignores_non_finite_samples() -> None:

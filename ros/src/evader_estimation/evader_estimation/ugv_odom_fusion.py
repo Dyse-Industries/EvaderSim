@@ -2,11 +2,12 @@
 """Downstream UGV odometry fusion: Rover EKF3 pose/twist + companion EKF covariance -> /ugv/odom.
 
 Strictly a downstream sink: ``/ugv/odom`` is never fed back into ``ugv_estimator`` or
-ArduRover EKF3. When ArduRover EKF3 (``/ugv/mavros/local_position/odom``) is fresh,
-finite, and within the agreement gate of ``/ugv/ugv_estimator/odom``, publishes Rover
-EKF3's IMU-smoothed pose and twist with the companion EKF's calibrated covariance.
-Otherwise falls back seamlessly to ``/ugv/ugv_estimator/odom`` (startup, link loss, or
-offline bag replay).
+ArduRover EKF3. When ArduRover EKF3 (``/ugv/mavros/local_position/odom``) is fresh and
+finite, publishes Rover EKF3's IMU-smoothed pose and twist with the companion EKF's
+calibrated covariance unless the companion EKF holds a visual lock (``TrackStatus.LOCKED``)
+and disagrees past the agreement gate. A coasting, acquiring, or lost companion EKF
+never vetoes a fresh Rover EKF3. Falls back to ``/ugv/ugv_estimator/odom`` when Rover
+EKF3 is missing or stale (startup, link loss, or offline bag replay).
 """
 
 from __future__ import annotations
@@ -55,6 +56,7 @@ class OdomFusionCore:
         self.max_yaw_diff_rad = float(max_yaw_diff_rad)
         self.companion: PoseSample | None = None
         self.rover: PoseSample | None = None
+        self.companion_locked: bool = False
 
     def update_companion(self, sample: PoseSample) -> None:
         """Record the latest companion EKF sample."""
@@ -66,15 +68,19 @@ class OdomFusionCore:
         if sample.is_finite():
             self.rover = sample
 
+    def update_companion_locked(self, locked: bool) -> None:
+        """Record whether the companion EKF currently holds a visual lock."""
+        self.companion_locked = bool(locked)
+
     def select_source(self, now_s: float) -> str:
-        """Return ``SOURCE_ROVER_EKF3`` when fresh and in agreement, else ``SOURCE_COMPANION``."""
+        """Return ``SOURCE_ROVER_EKF3`` when fresh and not vetoed by a locked companion."""
         rover = self.rover
         if rover is None or not math.isfinite(now_s):
             return SOURCE_COMPANION
         if now_s - rover.stamp_s > self.rover_stale_s:
             return SOURCE_COMPANION
         comp = self.companion
-        if comp is None:
+        if comp is None or not self.companion_locked:
             return SOURCE_ROVER_EKF3
         pos_diff = math.hypot(rover.x - comp.x, rover.y - comp.y)
         yaw_diff = abs(float(wrap_pi(rover.yaw_rad - comp.yaw_rad)))
@@ -112,6 +118,8 @@ try:
     from rclpy.qos import qos_profile_sensor_data
     from tf2_ros import TransformBroadcaster
 
+    from evader_interfaces.msg import TrackStatus
+
     class UgvOdomFusion(Node):
         """ROS 2 node publishing canonical ``/ugv/odom`` and TF ``map -> ugv/base_link``."""
 
@@ -121,6 +129,7 @@ try:
             self.declare_parameter("map_frame", "map")
             self.declare_parameter("ugv_frame", "ugv/base_link")
             self.declare_parameter("companion_odom_topic", "/ugv/ugv_estimator/odom")
+            self.declare_parameter("track_status_topic", "/ugv/track_status")
             self.declare_parameter("rover_odom_topic", "/ugv/mavros/local_position/odom")
             self.declare_parameter("output_odom_topic", "/ugv/odom")
             self.declare_parameter("rover_stale_s", 0.5)
@@ -144,6 +153,9 @@ try:
                 Odometry, str(p("companion_odom_topic")), self._on_companion, 10
             )
             self.create_subscription(
+                TrackStatus, str(p("track_status_topic")), self._on_track_status, 10
+            )
+            self.create_subscription(
                 Odometry,
                 str(p("rover_odom_topic")),
                 self._on_rover,
@@ -157,6 +169,10 @@ try:
             if source != self._active_source:
                 self._active_source = source
                 self.get_logger().info(f"/ugv/odom source: {source}")
+
+        def _on_track_status(self, msg: TrackStatus) -> None:
+            self.core.update_companion_locked(int(msg.state) == TrackStatus.LOCKED)
+            self._record_source(self.core.select_source(self._now_s()))
 
         def _on_companion(self, msg: Odometry) -> None:
             self._last_companion = msg
