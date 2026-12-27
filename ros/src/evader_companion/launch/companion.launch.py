@@ -148,10 +148,10 @@ def rover_model(context: LaunchContext) -> str:
 def description_nodes(
     context: LaunchContext, model: str, namespace: str, urdf_topic: str = "robot_description"
 ) -> list:
-    """robot_state_publisher on /<ns>/robot_description (TF frames <ns>/*) + joint states.
+    """robot_state_publisher on /<ns>/robot_description (TF frames <ns>/*).
 
-    The URDF is the file Gazebo spawns (evader_description). Joint states are all zero:
-    nothing measures them in the sim or the field.
+    The URDF is the file Gazebo spawns (evader_description). Fixed links come from
+    robot_state_publisher; dynamic joint states are omitted for now.
     """
     if not model:
         return [
@@ -175,13 +175,6 @@ def description_nodes(
                 {"robot_description": path.read_text(), "frame_prefix": f"{namespace}/"},
             ],
             remappings=[("robot_description", urdf_topic)],
-        ),
-        field_node(
-            package="joint_state_publisher",
-            executable="joint_state_publisher",
-            name="joint_state_publisher",
-            namespace=namespace,
-            parameters=[params],
         ),
     ]
 
@@ -296,6 +289,7 @@ SLOTS = {
             ("image_raw", "/uav/bore_ir/image_raw"),
             ("camera_info", "/uav/bore_ir/camera_info"),
             ("observation", "/uav/beacon/observation"),
+            ("crop", "/uav/beacon/crop"),
         ],
     },
     "ugv_estimator": {
@@ -370,75 +364,62 @@ def generate_launch_description() -> LaunchDescription:
             ],
         )
 
-    def rover_view_nodes(context: LaunchContext) -> list:
-        """Beacon detector and rover estimator."""
+    def evasion_sw_process(context: LaunchContext) -> list:
+        """Single Python process hosting perception, estimation, guidance, health, and debug."""
+        cfg = context.launch_configurations
+        installed = Path("/opt/evader/lib/evader_companion/evasion_sw")
+        source = Path("/ws/src/evader_companion/scripts/evasion_sw.py")
+        entry = [str(installed)] if installed.is_file() else ["python3", str(source)]
+        cmd = [
+            *entry,
+            "--params-file",
+            str(_companion_yaml()),
+            "--quad-model",
+            cfg["quad_model"],
+            "--rover-model",
+            rover_model(context),
+        ]
+        if cfg["config"] == "sim":
+            cmd.append("--use-sim-time")
+        if cfg["debug"] == "true":
+            cmd.append("--debug")
         return [
-            slot_node("beacon_detector", [params]),
-            slot_node("ugv_estimator", [params]),
+            ExecuteProcess(
+                cmd=cmd,
+                name="evasion_sw",
+                output="screen",
+                respawn=True,
+                respawn_delay=0.5,
+            )
         ]
 
     def debug_view(context: LaunchContext) -> list:
-        """Developer views: the IR reproduction and semantic image, the /_debug views, Foxglove."""
-        node_params: list = [params]
-        if context.launch_configurations["debug"] != "true":
+        """Foxglove bridge when debug and foxglove are enabled (Python debug views live in evasion_sw)."""
+        if (
+            context.launch_configurations["debug"] != "true"
+            or context.launch_configurations["foxglove"] != "true"
+        ):
             return []
-        out: list = [
-            field_node(
-                package="evader_perception",
-                executable="bore_debug_view",
-                name="bore_debug_view",
-                namespace="uav",
-                parameters=node_params,
-            ),
-            field_node(
-                package="evader_estimation",
-                executable="foxglove_debug",
-                name="foxglove_debug",
-                namespace="companion",
-                parameters=node_params,
-            ),
-        ]
-        if context.launch_configurations["foxglove"] == "true":
-            out.append(
-                field_node(
-                    package="foxglove_bridge",
-                    executable="foxglove_bridge",
-                    name="foxglove_bridge",
-                    # include_hidden: the foxglove_debug views are on hidden /_debug/ topics.
-                    parameters=[
-                        params,
-                        {
-                            "port": 8765,
-                            "include_hidden": True,
-                            "capabilities": [
-                                "clientPublish",
-                                "services",
-                                "connectionGraph",
-                                "assets",
-                            ],
-                        },
-                    ],
-                )
-            )
-        return out
-
-    def guidance_nodes(context: LaunchContext) -> list:
-        """Quad and rover goal servers (each hosts its vehicle's DescriptionNode)."""
         return [
             field_node(
-                package="evader_guidance",
-                executable="uav_goal_server",
-                name="goal_server",
-                namespace="uav",
-                parameters=[params, {"robot": context.launch_configurations["quad_model"]}],
-            ),
-            field_node(
-                package="evader_guidance",
-                executable="ugv_goal_server",
-                name="goal_server",
-                namespace="ugv",
-                parameters=[params, {"robot": rover_model(context)}],
-            ),
+                package="foxglove_bridge",
+                executable="foxglove_bridge",
+                name="foxglove_bridge",
+                # include_hidden: the foxglove_debug views are on hidden /_debug/ topics.
+                parameters=[
+                    params,
+                    {
+                        "port": 8765,
+                        "include_hidden": True,
+                        "capabilities": [
+                            "clientPublish",
+                            "services",
+                            "connectionGraph",
+                            "assets",
+                        ],
+                    },
+                ],
+            )
         ]
 
     # Every node added here takes `parameters=[params]`.
@@ -510,17 +491,9 @@ def generate_launch_description() -> LaunchDescription:
             mavros("ugv"),
             OpaqueFunction(function=mounts),
             OpaqueFunction(function=recorder),
-            OpaqueFunction(function=rover_view_nodes),
             OpaqueFunction(function=rover_description),
             OpaqueFunction(function=quad_description),
             OpaqueFunction(function=debug_view),
-            field_node(
-                package="evader_estimation",
-                executable="companion_health",
-                name="health",
-                namespace="companion",
-                parameters=[params],
-            ),
-            OpaqueFunction(function=guidance_nodes),
+            OpaqueFunction(function=evasion_sw_process),
         ]
     )

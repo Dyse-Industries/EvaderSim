@@ -89,10 +89,13 @@ def _wall_wait(busy: Callable[[], bool], end: float) -> None:
 class UavGoalServer(_Base):
     """MAVROS server for one ``Ros2UavControllerBase`` goal at a time."""
 
-    def __init__(self) -> None:
+    def __init__(self, **node_kwargs: object) -> None:
         """Declare parameters and connect MAVROS, lifecycle, and registered controllers."""
         super().__init__(
-            "uav_goal_server", "/operator/uav_control_latch", "/ugv/goal_server/low_power"
+            "uav_goal_server",
+            "/operator/uav_control_latch",
+            "/ugv/goal_server/low_power",
+            **node_kwargs,
         )
         self._declare()
         robot = str(self.declare_parameter("robot", "").value)
@@ -203,7 +206,7 @@ class UavGoalServer(_Base):
 
     def _declare(self) -> None:
         self.declare_parameter("mavros_ns", "/uav/mavros")
-        self.declare_parameter("pose_rate_hz", 100.0)
+        self.declare_parameter("pose_rate_hz", 20.0)
         self.declare_parameter("setpoint_rate_hz", 10.0)
         self.declare_parameter("arm_timeout_s", 300.0)
         self.declare_parameter("mode_timeout_s", 10.0)

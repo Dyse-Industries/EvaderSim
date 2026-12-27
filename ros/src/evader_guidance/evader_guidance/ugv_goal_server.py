@@ -50,10 +50,13 @@ from evader_ros.mavros import DelayedDisarm, UgvMavrosClient
 class UgvGoalServer(_Base):
     """Plan and track rover trajectories using ArduRover MANUAL mode via MAVROS ``manual_control``."""
 
-    def __init__(self) -> None:
+    def __init__(self, **node_kwargs: object) -> None:
         """Create the MAVROS client, shared rover planner, inputs, and action server."""
         super().__init__(
-            "ugv_goal_server", "/operator/ugv_control_latch", "/uav/goal_server/low_power"
+            "ugv_goal_server",
+            "/operator/ugv_control_latch",
+            "/uav/goal_server/low_power",
+            **node_kwargs,
         )
         self.declare_parameter("mavros_ns", "/ugv/mavros")
         self.declare_parameter("arm_timeout_s", 30.0)

@@ -75,13 +75,15 @@ class GoalServerBase(Node):
     battery: BatteryMonitor
     _core: UgvGoalCore | UavGoalCore
 
-    def __init__(self, node_name: str, latch_topic: str, peer_low_power: str) -> None:
+    def __init__(
+        self, node_name: str, latch_topic: str, peer_low_power: str, **node_kwargs: object
+    ) -> None:
         """Subscribe to this vehicle's operator control latch and serve ``~/low_power``.
 
         Only the operator asserts the latch. It defaults to clear. ``peer_low_power`` is the
         other vehicle's ``low_power`` service.
         """
-        super().__init__(node_name)
+        super().__init__(node_name, **node_kwargs)
         self._lock = threading.Lock()
         self.callback_group = ReentrantCallbackGroup()
         # Entities that omit a group join this one, so they are not stuck behind

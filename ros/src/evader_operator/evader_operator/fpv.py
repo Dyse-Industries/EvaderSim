@@ -1,8 +1,9 @@
 """Bore and mux FPV on ``/uav/fpv/*``.
 
-Downward frames are attitude-derotated, cropped on the LED centre of mass, and
-blurred. Mux stacks forward RGB above that view. The zoom lead filter is
-``evader_py.guidance.fpv_zoom_center``. Estimation stays on the raw camera topics.
+Downward frames are attitude-derotated, cropped on the detector's beacon crop region
+(``/uav/beacon/crop``), and blurred. Mux stacks forward RGB above that view. The zoom
+lead filter is ``evader_py.guidance.fpv_zoom_center``. Estimation stays on the raw
+camera topics.
 
     ros2 run evader_operator fpv
 """
@@ -33,8 +34,9 @@ _YELLOW = (0, 255, 255)
 _WHITE = (240, 240, 240)
 _STATE_BGR = {"LOCKED": _LIME, "LOST": (0, 0, 255), "COASTING": _YELLOW, "ACQUIRING": _WHITE}
 
-# Bore RGB disks are ~3 px, so led_min_area stays 1. down_reliable is for a
-# reliable bore publisher (sim operator); best-effort drops whole frames.
+# down_reliable is for a reliable bore publisher (sim operator); best-effort drops
+# whole frames. The bore RGB camera shares the bore IR boresight, so the detector's
+# normalized crop region maps into it with hfov_deg.
 _PARAMS: dict[str, Any] = {
     "camera_transport": "gz",
     "gz_down_topic": "/borecam_rgb/image",
@@ -45,9 +47,7 @@ _PARAMS: dict[str, Any] = {
     "out_mux_topic": "/uav/fpv/mux_rgb",
     "quad_odom_topic": "/uav/mavros/local_position/odom",
     "rover_odom_topic": "/ugv/odom",
-    "crop_frac": 0.75,
-    "led_threshold": 220,
-    "led_min_area": 1,
+    "crop_topic": "/uav/beacon/crop",
     "zoom_alpha": 0.12,
     "zoom_lead_s": 0.25,
     "zoom_hold_s": 1.0,
@@ -82,34 +82,29 @@ def hud_from_status(status: dict[str, Any] | None) -> str:
     return track.strip() if isinstance(track, str) else ""
 
 
-def led_com(
-    img: np.ndarray, *, threshold: int = 220, min_area: int = 4
-) -> tuple[float, float] | None:
-    """Area-weighted centre of mass of bright blobs, or None when none qualify."""
-    if img.ndim == 2:
-        gray = img
-    elif img.ndim == 3 and img.shape[2] == 3:
-        gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
-    else:
-        raise ValueError("led_com expects HxW or HxWx3")
-    _, mask = cv2.threshold(gray, threshold, 255, cv2.THRESH_BINARY)
-    n, _labels, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
-    areas = [
-        (float(stats[i, cv2.CC_STAT_AREA]), float(cents[i, 0]), float(cents[i, 1]))
-        for i in range(1, n)
-        if stats[i, cv2.CC_STAT_AREA] >= min_area
-    ]
-    if not areas:
+def crop_view_px(
+    crop: tuple[float, float, float, float],
+    R_corr: np.ndarray | None,
+    f_px: float,
+    width: int,
+    height: int,
+) -> tuple[tuple[float, float], float] | None:
+    """Pixel centre and frame fraction that hold a normalized crop region after derotation."""
+    x0, y0, x1, y1 = crop
+    rays = np.array([[x0, y0, 1.0], [x1, y0, 1.0], [x1, y1, 1.0], [x0, y1, 1.0]])
+    if R_corr is not None:
+        rays = rays @ R_corr.T
+    if rays[:, 2].min() <= 1e-6:
         return None
-    weight = np.asarray([row[0] for row in areas], dtype=float)
-    return (
-        float(np.average([row[1] for row in areas], weights=weight)),
-        float(np.average([row[2] for row in areas], weights=weight)),
-    )
+    uv = f_px * rays[:, :2] / rays[:, 2:] + 0.5 * np.array([width - 1, height - 1])
+    lo, hi = uv.min(axis=0), uv.max(axis=0)
+    center = 0.5 * (lo + hi)
+    size = hi - lo
+    return (float(center[0]), float(center[1])), float(max(size[0] / width, size[1] / height))
 
 
 def center_crop(
-    img: np.ndarray, center_uv: tuple[float, float] | None, crop_frac: float = 0.75
+    img: np.ndarray, center_uv: tuple[float, float] | None, crop_frac: float
 ) -> np.ndarray:
     """Full-size frame with ``center_uv`` at the image centre, black outside the source."""
     h, w = img.shape[:2]
@@ -172,13 +167,13 @@ def derotate_downward(  # noqa: PLR0913
     ref: str = "nadir",
     R_smooth: np.ndarray | None = None,
     smooth_alpha: float = 0.15,
-) -> tuple[np.ndarray, np.ndarray | None]:
-    """Attitude-derotate a downward frame. Returns the image and the next smooth state.
+) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
+    """Attitude-derotate a downward frame. Returns the image, next smooth state, and correction.
 
-    Disabled, or with no attitude, returns ``img`` and the prior smooth state.
+    Disabled, or with no attitude, returns ``img``, the prior smooth state, and None.
     """
     if not enabled or R_world_from_base is None:
-        return img, R_smooth
+        return img, R_smooth, None
     correction, _, smooth_next = correction_from_base(
         R_world_from_base,
         R_base_from_optical,
@@ -186,7 +181,7 @@ def derotate_downward(  # noqa: PLR0913
         R_smooth=R_smooth,
         smooth_alpha=smooth_alpha,
     )
-    return attitude_warp(img, correction, fx, fy, cx, cy), smooth_next
+    return attitude_warp(img, correction, fx, fy, cx, cy), smooth_next, correction
 
 
 class OdomRates:
@@ -292,9 +287,6 @@ class Fpv:
             value = list(default) if isinstance(default, list) else default
             node.declare_parameter(name, value)
         get = node.get_parameter
-        self.crop_frac = float(get("crop_frac").value)
-        self.led_threshold = int(get("led_threshold").value)
-        self.led_min_area = int(get("led_min_area").value)
         self.hfov_deg = float(get("hfov_deg").value)
         self.status_url = str(get("status_url").value)
         self.status_period = float(get("status_period").value)
@@ -315,6 +307,9 @@ class Fpv:
         )
         self.rates = OdomRates()
         self._fwd: Any = None
+        self._crop: tuple[float, float, float, float] | None = None
+        self._crop_lock = threading.Lock()
+        self._crop_frac = 1.0  # size of the last region, held with the zoom centre
         self._track = ""
         self._last_status = 0.0
         self._last_frame = 0.0
@@ -359,12 +354,26 @@ class Fpv:
             lambda msg: self.rates.on_odom("rover", msg),
             10,
         )
+        from evader_interfaces.msg import CropRegion
+
+        node.create_subscription(CropRegion, str(get("crop_topic").value), self._on_crop, 10)
         node.get_logger().info(
             f"[{self.camera_transport}] {down_src} + {fwd_src} -> "
             f"{get('out_bore_topic').value}, {get('out_mux_topic').value} "
             f"attitude_stabilize={self.attitude_stabilize} ref={self.attitude_ref} "
-            f"led_min_area={self.led_min_area} zoom_hold_s={get('zoom_hold_s').value}"
+            f"crop={get('crop_topic').value} zoom_hold_s={get('zoom_hold_s').value}"
         )
+
+    def _on_crop(self, msg: Any) -> None:
+        crop = (msg.x_min, msg.y_min, msg.x_max, msg.y_max) if msg.valid else None
+        with self._crop_lock:
+            self._crop = crop
+
+    def _take_crop(self) -> tuple[float, float, float, float] | None:
+        """Latest crop region, used once: a frame without a new region holds the zoom."""
+        with self._crop_lock:
+            crop, self._crop = self._crop, None
+        return crop
 
     def _on_fwd(self, msg: Any) -> None:
         self._fwd = msg
@@ -402,7 +411,7 @@ class Fpv:
         frame = _decode(down)
         fx = fy = focal_px(down.width, math.radians(self.hfov_deg))
         cx, cy = 0.5 * (down.width - 1), 0.5 * (down.height - 1)
-        frame, self._smooth_state = derotate_downward(
+        frame, self._smooth_state, correction = derotate_downward(
             frame,
             self.rates.base_rotation("quad"),
             self.mount_R,
@@ -415,11 +424,15 @@ class Fpv:
             R_smooth=self._smooth_state,
             smooth_alpha=self.attitude_alpha,
         )
+        crop = self._take_crop()
+        view = None if crop is None else crop_view_px(crop, correction, fx, down.width, down.height)
+        if view is not None:
+            self._crop_frac = view[1]
         center = self.zoom.update(
-            led_com(frame, threshold=self.led_threshold, min_area=self.led_min_area),
+            None if view is None else view[0],
             uv_rate=self.rates.rel_image_rate("quad", "rover", fx, fy),
         )
-        cropped = center_crop(frame, center, self.crop_frac)
+        cropped = center_crop(frame, center, self._crop_frac)
         mark = None
         if center is not None:
             mark = [(0.5 * (cropped.shape[1] - 1), 0.5 * (cropped.shape[0] - 1))]

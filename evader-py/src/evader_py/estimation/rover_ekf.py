@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, fields
 from typing import Any
 
 import numpy as np
 from scipy.stats import chi2
 
+from evader_py.guidance.ilqr import _rk4_step
 from evader_py.json_params import JsonParams
 from evader_py.vehicles.rover import (
     IPITCH,
@@ -22,6 +24,8 @@ from evader_py.vehicles.rover import (
 
 ANGLE_IDX = (IROLL, IPITCH, IYAW)
 H_POSE = np.hstack([np.eye(6, dtype=float), np.zeros((6, NX - 6), dtype=float)])
+_EYE_NX = np.eye(NX, dtype=float)
+_TWO_PI = 2.0 * math.pi
 
 
 @dataclass(frozen=True)
@@ -76,17 +80,18 @@ class EkfNoiseParams(JsonParams):
         return np.diag(np.asarray(self.p0_std, dtype=float) ** 2)
 
 
-def _rk4_step(rover: Rover, x: np.ndarray, u: np.ndarray, dt: float) -> np.ndarray:
-    """Fixed-step RK4 propagation for real-time prediction."""
-    u_c = rover.clip_input(u)
-    k1 = rover.dynamics(x, u_c)
-    k2 = rover.dynamics(x + 0.5 * dt * k1, u_c)
-    k3 = rover.dynamics(x + 0.5 * dt * k2, u_c)
-    k4 = rover.dynamics(x + dt * k3, u_c)
-    xn = x + (dt / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
-    for idx in ANGLE_IDX:
-        xn[idx] = float(wrap_pi(xn[idx]))
-    return xn
+def _wrap_pi_scalar(a: float) -> float:
+    return (a + math.pi) % _TWO_PI - math.pi
+
+
+def _discrete_F(rover: Rover, x: np.ndarray, u: np.ndarray, dt: float) -> np.ndarray:
+    """Fast 9x9 discrete state Jacobian ``expm(A * dt)`` via scaling-and-squaring."""
+    A, _ = rover.continuous_jacobians(x, u)
+    hA = A * (0.25 * dt)
+    hA2 = hA @ hA
+    M = _EYE_NX + hA + 0.5 * hA2 + (1.0 / 6.0) * (hA2 @ hA) + (1.0 / 24.0) * (hA2 @ hA2)
+    M = M @ M
+    return M @ M
 
 
 class RoverEkf:
@@ -101,21 +106,36 @@ class RoverEkf:
     ) -> None:
         """Initialize the filter. ``use_rk4=True`` avoids ``solve_ivp`` overhead in real-time loops."""
         self.rover = rover or Rover()
-        self.noise = noise or EkfNoiseParams()
+        self._noise = noise or EkfNoiseParams()
+        self._Q_rate = self._noise.Q_rate
+        self._R_pose = self._noise.R_pose
+        self._P0 = self._noise.P0
         self.use_rk4 = bool(use_rk4)
         self.x: np.ndarray | None = None
         self.P: np.ndarray | None = None
+
+    @property
+    def noise(self) -> EkfNoiseParams:
+        """Active process and measurement noise parameters."""
+        return self._noise
+
+    @noise.setter
+    def noise(self, value: EkfNoiseParams) -> None:
+        self._noise = value
+        self._Q_rate = value.Q_rate
+        self._R_pose = value.R_pose
+        self._P0 = value.P0
 
     def reset(self, x0: np.ndarray, P0: np.ndarray | None = None) -> None:
         """Initialize or reseed state mean and covariance."""
         self.x = np.asarray(x0, dtype=float).copy()
         for idx in ANGLE_IDX:
-            self.x[idx] = float(wrap_pi(self.x[idx]))
+            self.x[idx] = _wrap_pi_scalar(float(self.x[idx]))
         max_st = 1.5 * self.rover.params.max_steer_rad
-        self.x[ISTEER] = float(np.clip(self.x[ISTEER], -max_st, max_st))
+        self.x[ISTEER] = max(-max_st, min(max_st, float(self.x[ISTEER])))
         min_v_lag = -1.0 if self.rover.params.reverse else 0.0
-        self.x[IV_LAG] = float(np.clip(self.x[IV_LAG], min_v_lag, 1.0))
-        self.P = (self.noise.P0 if P0 is None else np.asarray(P0, dtype=float)).copy()
+        self.x[IV_LAG] = max(min_v_lag, min(1.0, float(self.x[IV_LAG])))
+        self.P = (self._P0 if P0 is None else np.asarray(P0, dtype=float)).copy()
 
     def predict(self, u: np.ndarray, dt: float, max_substep_s: float = 0.05) -> None:
         """Propagate state and covariance forward by ``dt`` under held command ``u``."""
@@ -134,11 +154,11 @@ class RoverEkf:
         """``(x, P)`` propagated by ``dt`` under held command ``u``. The filter is unchanged."""
         if dt <= 0.0:
             return x, P
-        n_sub = max(1, int(np.ceil(float(dt) / max_substep_s)))
+        n_sub = max(1, math.ceil(float(dt) / max_substep_s))
         h = float(dt) / n_sub
-        Q_h = self.noise.Q_rate * h
+        Q_h = self._Q_rate * h
         for _ in range(n_sub):
-            F, _ = self.rover.linearize(x, u, h)
+            F = _discrete_F(self.rover, x, u, h)
             x = _rk4_step(self.rover, x, u, h) if self.use_rk4 else self.rover.step(x, u, h)
             P = F @ P @ F.T + Q_h
         return x, 0.5 * (P + P.T)
@@ -152,25 +172,27 @@ class RoverEkf:
         """
         if self.x is None or self.P is None:
             raise RuntimeError("RoverEkf.update_pose called before reset")
-        R_mat = self.noise.R_pose if R is None else np.asarray(R, dtype=float)
-        innov = np.asarray(z_pose6, dtype=float) - H_POSE @ self.x
-        for idx in (3, 4, 5):
-            innov[idx] = float(wrap_pi(innov[idx]))
-        S = H_POSE @ self.P @ H_POSE.T + R_mat
+        R_mat = self._R_pose if R is None else np.asarray(R, dtype=float)
+        innov = np.asarray(z_pose6, dtype=float) - self.x[:6]
+        innov[3] = _wrap_pi_scalar(float(innov[3]))
+        innov[4] = _wrap_pi_scalar(float(innov[4]))
+        innov[5] = _wrap_pi_scalar(float(innov[5]))
+        S = self.P[:6, :6] + R_mat
         S_inv = np.linalg.inv(S)
         nis = float(innov @ S_inv @ innov)
-        if self.noise.nis_gate is not None and nis > self.noise.nis_gate:
+        if self._noise.nis_gate is not None and nis > self._noise.nis_gate:
             return nis, False, innov
 
-        K = self.P @ H_POSE.T @ S_inv
+        K = self.P[:, :6] @ S_inv
         self.x = self.x + K @ innov
         for idx in ANGLE_IDX:
-            self.x[idx] = float(wrap_pi(self.x[idx]))
+            self.x[idx] = _wrap_pi_scalar(float(self.x[idx]))
         max_st = 1.5 * self.rover.params.max_steer_rad
-        self.x[ISTEER] = float(np.clip(self.x[ISTEER], -max_st, max_st))
+        self.x[ISTEER] = max(-max_st, min(max_st, float(self.x[ISTEER])))
         min_v_lag = -1.0 if self.rover.params.reverse else 0.0
-        self.x[IV_LAG] = float(np.clip(self.x[IV_LAG], min_v_lag, 1.0))
-        I_KH = np.eye(NX) - K @ H_POSE
+        self.x[IV_LAG] = max(min_v_lag, min(1.0, float(self.x[IV_LAG])))
+        I_KH = _EYE_NX.copy()
+        I_KH[:, :6] -= K
         self.P = I_KH @ self.P @ I_KH.T + K @ R_mat @ K.T
         self.P = 0.5 * (self.P + self.P.T)
         return nis, True, innov

@@ -25,9 +25,18 @@ def _normalize_goal(item: Any) -> dict[str, Any]:
     return {"name": str(item), "timestamp": 0.0, "content": {}}
 
 
+def _normalize_adversary(item: Any, idx: int) -> dict[str, Any]:
+    if not isinstance(item, dict):
+        raise TypeError(f"adversary spec must be a dict, got {type(item).__name__}")
+    out = dict(item)
+    name = str(out.get("name") or f"adversary_{idx}").strip()
+    out["name"] = name or f"adversary_{idx}"
+    return out
+
+
 @dataclass(frozen=True)
 class Scenario:
-    """name, rover, world, lighting, pose, and goals for one run."""
+    """name, rover, world, lighting, pose, goals, and optional adversaries for one run."""
 
     name: str = ""
     rover: str = ""
@@ -35,6 +44,7 @@ class Scenario:
     lighting: str = ""
     pose: dict[str, float] = field(default_factory=dict)
     goals: tuple[dict[str, Any], ...] = ()
+    adversaries: tuple[dict[str, Any], ...] = ()
 
     def to_json(self) -> dict[str, Any]:
         """Serialize to a scenario JSON dict."""
@@ -56,6 +66,7 @@ class Scenario:
                 for s in (data.get("steps") or ())
                 if isinstance(s, dict)
             ]
+        raw_adversaries = data.get("adversaries") or ()
         return cls(
             name=str(data.get("name") or data.get("case") or ""),
             rover=str(data.get("rover") or data.get("rover_model") or ""),
@@ -63,6 +74,9 @@ class Scenario:
             lighting=str(data.get("lighting") or ""),
             pose={str(k): float(v) for k, v in raw_pose.items()},
             goals=tuple(_normalize_goal(g) for g in (raw_goals or ())),
+            adversaries=tuple(
+                _normalize_adversary(a, idx) for idx, a in enumerate(raw_adversaries)
+            ),
         )
 
     def to_h5_attr(self) -> str:
@@ -94,6 +108,8 @@ class Scenario:
                 )
             elif name:
                 parts.append(name)
+        if self.adversaries:
+            parts.append(f"adv{len(self.adversaries)}")
         return "-".join(parts) or self.name
 
     @classmethod
@@ -106,16 +122,21 @@ class Scenario:
         sizes: Sequence[str] | None = None,
         speeds: Sequence[str] | None = None,
         seeds: int = 1,
+        *,
+        adversaries: Sequence[dict[str, Any]] = (),
     ) -> Iterator[Scenario]:
         """Worlds, lighting, rovers, then closed paths.
 
-        Each case is ``track``, spawned at the sweep pose, with that path's goals.
+        Each case is ``track`` (or ``evade`` when ``adversaries`` is non-empty),
+        spawned at the sweep pose, with that path's goals.
         Follow height stays on the setpoint controller.
         """
         pose = {"n": 3.0, "e": 0.0, "yaw_deg": 0.0}
         path_shapes = SWEEP_SHAPES if shapes is None else tuple(shapes)
         path_sizes = tuple(SWEEP_SIZES) if sizes is None else tuple(sizes)
         path_speeds = tuple(SWEEP_SPEEDS) if speeds is None else tuple(speeds)
+        adv_tuple = tuple(_normalize_adversary(a, idx) for idx, a in enumerate(adversaries))
+        proc_name = "evade" if adv_tuple else "track"
         for world in worlds:
             for light in lighting:
                 for rover in rovers:
@@ -123,10 +144,11 @@ class Scenario:
                         path_shapes, path_sizes, path_speeds, range(seeds)
                     ):
                         yield cls(
-                            name="track",
+                            name=proc_name,
                             rover=rover,
                             world=world,
                             lighting=light,
                             pose=pose,
                             goals=GoalBuilder.guidance(shape, size, speed, pose=pose, seed=seed),
+                            adversaries=adv_tuple,
                         )

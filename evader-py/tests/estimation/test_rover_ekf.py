@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import numpy as np
 
-from evader_py.estimation.rover_ekf import EkfNoiseParams, RoverEkf, compute_nees, state_error
+from evader_py.estimation.rover_ekf import (
+    EkfNoiseParams,
+    RoverEkf,
+    _discrete_F,
+    compute_nees,
+    state_error,
+)
 from evader_py.perception.model import BeaconParams, CameraModel, CameraParams
 from evader_py.perception.solvers import solve_beacon_pnp_camera
 from evader_py.vehicles.rover import IX, IY, IYAW, NX, Rover
@@ -73,3 +79,13 @@ def test_solve_beacon_pnp_camera_handles_extra_blob() -> None:
     assert R_cr[2, 2] < 0.0
     assert led_ids == [2, 0, 3, 1, -1]
     np.testing.assert_allclose(t_wc + R_wc @ t_cr, np.zeros(3), atol=1e-2)
+
+
+def test_fast_discrete_F_matches_expm_linearize() -> None:
+    """Scaling-and-squaring ``_discrete_F`` matches exact ``Rover.linearize`` at EKF step size."""
+    rover = Rover()
+    x = np.array([1.0, -2.0, 0.13, 0.05, -0.04, 0.7, 1.4, 0.12, 0.3], dtype=float)
+    u = np.array([0.4, 0.6], dtype=float)
+    F_exact, _ = rover.linearize(x, u, 0.0333333333)
+    F_fast = _discrete_F(rover, x, u, 0.0333333333)
+    np.testing.assert_allclose(F_fast, F_exact, rtol=1e-4, atol=1e-5)

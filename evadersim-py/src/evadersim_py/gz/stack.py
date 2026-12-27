@@ -11,7 +11,15 @@ import time
 from pathlib import Path
 from typing import Any
 
-from evadersim_py.gz.startup import boot, gz_world_up, spawn, wait_for, world_from_env
+from evadersim_py.gz.adversaries import load_adversaries
+from evadersim_py.gz.startup import (
+    boot,
+    gz_world_up,
+    spawn,
+    spawn_adversaries,
+    wait_for,
+    world_from_env,
+)
 from evadersim_py.paths import (
     CONTAINER_ASSETS,
     GZ_WORLD_LIGHTING,
@@ -39,7 +47,12 @@ def _popen(
 
 
 def _start_gz(
-    run: Path, logs: list[Any], children: list[Any], world_file: str, world_name: str
+    run: Path,
+    logs: list[Any],
+    children: list[Any],
+    world_file: str,
+    world_name: str,
+    adversaries: tuple[dict[str, Any], ...] = (),
 ) -> bool:
     _popen(
         run,
@@ -51,6 +64,10 @@ def _start_gz(
     if wait_for(lambda: gz_world_up(world_name), 90):
         for vehicle in ("quad", "rover"):
             log.info("%s", spawn(vehicle) or f"<{vehicle}: no gz reply>")
+        for spec, reply in zip(
+            adversaries, spawn_adversaries(world_name, adversaries), strict=True
+        ):
+            log.info("%s", reply or f"<{spec['name']}: no gz reply>")
         return True
     log.error("Gazebo world did not come up")
     return False
@@ -99,13 +116,20 @@ def _start_sitl(run: Path, logs: list[Any], children: list[Any]) -> None:
     )
 
 
-def _start_helpers(run: Path, logs: list[Any], children: list[Any], world_name: str) -> None:
+def _start_helpers(
+    run: Path,
+    logs: list[Any],
+    children: list[Any],
+    world_name: str,
+    adversaries: tuple[dict[str, Any], ...] = (),
+) -> None:
     stamp = os.environ.get(RUN_ID, "").strip() or time.strftime("%Y-%m-%d_%H-%M-%S")
     truth_name = f"truth_{stamp}.jsonl"
     link = run / "truth.jsonl"
     if link.is_symlink() or link.exists():
         link.unlink()
     link.symlink_to(truth_name)
+    models = ",".join(("rover", "quad", *(str(s["name"]) for s in adversaries)))
     _popen(
         run,
         logs,
@@ -116,6 +140,8 @@ def _start_helpers(run: Path, logs: list[Any], children: list[Any], world_name: 
             "evadersim_py.gz.truth_logger",
             "--world",
             world_name,
+            "--models",
+            models,
             "--out",
             str(run / truth_name),
         ],
@@ -141,6 +167,22 @@ def _start_helpers(run: Path, logs: list[Any], children: list[Any], world_name: 
         ["python", "-m", "evadersim_py.gz.spectator_camera", "--world", world_name],
         "gz_follow_camera.log",
     )
+    if adversaries:
+        _popen(
+            run,
+            logs,
+            children,
+            [
+                "python",
+                "-m",
+                "evadersim_py.gz.adversaries",
+                "--world",
+                world_name,
+                "--scenario",
+                str(run / "scenario.json"),
+            ],
+            "gz_adversaries.log",
+        )
 
 
 def _sitl(binary: str, instance: str, defaults: str) -> list[str]:
@@ -185,10 +227,11 @@ def main(argv: list[str] | None = None) -> int:
 
     signal.signal(signal.SIGINT, _on_signal)
     signal.signal(signal.SIGTERM, _on_signal)
-    if not _start_gz(run, logs, children, world_file, world_name):
+    adversaries = load_adversaries(run / "scenario.json")
+    if not _start_gz(run, logs, children, world_file, world_name, adversaries):
         return shutdown(1)
     _start_sitl(run, logs, children)
-    _start_helpers(run, logs, children, world_name)
+    _start_helpers(run, logs, children, world_name, adversaries)
     ports = boot(world_name)
     if ports is None:
         log.error("serial 0 did not come up")

@@ -10,7 +10,9 @@ from evadersim_py import cli
 from evadersim_py.ardupilot import (
     build_docker_args,
     resolve_waf_targets,
-    test_docker_args,
+)
+from evadersim_py.ardupilot import (
+    test_docker_args as ardupilot_test_docker_args,
 )
 
 
@@ -43,7 +45,7 @@ def test_resolve_waf_targets_and_docker_args(
 
 def test_test_docker_args() -> None:
     """Test args invoke Tools/autotest/autotest.py inside evader:sitl."""
-    argv = test_docker_args(["--help"])
+    argv = ardupilot_test_docker_args(["--help"])
     assert argv == [
         "docker",
         "run",

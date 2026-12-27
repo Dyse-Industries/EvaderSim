@@ -31,7 +31,7 @@ def _enu_series(
 def load_truth(path: str | Path) -> dict[str, np.ndarray]:
     """Load Gazebo ``truth.jsonl`` into ENU numpy arrays.
 
-    Returns ``t`` plus ``{rover,quad}_{pos,rpy,vel}`` for each vehicle present.
+    Returns ``t`` plus ``<model>_{pos,rpy,vel}`` for every model recorded in truth.
     """
     p = Path(path)
     rows = [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -39,8 +39,8 @@ def load_truth(path: str | Path) -> dict[str, np.ndarray]:
         return {"t": np.empty(0, dtype=float)}
     tt = np.array([r["sim_time"] for r in rows], dtype=float)
     out: dict[str, np.ndarray] = {"t": tt}
-    for key in ("rover", "quad"):
-        if key in rows[0]:
+    for key in [k for k in rows[0] if k != "sim_time" and isinstance(rows[0][k], dict)]:
+        if all(key in r for r in rows):
             pos, rpy, vel = _enu_series(rows, key, tt)
             out[f"{key}_pos"] = pos
             out[f"{key}_rpy"] = rpy

@@ -12,16 +12,18 @@ import sys
 import threading
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from evadersim_py.paths import (
+    CONTAINER_ASSETS,
     CONTAINER_RESULTS,
     GZ_WORLD_FILE,
     GZ_WORLD_NAME,
     RUN_ID,
+    assets_dir,
     run_directory,
 )
 
@@ -194,6 +196,30 @@ def spawn(vehicle: str) -> str:
         world_name,
         entity_request(model, spec.gz_name, pose["e"], pose["n"], z, pose["yaw"]),
     )
+
+
+def adversary_sdf() -> Path:
+    """Return the non-physical adversary SDF path in container or host package assets."""
+    container_path = Path(CONTAINER_ASSETS) / "models" / "adversary" / "model.sdf"
+    return (
+        container_path
+        if container_path.is_file()
+        else assets_dir() / "models" / "adversary" / "model.sdf"
+    )
+
+
+def spawn_adversaries(world_name: str, specs: Sequence[dict[str, Any]]) -> list[str]:
+    """Spawn every configured kinematic adversary in ``world_name``."""
+    out: list[str] = []
+    for s in specs:
+        yaw = math.pi / 2 - math.radians(float(s.get("yaw_deg", 0.0)))
+        req = (
+            f'sdf_filename: "{adversary_sdf()}", name: "{s["name"]}", pose: {{position: '
+            f"{{x: {float(s.get('e', -4.0))}, y: {float(s.get('n', -5.0))}, z: 0.0}}, orientation: "
+            f"{{z: {math.sin(yaw / 2)}, w: {math.cos(yaw / 2)}}}}}"
+        )
+        out.append(create(world_name, req))
+    return out
 
 
 def mavlink_connect(url: str, source_system: int = 255, timeout: float = 120) -> Any:

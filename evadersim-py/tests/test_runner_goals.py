@@ -104,3 +104,60 @@ def test_ensure_landed_fails_when_quad_stays_armed() -> None:
     assert run["disarmed"] is False
     assert run["stopped_at"] == "land"
     assert scenario_runner._status_code(run) == 3
+
+
+def test_finish_follow_freezes_lock_before_cancel(monkeypatch: Any) -> None:
+    """``_finish_follow`` freezes LockHold before canceling FollowRover."""
+    events: list[str] = []
+
+    class _Lock:
+        ok = True
+
+        def freeze(self) -> None:
+            events.append("freeze")
+
+        def snapshot(self) -> dict[str, Any]:
+            return {"lock_acquired": True, "lock_losses": 0, "locked_frac": 1.0}
+
+    flight = _FakeFlight(done=True)
+    flight.lock = _Lock()
+    flight.cancel_uav = lambda: events.append("cancel_uav")  # type: ignore[method-assign]
+    monkeypatch.setattr(scenario_runner, "wait_clock", lambda _n, pred, _l: bool(pred()))
+
+    run: dict[str, Any] = {}
+    scenario_runner._finish_follow(None, flight, run, ok=True)
+    assert events == ["freeze", "cancel_uav"]
+    assert run["stage"] == "done"
+
+
+def test_drive_without_tracking_ignores_prior_uav_done(monkeypatch: Any) -> None:
+    """A drive without active follow does not abort just because an earlier hover finished."""
+    flight = _FakeFlight(done=True)
+    flight.drive_done = False
+    flight.lock = type("L", (), {"losses": 0})()
+    flight.start_drive = lambda *_a: True  # type: ignore[attr-defined]
+    flight.drive_succeeded = lambda: True  # type: ignore[attr-defined]
+
+    def _wait(_node: Any, pred: Any, _limit: float) -> bool:
+        assert not pred(), "drive wait should not exit early on prior uav done"
+        flight.drive_done = True
+        return bool(pred())
+
+    times = iter([10.0, 15.0])
+    monkeypatch.setattr(scenario_runner, "_publish_waypoints", lambda *_a: None)
+    monkeypatch.setattr(scenario_runner, "clock_s", lambda _n: next(times))
+    monkeypatch.setattr(scenario_runner, "wait_clock", _wait)
+
+    run: dict[str, Any] = {}
+    ok = scenario_runner._drive(
+        None,
+        flight,
+        {"n": 0.0, "e": 0.0, "yaw_deg": 0.0},
+        {"trajectory": [[3.0, 0.0, 1.0]]},
+        "unused.jsonl",
+        run,
+        check_tracking=False,
+    )
+    assert ok
+    assert "stopped_at" not in run
+    assert run["drive_start_sim"] == 10.0 and run["drive_end_sim"] == 15.0

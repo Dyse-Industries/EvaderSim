@@ -60,7 +60,7 @@ One bore IR frame in, one `BeaconObservation` out, stateless. It publishes only 
 - `min_matched` is 4: all four LEDs must match. Match gate 3 px, pose RMS limit 1 px. All bring-up values, not tuned on sim or field frames.
 - Pose covariance is not estimated (`-1`).
 
-In: `/uav/bore_ir/image_raw`, `/uav/bore_ir/camera_info`. Out: `/uav/beacon/observation`.
+In: `/uav/bore_ir/image_raw`, `/uav/bore_ir/camera_info`. Out: `/uav/beacon/observation`, `/uav/beacon/crop`.
 
 ## ugv_estimator
 

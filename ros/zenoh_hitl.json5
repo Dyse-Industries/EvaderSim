@@ -12,6 +12,7 @@
           "/companion/health",
           "/companion/run_stats",
           "/uav/beacon/observation",
+          "/uav/beacon/crop",
           "/uav/flight_phase",
           "/uav/robot_description",
           "/uav/mavros/state",
@@ -41,6 +42,8 @@
         ],
         action_clients: [],
       },
+      // Drop stale frames instead of blocking TCP when Wi-Fi or the remote CPU falls behind.
+      reliable_routes_blocking: false,
       // uav_goal_server activates beacon_detector during send_goal, which can exceed the 5 s default on UNO Q.
       queries_timeout: {
         actions: {

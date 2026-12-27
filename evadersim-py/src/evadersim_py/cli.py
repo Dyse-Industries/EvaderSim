@@ -20,9 +20,12 @@ from evader_py.scenario import (
     SWEEP_WORLDS,
     Scenario,
 )
-from evadersim_py.paths import CONTAINER_ASSETS, assets_dir
+from evadersim_py.gz.adversaries import default_adversaries
+from evadersim_py.paths import CONTAINER_ASSETS, RUN_ID, assets_dir, run_directory
 from evadersim_py.scenario_orchestrator import (
     build_sweep_scenarios,
+    build_test_images,
+    format_verdict,
     prepare_scenario,
     run_sweep,
     run_test,
@@ -30,6 +33,7 @@ from evadersim_py.scenario_orchestrator import (
 
 _WORLD_NAME_RE = re.compile(r'<world name="([^"]*)"')
 _VALIDATE_PROCEDURES = ("smoke", "launch", "latch", "track")
+_VALIDATE_CHOICES = (*_VALIDATE_PROCEDURES, "evade", "all")
 _ROS_SOURCE = "source /opt/ros/jazzy/setup.bash && source /opt/evader/setup.bash"
 
 
@@ -147,6 +151,8 @@ def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Sce
         "yaw_deg": float(ns.rover_heading),
     }
     goals = GoalBuilder.build(name, pose=pose)
+    raw_adv = getattr(ns, "adversaries", None)
+    adv_count = 2 if (name == "evade" and raw_adv is None) else max(0, int(raw_adv or 0))
 
     return Scenario(
         name=name,
@@ -155,6 +161,7 @@ def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Sce
         rover="evadersim_rover_heavy" if ns.heavy else (ns.rover_model or "evadersim_rover"),
         lighting=ns.lighting or "",
         goals=goals,
+        adversaries=default_adversaries(adv_count),
     )
 
 
@@ -166,11 +173,14 @@ def _cmd_build(sim_dir: Path, ns: argparse.Namespace) -> None:
 def _cmd_sim(sim_dir: Path, ns: argparse.Namespace) -> None:
     os.environ["EVADER_ORCHESTRATOR_DEBUG"] = "true" if ns.debug else "false"
     prepare_scenario(sim_dir, _scenario_from_args(sim_dir, ns, "sim"))
-    subprocess.run(
-        ["docker", "compose", "-p", "sim", "--profile", "operator", "up", "-d", *ns.compose_args],
-        check=True,
-    )
-    _exec(["docker", "compose", "-p", "sim", "logs", "-f"])
+    compose = ["docker", "compose", "-p", "sim"]
+    if ns.hitl:
+        compose += ["-f", "compose.yaml", "-f", "compose.companion_hitl.yaml"]
+        profile = "companion_hitl"
+    else:
+        profile = "operator"
+    subprocess.run([*compose, "--profile", profile, "up", "-d", *ns.compose_args], check=True)
+    _exec([*compose, "logs", "-f"])
 
 
 def _cmd_log(_sim_dir: Path, ns: argparse.Namespace) -> None:
@@ -196,16 +206,52 @@ def _cmd_validate(sim_dir: Path, ns: argparse.Namespace) -> None:
         verdicts.append(verdict)
         status_path.write_text(json.dumps(verdicts, indent=2) + "\n", encoding="utf-8")
 
+    build_test_images(sim_dir, no_cache=ns.no_cache)
     for name in names:
         status = run_test(
             sim_dir,
             _scenario_from_args(sim_dir, ns, name),
-            no_cache=ns.no_cache,
+            build_images=False,
             on_verdict=_record,
         )
         if status != 0:
             raise SystemExit(status)
     raise SystemExit(0)
+
+
+def _cmd_evaluate(sim_dir: Path, ns: argparse.Namespace) -> None:
+    import json
+
+    from evadersim_py.evaluate import evaluate_run
+
+    run_id = ns.run
+    if not run_id:
+        last = sim_dir / "results" / ".last_run"
+        kv = (
+            dict(
+                ln.split("=", 1)
+                for ln in last.read_text(encoding="utf-8").splitlines()
+                if "=" in ln
+            )
+            if last.is_file()
+            else {}
+        )
+        run_id = kv.get(RUN_ID, "").strip()
+    if not run_id:
+        _err("evaluate: pass a run id or directory (or run a scenario first)")
+        raise SystemExit(2)
+    rdir = Path(run_id) if Path(run_id).is_dir() else run_directory(sim_dir / "results", run_id)
+    updated = evaluate_run(rdir)
+    sc = Scenario.from_json(json.loads((rdir / "scenario.json").read_text(encoding="utf-8")))
+    code = int(updated.get("status_code", 3))
+    rel = (
+        str((rdir / "run.json").relative_to(sim_dir))
+        if rdir.resolve().is_relative_to(sim_dir.resolve())
+        else str(rdir / "run.json")
+    )
+    sys.stdout.write(format_verdict(sc.name or rdir.name, code, updated, rel))
+    if code != 0:
+        raise SystemExit(code)
 
 
 def _cmd_extract(sim_dir: Path, _ns: argparse.Namespace) -> None:
@@ -436,6 +482,33 @@ def _cmd_ardupilot(sim_dir: Path, ns: argparse.Namespace) -> None:
         )
 
 
+def _cmd_unoq(sim_dir: Path, ns: argparse.Namespace) -> None:
+    from evadersim_py import unoq
+
+    if ns.action == "deploy":
+        unoq.deploy(
+            sim_dir.parent,
+            host=ns.host,
+            remote_dir=ns.remote_dir,
+            code_only=ns.code_only,
+            no_cache=ns.no_cache,
+        )
+    elif ns.action == "start":
+        unoq.start(
+            sim_dir.parent,
+            host=ns.host,
+            remote_dir=ns.remote_dir,
+            sim_host=ns.sim_host,
+            debug=ns.debug,
+        )
+    elif ns.action == "stop":
+        unoq.stop(host=ns.host, remote_dir=ns.remote_dir)
+    elif ns.action == "log":
+        _exec(unoq.log_argv(ns.host, ns.remote_dir, list(ns.services)))
+    elif ns.action == "status":
+        _exec(unoq.status_argv(ns.host))
+
+
 def _add_validate_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--no-cache", action="store_true", help="Build the images without the cache.")
     _add_start_flags(p)
@@ -453,6 +526,13 @@ def _add_pin_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--off-road", action="store_true", help="Use offroad_drive world.")
     p.add_argument(
         "--lighting", choices=LIGHTING_PRESETS, default=None, help="World lighting preset."
+    )
+    p.add_argument(
+        "--adversaries",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Number of pure-pursuit lead adversaries to spawn.",
     )
 
 
@@ -562,6 +642,54 @@ def _add_ardupilot_subcommands(ap: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_unoq_subcommands(uq: argparse.ArgumentParser) -> None:
+    from evadersim_py.unoq import default_host, default_remote_dir
+
+    uq.add_argument(
+        "--host",
+        default=default_host(),
+        metavar="USER@HOST",
+        help="SSH destination for the UNO Q (default: EVADER_UNOQ_HOST or arduino@Dyson-UnoQ-0.local).",
+    )
+    uq.add_argument(
+        "--remote-dir",
+        default=default_remote_dir(),
+        metavar="DIR",
+        help="Workspace directory on the UNO Q (default: EVADER_UNOQ_DIR or ~/evader).",
+    )
+    uq_sub = uq.add_subparsers(dest="action", required=True)
+
+    uq_deploy = uq_sub.add_parser(
+        "deploy", help="Build + stream evader:ros-headless and rsync code to the UNO Q."
+    )
+    uq_deploy.add_argument(
+        "--code-only",
+        action="store_true",
+        help="Skip image build/stream and only rsync ros/src, HITL config, and evader-py.",
+    )
+    uq_deploy.add_argument("--no-cache", action="store_true", help="Build without Docker cache.")
+
+    uq_start = uq_sub.add_parser("start", help="Start the UNO Q companion stack.")
+    uq_start.add_argument(
+        "--sim-host",
+        default=None,
+        metavar="IP",
+        help="Sim host LAN IP for UNO Q to connect to (default: auto-detected).",
+    )
+    uq_start.add_argument(
+        "--debug",
+        action="store_true",
+        help="Set EVADER_ROS_DEBUG=true on the UNO Q.",
+    )
+
+    uq_sub.add_parser("stop", help="Stop the UNO Q companion stack.")
+
+    uq_log = uq_sub.add_parser("log", help="Follow companion_hitl logs on the UNO Q.")
+    uq_log.add_argument("services", nargs="*", help="companion, zenoh (default: both).")
+
+    uq_sub.add_parser("status", help="Show memory and Docker container stats on the UNO Q.")
+
+
 def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
     """Build the ``evadersim`` argument parser."""
     parser = argparse.ArgumentParser(
@@ -595,6 +723,11 @@ def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
         help="Start debug nodes (bore_debug_view, foxglove_debug, foxglove_bridge).",
     )
     p.add_argument(
+        "--hitl",
+        action="store_true",
+        help="Run the companion_hitl host profile (exposes SITL/Zenoh/Foxglove for a remote companion).",
+    )
+    p.add_argument(
         "compose_args", nargs="*", help="Extra arguments passed to docker compose up (after --)."
     )
     p.set_defaults(func=_cmd_sim)
@@ -608,9 +741,13 @@ def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
     p.set_defaults(func=_cmd_status)
 
     p = sub.add_parser("validate", help="Run one validation procedure on a fresh stack.")
-    p.add_argument("procedure", choices=(*_VALIDATE_PROCEDURES, "all"), help="Procedure to run.")
+    p.add_argument("procedure", choices=_VALIDATE_CHOICES, help="Procedure to run.")
     _add_validate_flags(p)
     p.set_defaults(func=_cmd_validate)
+
+    p = sub.add_parser("evaluate", help="Post-process a run against assets/criteria.json.")
+    p.add_argument("run", nargs="?", default="", help="Run ID or directory (default: .last_run).")
+    p.set_defaults(func=_cmd_evaluate)
 
     p = sub.add_parser(
         "extract",
@@ -648,6 +785,14 @@ def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
     _add_ardupilot_subcommands(ap)
     ap.set_defaults(func=_cmd_ardupilot)
 
+    uq = sub.add_parser(
+        "unoQ",
+        aliases=["unoq"],
+        help="Deploy, start, stop, or inspect the companion_hitl stack on an Arduino UNO Q.",
+    )
+    _add_unoq_subcommands(uq)
+    uq.set_defaults(func=_cmd_unoq)
+
     p = sub.add_parser("stop", aliases=["down"], help="Stop the stack.")
     p.set_defaults(func=_cmd_stop)
     return parser
@@ -667,7 +812,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     os.environ.setdefault("USERNAME", getpass.getuser())
     os.environ.setdefault("USER_UID", str(os.getuid()))
     os.environ.setdefault("USER_GID", str(os.getgid()))
-    _require_docker(ns.command)
+    if ns.command != "evaluate":
+        _require_docker(ns.command)
     try:
         ns.func(sim_dir, ns)
     except KeyboardInterrupt:

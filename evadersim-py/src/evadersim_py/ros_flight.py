@@ -180,6 +180,7 @@ class Flight:
         self.connected = False
         self.armed = False
         self.follow_phase = ""
+        self.follow_entered_sim_s: float | None = None
         self.uav_goal_phase = ""
         self.uav_goal_phase_s = -1.0
         self.goal_active = False
@@ -252,6 +253,8 @@ class Flight:
 
     def _on_follow_feedback(self, msg: Any) -> None:
         self.follow_phase = str(msg.feedback.phase)
+        if self.follow_phase == "FOLLOW" and self.follow_entered_sim_s is None:
+            self.follow_entered_sim_s = clock_s(self.node)
         self.lock.observe(int(msg.feedback.track_state))
 
     def start(self, duration_s: float = 0.0, timeout_s: float = 30.0) -> bool:
@@ -259,6 +262,7 @@ class Flight:
         if not self._client.wait_for_server(timeout_sec=timeout_s):
             return False
         self.follow_phase = ""
+        self.follow_entered_sim_s = None
         self.done = False
         self.goal_status = None
         fut = self._client.send_goal_async(

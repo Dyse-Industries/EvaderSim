@@ -6,6 +6,7 @@ publishers are `evader_ros.msg_io` in [`evader_ros`](../evader_ros/README.md).
 | Path | Role |
 | :--- | :--- |
 | `msg/BeaconObservation` | Detector → estimator |
+| `msg/CropRegion` | Detector → FPV, on `/uav/beacon/crop` (normalized image plane) |
 | `msg/TrackStatus` | Estimator → goal server |
 | `msg/FlightPhase` | Goal server → operator console (status). `phase` is the goal's own name |
 | `msg/ModelParam` | `/companion/run_stats`. Also defined for `/ugv/model_param` (not published yet) |

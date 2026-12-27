@@ -59,6 +59,7 @@
 /uav/goal_server:
   ros__parameters:
     battery_low_fraction: 0.2
+    pose_rate_hz: 20.0
     setpoint_rate_hz: 10.0
     follow:
       kp: 0.5
@@ -72,7 +73,7 @@
       k_yaw: 0.5
       yaw_rate_max: 1.0
       stale_s: 30.0             # match estimator lost_after_s; keep chasing last odom through gaps
-      max_command_rate_hz: 200.0
+      max_command_rate_hz: 10.0
 
 # Rover goal server. disarm_delay_s is a bring-up placeholder, not a measured delay.
 # Arms automatically on DriveTrajectory or when the operator takes the UGV latch.

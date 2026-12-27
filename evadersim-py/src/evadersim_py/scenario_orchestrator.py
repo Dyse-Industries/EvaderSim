@@ -150,6 +150,26 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
     return env
 
 
+_FAIL_FLAGS = (
+    "rtf_fail",
+    "lock_fail",
+    "waypoint_fail",
+    "quad_dist_fail",
+    "capture_fail",
+    "stuck_fail",
+)
+_TEST_BUILD_SERVICES = ("sim", "companion")
+
+
+def run_status_code(run: dict[str, Any]) -> int:
+    """Logical status (0 or 3) from a ``run.json`` dict's failure flags and stage."""
+    if any(run.get(flag) for flag in _FAIL_FLAGS):
+        return 3
+    if "disarmed" in run and not run["disarmed"]:
+        return 3
+    return 0 if _run_stage(run) == "done" else 3
+
+
 def procedure_status(sim_dir: Path, run_id: str | None = None) -> int:
     """Logical status from ``results/runs/<id>/run.json``, or 3 when missing."""
     rid = run_id if run_id is not None else os.environ.get(RUN_ID, "")
@@ -168,14 +188,7 @@ def procedure_status(sim_dir: Path, run_id: str | None = None) -> int:
             return int(data["status_code"])
         except (TypeError, ValueError):
             return 3
-    if (
-        data.get("rtf_fail")
-        or data.get("lock_fail")
-        or data.get("waypoint_fail")
-        or data.get("quad_dist_fail")
-    ):
-        return 3
-    return 0 if _run_stage(data) == "done" else 3
+    return run_status_code(data)
 
 
 def _run_stage(run: dict[str, Any]) -> Any:
@@ -313,11 +326,63 @@ def refuse_inadmissible_drive(
     return 3
 
 
+def build_test_images(sim_dir: Path, *, no_cache: bool = False) -> None:
+    """Build the distinct images needed by the test profile (``sim`` and ``companion``)."""
+    build = ["docker", "compose", "-p", "sim", "--profile", "test", "build"]
+    if no_cache:
+        build.append("--no-cache")
+    for svc in _TEST_BUILD_SERVICES:
+        subprocess.run([*build, svc], cwd=sim_dir, check=True)
+
+
+def build_run_header(sim_dir: Path, scenario: Scenario, env: dict[str, str]) -> dict[str, Any]:
+    """Build the run summary header printed before compose starts."""
+    goals = [
+        f"{g['name']}@{t:g}s" if (t := float(g.get("timestamp") or 0.0)) > 0.0 else str(g["name"])
+        for g in scenario.goals
+        if g.get("name")
+    ]
+    header: dict[str, Any] = {
+        "test": env[PROC_ID],
+        "run_id": env[RUN_ID],
+        "world": env[WORLD_NAME],
+        "rover": {
+            "north": env[ROVER_NORTH],
+            "east": env[ROVER_EAST],
+            "heading": env[ROVER_HEADING],
+            "model": env[ROVER_MODEL],
+        },
+        "goals": goals,
+        "logs": f"{run_directory(sim_dir / 'results', env[RUN_ID]).relative_to(sim_dir)}/",
+    }
+    path = _drive_path(scenario)
+    if "shape" in path:
+        header["path"] = {
+            "shape": path["shape"],
+            "size_m": path.get("size_m"),
+            "speed_mps": path.get("speed_mps"),
+            "seed": path.get("seed", 0),
+            "case": scenario.case_name(),
+        }
+    if scenario.adversaries:
+        header["adversaries"] = [
+            {
+                "name": str(a.get("name") or f"adversary_{i}"),
+                "north": float(a.get("n", -5.0)),
+                "east": float(a.get("e", -4.0)),
+                "heading": float(a.get("yaw_deg", 0.0)),
+            }
+            for i, a in enumerate(scenario.adversaries)
+        ]
+    return header
+
+
 def run_test(
     sim_dir: Path,
     scenario: Scenario,
     no_cache: bool = False,
     *,
+    build_images: bool = True,
     on_verdict: Callable[[dict[str, Any]], None] | None = None,
 ) -> int:
     """Build (``--no-cache`` when asked), run one compose test scenario, and return its status.
@@ -330,34 +395,10 @@ def run_test(
     if refused is not None:
         return refused
 
-    header: dict[str, Any] = {
-        "test": env[PROC_ID],
-        "run_id": env[RUN_ID],
-        "world": env[WORLD_NAME],
-        "rover": {
-            "north": env[ROVER_NORTH],
-            "east": env[ROVER_EAST],
-            "heading": env[ROVER_HEADING],
-            "model": env[ROVER_MODEL],
-        },
-        "logs": f"{run_directory(sim_dir / 'results', env[RUN_ID]).relative_to(sim_dir)}/",
-    }
-    path = _drive_path(scenario)
-    if "shape" in path:
-        header["path"] = {
-            "shape": path["shape"],
-            "size_m": path.get("size_m"),
-            "speed_mps": path.get("speed_mps"),
-            "seed": path.get("seed", 0),
-            "case": scenario.case_name(),
-        }
-    sys.stdout.write(json.dumps(header, indent=2) + "\n")
+    sys.stdout.write(json.dumps(build_run_header(sim_dir, scenario, env), indent=2) + "\n")
 
-    build = ["docker", "compose", "-p", "sim", "--profile", "test", "build"]
-    if no_cache:
-        build.append("--no-cache")
-    for svc in ("sim", "companion", "test"):
-        subprocess.run([*build, svc], cwd=sim_dir, check=True)
+    if build_images:
+        build_test_images(sim_dir, no_cache=no_cache)
 
     up = subprocess.Popen(
         [
@@ -396,11 +437,16 @@ def run_test(
         )
     if interrupted:
         raise KeyboardInterrupt
+    run_dir = run_directory(sim_dir / "results", env[RUN_ID])
+    run_path = run_dir / "run.json"
+    if run_path.is_file():
+        from evadersim_py.evaluate import evaluate_run
+
+        evaluate_run(run_dir)
     status = procedure_status(sim_dir, env[RUN_ID])
     compose_code = int(up.returncode or 0)
     if compose_code != 0:
         status = status or compose_code
-    run_path = run_directory(sim_dir / "results", env[RUN_ID]) / "run.json"
     rel = run_path.relative_to(sim_dir)
     verdict = build_verdict(
         env[PROC_ID],
@@ -440,6 +486,9 @@ def build_sweep_scenarios(ns: argparse.Namespace) -> list[Scenario]:
         [ns.lighting] if ns.lighting is not None else (list(ns.lightings) if ns.lightings else [""])
     )
 
+    from evadersim_py.gz.adversaries import default_adversaries
+
+    adv_count = int(getattr(ns, "adversaries", 0) or 0)
     scenarios = list(
         Scenario.sweep_walr(
             rovers,
@@ -449,6 +498,7 @@ def build_sweep_scenarios(ns: argparse.Namespace) -> list[Scenario]:
             sizes=ns.sizes,
             speeds=ns.speeds,
             seeds=ns.seeds,
+            adversaries=default_adversaries(adv_count),
         )
     )
     if ns.shuffle:
@@ -482,6 +532,8 @@ def run_sweep(
         with status_path.open("a", encoding="utf-8") as fh:
             fh.write(line + "\n")
 
+    if not dry_run:
+        build_test_images(sim_dir)
     failed: list[tuple[str, int]] = []
     for i, sc in enumerate(scenarios, start=1):
         label = sc.case_name()
@@ -495,7 +547,7 @@ def run_sweep(
             else:
                 append(f"{i}/{n} dry-run {label}")
             continue
-        code = run_test(sim_dir, sc)
+        code = run_test(sim_dir, sc, build_images=False)
         if code != 0:
             failed.append((sc.case_name(), code))
             append(f"{i}/{n} failed {label} status_code={code}")

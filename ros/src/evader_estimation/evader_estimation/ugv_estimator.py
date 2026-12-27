@@ -128,6 +128,19 @@ def _diag_level(
     return DiagnosticStatus.OK, "ok"
 
 
+def _euler_xyz_to_quat(roll: float, pitch: float, yaw: float) -> tuple[float, float, float, float]:
+    """Intrinsic/extrinsic XYZ Euler angles (rad) to quaternion ``(x, y, z, w)``."""
+    cr, sr = math.cos(0.5 * roll), math.sin(0.5 * roll)
+    cp, sp = math.cos(0.5 * pitch), math.sin(0.5 * pitch)
+    cy, sy = math.cos(0.5 * yaw), math.sin(0.5 * yaw)
+    return (
+        sr * cp * cy - cr * sp * sy,
+        cr * sp * cy + sr * cp * sy,
+        cr * cp * sy - sr * sp * cy,
+        cr * cp * cy + sr * sp * sy,
+    )
+
+
 class UgvEstimator(Node):
     """ROS node that estimates the rover pose in the map frame."""
 
@@ -146,7 +159,7 @@ class UgvEstimator(Node):
         # Age since last association still reported as LOCKED; after that COASTING until lost.
         self.declare_parameter("locked_hold_s", 1.5)
         self.declare_parameter("status_rate_hz", 10.0)
-        self.declare_parameter("pair_rate_hz", 100.0)  # how often waiting observations are retried
+        self.declare_parameter("pair_rate_hz", 30.0)  # retry rate while frames wait for TF
         # Filter steps kept to rewind to a late frame's stamp; covers detector latency plus tf_wait_s.
         self.declare_parameter("history_s", 1.0)
         # The rover's RC input: channel numbers and RCn_MIN, RCn_TRIM, RCn_MAX, RCn_DZ as set on the
@@ -167,9 +180,10 @@ class UgvEstimator(Node):
         self.declare_parameter("ekf.p0_std", list(default_noise.p0_std))
         self.declare_parameter("ekf.nis_gate", float(default_noise.nis_gate or 0.0))
 
-    def __init__(self) -> None:
+    def __init__(self, *, tf_buffer: Buffer | None = None, **node_kwargs: object) -> None:
         """Declare the filter parameters and the beacon, camera, and RC interfaces."""
-        super().__init__("ugv_estimator")
+        super().__init__("ugv_estimator", **node_kwargs)
+        self._shared_tf = tf_buffer
         self._declare_parameters()
         p = lambda n: self.get_parameter(n).value  # noqa: E731
         self.steer_ch, self.throttle_ch = p("steer_channel"), p("throttle_channel")
@@ -236,8 +250,12 @@ class UgvEstimator(Node):
         self.cam_model: CameraModel | None = None
         self.height = math.nan  # UAV height above the beacon plane at the last pose fix
         self.waiting: deque[BeaconObservation] = deque(maxlen=64)
-        self.tf = Buffer(cache_time=Duration(seconds=10.0))
-        self.listener = TransformListener(self.tf, self, spin_thread=True)
+        if self._shared_tf is not None:
+            self.tf = self._shared_tf
+            self.listener = None
+        else:
+            self.tf = Buffer(cache_time=Duration(seconds=10.0))
+            self.listener = TransformListener(self.tf, self, spin_thread=True)
         self.tf_broadcaster = TransformBroadcaster(self)
         self.odom_pub = self.create_publisher(Odometry, "/ugv/odom", 10)
         self.status = Ros2TrackStatusPub(self, "/ugv/track_status", frame_id=self.map)
@@ -259,7 +277,8 @@ class UgvEstimator(Node):
         self.create_timer(self.process_dt_s, self.on_predict_timer)
         self.create_timer(1.0 / self.status_hz, self.publish_status)
         self.create_timer(1.0, self.publish_diagnostics)
-        self.create_timer(self._pair_period_s, self.pair)
+        self._pair_timer = self.create_timer(self._pair_period_s, self.pair)
+        self._pair_timer.cancel()
 
     def on_rc(self, msg: RCOut) -> None:
         """Store the steer and throttle command from the rover's servo output.
@@ -302,9 +321,18 @@ class UgvEstimator(Node):
         self._camera_frame = obs.header.frame_id
         self.obs_rate.tick(self.get_clock().now().nanoseconds)
         self.waiting.append(obs)
+        self.pair()
+        pair_timer = getattr(self, "_pair_timer", None)
+        if self.waiting and pair_timer is not None and pair_timer.is_canceled():
+            pair_timer.reset()
 
     def pair(self) -> None:
         """Look up waiting frames. Drop a frame that is still unpaired after tf_wait_s."""
+        if not self.waiting:
+            pair_timer = getattr(self, "_pair_timer", None)
+            if pair_timer is not None and not pair_timer.is_canceled():
+                pair_timer.cancel()
+            return
         now_ns = self.get_clock().now().nanoseconds
         while self.waiting:
             obs = self.waiting[0]
@@ -322,6 +350,9 @@ class UgvEstimator(Node):
             self.tf_rate.tick(now_ns)
             self.waiting.popleft()
             self.on_frame(obs, stamp, cam, uav)
+        pair_timer = getattr(self, "_pair_timer", None)
+        if pair_timer is not None and not pair_timer.is_canceled():
+            pair_timer.cancel()
 
     def _track_state(self, now_ns: int) -> int:
         if self.ekf.x is None or self.last_fix_ns is None:
@@ -585,6 +616,8 @@ class UgvEstimator(Node):
 
         ``state`` is a coast prediction ``(x, P)``; the default is the filter's own state.
         """
+        if self.ekf_debug_pub.get_subscription_count() == 0:
+            return
         x, P = state if state is not None else (self.ekf.x, self.ekf.P)
         if x is None or P is None:
             return
@@ -612,6 +645,8 @@ class UgvEstimator(Node):
         nis_accepted: bool,
     ) -> None:
         """Publish the 3D estimate reprojected into this bore frame."""
+        if self.reprojection_pub.get_subscription_count() == 0:
+            return
         if self.ekf.x is None or self.cam_model is None:
             return
         x = self.ekf.x
@@ -642,7 +677,7 @@ class UgvEstimator(Node):
             x, P = self.ekf.x, self.ekf.P
         if x is None or P is None:
             return
-        q = Rotation.from_euler("xyz", x[IROLL : IYAW + 1]).as_quat()
+        qx, qy, qz, qw = _euler_xyz_to_quat(float(x[IROLL]), float(x[IPITCH]), float(x[IYAW]))
         od = Odometry()
         od.header.stamp = stamp
         od.header.frame_id = self.map
@@ -650,10 +685,10 @@ class UgvEstimator(Node):
         od.pose.pose.position.x = float(x[IX])
         od.pose.pose.position.y = float(x[IY])
         od.pose.pose.position.z = float(x[IZ])
-        od.pose.pose.orientation.x = float(q[0])
-        od.pose.pose.orientation.y = float(q[1])
-        od.pose.pose.orientation.z = float(q[2])
-        od.pose.pose.orientation.w = float(q[3])
+        od.pose.pose.orientation.x = qx
+        od.pose.pose.orientation.y = qy
+        od.pose.pose.orientation.z = qz
+        od.pose.pose.orientation.w = qw
         od.pose.covariance = P[:6, :6].reshape(-1).tolist()
         od.twist.twist.linear.x = float(x[IV])
         tc = np.diag([-1.0] * 6)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import sys
 import threading
@@ -13,7 +14,7 @@ from typing import Any
 
 from evader_py.goals import enu_drive
 from evader_py.scenario import Scenario
-from evadersim_py.mock_operator import path_length_m, rover_state
+from evadersim_py.mock_operator import path_length_m
 from evadersim_py.paths import require_run_directory
 from evadersim_py.ros_flight import (
     GOAL_WAIT_S,
@@ -26,34 +27,46 @@ from evadersim_py.ros_flight import (
     wait_clock,
     wait_companion_health,
 )
-from evadersim_py.track_check import evaluate_tracking
+from evadersim_py.scenario_orchestrator import run_status_code
 
 log = logging.getLogger(__name__)
 
 ROVER_ARM_BEFORE_DRIVE_S = 120.0
 
 
-def rtf_from_truth(tru: str, t_wall_start: float, t_wall_end: float) -> dict[str, float]:
-    """Compute simulation RTF from ``truth.jsonl`` and wall-clock bounds."""
-    wall_span = t_wall_end - t_wall_start
-    if wall_span <= 0.0:
+def compute_rtf(
+    sim_start: float, sim_end: float, wall_start: float, wall_end: float
+) -> dict[str, float]:
+    """Compute simulation RTF from matched sim-clock and wall-clock bounds."""
+    wall_span = wall_end - wall_start
+    if not math.isfinite(wall_span) or wall_span <= 0.0:
         raise ValueError("non-positive wall_span")
-    lines = Path(tru).read_text(encoding="utf-8", errors="replace").splitlines()
-    times = [json.loads(ln)["sim_time"] for ln in lines if ln.strip()]
-    if len(times) < 2:
-        raise ValueError("insufficient truth.jsonl records for RTF")
-    sim_span = float(times[-1]) - float(times[0])
-    if sim_span <= 0.0:
-        raise ValueError("non-positive sim_span in truth.jsonl")
-    return {"rtf": sim_span / wall_span, "sim_span_s": sim_span, "wall_span_s": wall_span}
+    sim_span = sim_end - sim_start
+    if not math.isfinite(sim_span) or sim_span <= 0.0:
+        raise ValueError("non-positive sim_span")
+    return {
+        "rtf": sim_span / wall_span,
+        "sim_start_s": sim_start,
+        "sim_end_s": sim_end,
+        "sim_span_s": sim_span,
+        "wall_span_s": wall_span,
+    }
 
 
-def _attach_rtf(run: dict[str, Any], tru: str, t_wall_start: float, t_wall_end: float) -> None:
+def _attach_rtf(
+    run: dict[str, Any],
+    sim_start: float,
+    sim_end: float,
+    wall_start: float,
+    wall_end: float,
+) -> None:
     try:
-        stats = rtf_from_truth(tru, t_wall_start, t_wall_end)
+        stats = compute_rtf(sim_start, sim_end, wall_start, wall_end)
     except ValueError as exc:
         run["rtf_error"] = str(exc)
         return
+    run["sim_start_s"] = round(stats["sim_start_s"], 3)
+    run["sim_end_s"] = round(stats["sim_end_s"], 3)
     run["rtf"] = round(stats["rtf"], 3)
     run["sim_span_s"] = round(stats["sim_span_s"], 3)
     run["wall_span_s"] = round(stats["wall_span_s"], 3)
@@ -64,16 +77,7 @@ def _attach_rtf(run: dict[str, Any], tru: str, t_wall_start: float, t_wall_end: 
 
 
 def _status_code(run: dict[str, Any]) -> int:
-    if (
-        run.get("rtf_fail")
-        or run.get("lock_fail")
-        or run.get("waypoint_fail")
-        or run.get("quad_dist_fail")
-    ):
-        return 3
-    if "disarmed" in run and not run["disarmed"]:
-        return 3
-    return 0 if run.get("stage") == "done" else 3
+    return run_status_code(run)
 
 
 def _finish(run_dir: Path, run: dict[str, Any]) -> int:
@@ -104,43 +108,17 @@ def _wait_until(node: Any, origin_s: float, timestamp_s: float) -> bool:
     return wait_clock(node, lambda: clock_s(node) >= target, remain)
 
 
-def _apply_tracking_check(
-    tru: str,
-    waypoints_ne: list[tuple[float, float]],
-    run: dict[str, Any],
-) -> bool:
-    """Evaluate rover waypoint proximity/order and quad horizontal distance from truth."""
-    res = evaluate_tracking(
-        tru,
-        waypoints_ne,
-        run.get("drive_start_sim"),
-        run.get("drive_end_sim"),
-    )
-    run["tracking_check"] = res
-    if not res["waypoint_ok"]:
-        run["waypoint_fail"] = True
-        run.setdefault("stopped_at", "waypoint_proximity")
-    if not res["quad_dist_ok"]:
-        run["quad_dist_fail"] = True
-        run.setdefault("stopped_at", "quad_distance")
-    return bool(res["waypoint_ok"] and res["quad_dist_ok"])
-
-
 def _finish_follow(node: Any, flight: Flight, run: dict[str, Any], *, ok: bool) -> None:
     """Cancel the follow goal and record the lock. ``ok`` is the goal loop's result."""
+    run["follow_start_sim"] = getattr(flight, "follow_entered_sim_s", None)
+    flight.lock.freeze()
     flight.cancel_uav()
     if not wait_clock(node, lambda: flight.done, GOAL_WAIT_S):
         run.setdefault("stopped_at", "release")
     run.update(flight.lock.snapshot())
     if not flight.lock.ok:
         run["lock_fail"] = True
-    if (
-        ok
-        and "stopped_at" not in run
-        and not run.get("lock_fail")
-        and not run.get("waypoint_fail")
-        and not run.get("quad_dist_fail")
-    ):
+    if ok and "stopped_at" not in run and not run.get("lock_fail"):
         run["stage"] = "done"
 
 
@@ -171,10 +149,14 @@ def _run_goals(scenario: Scenario, tru: str, run: dict[str, Any]) -> None:
     executor.add_node(node)
     threading.Thread(target=executor.spin, daemon=True).start()
     follow_started = False
+    sim_start: float | None = None
+    wall_start: float | None = None
     try:
         if not clock_is_running(node):
             run["stopped_at"] = "clock"
             return
+        sim_start = clock_s(node)
+        wall_start = time.monotonic()
         if not wait_companion_health(node):
             run["stopped_at"] = "health"
             return
@@ -220,6 +202,8 @@ def _run_goals(scenario: Scenario, tru: str, run: dict[str, Any]) -> None:
             run["stage"] = "done"
         _ensure_landed(flight, run)
     finally:
+        if sim_start is not None and wall_start is not None:
+            _attach_rtf(run, sim_start, clock_s(node), wall_start, time.monotonic())
         close_node(executor, node)
         rclpy.try_shutdown()
 
@@ -392,6 +376,7 @@ def _drive(
     is valid, then arms the rover and enables the drive. This goal passes only
     when that result is succeeded.
     """
+    del tru
     trajectory = content.get("trajectory") or []
     speed_mps = (
         float(trajectory[0][2])
@@ -401,8 +386,7 @@ def _drive(
     x, y, v, course = enu_drive(pose, trajectory, speed_mps, float(content.get("distance_m", 4.0)))
     _publish_waypoints(node, x, y)
     run["stage"] = "drive"
-    st0 = rover_state(tru)
-    run["drive_start_sim"] = st0[0] if st0 else None
+    run["drive_start_sim"] = round(clock_s(node), 4)
     started = flight.start_drive(x, y, v, course)
     if content.get("expect") == "reject":
         if started:
@@ -424,26 +408,21 @@ def _drive(
         )
     wait_clock(
         node,
-        lambda: flight.drive_done or flight.lock.losses > 0 or flight.done,
+        lambda: flight.drive_done or (check_tracking and (flight.lock.losses > 0 or flight.done)),
         wait_s,
     )
     if not flight.drive_done:
         flight.cancel_drive()
-        if flight.lock.losses > 0:
+        if check_tracking and flight.lock.losses > 0:
             run.setdefault("stopped_at", "lock_lost")
-        elif flight.done:
+        elif check_tracking and flight.done:
             run.setdefault("stopped_at", "follow_ended")
-    st1 = rover_state(tru)
-    run["drive_end_sim"] = st1[0] if st1 else None
+    run["drive_end_sim"] = round(clock_s(node), 4)
     if flight.drive_status is not None:
         run["drive_status"] = flight.drive_status
     if not flight.drive_done or not flight.drive_succeeded():
         run.setdefault("stopped_at", "drive")
         return False
-    if check_tracking:
-        waypoints_ne = [(float(n), float(e)) for e, n in zip(x[1:], y[1:], strict=True)]
-        if not _apply_tracking_check(tru, waypoints_ne, run):
-            return False
     return True
 
 
@@ -457,13 +436,11 @@ def main() -> int:
     scenario = Scenario.from_json(json.loads(scenario_path.read_text(encoding="utf-8")))
     tru = str(run_dir / "truth.jsonl")
     run: dict[str, Any] = {"stage": "start", "spawn": scenario.pose}
-    t0 = time.monotonic()
     try:
         _run_goals(scenario, tru, run)
     except Exception as exc:
         run["error"] = repr(exc)
         log.exception("follow failed")
-    _attach_rtf(run, tru, t0, time.monotonic())
     return _finish(run_dir, run)
 
 

@@ -86,9 +86,6 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
           df -h
 
-      - name: Build sim images
-        run: evadersim build sim companion
-
       - name: Run ${{ matrix.procedure }}
         run: evadersim validate ${{ matrix.procedure }}
 
@@ -136,9 +133,6 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
           df -h
-
-      - name: Build sim images
-        run: evadersim build sim companion
 
       - name: Sweep ${{ matrix.rover }}
         run: |

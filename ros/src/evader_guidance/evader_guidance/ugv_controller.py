@@ -145,6 +145,8 @@ class Ros2UgvController:
         cmd: PlanStepCommand,
     ) -> None:
         """Publish the planned trajectory, active target point, and steer arrow."""
+        if self._debug_pub.get_subscription_count() == 0:
+            return
         stamp = self._node.get_clock().now().to_msg()
         states = tracker.plan.states
         markers: list[Marker] = []

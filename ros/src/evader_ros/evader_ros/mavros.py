@@ -39,7 +39,8 @@ ARDUCOPTER_MODE_FOLLOW = 23
 _FOLLOW_CMODE = f"CMODE({ARDUCOPTER_MODE_FOLLOW})"
 _MAV_CMD_DO_SET_MODE = 176
 _MAV_MODE_FLAG_CUSTOM_MODE_ENABLED = 1
-MAVLINK_ROUTER_ENDPOINT = "tcp:127.0.0.1:5790"
+MAVLINK_ROUTER_ENDPOINT = "udpin:127.0.0.1:14542"
+_EXTENDED_STATE_RATE_HZ = 2.0
 _UAV_SYSID = 1
 _EARTH_RADIUS_M = 6378137.0
 
@@ -513,13 +514,6 @@ class UavMavrosClient(VehicleMavrosClient):
             qos_profile_sensor_data,
             callback_group=callback_group,
         )
-        node.create_subscription(
-            TwistStamped,
-            f"{namespace}/local_position/velocity_local",
-            self._on_velocity,
-            qos_profile_sensor_data,
-            callback_group=callback_group,
-        )
         self._landed_state: int | None = None
         node.create_subscription(
             ExtendedState,
@@ -574,15 +568,16 @@ class UavMavrosClient(VehicleMavrosClient):
             self._rates_inflight = True
         try:
             ok = True
-            for message_id in (
-                LOCAL_POSITION_NED,
-                GLOBAL_POSITION_INT,
-                ATTITUDE_QUATERNION,
-                EXTENDED_SYS_STATE,
-            ):
+            streams = (
+                (LOCAL_POSITION_NED, float(hz)),
+                (GLOBAL_POSITION_INT, float(hz)),
+                (ATTITUDE_QUATERNION, float(hz)),
+                (EXTENDED_SYS_STATE, min(float(hz), _EXTENDED_STATE_RATE_HZ)),
+            )
+            for message_id, rate in streams:
                 resp = call_service(
                     self._interval_cli,
-                    MessageInterval.Request(message_id=message_id, message_rate=float(hz)),
+                    MessageInterval.Request(message_id=message_id, message_rate=rate),
                 )
                 ok = ok and bool(resp and resp.success)
             if not ok:

@@ -10,7 +10,7 @@ Runs as a standalone sim-only service (`docker compose --profile operator up ope
 | `rover_radio.py` | The rover frame (operator sticks, `/ugv/drive_ff`, or neutral) and the backend that sends it (`udp` or `radio`) |
 | `mission_link.py` | Follow, hover, and cancel on `/uav/goal_server` |
 | `mjpeg_camera_feeds.py` | Downward FPV (`/uav/fpv/bore_rgb`) → the page's one MJPEG |
-| `fpv.py` (`fpv`) | Attitude-derotate, LED-centered crop, and forward/down mux on `/uav/fpv/*`. Reads Gazebo topics directly (`camera_transport:=gz`, default) with no `ros_gz_bridge` feedthrough. Homography: [`perception.ipynb`](../../../analysis/notebooks/perception.ipynb) |
+| `fpv.py` (`fpv`) | Attitude-derotate, crop on the detector's beacon region (`/uav/beacon/crop`), and forward/down mux on `/uav/fpv/*`. Reads Gazebo topics directly (`camera_transport:=gz`, default) with no `ros_gz_bridge` feedthrough. Homography: [`perception.ipynb`](../../../analysis/notebooks/perception.ipynb) |
 | `gz_camera_feed.py` | Direct `gz-transport` image subscriber for sim-only FPV |
 | `gz_client.py` | Sim-only pause/play/step client → `evadersim_py.gz_controls` |
 | `maps/rover.toml` | Rover channel map. The quad map is not loaded |

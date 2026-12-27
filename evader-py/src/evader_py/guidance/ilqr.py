@@ -350,8 +350,12 @@ class PlanTracker:
         """Convert rover stick command ``u`` at ``state`` to body-frame ``(vx, yaw_rate)``."""
         p = self.plan.params
         vx = float(p.top_speed_mps * u[1])
-        x_next = _rk4_step(self._rover, state, u, self.plan.dt)
-        yaw_rate = float(wrap_pi(x_next[IYAW] - state[IYAW])) / self.plan.dt
+        s_dot = float(self._rover.dynamics(state, u)[ISTEER])
+        steer_mid = max(
+            -MAX_TAN_STEER_RAD,
+            min(MAX_TAN_STEER_RAD, float(state[ISTEER]) + 0.5 * s_dot * self.plan.dt),
+        )
+        yaw_rate = float(state[IV]) * math.tan(steer_mid) / p.wheelbase_m
         return PlanStepCommand(
             index=k,
             course_rad=float(self.plan.states[k, IYAW]),

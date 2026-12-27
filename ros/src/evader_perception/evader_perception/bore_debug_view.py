@@ -74,9 +74,9 @@ def to_frame(msg: RoverReprojection) -> FrameReprojection:
 class BoreDebugView(Node):
     """Draws the reproduction and the semantic image while each has a subscriber."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, tf_buffer: Buffer | None = None, **node_kwargs: object) -> None:
         """Declare parameters and publishers; the camera subscription starts on demand."""
-        super().__init__("bore_debug_view")
+        super().__init__("bore_debug_view", **node_kwargs)
         self.declare_parameter("image_topic", "/uav/bore_ir/image_raw")
         self.declare_parameter("camera_info_topic", "/uav/bore_ir/camera_info")
         self.declare_parameter("map_frame", "map")
@@ -94,8 +94,12 @@ class BoreDebugView(Node):
         self.residual_pub = self.create_publisher(Image, "/_debug/bore_ir/residual", 2)
         self.semantic_pub = self.create_publisher(Image, "/uav/bore_ir/semantic_image", 2)
         self.cam_model: CameraModel | None = None
-        self.tf = Buffer(cache_time=Duration(seconds=10.0))
-        self.listener = TransformListener(self.tf, self, spin_thread=True)
+        if tf_buffer is not None:
+            self.tf = tf_buffer
+            self.listener = None
+        else:
+            self.tf = Buffer(cache_time=Duration(seconds=10.0))
+            self.listener = TransformListener(self.tf, self, spin_thread=True)
         self.create_subscription(CameraInfo, p("camera_info_topic"), self.on_info, 10)
         self.create_subscription(BeaconObservation, "/uav/beacon/observation", self.on_obs, 10)
         self.create_subscription(

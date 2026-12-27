@@ -112,9 +112,9 @@ def _sample(stamp: object, pose: Pose) -> Sample:
 class FoxgloveDebug(Node):
     """Publishes developer views of the estimate, the detector and the vehicles."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, tf_buffer: Buffer | None = None, **node_kwargs: object) -> None:
         """Declare parameters, subscribe to the system topics and arm the debug publishers."""
-        super().__init__("foxglove_debug")
+        super().__init__("foxglove_debug", **node_kwargs)
         self.declare_parameter("map_frame", "map")
         self.declare_parameter("tf_wait_s", 0.3)
         self.declare_parameter("min_step_m", 0.05)
@@ -155,8 +155,12 @@ class FoxgloveDebug(Node):
         self.record = ModelRecord(self)
         self.models = Ros2ModelParamClient(self)
         self.models.on_update("beacon", self.on_beacon)
-        self.tf = Buffer(cache_time=Duration(seconds=10.0))
-        self.listener = TransformListener(self.tf, self, spin_thread=True)
+        if tf_buffer is not None:
+            self.tf = tf_buffer
+            self.listener = None
+        else:
+            self.tf = Buffer(cache_time=Duration(seconds=10.0))
+            self.listener = TransformListener(self.tf, self, spin_thread=True)
         self.markers_pub = self.create_publisher(MarkerArray, "/_debug/beacon/pose", 10)
         self.beacon_odom_pub = self.create_publisher(Odometry, "/_debug/beacon/odom", 10)
         self.create_subscription(

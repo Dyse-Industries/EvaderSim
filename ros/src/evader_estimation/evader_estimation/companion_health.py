@@ -39,9 +39,9 @@ _TOPIC_TYPES = {
 class CompanionHealth(Node):
     """Watch the hardcoded node list and topic rates."""
 
-    def __init__(self) -> None:
+    def __init__(self, **node_kwargs: object) -> None:
         """Subscribe to the rated topics and start the check timer."""
-        super().__init__("companion_health")
+        super().__init__("companion_health", **node_kwargs)
         self._started: float | None = None
         self._last_log_level: str | None = None
         self._last_log_s = -LOG_THROTTLE_S

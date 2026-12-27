@@ -39,7 +39,7 @@ _FOLLOW_DEFAULTS: dict[str, float | list[float]] = {
     "k_yaw": 0.5,
     "yaw_rate_max": 1.0,
     "stale_s": 30.0,
-    "max_command_rate_hz": 200.0,
+    "max_command_rate_hz": 10.0,
     "trail_m": [0.0, 0.0],
 }
 
@@ -229,7 +229,7 @@ class FollowController(Ros2UavControllerBase):
         self._last_cmd_s = -math.inf
         self._spectator: SpectatorController | None = None
         self._goal_spectator: SpectatorController | None = None
-        self._max_cmd_rate_hz = 200.0
+        self._max_cmd_rate_hz = 10.0
         self._node.create_subscription(
             Odometry, "/ugv/odom", self._on_rover, 10, callback_group=self._cb
         )

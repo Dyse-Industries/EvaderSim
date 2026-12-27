@@ -436,3 +436,16 @@ def test_runner_refuses_a_missing_run_id(tmp_path: Path, monkeypatch: pytest.Mon
         main()
     assert not (tmp_path / "results" / "track").exists()
     assert not (tmp_path / "results" / "sim" / "session").exists()
+
+
+def test_build_test_images_skips_duplicate_test_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Building test images builds sim and companion once and does not rebuild test."""
+    import evadersim_py.scenario_orchestrator as orch
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(orch.subprocess, "run", lambda argv, **_kw: calls.append(list(argv)))
+    orch.build_test_images(tmp_path, no_cache=True)
+    assert [cmd[-1] for cmd in calls] == ["sim", "companion"]
+    assert all("--no-cache" in cmd for cmd in calls)

@@ -88,6 +88,7 @@ class VehicleDescription:
         self._models_pub = node.create_publisher(String, "description/models", LATCHED)
         self._publish_models()
         node.add_on_set_parameters_callback(self._on_set_parameters)
+        self._last_cam_key: tuple[int, int, float, float, float, float] | None = None
 
         if camera_info_topic:
             node.create_subscription(CameraInfo, camera_info_topic, self._on_camera_info, 10)
@@ -111,13 +112,17 @@ class VehicleDescription:
     def _on_camera_info(self, msg: CameraInfo) -> None:
         """Sync the ``camera`` model with incoming ``CameraInfo`` intrinsics."""
         k = msg.k
+        key = (int(msg.width), int(msg.height), float(k[0]), float(k[4]), float(k[2]), float(k[5]))
+        if key == self._last_cam_key:
+            return
+        self._last_cam_key = key
         text = CameraParams(
-            width_px=int(msg.width),
-            height_px=int(msg.height),
-            fx=float(k[0]),
-            fy=float(k[4]),
-            cx=float(k[2]),
-            cy=float(k[5]),
+            width_px=key[0],
+            height_px=key[1],
+            fx=key[2],
+            fy=key[3],
+            cx=key[4],
+            cy=key[5],
         ).to_json()
         if self._values.get("camera") == text:
             return

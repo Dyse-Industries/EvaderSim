@@ -1,0 +1,16 @@
+{
+  "status": "requirement",
+  "source": "documentation/conops/closed-area-evasion.md and track validation baseline",
+  "uncertainty": "deterministic pass/fail thresholds",
+  "track": {
+    "waypoint_radius_m": 1.0,
+    "quad_max_horiz_m": 2.0
+  },
+  "evade": {
+    "capture_radius_m": 0.75,
+    "capture_hold_s": 1.5,
+    "stuck_speed_mps": 0.1,
+    "stuck_hold_s": 3.0,
+    "activation_move_m": 0.15
+  }
+}

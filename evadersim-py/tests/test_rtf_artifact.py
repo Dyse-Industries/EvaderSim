@@ -1,4 +1,4 @@
-"""Optional check: recompute RTF from a finished track run's truth + run.json."""
+"""Optional check: recompute RTF from a finished run's ``run.json``."""
 
 from __future__ import annotations
 
@@ -7,30 +7,33 @@ import os
 import unittest
 from pathlib import Path
 
-from evadersim_py.scenario_runner import rtf_from_truth
+from evadersim_py.scenario_runner import compute_rtf
 
 # Host path under sim/; set EVADER_RTF_RUN to a results/runs/<id> directory.
 _DEFAULT_HINT = Path(__file__).resolve().parents[2] / "sim" / "results"
 
 
 class RtfArtifact(unittest.TestCase):
-    """Recompute RTF from truth.jsonl using wall_span_s stored in run.json."""
+    """Recompute RTF from sim_start_s, sim_end_s, and wall_span_s stored in run.json."""
 
     def test_recompute_matches_run_json(self) -> None:
-        """Optional live-run check: truth RTF matches run.json when env is set."""
+        """Optional live-run check: clock RTF matches run.json when env is set."""
         raw = os.environ.get("EVADER_RTF_RUN", "").strip()
         if not raw:
             self.skipTest("set EVADER_RTF_RUN to results/runs/<id> to check a live run")
         run_dir = Path(raw)
         if not run_dir.is_dir():
             run_dir = _DEFAULT_HINT / raw
-        tru = run_dir / "truth.jsonl"
         meta = run_dir / "run.json"
-        if not tru.is_file() or not meta.is_file():
-            self.fail(f"missing truth.jsonl or run.json under {run_dir}")
-        run = json.loads(meta.read_text())
-        wall = float(run["wall_span_s"])
-        stats = rtf_from_truth(tru, 0.0, wall)
+        if not meta.is_file():
+            self.fail(f"missing run.json under {run_dir}")
+        run = json.loads(meta.read_text(encoding="utf-8"))
+        stats = compute_rtf(
+            float(run["sim_start_s"]),
+            float(run["sim_end_s"]),
+            0.0,
+            float(run["wall_span_s"]),
+        )
         self.assertIn("rtf", run)
         self.assertAlmostEqual(stats["rtf"], float(run["rtf"]), places=2)
         min_rtf = os.environ.get("MIN_EXPECTED_RTF", "").strip()
