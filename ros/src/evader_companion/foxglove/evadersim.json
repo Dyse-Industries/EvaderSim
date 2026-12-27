@@ -132,11 +132,11 @@
       "topics": {
         "/_debug/ugv/path_actual": {
           "visible": true,
-          "type": "arrow",
+          "type": "line",
           "lineWidth": 0.01,
           "gradient": [
-            "#449d0166",
-            "#00ff2666"
+            "#ff3d00ff",
+            "#ffbf00ff"
           ],
           "arrowScale": [
             0.225,
@@ -146,7 +146,7 @@
         },
         "/_debug/ugv/path_estimate": {
           "visible": true,
-          "type": "arrow",
+          "type": "line",
           "lineWidth": 0.01,
           "gradient": [
             "#449d01ff",
@@ -174,7 +174,7 @@
         },
         "/_debug/ugv/path_rover_ekf3": {
           "visible": true,
-          "type": "arrow",
+          "type": "line",
           "lineWidth": 0.01,
           "gradient": [
             "#aa00ffff",
@@ -188,7 +188,7 @@
         },
         "/_debug/uav/path": {
           "visible": true,
-          "type": "arrow",
+          "type": "line",
           "lineWidth": 0.01,
           "gradient": [
             "#000cffff",
@@ -202,7 +202,7 @@
         },
         "/_debug/uav/path_actual": {
           "visible": true,
-          "type": "arrow",
+          "type": "line",
           "lineWidth": 0.01,
           "gradient": [
             "#000cff66",
@@ -232,6 +232,9 @@
           "visible": true
         },
         "/_debug/ugv/playback": {
+          "visible": true
+        },
+        "/_debug/sim/adversaries": {
           "visible": true
         },
         "/sim/overview/image_raw": {
@@ -469,11 +472,11 @@
       "topics": {
         "/_debug/ugv/path_actual": {
           "visible": true,
-          "type": "arrow",
+          "type": "line",
           "lineWidth": 0.025,
           "gradient": [
-            "#449d0166",
-            "#00ff2666"
+            "#ff3d00ff",
+            "#ffbf00ff"
           ],
           "arrowScale": [
             0.1,
@@ -483,7 +486,7 @@
         },
         "/_debug/ugv/path_estimate": {
           "visible": true,
-          "type": "arrow",
+          "type": "line",
           "lineWidth": 0.025,
           "gradient": [
             "#449d01ff",
@@ -496,7 +499,7 @@
           ]
         },
         "/_debug/ugv/path_companion": {
-          "visible": true,
+          "visible": false,
           "type": "arrow",
           "lineWidth": 0.025,
           "gradient": [
@@ -510,7 +513,7 @@
           ]
         },
         "/_debug/ugv/path_rover_ekf3": {
-          "visible": true,
+          "visible": false,
           "type": "arrow",
           "lineWidth": 0.025,
           "gradient": [
@@ -539,7 +542,7 @@
         },
         "/_debug/uav/path_actual": {
           "visible": true,
-          "type": "arrow",
+          "type": "line",
           "lineWidth": 0.025,
           "gradient": [
             "#000cff66",
@@ -569,6 +572,9 @@
           "visible": true
         },
         "/_debug/ugv/playback": {
+          "visible": true
+        },
+        "/_debug/sim/adversaries": {
           "visible": true
         },
         "/uav/bore_ir/image_raw": {
@@ -801,11 +807,11 @@
       "topics": {
         "/_debug/ugv/path_actual": {
           "visible": true,
-          "type": "arrow",
+          "type": "line",
           "lineWidth": 0.05,
           "gradient": [
-            "#449d0166",
-            "#00ff2666"
+            "#ff3d00ff",
+            "#ffbf00ff"
           ],
           "arrowScale": [
             0.1,
@@ -815,7 +821,7 @@
         },
         "/_debug/ugv/path_estimate": {
           "visible": true,
-          "type": "arrow",
+          "type": "line",
           "lineWidth": 0.05,
           "gradient": [
             "#449d01ff",
@@ -828,7 +834,7 @@
           ]
         },
         "/_debug/ugv/path_companion": {
-          "visible": true,
+          "visible": false,
           "type": "arrow",
           "lineWidth": 0.05,
           "gradient": [
@@ -842,7 +848,7 @@
           ]
         },
         "/_debug/ugv/path_rover_ekf3": {
-          "visible": true,
+          "visible": false,
           "type": "arrow",
           "lineWidth": 0.05,
           "gradient": [
@@ -857,7 +863,7 @@
         },
         "/_debug/uav/path": {
           "visible": true,
-          "type": "arrow",
+          "type": "line",
           "lineWidth": 0.05,
           "gradient": [
             "#000cffff",
@@ -895,13 +901,16 @@
           }
         },
         "/_debug/ugv/odom": {
-          "visible": true,
+          "visible": false,
           "trail": "line"
         },
         "/_debug/beacon/odom": {
           "visible": true
         },
         "/_debug/ugv/playback": {
+          "visible": true
+        },
+        "/_debug/sim/adversaries": {
           "visible": true
         },
         "/ugv/odom": {

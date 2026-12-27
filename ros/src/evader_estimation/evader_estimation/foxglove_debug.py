@@ -33,7 +33,7 @@ from collections.abc import Callable
 import numpy as np
 import rclpy
 from evader_description.client import Ros2ModelParamClient
-from geometry_msgs.msg import Point, Pose, PoseStamped
+from geometry_msgs.msg import Point, Pose, PoseArray, PoseStamped
 from nav_msgs.msg import Odometry, Path
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
@@ -54,7 +54,12 @@ from evader_ros.qos import LATCHED
 
 POSE_NS = "pose"
 LED_NS = "leds"
+ADV_BODY_NS = "adversary_body"
+ADV_ARROW_NS = "adversary_heading"
+ADV_TRAIL_NS = "adversary_trail"
 ARROW_M = (0.45, 0.03, 0.03)
+ADV_DIAMETER_M = 0.40  # adversary/model.sdf cylinder radius 0.20 m
+ADV_HEIGHT_M = 0.28  # adversary/model.sdf cylinder length 0.28 m
 UAV_SOURCES = {
     "autopilot": ("/uav/mavros/local_position/odom", Odometry),
     "sim": ("/sim/uav/pose", PoseStamped),
@@ -170,6 +175,11 @@ class FoxgloveDebug(Node):
         self.create_timer(float(self.get_parameter("publish_period_s").value), self.publish_trails)
 
         self.ugv_odom_pub = self.create_publisher(Odometry, "/_debug/ugv/odom", 10)
+        self.adv_pub = self.create_publisher(MarkerArray, "/_debug/sim/adversaries", 10)
+        self._adv_trails: dict[int, Trail] = {}
+        self.create_subscription(
+            PoseArray, "/sim/adversaries/poses", self._on_adversaries, qos_profile_sensor_data
+        )
 
         # Detector pose in the map.
         self.layout: np.ndarray | None = None
@@ -233,6 +243,46 @@ class FoxgloveDebug(Node):
             self._add(key, _sample(msg.header.stamp, msg.pose))
 
         return on
+
+    def _on_adversaries(self, msg: PoseArray) -> None:
+        """Render sim adversary bodies, heading arrows, and translucent red trails."""
+        if self.adv_pub.get_subscription_count() == 0:
+            return
+        stamp = msg.header.stamp
+        markers: list[Marker] = []
+        for idx, pose in enumerate(msg.poses):
+            trail = self._adv_trails.setdefault(idx, Trail(self.step, self.cap))
+            trail.add(_sample(stamp, pose))
+
+            p = pose.position
+            body = _marker(stamp, self.map, ADV_BODY_NS, idx, Marker.CYLINDER)
+            body.pose.position = Point(
+                x=float(p.x), y=float(p.y), z=float(p.z) + 0.5 * ADV_HEIGHT_M
+            )
+            body.pose.orientation = pose.orientation
+            body.scale.x = body.scale.y = ADV_DIAMETER_M
+            body.scale.z = ADV_HEIGHT_M
+            body.color = ColorRGBA(r=0.85, g=0.12, b=0.12, a=0.9)
+            markers.append(body)
+
+            arrow = _marker(stamp, self.map, ADV_ARROW_NS, idx, Marker.ARROW)
+            arrow.pose.position = Point(
+                x=float(p.x), y=float(p.y), z=float(p.z) + ADV_HEIGHT_M + 0.02
+            )
+            arrow.pose.orientation = pose.orientation
+            arrow.scale.x, arrow.scale.y, arrow.scale.z = ARROW_M
+            arrow.color = ColorRGBA(r=1.0, g=0.25, b=0.25, a=1.0)
+            markers.append(arrow)
+
+            if len(trail.points) >= 2:
+                line = _marker(stamp, self.map, ADV_TRAIL_NS, idx, Marker.LINE_STRIP)
+                line.scale.x = 0.04
+                line.color = ColorRGBA(r=0.85, g=0.12, b=0.12, a=0.4)
+                line.points = [Point(x=s.x, y=s.y, z=s.z + 0.05) for s in trail.points]
+                markers.append(line)
+
+        if markers:
+            self.adv_pub.publish(MarkerArray(markers=markers))
 
     def publish_trails(self) -> None:
         """Publish each trail that gained a sample since the last period."""

@@ -233,3 +233,26 @@ def test_low_power_in_follow_mode_lands() -> None:
     core.request_low_power()
     effects = core.tick(UavSnapshot(now_s=1.0, sample=ActionStep(phase="FOLLOW"), **following))
     assert effects[-1] == CommandLand() and core.busy
+
+
+def test_ugv_auto_cancel_switches_to_hold_and_latch_switches_to_manual() -> None:
+    """Ending AUTO leaves AUTO (HOLD on cancel, MANUAL on operator latch takeover)."""
+    core = UgvGoalCore(arm_timeout_s=30.0)
+    core.on_goal(valid=True, why="", name="UgvAuto", authority=GoalAuthority.OPERATOR)
+    core.start(UgvSnapshot(now_s=0.0, connected=True, armed=True, mode="AUTO"), target_mode="AUTO")
+    effects = core.tick(
+        UgvSnapshot(now_s=1.0, connected=True, armed=True, mode="AUTO", cancel=True)
+    )
+    assert CommandMode("HOLD") in effects
+    assert ScheduleDisarm() in effects
+    assert effects[-1] == FinishGoal(GoalOutcome.CANCEL, "canceled")
+
+    core2 = UgvGoalCore(arm_timeout_s=30.0)
+    core2.on_goal(valid=True, why="", name="UgvAuto", authority=GoalAuthority.OPERATOR)
+    core2.start(UgvSnapshot(now_s=0.0, connected=True, armed=True, mode="AUTO"), target_mode="AUTO")
+    latch_fx = core2.on_latch(True, UgvSnapshot(now_s=1.0, connected=True, armed=True, mode="AUTO"))
+    assert CommandMode("MANUAL") in latch_fx
+    teardown_fx = core2.tick(UgvSnapshot(now_s=1.1, connected=True, armed=True, mode="AUTO"))
+    assert CommandMode("MANUAL") in teardown_fx
+    assert ScheduleDisarm() not in teardown_fx
+    assert teardown_fx[-1] == FinishGoal(GoalOutcome.PREEMPT, "operator latch")

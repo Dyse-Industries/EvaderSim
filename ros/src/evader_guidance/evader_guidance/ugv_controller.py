@@ -518,6 +518,8 @@ class UgvAutoController(Ros2UgvControllerBase):
         super().__init__(*args, **kwargs)
         self._xs: list[float] = []
         self._ys: list[float] = []
+        self._vs: list[float] = []
+        self._last_nav_seq: int | None = None
 
     def validate(self, request: UgvAuto.Goal) -> str | None:
         """Require non-empty equal-length finite waypoint arrays."""
@@ -529,10 +531,12 @@ class UgvAutoController(Ros2UgvControllerBase):
         return None
 
     def prepare(self, request: UgvAuto.Goal) -> str | None:
-        """Upload waypoints to ArduRover before entering AUTO mode."""
+        """Clear, upload waypoints with speed items, and reset mission cursor to 0."""
         self._xs = [float(v) for v in request.x]
         self._ys = [float(v) for v in request.y]
-        if not self._ugv.push_enu_mission(self._xs, self._ys):
+        self._vs = [float(v) for v in request.v]
+        self._last_nav_seq = self._ugv.push_enu_mission(self._xs, self._ys, self._vs)
+        if self._last_nav_seq is None:
             return "ugv mission push failed"
         self._debug.publish_waypoints(self._xs, self._ys, active_index=0)
         return None
@@ -551,9 +555,11 @@ class UgvAutoController(Ros2UgvControllerBase):
         return math.hypot(self._xs[idx] - pose[0], self._ys[idx] - pose[1])
 
     def step(self) -> ActionStep:
-        """Check whether ArduRover reported reaching the final waypoint."""
+        """Check whether ArduRover reported reaching the final NAV_WAYPOINT."""
         reached = self._ugv.mission_reached_seq()
-        done = bool(self._xs) and reached is not None and reached >= len(self._xs) - 1
+        done = (
+            self._last_nav_seq is not None and reached is not None and reached >= self._last_nav_seq
+        )
         if done:
             self._debug.clear_debug()
         elif self._xs:
@@ -576,3 +582,5 @@ class UgvAutoController(Ros2UgvControllerBase):
         self._debug.clear_debug()
         self._xs = []
         self._ys = []
+        self._vs = []
+        self._last_nav_seq = None

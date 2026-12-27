@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 
 # Gazebo model name -> topic ros_gz_bridge maps to a PoseStamped in the map frame.
 POSE_TOPICS = {"rover": "/evader/ugv/pose", "quad": "/evader/uav/pose"}
+ADVERSARIES_TOPIC = "/evader/adversaries/poses"
 
 
 def enu_pose_to_ned(position: Any, orientation: Any) -> dict[str, float]:
@@ -77,6 +78,20 @@ def publish_pose(pub: Any, src: Any, sec: int, nsec: int) -> None:
     pub.publish(out)
 
 
+def publish_pose_array(pub: Any, poses: list[Any], sec: int, nsec: int) -> None:
+    """Publish a Pose_V (bridged as PoseArray) in the map frame."""
+    out = Pose_V()
+    out.header.stamp.sec = sec
+    out.header.stamp.nsec = nsec
+    entry = out.header.data.add()
+    entry.key = "frame_id"
+    entry.value.append("map")
+    for src in poses:
+        dst = out.pose.add()
+        dst.CopyFrom(src)
+    pub.publish(out)
+
+
 def main() -> None:
     """Subscribe to world poses and append local-NED truth for the named models."""
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
@@ -92,15 +107,21 @@ def main() -> None:
         last = {"t": -1.0, "n": 0, "rec": None}
         node = Node()
         pubs = vehicle_publishers(node)
+        adv_names = sorted(n for n in names if n not in POSE_TOPICS)
+        adv_pub = node.advertise(ADVERSARIES_TOPIC, Pose_V) if adv_names else None
+        if adv_pub:
+            log.info(f"advertising {ADVERSARIES_TOPIC} for {adv_names}")
 
         def on_pose(msg: Any) -> None:
             t = msg.header.stamp.sec + msg.header.stamp.nsec * 1e-9
             if t - last["t"] < args.period:
                 return
             rec = {"sim_time": round(t, 4)}
+            by_name: dict[str, Any] = {}
             for p in msg.pose:
                 if p.name in names:
                     rec[p.name] = enu_pose_to_ned(p.position, p.orientation)
+                    by_name[p.name] = p
             if len(rec) > 1:
                 last["t"] = t
                 last["n"] += 1
@@ -109,10 +130,14 @@ def main() -> None:
                     f.write(json.dumps(rec) + "\n")
                     f.flush()
                 sec, nsec = int(msg.header.stamp.sec), int(msg.header.stamp.nsec)
-                for pose in msg.pose:
-                    pub = pubs.get(pose.name)
-                    if pub is not None:
+                for name, pub in pubs.items():
+                    pose = by_name.get(name)
+                    if pose is not None:
                         publish_pose(pub, pose, sec, nsec)
+                if adv_pub is not None:
+                    adv_poses = [by_name[n] for n in adv_names if n in by_name]
+                    if adv_poses:
+                        publish_pose_array(adv_pub, adv_poses, sec, nsec)
 
         node.subscribe(Pose_V, f"/world/{args.world}/pose/info", on_pose)
         log.info(f"writing {args.out}")

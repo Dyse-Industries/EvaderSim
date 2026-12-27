@@ -476,12 +476,13 @@ class UgvGoalCore(_Slot):
         return self._teardown(GoalStopReason(GoalOutcome.ABORT, reason))
 
     def on_latch(self, held: bool, snap: UgvSnapshot) -> list[Effect]:
-        """Arm on latch when healthy; schedule a disarm on release when idle."""
+        """Switch to MANUAL and arm on latch when healthy; schedule a disarm on release when idle."""
         effects = self._set_latch(held)
         if effects is None:
             return []
         if held:
-            return [*effects, CancelDisarm(), *self._arm_if_healthy(snap)]
+            mode_fx = [CommandMode("MANUAL")] if snap.connected and snap.mode != "MANUAL" else []
+            return [*effects, CancelDisarm(), *mode_fx, *self._arm_if_healthy(snap)]
         if not self.busy:
             effects.append(ScheduleDisarm())
         return effects
@@ -498,12 +499,14 @@ class UgvGoalCore(_Slot):
 
     def on_low_power(self, snap: UgvSnapshot) -> tuple[bool, str, list[Effect]]:
         """Success, message and effects for ``~/low_power``. Refused while latched."""
-        del snap
         if self.latch:
             return False, "operator latch", []
         if self.request_low_power():
             return True, "low power requested", []
-        effects: list[Effect] = [StopDrive(), CancelDisarm(), CommandArm(False)]
+        effects: list[Effect] = [StopDrive()]
+        if snap.connected and snap.mode != "MANUAL":
+            effects.append(CommandMode("HOLD"))
+        effects.extend([CancelDisarm(), CommandArm(False)])
         return True, "neutral, disarm sent", effects
 
     def _arm_if_healthy(self, snap: UgvSnapshot) -> list[Effect]:
@@ -515,7 +518,14 @@ class UgvGoalCore(_Slot):
         self.phase = UgvPhase.IDLE
         effects: list[Effect] = [StopDrive(), ClearDriveDebug()]
         if not handoff:
-            effects.append(CancelDisarm() if self.latch else ScheduleDisarm())
+            if self.latch:
+                if self._target_mode != "MANUAL":
+                    effects.append(CommandMode("MANUAL"))
+                effects.append(CancelDisarm())
+            else:
+                if self._target_mode != "MANUAL":
+                    effects.append(CommandMode("HOLD"))
+                effects.append(ScheduleDisarm())
         effects.append(FinishGoal(stop.outcome, stop.reason))
         self.release()
         return effects

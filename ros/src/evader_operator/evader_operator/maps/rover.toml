@@ -1,9 +1,8 @@
 # Rover (ArduRover SITL, instance 1). Channel layout follows ArduPilot's defaults
-# until the field transmitter's layout is known.
+# until the field transmitter's layout is known. Mode selection is handled by the
+# goal server when an action is sent; RC mode-switch buttons/keys are disabled.
 vehicle = "rover"
 sitl_rc_port = 5511          # 5501 + 10 x instance
-# MODE1..6 labels for the mode switch (ArduRover SITL defaults).
-mode_slots = ["Manual", "Acro", "Steering", "Hold", "Loiter", "Auto"]
 
 [channels]
 1 = { axis = "left_x" }                                        # steering
@@ -11,14 +10,12 @@ mode_slots = ["Manual", "Acro", "Steering", "Hold", "Loiter", "Auto"]
 
 [mode]
 channel = 8                  # Rover's default mode channel
-start = 1165                 # mode-switch position 1 at start-up
-# Button -> mode-switch position pulse width. Which mode each position selects
-# is set on the vehicle (MODE1..MODE6), as on the field rover.
-buttons = { a = 1165, b = 1295, x = 1425, y = 1555, left_bumper = 1685, right_bumper = 1815 }
+start = 1165                 # stay at MANUAL on RC channel 8
+buttons = {}
 
 [keyboard]
 ramp_seconds = 0.3           # time for a held key to reach full deflection
-buttons = { a = "1", b = "2", x = "3", y = "4", left_bumper = "5", right_bumper = "6" }
+buttons = {}
 
 [keyboard.axes]
 left_x = { negative = "a", positive = "d" }

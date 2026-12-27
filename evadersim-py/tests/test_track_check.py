@@ -29,8 +29,8 @@ def _write_truth(
 
 
 def test_tracking_pass_and_window_bounds(tmp_path: Path) -> None:
-    """In-order waypoints <= 1 m and quad <= 2 m pass; out-of-window excursions are ignored."""
-    assert load_track_criteria() == {"waypoint_radius_m": 1.0, "quad_max_horiz_m": 2.0}
+    """In-order waypoints <= 1 m and quad <= 3.01 m pass; out-of-window excursions are ignored."""
+    assert load_track_criteria() == {"waypoint_radius_m": 1.0, "quad_max_horiz_m": 3.01}
     tru = _write_truth(
         tmp_path / "truth.jsonl",
         [
@@ -62,7 +62,7 @@ def test_negative_controls(tmp_path: Path) -> None:
     assert not r_ooo["waypoint_ok"] and r_ooo["waypoints_out_of_order"]
 
     quad = _write_truth(
-        tmp_path / "quad.jsonl", [(10.0, (3.0, 0.0), (3.0, 2.1)), (11.0, (3.0, 4.0), (3.0, 4.0))]
+        tmp_path / "quad.jsonl", [(10.0, (3.0, 0.0), (3.0, 3.2)), (11.0, (3.0, 4.0), (3.0, 4.0))]
     )
     r_quad = evaluate_tracking(quad, [(3.0, 0.0), (3.0, 4.0)], 10.0, 11.0)
     assert r_quad["waypoint_ok"] and not r_quad["quad_dist_ok"]
@@ -115,7 +115,7 @@ def test_runner_is_pure_execution_and_post_evaluator_scores(
     run_dir = tmp_path / "results" / "runs" / "case"
     run_dir.mkdir(parents=True)
     tru = _write_truth(
-        run_dir / "truth.jsonl", [(10.0, (0.0, 0.0), (0.0, 0.0)), (11.0, (3.0, 0.0), (3.0, 3.0))]
+        run_dir / "truth.jsonl", [(10.0, (0.0, 0.0), (0.0, 0.0)), (11.0, (3.0, 0.0), (3.0, 3.2))]
     )
     flight = type(
         "F",

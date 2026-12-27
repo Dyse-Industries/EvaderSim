@@ -12,9 +12,21 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from evader_py.goals import SWEEP_SHAPES, SWEEP_SIZES, SWEEP_SPEEDS, shape_enu_waypoints
+
 from .action_schema import apply_options, describe_goal
 
 OPERATOR_AUTHORITY = 2
+_SHAPE_OPTION_KEYS = frozenset({"shape", "size", "speed", "seed"})
+
+
+def shape_presets_config() -> dict[str, Any]:
+    """JSON-serializable validation/sweep shape presets for ``/config.json``."""
+    return {
+        "names": list(SWEEP_SHAPES),
+        "sizes": dict(SWEEP_SIZES),
+        "speeds": dict(SWEEP_SPEEDS),
+    }
 
 
 @dataclass(frozen=True)
@@ -35,7 +47,8 @@ class OperatorClient:
     """Sends registered AP-mode actions on ``/uav/goal_server`` and ``/ugv/goal_server``."""
 
     def __init__(self, node: Any) -> None:
-        """Create the action/service clients and introspect each registered action's Goal schema."""
+        """Create the action/service clients, odom sub, and introspected Goal schemas."""
+        from nav_msgs.msg import Odometry
         from rclpy.action import ActionClient
         from std_srvs.srv import Trigger
 
@@ -53,12 +66,13 @@ class OperatorClient:
         self._node = node
         self._Trigger = Trigger
         self._CancelGoal = CancelGoal
-        self.state = "idle"
-        self.goal_phase = ""
-        self._handle: Any = None
-        self._done = True
-        self._gen = 0
         self._lock = threading.Lock()
+        self._ugv_pose: tuple[float, float] | None = None
+        self._vehicles: dict[str, dict[str, Any]] = {
+            "uav": {"state": "idle", "goal_phase": "", "handle": None, "done": True, "gen": 0},
+            "ugv": {"state": "idle", "goal_phase": "", "handle": None, "done": True, "gen": 0},
+        }
+        node.create_subscription(Odometry, "/ugv/odom", self._on_ugv_odom, 10)
         self._land = node.create_client(Trigger, "/uav/goal_server/land")
         self._cancel_clients = {
             "uav": node.create_client(CancelGoal, "/uav/goal_server/cancel"),
@@ -160,14 +174,46 @@ class OperatorClient:
                     "ugv",
                     UgvAuto.Goal,
                 ),
-                prepare=self._prepare_operator_authority,
+                prepare=self._prepare_ugv_auto,
             ),
         )
         self._specs: dict[str, ActionSpec] = {spec.name: spec for spec in specs}
 
+    @property
+    def state(self) -> str:
+        """UAV mission state for status reporting."""
+        with self._lock:
+            return str(self._vehicles["uav"]["state"])
+
+    @property
+    def goal_phase(self) -> str:
+        """UAV goal phase for status reporting."""
+        with self._lock:
+            return str(self._vehicles["uav"]["goal_phase"])
+
+    def vehicle_goal_status(self, vehicle: str) -> dict[str, str]:
+        """State and phase for ``uav`` or ``ugv``."""
+        with self._lock:
+            slot = self._vehicles[vehicle]
+            return {"state": str(slot["state"]), "phase": str(slot["goal_phase"])}
+
+    def ugv_pose(self) -> tuple[float, float] | None:
+        """Latest rover ENU ``(x, y)`` from ``/ugv/odom``, or None."""
+        with self._lock:
+            return self._ugv_pose
+
+    def _on_ugv_odom(self, msg: Any) -> None:
+        p = msg.pose.pose.position
+        with self._lock:
+            self._ugv_pose = (float(p.x), float(p.y))
+
     def schemas(self) -> list[dict[str, Any]]:
         """JSON-serializable action descriptors for ``/config.json``."""
         return [spec.schema for spec in self._specs.values()]
+
+    def shapes(self) -> dict[str, Any]:
+        """JSON-serializable sweep shape presets for ``/config.json``."""
+        return shape_presets_config()
 
     def vehicle_for(self, action: str | None) -> str | None:
         """Vehicle latch cleared before dispatching ``action``, or None."""
@@ -189,7 +235,12 @@ class OperatorClient:
         goal = spec.action_type.Goal()
         if spec.prepare is not None:
             spec.prepare(goal, opts)
-        apply_options(goal, opts, spec.schema)
+        schema_opts = (
+            {k: v for k, v in opts.items() if k not in _SHAPE_OPTION_KEYS}
+            if action == "ugv_auto" and "shape" in opts
+            else opts
+        )
+        apply_options(goal, schema_opts, spec.schema)
         return spec, goal
 
     def _prepare_operator_authority(self, goal: Any, options: Mapping[str, Any]) -> None:
@@ -227,6 +278,35 @@ class OperatorClient:
         self._prepare_operator_authority(goal, options)
         goal.target.header.frame_id = "map"
 
+    def _prepare_ugv_auto(self, goal: Any, options: Mapping[str, Any]) -> None:
+        self._prepare_operator_authority(goal, options)
+        if "shape" not in options:
+            return
+        pose = self.ugv_pose()
+        if pose is None:
+            raise ValueError("no rover pose: /ugv/odom not received")
+        shape = str(options.get("shape") or "")
+        size_label = str(options.get("size") or "small")
+        speed_label = str(options.get("speed") or "nominal")
+        raw_seed = options.get("seed", 0)
+        if isinstance(raw_seed, bool):
+            raise ValueError("seed must be an integer")
+        try:
+            seed = int(raw_seed) if raw_seed not in (None, "") else 0
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"invalid seed {raw_seed!r}") from exc
+        xs, ys, vs = shape_enu_waypoints(
+            shape,
+            size_label,
+            speed_label,
+            origin_x=pose[0],
+            origin_y=pose[1],
+            seed=seed,
+        )
+        goal.x = xs
+        goal.y = ys
+        goal.v = vs
+
     async def call(self, action: str, options: Mapping[str, Any] | None = None) -> tuple[bool, str]:
         """Dispatch a registered action with optional ``options``, or cancel/land."""
         if action == "cancel":
@@ -239,9 +319,9 @@ class OperatorClient:
             spec, goal = self.build_goal(action, options)
         except ValueError as exc:
             return False, str(exc)
-        return await self._send(spec.client, goal, spec.kind)
+        return await self._send(spec.vehicle, spec.client, goal, spec.kind)
 
-    async def _send(self, client: Any, goal: Any, kind: str) -> tuple[bool, str]:
+    async def _send(self, vehicle: str, client: Any, goal: Any, kind: str) -> tuple[bool, str]:
         if not client.server_is_ready():
             ready = await asyncio.get_running_loop().run_in_executor(
                 None, client.wait_for_server, 2.0
@@ -249,41 +329,45 @@ class OperatorClient:
             if not ready:
                 return False, "goal server not ready"
         with self._lock:
-            self._gen += 1
-            gen = self._gen
+            slot = self._vehicles[vehicle]
+            slot["gen"] += 1
+            gen = int(slot["gen"])
         fut = client.send_goal_async(
-            goal, feedback_callback=lambda msg: self._on_feedback(gen, msg)
+            goal, feedback_callback=lambda msg: self._on_feedback(vehicle, gen, msg)
         )
         accepted = await self._wait(fut, 30.0)
         if accepted is None or not accepted.accepted:
             return False, "goal rejected"
         with self._lock:
-            if gen != self._gen:
+            slot = self._vehicles[vehicle]
+            if gen != slot["gen"]:
                 return True, "preempted"
-            self._handle = accepted
-            self._done = False
-            self.state = "active"
-            self.goal_phase = kind
-        accepted.get_result_async().add_done_callback(lambda r: self._on_result(gen, r))
+            slot["handle"] = accepted
+            slot["done"] = False
+            slot["state"] = "active"
+            slot["goal_phase"] = kind
+        accepted.get_result_async().add_done_callback(lambda r: self._on_result(vehicle, gen, r))
         return True, "accepted"
 
-    def _on_feedback(self, gen: int, msg: Any) -> None:
-        with self._lock:
-            if gen != self._gen:
-                return
+    def _on_feedback(self, vehicle: str, gen: int, msg: Any) -> None:
         phase = str(getattr(getattr(msg, "feedback", None), "phase", "") or "")
-        if phase:
-            self.goal_phase = phase
+        with self._lock:
+            slot = self._vehicles[vehicle]
+            if gen != slot["gen"]:
+                return
+            if phase:
+                slot["goal_phase"] = phase
 
-    def _on_result(self, gen: int, fut: Any) -> None:
+    def _on_result(self, vehicle: str, gen: int, fut: Any) -> None:
         fut.result()
         with self._lock:
-            if gen != self._gen:
+            slot = self._vehicles[vehicle]
+            if gen != slot["gen"]:
                 return
-            self._handle = None
-            self._done = True
-            self.state = "idle"
-            self.goal_phase = ""
+            slot["handle"] = None
+            slot["done"] = True
+            slot["state"] = "idle"
+            slot["goal_phase"] = ""
 
     async def _cancel(self, vehicle: str = "uav") -> tuple[bool, str]:
         """Cancel the active goal via cross-client ``~/cancel`` with OPERATOR authority."""
@@ -295,14 +379,16 @@ class OperatorClient:
             res = await self._wait(fut, 15.0)
             if res is not None:
                 with self._lock:
-                    self._gen += 1
-                    self._handle = None
-                    self._done = True
-                    self.state = "idle"
-                    self.goal_phase = ""
+                    slot = self._vehicles[vehicle]
+                    slot["gen"] += 1
+                    slot["handle"] = None
+                    slot["done"] = True
+                    slot["state"] = "idle"
+                    slot["goal_phase"] = ""
                 return bool(res.success), str(res.message or "")
         with self._lock:
-            handle, done = self._handle, self._done
+            slot = self._vehicles[vehicle]
+            handle, done = slot["handle"], slot["done"]
         if handle is None or done:
             return True, "no goal"
         handle.cancel_goal_async()

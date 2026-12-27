@@ -117,6 +117,7 @@ def companion(context: LaunchContext) -> list:
         record += ["--all-topics", "--exclude-topics"]
         record += ["/uav/bore_rgb/image_raw", "/uav/fwd_rgb/image_raw", "/sim/overview/image_raw"]
         record += ["/uav/fpv/bore_rgb", "/uav/fpv/mux_rgb", "/sim/ugv/pose", "/sim/uav/pose"]
+        record += ["/sim/adversaries/poses"]
         record += ["/uav/bore_ir/reproduction", "/uav/bore_ir/semantic_image"]
         # Outlives the goal servers' 50 s window so the bag closes with its footer.
         actions.append(ExecuteProcess(cmd=record, output="screen", sigterm_timeout="60"))

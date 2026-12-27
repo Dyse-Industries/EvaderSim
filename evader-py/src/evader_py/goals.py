@@ -44,6 +44,35 @@ def _shape_points(shape: str, size_m: float, seed: int) -> list[tuple[float, flo
     raise ValueError(f"unknown shape: {shape!r}")
 
 
+def shape_enu_waypoints(
+    shape: str,
+    size_label: str,
+    speed_label: str,
+    *,
+    origin_x: float = 0.0,
+    origin_y: float = 0.0,
+    seed: int = 0,
+) -> tuple[list[float], list[float], list[float]]:
+    """Build ENU ``(x, y, v)`` waypoints for a sweep shape anchored at ``(origin_x, origin_y)``.
+
+    Matches ``GoalBuilder.guidance`` + ``enu_drive`` for ``pose={"n": origin_y, "e": origin_x}``.
+    """
+    if size_label not in SWEEP_SIZES:
+        raise ValueError(f"unknown size: {size_label!r}")
+    if speed_label not in SWEEP_SPEEDS:
+        raise ValueError(f"unknown speed: {speed_label!r}")
+    ox, oy = float(origin_x), float(origin_y)
+    if not (math.isfinite(ox) and math.isfinite(oy)):
+        raise ValueError("origin_x and origin_y must be finite")
+    size_m = SWEEP_SIZES[size_label]
+    speed_mps = SWEEP_SPEEDS[speed_label]
+    pts = _shape_points(shape, size_m, int(seed))
+    xs = [ox, *(ox + de for _dn, de in pts)]
+    ys = [oy, *(oy + dn for dn, _de in pts)]
+    vs = [speed_mps] * len(xs)
+    return xs, ys, vs
+
+
 def enu_drive(
     pose: dict[str, float],
     trajectory: Sequence[Sequence[float]],

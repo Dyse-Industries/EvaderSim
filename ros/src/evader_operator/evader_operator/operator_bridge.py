@@ -488,13 +488,22 @@ class OperatorConsole:
         self.send_body(writer, "200 OK", "application/json", payload)
 
     def config(self) -> dict[str, Any]:
-        """Rover keyboard/mode-switch layout and registered action option schemas."""
+        """Rover keyboard layout, registered action schemas, and sweep shape presets."""
         session = self.rover
         actions = (
             self.mission.schemas()
             if self.mission is not None and hasattr(self.mission, "schemas")
             else []
         )
+        shapes = (
+            self.mission.shapes()
+            if self.mission is not None and hasattr(self.mission, "shapes")
+            else None
+        )
+        if shapes is None:
+            from .operator_client import shape_presets_config
+
+            shapes = shape_presets_config()
         return {
             "rover": {
                 "keys": {
@@ -511,6 +520,7 @@ class OperatorConsole:
                 },
             },
             "actions": actions,
+            "shapes": shapes,
         }
 
     @staticmethod

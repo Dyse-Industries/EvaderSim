@@ -35,6 +35,7 @@ from mavros_msgs.srv import (
     SetMode,
     WaypointClear,
     WaypointPush,
+    WaypointSetCurrent,
 )
 from rclpy.duration import Duration
 from rclpy.node import Node
@@ -407,8 +408,10 @@ class UgvMavrosClient(VehicleMavrosClient):
     """Rover client: arming, MANUAL ``manual_control``, GUIDED pose, AUTO mission, origin, and rates."""
 
     _MANUAL_RELEASE = 32767.0
+    _FRAME_MISSION = 2
     _FRAME_GLOBAL_RELATIVE_ALT = 3
     _CMD_NAV_WAYPOINT = 16
+    _CMD_DO_CHANGE_SPEED = 178
 
     def __init__(
         self,
@@ -452,6 +455,9 @@ class UgvMavrosClient(VehicleMavrosClient):
         )
         self._mission_clear_cli = node.create_client(
             WaypointClear, f"{namespace}/mission/clear", callback_group=callback_group
+        )
+        self._mission_set_current_cli = node.create_client(
+            WaypointSetCurrent, f"{namespace}/mission/set_current", callback_group=callback_group
         )
         node.create_subscription(
             WaypointReached,
@@ -605,27 +611,52 @@ class UgvMavrosClient(VehicleMavrosClient):
             frame_id=target.header.frame_id or "map",
         )
 
-    def push_enu_mission(self, xs: Sequence[float], ys: Sequence[float]) -> bool:
-        """Convert local ENU waypoints to WGS84 relative to EKF origin and upload via ``mission/push``."""
+    def push_enu_mission(
+        self,
+        xs: Sequence[float],
+        ys: Sequence[float],
+        vs: Sequence[float] = (),
+    ) -> int | None:
+        """Clear, upload WGS84 waypoints (with ``DO_CHANGE_SPEED``), and reset mission cursor.
+
+        Returns the sequence index of the final ``NAV_WAYPOINT`` item, or None on failure.
+        """
         if self._refuse_if_down("mission push"):
-            return False
+            return None
         origin = self.ekf_origin()
         if origin is None:
             self.node.get_logger().warning(
                 f"{self.namespace} EKF origin unknown; cannot convert ENU mission to WGS84"
             )
-            return False
+            return None
+        self.clear_mission()
         waypoints: list[Waypoint] = []
+        last_speed: float | None = None
+        last_nav_seq: int | None = None
         for idx, (x, y) in enumerate(zip(xs, ys, strict=True)):
+            if idx < len(vs):
+                spd = float(vs[idx])
+                if math.isfinite(spd) and spd > 0.0 and spd != last_speed:
+                    spd_wp = Waypoint()
+                    spd_wp.frame = self._FRAME_MISSION
+                    spd_wp.command = self._CMD_DO_CHANGE_SPEED
+                    spd_wp.is_current = len(waypoints) == 0
+                    spd_wp.autocontinue = True
+                    spd_wp.param1 = 1.0  # ground speed
+                    spd_wp.param2 = spd
+                    spd_wp.param3 = -1.0  # no throttle change
+                    waypoints.append(spd_wp)
+                    last_speed = spd
             lat, lon, _ = enu_to_wgs84(float(x), float(y), 0.0, *origin)
             wp = Waypoint()
             wp.frame = self._FRAME_GLOBAL_RELATIVE_ALT
             wp.command = self._CMD_NAV_WAYPOINT
-            wp.is_current = idx == 0
+            wp.is_current = len(waypoints) == 0
             wp.autocontinue = True
             wp.x_lat = lat
             wp.y_long = lon
             wp.z_alt = 0.0
+            last_nav_seq = len(waypoints)
             waypoints.append(wp)
         with self._lock:
             self._mission_reached_seq = None
@@ -633,7 +664,10 @@ class UgvMavrosClient(VehicleMavrosClient):
             self._mission_push_cli,
             WaypointPush.Request(start_index=0, waypoints=waypoints),
         )
-        return bool(resp and resp.success)
+        if not (resp and resp.success):
+            return None
+        call_service(self._mission_set_current_cli, WaypointSetCurrent.Request(wp_seq=0))
+        return last_nav_seq
 
     def clear_mission(self) -> bool:
         """Clear the onboard mission via ``mission/clear``."""

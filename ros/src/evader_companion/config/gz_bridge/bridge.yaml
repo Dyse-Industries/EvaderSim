@@ -69,3 +69,10 @@
   gz_type_name: gz.msgs.Pose
   direction: GZ_TO_ROS
   lazy: true
+
+- ros_topic_name: /sim/adversaries/poses
+  gz_topic_name: /evader/adversaries/poses
+  ros_type_name: geometry_msgs/msg/PoseArray
+  gz_type_name: gz.msgs.Pose_V
+  direction: GZ_TO_ROS
+  lazy: true
