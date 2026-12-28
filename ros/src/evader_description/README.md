@@ -20,7 +20,7 @@ Frames: `base_link` is the beacon frame and the frame the estimator publishes (`
 | `evadersim_rover` | 1/8 scale Ackermann rover with the 4-LED shared-edge beacon. Steering on servo 1, throttle on servo 3 (`fdm_port_in` 9012, `lock_step` 0). Chassis, mass and wheel values are placeholders, not measured. |
 | `evadersim_rover_heavy` | Synthetic heavier, slower variant: larger chassis, 0.30 m LED pitch, reduced drive gains. Not measured. Select it with `EVADER_ORCHESTRATOR_ROVER_MODEL=evadersim_rover_heavy`. |
 
-The rover dynamics coefficients are not in URDF. They stay in the rover registry (`evader_py.estimation.defaults`), and the same test checks that the registry's LED layout and beacon height match these files.
+The rover dynamics parameters are not in URDF; they live in `assets/rover.json` and `assets/rover_heavy.json` (`RoverParams`). `evader-py/tests/vehicles/test_rover_description.py` checks that the declared LED layout and beacon height in `evader_py.estimation.defaults` match these files.
 
 Not yet checked in Gazebo (converted from the SDF models on 2026-12-07, never spawned): that the LEDs stay emissive and cast no shadow through the `<gazebo reference="led_<i>">` blocks, that the IMU lands on `base_link` as `imu_sensor`, and that driving matches the SDF models. The old SDF files are in `sim/results/rover-description/replaced/`.
 

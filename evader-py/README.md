@@ -12,10 +12,8 @@ Nodes import `estimation` and `guidance`. Everything under `host` stays off the 
 
 | Module | Called by | Does | Notebook |
 | :--- | :--- | :--- | :--- |
-| `estimation.defaults` | `beacon_detector`, `ugv_estimator` | Coefficient set, sim cameras, beacon layouts. Nothing measured | |
-| `estimation.car_dynamics` | `ugv_estimator` | Planar rover: delay, scale, lag, kinematic or single-track chassis | [`estimator.ipynb`](../analysis/notebooks/estimator.ipynb) |
-| `estimation.ekf` | `ugv_estimator` | Predict, then pixel update on associated centroids | [`estimator.ipynb`](../analysis/notebooks/estimator.ipynb) |
-| `estimation.ekf_measurement` | `ekf` | Predicted beacon pixels, pose measurement, association | [`estimator.ipynb`](../analysis/notebooks/estimator.ipynb) |
+| `estimation.defaults` | `bore_debug_view`, replay | Sim cameras and beacon layouts. Nothing measured | |
+| `estimation.rover_ekf` | `ugv_estimator` | EKF over `vehicles.rover` with 6DoF beacon pose updates | [`estimator.ipynb`](../analysis/notebooks/estimator.ipynb) |
 | `estimation.rc_mapping` | `ugv_estimator` | Manual command from RC channels (ArduRover Manual) | |
 | `estimation.beacon_detector` | `beacon_detector` | LED blobs → P3P pose in the optical frame | [`perception.ipynb`](../analysis/notebooks/perception.ipynb) |
 | `estimation.camera_attitude` | FPV | Nadir derotation of bore images for display | [`perception.ipynb`](../analysis/notebooks/perception.ipynb) |
@@ -24,11 +22,11 @@ Nodes import `estimation` and `guidance`. Everything under `host` stays off the 
 | `guidance.playback` | `ugv_goal_server` | Open-loop steer/throttle schedule for a map-frame `[x, y, v]` polyline | |
 | `guidance.fpv_zoom_center` | `evader_operator` / host replay | FPV zoom centre | |
 
-`geom.pinhole_frames` and `geom.param_provenance` are used by rover dynamics and example coefficients.
+`geom.pinhole_frames` and `geom.param_provenance` hold camera geometry and parameter records.
 
 ## Vehicle models
 
-Host-side plants. The companion filter still steps `estimation.car_dynamics`.
+Analytical vehicle models stepped by the companion filter, planner, and notebooks.
 
 | Module | Does | Notebook |
 | :--- | :--- | :--- |
@@ -80,24 +78,16 @@ pytest
 
 ## Using the model and filter from Python
 
-`ExampleParameters` is the one coefficient set. Where the sim model sets a value, that value replaces the round number: mass, yaw inertia, and the axle distances are the sim placeholders, and every other coefficient stays a round number. Build a `Model` with an explicit sample time, chassis (`kinematic` or `dynamic`), and integrator (`euler` or `rk2`). A command is `(steer_command, throttle_command)` in the units of the parameter gains. When `longitudinal_accel` is omitted, the kinematic step computes it from the achieved throttle with the dynamic force law divided by mass. A passed value overrides. Pure delay is a shift register: the command that has finished the delay is the one the lags see on that step.
-
-```python
-from evader_py.estimation.car_dynamics import KINEMATIC, RK2, Model
-from evader_py.estimation.defaults import ExampleParameters
-
-process = Model(ExampleParameters(), 0.05, KINEMATIC, RK2)
-state = process.initial(X=1.0, Y=-0.2, phi=0.3, v=2.0)
-state = process.step(state, (0.2, 0.5), longitudinal_accel=0.0)
-```
-
-The filter uses that same step. `predict` propagates the mean and covariance and adds no process noise. `correct_pixels` updates from the centroids that associate with the predicted LEDs. `correct_pose` updates from one detector pose, translation then a Rodrigues vector. Both corrections take the camera pose at the capture stamp. A frame with no association, or no camera pose, stays on the prediction.
+`Rover` integrates the 9-state 3D bicycle model (`[px, py, pz, roll, pitch, yaw, v, steer_rad, u_v_lag]`) under normalized `(steer, throttle)` commands in `[-1, 1]`. `RoverEkf` propagates the state and covariance over `Rover` and applies 6DoF pose updates.
 
 ```python
 import numpy as np
 
-from evader_py.estimation.ekf import Estimate, predict, with_calibration
+from evader_py.estimation.rover_ekf import RoverEkf
+from evader_py.vehicles.rover import NX, Rover, RoverParams
 
-estimate = with_calibration(Estimate(state.names, state.values, np.eye(process.n)))
-estimate = predict(estimate, (0.2, 0.5), process, longitudinal_accel=0.0)
+rover = Rover(RoverParams())
+ekf = RoverEkf(rover, use_rk4=True)
+ekf.reset(np.zeros(NX))
+ekf.predict(np.array([0.2, 0.5]), dt=0.05)
 ```

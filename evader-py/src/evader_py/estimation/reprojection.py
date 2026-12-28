@@ -1,10 +1,7 @@
 """The rover estimate reprojected into one bore frame, and the semantic image drawn from it.
 
-The rover estimator calls :func:`frame_reprojection` after each frame's update and publishes
-the result (``evader_interfaces/RoverReprojection``). The companion's debug view node calls
-:func:`draw_bore_semantic` to annotate the bore IR image with it: LED ids, the estimate's
-LEDs, the update's pairs. The pixel reproduction of the frame is
-:mod:`evader_py.estimation.ir_reproduction`.
+The companion's debug view node calls :func:`draw_bore_semantic` to annotate the bore IR
+image with LED ids, the estimate's LEDs, and the update's pairs.
 """
 
 from __future__ import annotations
@@ -14,11 +11,6 @@ from dataclasses import dataclass
 
 import cv2
 import numpy as np
-
-from evader_py.estimation import ekf
-from evader_py.estimation.car_dynamics import State
-from evader_py.estimation.ekf_measurement import NoMeasurement, PixelUpdate, predict_pixels
-from evader_py.geom.pinhole_frames import CameraGeometry
 
 
 @dataclass(frozen=True)
@@ -40,51 +32,6 @@ class FrameReprojection:
         if len(self.matched_led_ids) == 0:
             return float("nan")
         return float(np.sqrt(np.mean(np.sum((self.centroids_px - self.predicted_px) ** 2, axis=1))))
-
-
-def frame_reprojection(
-    estimate: ekf.Estimate,
-    draft: PixelUpdate | NoMeasurement,
-    innovation: ekf.Innovation | None,
-    layout_body: np.ndarray,
-    camera_position_m: np.ndarray,
-    rotation_map_from_optical: np.ndarray,
-    geometry: CameraGeometry,
-    beacon_height_m: float,
-) -> FrameReprojection:
-    """Reproject ``estimate`` (after this frame's update) and record the update's pairs.
-
-    ``draft`` and ``innovation`` are the ones the update used (``innovation`` is None when
-    nothing associated); their pair indices are rows of ``draft``, mapped here to LED ids.
-    """
-    prediction = predict_pixels(
-        State(estimate.names, estimate.mean),
-        layout_body,
-        camera_position_m,
-        rotation_map_from_optical,
-        ekf.geometry_for(estimate, geometry),
-        beacon_height_m,
-    )
-    inside = np.flatnonzero(prediction.in_image)
-    matched, predicted, centroids = [], [], []
-    if innovation is not None and isinstance(draft, PixelUpdate):
-        measured = innovation.measured.reshape(-1, 2)
-        before = innovation.predicted.reshape(-1, 2)
-        for k, (row, _blob) in enumerate(innovation.pairs):
-            matched.append(int(draft.led_index[row]))
-            predicted.append(before[k])
-            centroids.append(measured[k])
-    pose = tuple(float(estimate.get(n)) for n in ("X", "Y", "phi"))
-    return FrameReprojection(
-        updated=innovation is not None,
-        pose_xy_yaw=pose,  # type: ignore[arg-type]
-        led_ids=inside.astype(int),
-        reprojected_px=prediction.pixels[inside],
-        depth_m=prediction.optical_z_m[inside],
-        matched_led_ids=np.asarray(matched, dtype=int),
-        predicted_px=np.asarray(predicted, dtype=float).reshape(-1, 2),
-        centroids_px=np.asarray(centroids, dtype=float).reshape(-1, 2),
-    )
 
 
 # BGR, one per LED index (index 0..5); unidentified blobs are grey.

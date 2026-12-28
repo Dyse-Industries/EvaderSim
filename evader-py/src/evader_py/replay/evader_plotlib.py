@@ -168,11 +168,7 @@ def load_run(
         plat = rover_platform()
     rp = _rover_params_from_meta(meta)
     if rp is None:
-        p = plat.parameters()
-        wb = float(p.lf + p.lr)
-        rp = RoverParams(
-            wheelbase_m=wb, track_m=round(wb * 0.78125, 4), beacon_height_m=plat.beacon_height_m
-        )
+        rp = RoverParams(beacon_height_m=plat.beacon_height_m)
     leds = tuple((float(r[0]), float(r[1]), float(r[2])) for r in plat.led_layout_body)
     return RunView(run_id, resolved, meta, signals, truth, rp, BeaconParams(leds, SIM_LED_RADIUS_M))
 

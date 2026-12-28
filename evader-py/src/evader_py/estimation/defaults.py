@@ -1,21 +1,17 @@
 #!/usr/bin/env python
-"""Coefficients and geometry the models use.
+"""Declared sim camera mounts and beacon layouts.
 
-Where the sim model sets a value, that value is the one used. The round
-numbers fill only the coefficients the sim model does not set. Nothing
-here is measured. The sim file marks the body and the LED poses as
+Nothing here is measured. The sim files mark the body and LED poses as
 placeholders.
 """
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
 
-from evader_py.estimation.car_dynamics import LINEAR, Parameters
 from evader_py.geom.pinhole_frames import CameraGeometry
 
 # Sim LED link poses (led_<i>) in the rover URDF's base_link. The URDF marks the
@@ -61,7 +57,6 @@ TRIANGLE_LAYOUT_SOURCE = (
 )
 
 
-_ROUND_SOURCE = "round number; the sim model does not set this coefficient. Not a field fit"
 _ROVER_SDF = "ros/src/evader_description/models/evadersim_rover/model.urdf"
 _HEAVY_ROVER_SDF = "ros/src/evader_description/models/evadersim_rover_heavy/model.urdf"
 DEFAULT_ROVER_MODEL = "evadersim_rover"
@@ -77,7 +72,6 @@ SIM_LED_LAYOUT_BODY = np.array(
     dtype=float,
 )
 _NOMINAL_HEIGHT = 0.13
-_NOMINAL_MASS, _NOMINAL_IZZ, _NOMINAL_LF, _NOMINAL_LR = 3.0, 0.1, 0.16, 0.16
 
 HEAVY_LED_LAYOUT_BODY = np.array(
     [
@@ -89,7 +83,6 @@ HEAVY_LED_LAYOUT_BODY = np.array(
     dtype=float,
 )
 _HEAVY_HEIGHT = 0.14
-_HEAVY_MASS, _HEAVY_IZZ, _HEAVY_LF, _HEAVY_LR = 6.0, 0.2, 0.24, 0.24
 SIM_LED_RADIUS_M = 0.035
 
 HEAVY_LED_SOURCE = (
@@ -101,22 +94,12 @@ HEAVY_LED_SOURCE = (
 
 @dataclass(frozen=True)
 class RoverPlatform:
-    """Declared LED layout and rover coefficients for one Gazebo rover model name."""
+    """Declared LED layout and beacon height for one Gazebo rover model name."""
 
     model: str
     sdf_relpath: str
     led_layout_body: np.ndarray
     beacon_height_m: float
-    parameters: Callable[[], Parameters]
-
-
-def sim_body_mass_placeholder() -> tuple:
-    """Body-link mass written in the sim model, with its provenance.
-
-    The single-track model wants one rigid mass. The sim body link is
-    separate from the wheels, so this number is not that mass.
-    """
-    return _NOMINAL_MASS, f"{_ROVER_SDF} base_link mass; file says the value is a placeholder"
 
 
 def _copied(values: np.ndarray) -> Callable[[], np.ndarray]:
@@ -129,119 +112,18 @@ def _copied(values: np.ndarray) -> Callable[[], np.ndarray]:
     return copy
 
 
-_EXAMPLE_MASS, _EXAMPLE_MASS_SOURCE = sim_body_mass_placeholder()
-_EXAMPLE_INERTIA_SOURCE = (
-    f"{_ROVER_SDF} base_link inertia izz; the wheels are separate links, "
-    "so this is not the single-track yaw inertia. The file says the value is a placeholder"
-)
-_EXAMPLE_AXLE_SOURCE = (
-    f"{_ROVER_SDF} wheel poses at x = {_NOMINAL_LF} and x = -{_NOMINAL_LR} in base_link; "
-    "the body origin is not a measured center of gravity. "
-    "The file says the chassis values are placeholders"
-)
-_EXAMPLE_PROVENANCE = (
-    ("mass", "placeholder", _EXAMPLE_MASS_SOURCE),
-    ("yaw_inertia", "placeholder", _EXAMPLE_INERTIA_SOURCE),
-    ("lf", "placeholder", _EXAMPLE_AXLE_SOURCE),
-    ("lr", "placeholder", _EXAMPLE_AXLE_SOURCE),
-)
-_HEAVY_MASS_SOURCE = f"{_HEAVY_ROVER_SDF} base_link mass; synthetic placeholder, not measured"
-_HEAVY_INERTIA_SOURCE = (
-    f"{_HEAVY_ROVER_SDF} base_link inertia izz; wheels are separate links; "
-    "synthetic placeholder, not measured"
-)
-_HEAVY_AXLE_SOURCE = (
-    f"{_HEAVY_ROVER_SDF} wheel poses at x = {_HEAVY_LF} and x = -{_HEAVY_LR} in base_link; "
-    "synthetic placeholder, not measured"
-)
-_HEAVY_PROVENANCE = (
-    ("mass", "placeholder", _HEAVY_MASS_SOURCE),
-    ("yaw_inertia", "placeholder", _HEAVY_INERTIA_SOURCE),
-    ("lf", "placeholder", _HEAVY_AXLE_SOURCE),
-    ("lr", "placeholder", _HEAVY_AXLE_SOURCE),
-    (
-        "motor_gain",
-        "placeholder",
-        f"{_HEAVY_ROVER_SDF} reduced throttle multiplier stand-in; not measured",
-    ),
-    (
-        "steer_gain",
-        "placeholder",
-        f"{_HEAVY_ROVER_SDF} reduced steer multiplier stand-in; not measured",
-    ),
-    (
-        "throttle_gain",
-        "placeholder",
-        f"{_HEAVY_ROVER_SDF} reduced throttle multiplier stand-in; not measured",
-    ),
-)
-
-
-@dataclass(frozen=True)
-class ExampleParameters(Parameters):
-    """The rover coefficients.
-
-    Round numbers fill every coefficient the sim model does not set. Mass,
-    yaw inertia, and the axle distances are the sim model's placeholders.
-    Nothing in the set is measured.
-    """
-
-    mass: float = _EXAMPLE_MASS
-    yaw_inertia: float = _NOMINAL_IZZ
-    lf: float = _NOMINAL_LF
-    lr: float = _NOMINAL_LR
-    cornering_front: float = 10.0
-    cornering_rear: float = 10.0
-    motor_gain: float = 1.0
-    motor_speed_gain: float = 0.0
-    rolling_resistance: float = 0.0
-    drag: float = 0.0
-    steer_gain: float = (
-        0.195  # path curvature on the 2026-12-08 11:37 sim bag (estimator.ipynb section 6)
-    )
-    steer_offset: float = 0.0
-    steer_time_constant: float = 0.2
-    steer_delay: float = 0.1
-    throttle_gain: float = 1.0
-    throttle_offset: float = 0.0
-    throttle_deadzone: float = 0.0
-    throttle_slew: float = math.inf
-    throttle_time_constant: float = 0.2
-    throttle_delay: float = 0.1
-    tire: str = LINEAR
-    status: str = "example"
-    source: str = _ROUND_SOURCE
-    provenance: tuple[tuple[str, str, str], ...] = _EXAMPLE_PROVENANCE
-
-
-@dataclass(frozen=True)
-class HeavyParameters(ExampleParameters):
-    """Rover coefficients for ``evadersim_rover_heavy`` (heavier, longer wheelbase, lower gains)."""
-
-    mass: float = _HEAVY_MASS
-    yaw_inertia: float = _HEAVY_IZZ
-    lf: float = _HEAVY_LF
-    lr: float = _HEAVY_LR
-    motor_gain: float = 0.5
-    steer_gain: float = 0.7
-    throttle_gain: float = 0.5
-    provenance: tuple[tuple[str, str, str], ...] = _HEAVY_PROVENANCE
-
-
 _ROVER_PLATFORMS: dict[str, RoverPlatform] = {
     DEFAULT_ROVER_MODEL: RoverPlatform(
         model=DEFAULT_ROVER_MODEL,
         sdf_relpath=_ROVER_SDF,
         led_layout_body=SIM_LED_LAYOUT_BODY,
         beacon_height_m=_NOMINAL_HEIGHT,
-        parameters=ExampleParameters,
     ),
     HEAVY_ROVER_MODEL: RoverPlatform(
         model=HEAVY_ROVER_MODEL,
         sdf_relpath=_HEAVY_ROVER_SDF,
         led_layout_body=HEAVY_LED_LAYOUT_BODY,
         beacon_height_m=_HEAVY_HEIGHT,
-        parameters=HeavyParameters,
     ),
 }
 

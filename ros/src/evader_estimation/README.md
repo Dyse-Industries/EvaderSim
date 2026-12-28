@@ -4,9 +4,9 @@ The rover filter on the companion.
 
 | File | Does |
 | :--- | :--- |
-| `evader_estimation/ugv_estimator.py` | Pairs each beacon observation with the camera pose, predicts on the rover's RC command, updates from associated centroids, publishes `/ugv/odom` and `/ugv/track_status`. |
+| `evader_estimation/ugv_estimator.py` | Pairs each beacon observation with the camera pose, predicts on the rover's RC command, updates from 6DoF beacon poses, publishes `~/odom` and `/ugv/track_status`. |
 
-The filter is `evader_py.estimation.ekf`. This package does not copy it. What the node does and does not do (no `/ugv/model_param`, height from the pose fix only) is [`ros/ARCHITECTURE.md`](../../ARCHITECTURE.md). The process and the pixel update are in [`estimator.ipynb`](../../../analysis/notebooks/estimator.ipynb).
+The filter is `evader_py.estimation.rover_ekf` over `evader_py.vehicles.rover`. This package does not copy it. What the node does and does not do (no `/ugv/model_param`, height from the pose fix only) is [`ros/ARCHITECTURE.md`](../../ARCHITECTURE.md). The process and the pose update are in [`estimator.ipynb`](../../../analysis/notebooks/estimator.ipynb).
 
 `run_stats` accumulates within-run estimands and publishes `/companion/run_stats`.
 
