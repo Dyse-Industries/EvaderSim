@@ -71,6 +71,7 @@ def test_ardupilot_cli_dispatches_build_and_test(
     monkeypatch.setenv("EVADERSIM_SIM_DIR", str(sim_dir))
 
     executed: list[list[str]] = []
+    monkeypatch.setattr(cli, "_require_docker", lambda _cmd: None)
     monkeypatch.setattr(cli, "_exec", lambda argv: executed.append(list(argv)))
 
     cli.main(["ardupilot", "build", "copter"])

@@ -48,6 +48,18 @@ FROM_URDF: dict[str, Callable[[str, dict], None]] = {
 }
 
 
+def asset_path(robot: str, name: str) -> Path:
+    """Model ``name``'s file; ``rover`` is per robot (``evadersim_rover_heavy`` -> ``rover_heavy``)."""
+    stem = robot.removeprefix("evadersim_") if name == "rover" else name
+    return SHARE / "assets" / f"{stem}.json"
+
+
+def all_models() -> tuple[str, ...]:
+    """Model names in ``assets/``, with the per-robot rover files as the one ``rover`` model."""
+    stems = (p.stem for p in (SHARE / "assets").glob("*.json"))
+    return tuple(sorted({"rover" if s.startswith("rover_") else s for s in stems}))
+
+
 class VehicleDescription:
     """Publishes a vehicle's URDF and model set on ``node``'s namespace."""
 
@@ -65,16 +77,12 @@ class VehicleDescription:
         self.urdf_pub = node.create_publisher(String, "robot_description", LATCHED)
         self.urdf_pub.publish(String(data=urdf))
 
-        model_names = (
-            tuple(models)
-            if models is not None
-            else tuple(p.stem for p in sorted((SHARE / "assets").glob("*.json")))
-        )
+        model_names = tuple(models) if models is not None else all_models()
         self._model_names: frozenset[str] = frozenset(model_names)
         self._values: dict[str, str] = {}
 
         for name in model_names:
-            asset = SHARE / "assets" / f"{name}.json"
+            asset = asset_path(robot, name)
             if asset.is_file():
                 params = json.loads(asset.read_text(encoding="utf-8"))
                 if name in FROM_URDF:
@@ -83,6 +91,8 @@ class VehicleDescription:
                 self._values[name] = text
                 node.declare_parameter(name, text)
             else:
+                if name == "rover":
+                    raise FileNotFoundError(f"no rover model for robot {robot!r}: {asset}")
                 node.declare_parameter(name, "")
 
         self._models_pub = node.create_publisher(String, "description/models", LATCHED)

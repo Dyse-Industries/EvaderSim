@@ -47,7 +47,8 @@ from evader_py.guidance.goal_core import (
     UgvPhase,
     UgvSnapshot,
 )
-from evader_py.guidance.ilqr import IlqrConfig, RoverPlanner
+from evader_py.guidance.ilqr import RoverPlanner
+from evader_py.guidance.plan import IlqrConfig
 from evader_ros.mavros import DelayedDisarm, UgvMavrosClient
 
 

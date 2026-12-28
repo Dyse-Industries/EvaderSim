@@ -18,13 +18,9 @@ from visualization_msgs.msg import Marker, MarkerArray
 from evader_guidance.goal_server_base import ActionStep
 from evader_interfaces.action import UgvAuto, UgvGuided, UgvManual
 from evader_interfaces.msg import TrackStatus
-from evader_py.guidance.ilqr import (
-    IlqrConfig,
-    PlanStepCommand,
-    PlanTracker,
-    RoverPlanner,
-    validate_waypoints,
-)
+from evader_py.guidance.ilqr import RoverPlanner
+from evader_py.guidance.plan import IlqrConfig, validate_waypoints
+from evader_py.guidance.plan_tracker import PlanStepCommand, PlanTracker
 from evader_py.vehicles.rover import IV, IX, IY, IYAW, NX, RoverParams
 from evader_ros.mavros import UgvMavrosClient
 from evader_ros.msg_io import yaw_of
@@ -402,6 +398,8 @@ class UgvManualController(Ros2UgvControllerBase):
                 allow_replan=allow_replan,
                 now_s=now_s,
             )
+            if self._last_cmd is not None and self._tracker.stalled(pose[0], pose[1], dt_s):
+                raise RuntimeError(f"no progress for {cfg.progress_timeout_s:g} s")
         else:
             self._last_cmd = self._tracker.step_open_loop(dt_s)
         if self._last_cmd is None:

@@ -28,7 +28,7 @@ The field rover has no description yet. Its file has to be measured before the c
 
 ## Models
 
-Each `assets/<model>.json` is one model's parameters: `rover.json` (`RoverParams`) and `beacon.json` (`BeaconParams`), loaded with `from_json`/`load` and written with `to_json`/`save`. The description node declares each one as string parameter `<model>`, with the fields its URDF sets replaced (`rover`: beacon height; `beacon`: LED layout and disk radius). Nodes read them with `evader_description.client.Ros2ModelParamClient` (`get(model)`, `on_update(model, callback)`). Each node publishes the models it applied on its latched `~/models` (`evader_ros.models.ModelRecord`); extraction keeps every message in the replay file's `models` attribute.
+Each `assets/<model>.json` is one model's parameters: `rover.json` and `rover_heavy.json` (`RoverParams`, chosen by robot name: `evadersim_rover_heavy` loads `rover_heavy.json`) and `beacon.json` (`BeaconParams`), loaded with `from_json`/`load` and written with `to_json`/`save`. The description node declares each one as string parameter `<model>`, with the fields its URDF sets replaced (`rover`: beacon height; `beacon`: LED layout and disk radius). Nodes read them with `evader_description.client.Ros2ModelParamClient` (`get(model)`, `on_update(model, callback)`). Each node publishes the models it applied on its latched `~/models` (`evader_ros.models.ModelRecord`); extraction keeps every message in the replay file's `models` attribute.
 
 ## Quad
 

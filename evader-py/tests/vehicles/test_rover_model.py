@@ -234,7 +234,7 @@ def test_speed_delay_accel_saturation_and_steer_limits() -> None:
 )
 def test_quadrant_steer_gain_jacobians_and_ilqr_consistency(v: float, u_steer: float) -> None:
     """4-quadrant steer gain blend matches central differences and iLQR vectorized helpers."""
-    from evader_py.guidance.ilqr import _batch_linearize, _rk4_step
+    from evader_py.vehicles.rover_dynamics import _batch_linearize, _rk4_step
 
     params = RoverParams(
         max_steer_rad=0.52,

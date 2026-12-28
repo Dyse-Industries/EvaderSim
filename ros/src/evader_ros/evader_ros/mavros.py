@@ -581,6 +581,9 @@ class UgvMavrosClient(VehicleMavrosClient):
         ``AP_MotorsUGV::output_regular``, so ``y = -1000 * steer`` maps directly
         to physical wheel steer across forward, slew, and reverse.
         """
+        if not (math.isfinite(steer) and math.isfinite(throttle)):
+            raise ValueError(f"rover command is not finite: steer={steer}, throttle={throttle}")
+
         throttle_cmd = max(-1.0, min(1.0, float(throttle)))
         steer_cmd = max(-1.0, min(1.0, -float(steer)))
         msg = ManualControl()

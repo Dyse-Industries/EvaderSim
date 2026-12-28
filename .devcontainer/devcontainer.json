@@ -1,17 +1,26 @@
 {
   "name": "EvaderSim-devbox",
-  "image": "evader-companion:ide",
   "build": {
     "dockerfile": "Dockerfile",
     "context": "."
   },
   "workspaceFolder": "/workspace",
+  "mounts": [
+    "source=${localWorkspaceFolder}/evader-py,target=/src/evader-py,type=bind",
+    "source=${localWorkspaceFolder}/evadersim-py,target=/src/evadersim-py,type=bind",
+    "source=${localWorkspaceFolder}/ros/src,target=/ws/src,type=bind"
+  ],
   "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
   "updateRemoteUserUID": true,
   "overrideCommand": true,
   "runArgs": ["--init"],
-  "postCreateCommand": "git config --global --add safe.directory /workspace && python3 -m pip install --user --no-warn-script-location --no-build-isolation --no-deps -e /workspace/evader-py -e /workspace/evadersim-py -e /workspace/ros/src/evader_guidance -e /workspace/ros/src/evader_estimation -e /workspace/ros/src/evader_perception -e /workspace/ros/src/evader_operator -e /workspace/ros/src/evader_interfaces && sudo ln -sf $(python3 -m site --user-base)/bin/evader /usr/local/bin/evader && sudo ln -sf $(python3 -m site --user-base)/bin/evadersim /usr/local/bin/evadersim",
   "customizations": {
+    "jetbrains": {
+      "settings": {
+        "com.intellij:app:BuiltInServerOptions.builtInServerPort": 59051,
+        "com.intellij:app:HttpConfigurable.use_proxy_pac": true
+      }
+    },
     "vscode": {
       "extensions": [
         "ms-python.python",

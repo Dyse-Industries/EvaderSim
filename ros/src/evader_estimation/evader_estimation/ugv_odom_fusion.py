@@ -15,6 +15,16 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import numpy as np
+import rclpy
+from geometry_msgs.msg import TransformStamped
+from nav_msgs.msg import Odometry
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from tf2_ros import TransformBroadcaster
+
+from evader_interfaces.msg import TrackStatus
 from evader_py.vehicles.rover import wrap_pi
 
 SOURCE_COMPANION = "companion"
@@ -75,8 +85,10 @@ class OdomFusionCore:
     def select_source(self, now_s: float) -> str:
         """Return ``SOURCE_ROVER_EKF3`` when fresh and not vetoed by a locked companion."""
         rover = self.rover
+        # The rover and clocks must be initialized
         if rover is None or not math.isfinite(now_s):
             return SOURCE_COMPANION
+        # The rover sample must be fresh
         if now_s - rover.stamp_s > self.rover_stale_s:
             return SOURCE_COMPANION
         comp = self.companion
@@ -109,127 +121,116 @@ def _stamp_s(msg: object) -> float:
     return float(stamp.sec) + float(stamp.nanosec) * 1e-9
 
 
-try:
-    import rclpy
-    from geometry_msgs.msg import TransformStamped
-    from nav_msgs.msg import Odometry
-    from rclpy.executors import ExternalShutdownException
-    from rclpy.node import Node
-    from rclpy.qos import qos_profile_sensor_data
-    from tf2_ros import TransformBroadcaster
+class UgvOdomFusion(Node):
+    """ROS 2 node publishing canonical ``/ugv/odom`` and TF ``map -> ugv/base_link``."""
 
-    from evader_interfaces.msg import TrackStatus
+    def __init__(self, **node_kwargs: object) -> None:
+        """Declare parameters, subscriptions, publisher, and TF broadcaster."""
+        super().__init__("odom_fusion", **node_kwargs)
+        self.declare_parameter("map_frame", "map")
+        self.declare_parameter("ugv_frame", "ugv/base_link")
+        self.declare_parameter("companion_odom_topic", "/ugv/ugv_estimator/odom")
+        self.declare_parameter("track_status_topic", "/ugv/track_status")
+        self.declare_parameter("rover_odom_topic", "/ugv/mavros/local_position/odom")
+        self.declare_parameter("output_odom_topic", "/ugv/odom")
+        self.declare_parameter("rover_stale_s", 0.5)
+        self.declare_parameter("max_pos_diff_m", 2.0)
+        self.declare_parameter("max_yaw_diff_rad", 0.5)
 
-    class UgvOdomFusion(Node):
-        """ROS 2 node publishing canonical ``/ugv/odom`` and TF ``map -> ugv/base_link``."""
+        p = lambda n: self.get_parameter(n).value  # noqa: E731
+        self.map_frame = str(p("map_frame"))
+        self.ugv_frame = str(p("ugv_frame"))
+        self.core = OdomFusionCore(
+            rover_stale_s=float(p("rover_stale_s")),
+            max_pos_diff_m=float(p("max_pos_diff_m")),
+            max_yaw_diff_rad=float(p("max_yaw_diff_rad")),
+        )
+        self._last_companion: Odometry | None = None
+        self._active_source: str | None = None
 
-        def __init__(self, **node_kwargs: object) -> None:
-            """Declare parameters, subscriptions, publisher, and TF broadcaster."""
-            super().__init__("odom_fusion", **node_kwargs)
-            self.declare_parameter("map_frame", "map")
-            self.declare_parameter("ugv_frame", "ugv/base_link")
-            self.declare_parameter("companion_odom_topic", "/ugv/ugv_estimator/odom")
-            self.declare_parameter("track_status_topic", "/ugv/track_status")
-            self.declare_parameter("rover_odom_topic", "/ugv/mavros/local_position/odom")
-            self.declare_parameter("output_odom_topic", "/ugv/odom")
-            self.declare_parameter("rover_stale_s", 0.5)
-            self.declare_parameter("max_pos_diff_m", 2.0)
-            self.declare_parameter("max_yaw_diff_rad", 0.5)
+        self.odom_pub = self.create_publisher(Odometry, str(p("output_odom_topic")), 10)
+        self.tf_broadcaster = TransformBroadcaster(self)
+        self.create_subscription(Odometry, str(p("companion_odom_topic")), self._on_companion, 10)
+        self.create_subscription(
+            TrackStatus, str(p("track_status_topic")), self._on_track_status, 10
+        )
+        self.create_subscription(
+            Odometry,
+            str(p("rover_odom_topic")),
+            self._on_rover,
+            qos_profile_sensor_data,
+        )
 
-            p = lambda n: self.get_parameter(n).value  # noqa: E731
-            self.map_frame = str(p("map_frame"))
-            self.ugv_frame = str(p("ugv_frame"))
-            self.core = OdomFusionCore(
-                rover_stale_s=float(p("rover_stale_s")),
-                max_pos_diff_m=float(p("max_pos_diff_m")),
-                max_yaw_diff_rad=float(p("max_yaw_diff_rad")),
-            )
-            self._last_companion: Odometry | None = None
-            self._active_source: str | None = None
+    def _now_s(self) -> float:
+        return self.get_clock().now().nanoseconds * 1e-9
 
-            self.odom_pub = self.create_publisher(Odometry, str(p("output_odom_topic")), 10)
-            self.tf_broadcaster = TransformBroadcaster(self)
-            self.create_subscription(
-                Odometry, str(p("companion_odom_topic")), self._on_companion, 10
-            )
-            self.create_subscription(
-                TrackStatus, str(p("track_status_topic")), self._on_track_status, 10
-            )
-            self.create_subscription(
-                Odometry,
-                str(p("rover_odom_topic")),
-                self._on_rover,
-                qos_profile_sensor_data,
-            )
+    def _record_source(self, source: str) -> None:
+        if source != self._active_source:
+            self._active_source = source
+            self.get_logger().info(f"/ugv/odom source: {source}")
 
-        def _now_s(self) -> float:
-            return self.get_clock().now().nanoseconds * 1e-9
+    def _on_track_status(self, msg: TrackStatus) -> None:
+        self.core.update_companion_locked(int(msg.state) == TrackStatus.LOCKED)
+        self._record_source(self.core.select_source(self._now_s()))
 
-        def _record_source(self, source: str) -> None:
-            if source != self._active_source:
-                self._active_source = source
-                self.get_logger().info(f"/ugv/odom source: {source}")
+    def _on_companion(self, msg: Odometry) -> None:
+        self._last_companion = msg
+        self.core.update_companion(_sample_from_odom(msg, _stamp_s(msg)))
+        source = self.core.select_source(self._now_s())
+        self._record_source(source)
+        if source == SOURCE_COMPANION:
+            self._publish(msg)
 
-        def _on_track_status(self, msg: TrackStatus) -> None:
-            self.core.update_companion_locked(int(msg.state) == TrackStatus.LOCKED)
-            self._record_source(self.core.select_source(self._now_s()))
+    def _on_rover(self, msg: Odometry) -> None:
+        now_s = self._now_s()
+        self.core.update_rover(_sample_from_odom(msg, now_s))
+        source = self.core.select_source(now_s)
+        self._record_source(source)
+        if source != SOURCE_ROVER_EKF3:
+            return
+        out = Odometry()
+        out.header.stamp = msg.header.stamp
+        out.header.frame_id = self.map_frame
+        out.child_frame_id = self.ugv_frame
+        out.pose.pose = msg.pose.pose
+        out.twist.twist = msg.twist.twist
+        if self._last_companion is not None:
+            out.pose.covariance = list(self._last_companion.pose.covariance)
+            out.twist.covariance = list(self._last_companion.twist.covariance)
+        else:
+            out.pose.covariance = list(msg.pose.covariance)
+            out.twist.covariance = list(msg.twist.covariance)
+        self._publish(out)
 
-        def _on_companion(self, msg: Odometry) -> None:
-            self._last_companion = msg
-            self.core.update_companion(_sample_from_odom(msg, _stamp_s(msg)))
-            source = self.core.select_source(self._now_s())
-            self._record_source(source)
-            if source == SOURCE_COMPANION:
-                self._publish(msg)
+    def _publish(self, msg: Odometry) -> None:
+        p, q = msg.pose.pose.position, msg.pose.pose.orientation
+        state = (p.x, p.y, p.z, q.x, q.y, q.z, q.w, msg.twist.twist.linear.x)
+        if not np.isfinite(state).all():
+            return
+        self.odom_pub.publish(msg)
+        tf_msg = TransformStamped()
+        tf_msg.header.stamp = msg.header.stamp
+        tf_msg.header.frame_id = msg.header.frame_id or self.map_frame
+        tf_msg.child_frame_id = msg.child_frame_id or self.ugv_frame
+        tf_msg.transform.translation.x = float(msg.pose.pose.position.x)
+        tf_msg.transform.translation.y = float(msg.pose.pose.position.y)
+        tf_msg.transform.translation.z = float(msg.pose.pose.position.z)
+        tf_msg.transform.rotation = msg.pose.pose.orientation
+        self.tf_broadcaster.sendTransform(tf_msg)
 
-        def _on_rover(self, msg: Odometry) -> None:
-            now_s = self._now_s()
-            self.core.update_rover(_sample_from_odom(msg, now_s))
-            source = self.core.select_source(now_s)
-            self._record_source(source)
-            if source != SOURCE_ROVER_EKF3:
-                return
-            out = Odometry()
-            out.header.stamp = msg.header.stamp
-            out.header.frame_id = self.map_frame
-            out.child_frame_id = self.ugv_frame
-            out.pose.pose = msg.pose.pose
-            out.twist.twist = msg.twist.twist
-            if self._last_companion is not None:
-                out.pose.covariance = list(self._last_companion.pose.covariance)
-                out.twist.covariance = list(self._last_companion.twist.covariance)
-            else:
-                out.pose.covariance = list(msg.pose.covariance)
-                out.twist.covariance = list(msg.twist.covariance)
-            self._publish(out)
 
-        def _publish(self, msg: Odometry) -> None:
-            self.odom_pub.publish(msg)
-            tf_msg = TransformStamped()
-            tf_msg.header.stamp = msg.header.stamp
-            tf_msg.header.frame_id = msg.header.frame_id or self.map_frame
-            tf_msg.child_frame_id = msg.child_frame_id or self.ugv_frame
-            tf_msg.transform.translation.x = float(msg.pose.pose.position.x)
-            tf_msg.transform.translation.y = float(msg.pose.pose.position.y)
-            tf_msg.transform.translation.z = float(msg.pose.pose.position.z)
-            tf_msg.transform.rotation = msg.pose.pose.orientation
-            self.tf_broadcaster.sendTransform(tf_msg)
-
-    def main() -> None:
-        """Run the UGV odometry fusion node until interrupted."""
-        rclpy.init()
-        node = UgvOdomFusion()
-        try:
-            rclpy.spin(node)
-        except (KeyboardInterrupt, ExternalShutdownException):
-            pass
-        finally:
-            node.destroy_node()
-            if rclpy.ok():
-                rclpy.shutdown()
-
-except ImportError:  # pragma: no cover - host unit tests without rclpy
-    pass
+def main() -> None:
+    """Run the UGV odometry fusion node until interrupted."""
+    rclpy.init()
+    node = UgvOdomFusion()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":

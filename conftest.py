@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 _ROS_TESTS = (
+    "ros/src/evader_description/tests",
     "ros/src/evader_guidance/tests",
     "ros/src/evader_estimation/evader_estimation/tests",
     "ros/src/evader_operator/evader_operator/tests",

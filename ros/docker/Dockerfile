@@ -118,7 +118,7 @@ RUN if [ "$USER_UID" != 0 ]; then \
       && apt-get install -y --no-install-recommends sudo \
       && printf '%s ALL=(root) NOPASSWD:ALL\n' "$USERNAME" > "/etc/sudoers.d/$USERNAME" \
       && chmod 0440 "/etc/sudoers.d/$USERNAME" \
-      && chown -R "$USER_UID:$USER_GID" /opt/evader \
+      && chown -R "$USER_UID:$USER_GID" /opt/evader /ws/build /ws/log \
       && rm -rf /var/lib/apt/lists/*; \
     fi
 

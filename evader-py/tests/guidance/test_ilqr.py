@@ -2,22 +2,20 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import time
 
 import numpy as np
 import pytest
 
+import evader_py.guidance.solve_worker as solve_worker
 from evader_py.goals import GoalBuilder, enu_drive
-from evader_py.guidance.ilqr import (
-    EvaderGlobalPlanner,
-    IlqrConfig,
-    PlanTracker,
-    RoverPlanner,
-    _batch_linearize,
-    _rk4_step,
-)
+from evader_py.guidance.ilqr import RoverPlanner
+from evader_py.guidance.plan import IlqrConfig
+from evader_py.guidance.plan_tracker import PlanTracker
 from evader_py.vehicles.rover import ISTEER, IV, IX, IY, IYAW, NU, NX, Rover, RoverParams
+from evader_py.vehicles.rover_dynamics import _batch_linearize, _rk4_step
 
 
 def _state(x: float = 0.0, y: float = 0.0, yaw: float = 0.0, v: float = 0.0) -> np.ndarray:
@@ -380,7 +378,7 @@ def test_open_loop_coast_advances_global_replan_cooldown() -> None:
 
 
 def test_coarse_dt_batch_linearize_matches_finite_difference() -> None:
-    """Sub-chained ``_batch_linearize`` stays accurate at coarse ``global_dt`` and fast servo tau."""
+    """Sub-chained ``_batch_linearize`` stays accurate at coarse ``dt`` and fast servo tau."""
     params = RoverParams(
         steer_time_constant_s=0.0315,
         speed_time_constant_s=0.648,
@@ -413,61 +411,9 @@ def test_coarse_dt_batch_linearize_matches_finite_difference() -> None:
         assert np.allclose(g_jac[0, :, j], fd, atol=2e-3)
 
 
-def test_evader_global_planner_sliding_window_and_progress_replans() -> None:
-    """Bounded coarse global window slides forward on progress and completes a multi-leg route."""
-    pose = {"n": 3.0, "e": 0.0, "yaw_deg": 0.0}
-    content = GoalBuilder.guidance("rectangle", "large", "slow", pose=pose, seed=0)[1]["content"]
-    xs, ys, vs, course = enu_drive(pose, content["trajectory"], content["speed_mps"])
-
-    cfg = IlqrConfig(
-        dt=0.1,
-        global_dt=0.4,
-        global_horizon_steps=20,
-        global_replan_stride=6,
-        horizon_steps=15,
-        replan_stride=5,
-    )
-    params = RoverParams()
-    rover = Rover(params)
-    x = _state(xs[0], ys[0], course, 0.0)
-
-    gm = EvaderGlobalPlanner(xs[1:], ys[1:], vs[1:], params, config=cfg)
-    w0 = gm.solve_window(x, next_wp=0)
-    assert len(w0.controls) == cfg.global_horizon_steps
-    assert w0.reaches_goal is False
-    # Mid-route truncated window keeps cruising rather than braking to v=0 at window boundary.
-    assert float(w0.states[-1, IV]) > 0.4
-
-    tracker = PlanTracker.from_waypoints(x, xs[1:], ys[1:], vs[1:], params, config=cfg)
-    stride_global_replans = 0
-    stride_local_replans = 0
-    traj = []
-    done = False
-    for _ in range(2400):
-        cmd = tracker.step(float(x[IX]), float(x[IY]), float(x[IYAW]), float(x[IV]), dt_s=0.05)
-        if cmd is None:
-            done = True
-            break
-        dbg = tracker.last_debug
-        assert dbg is not None
-        if dbg.global_replanned and dbg.global_replan_reason == "stride":
-            stride_global_replans += 1
-        if dbg.local_replanned and dbg.local_replan_reason == "stride":
-            stride_local_replans += 1
-        traj.append((float(x[IX]), float(x[IY])))
-        x = rover.step(x, np.array([cmd.steer, cmd.throttle], dtype=float), 0.05)
-
-    assert done
-    assert stride_global_replans >= 4
-    assert stride_local_replans >= 20
-    pts = np.asarray(traj)
-    for wx, wy in zip(xs[1:], ys[1:], strict=True):
-        assert float(np.min(np.hypot(pts[:, 0] - wx, pts[:, 1] - wy))) < 1.25
-
-
 def test_async_plan_tracker_non_blocking_step_and_drift_recovery() -> None:
     """``async_solve=True`` offloads replans to the background thread without stalling 20 Hz steps."""
-    cfg = IlqrConfig(dt=0.1, global_dt=0.4, global_horizon_steps=20, global_replan_stride=6)
+    cfg = IlqrConfig(dt=0.1)
     params = RoverParams()
     rover = Rover(params)
     x = _state(0.0, 0.0, 0.0, 0.0)
@@ -513,3 +459,57 @@ def test_async_plan_tracker_non_blocking_step_and_drift_recovery() -> None:
         assert math.hypot(float(x[IX]) - 0.0, float(x[IY]) - 8.0) <= cfg.arrival_radius_m
     finally:
         tracker.close()
+
+
+def test_async_worker_recovers_after_failed_solve(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A solve that raises leaves the current plan active and the next replan still runs."""
+    tracker = PlanTracker.from_waypoints(
+        _state(), [8.0], [0.0], [1.5], RoverParams(), config=IlqrConfig(), async_solve=True
+    )
+    solve = solve_worker._execute_solve
+    calls = 0
+
+    def fail_once(req: solve_worker._SolveRequest) -> solve_worker._SolveResult:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise np.linalg.LinAlgError("singular")
+        return solve(req)
+
+    monkeypatch.setattr(solve_worker, "_execute_solve", fail_once)
+    try:
+        deadline = time.monotonic() + 10.0
+        while tracker.global_replans == 0 and time.monotonic() < deadline:
+            assert tracker.step(0.0, 3.0, 0.0, 0.0, dt_s=0.05) is not None
+            time.sleep(0.005)
+        assert calls >= 2
+        assert tracker.global_replans >= 1
+    finally:
+        tracker.close()
+
+
+def test_late_plan_with_short_first_segment_starts_in_that_segment() -> None:
+    """Solve lag longer than the first direction segment does not step past its end."""
+    params = RoverParams()
+    tracker = PlanTracker.from_waypoints(_state(), [8.0], [0.0], [1.5], params)
+    plan = tracker.plan
+    states = plan.states.copy()
+    states[0, IV] = 0.1
+    states[1:3, IV] = -0.5
+    states[3:, IV] = 0.5
+    late = dataclasses.replace(plan, states=states)
+    assert tracker.local_plan is not None
+    result = solve_worker._SolveResult(
+        gen=tracker._gen,
+        req_time_s=0.0,
+        global_replanned=True,
+        global_reason="pos_err",
+        local_reason="global",
+        next_wp=0,
+        global_plan=late,
+        local_plan=tracker.local_plan,
+    )
+    tracker._apply_solve_result(result, 3.0 * plan.dt)
+    assert tracker._segments[0][:2] == (0, 0)
+    assert tracker.index == 0
+    assert tracker.step(0.0, 0.0, 0.0, 0.0, dt_s=0.05) is not None

@@ -9,7 +9,6 @@ from typing import Any
 import numpy as np
 from scipy.stats import chi2
 
-from evader_py.guidance.ilqr import _rk4_step
 from evader_py.json_params import JsonParams
 from evader_py.vehicles.rover import (
     IPITCH,
@@ -21,6 +20,7 @@ from evader_py.vehicles.rover import (
     Rover,
     wrap_pi,
 )
+from evader_py.vehicles.rover_dynamics import _rk4_step
 
 ANGLE_IDX = (IROLL, IPITCH, IYAW)
 H_POSE = np.hstack([np.eye(6, dtype=float), np.zeros((6, NX - 6), dtype=float)])
@@ -171,7 +171,7 @@ class RoverEkf:
         Returns ``(nis, accepted, innovation)``.
         """
         if self.x is None or self.P is None:
-            raise RuntimeError("RoverEkf.update_pose called before reset")
+            raise RuntimeError("RoverEkf.update_pose called before initializing")
         R_mat = self._R_pose if R is None else np.asarray(R, dtype=float)
         innov = np.asarray(z_pose6, dtype=float) - self.x[:6]
         innov[3] = _wrap_pi_scalar(float(innov[3]))
@@ -180,7 +180,7 @@ class RoverEkf:
         S = self.P[:6, :6] + R_mat
         S_inv = np.linalg.inv(S)
         nis = float(innov @ S_inv @ innov)
-        if self._noise.nis_gate is not None and nis > self._noise.nis_gate:
+        if self._noise.nis_gate is not None and not nis <= self._noise.nis_gate:
             return nis, False, innov
 
         K = self.P[:, :6] @ S_inv

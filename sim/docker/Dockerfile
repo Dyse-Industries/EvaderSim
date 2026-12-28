@@ -39,7 +39,7 @@ RUN pip install --no-cache-dir \
         pexpect \
         pymavlink
 
-RUN git config --global --add safe.directory '*' \
+RUN git config --global --add safe.directory /ardupilot \
  && git init /ardupilot \
  && git -C /ardupilot remote add origin ${ARDUPILOT_REPO} \
  && git -C /ardupilot fetch --depth 1 origin ${ARDUPILOT_REF} \
