@@ -23,7 +23,7 @@ from evader_py.guidance.ilqr import (
     PlanStepCommand,
     PlanTracker,
     RoverPlanner,
-    TrajectoryPlan,
+    validate_waypoints,
 )
 from evader_py.vehicles.rover import IV, IX, IY, IYAW, NX, RoverParams
 from evader_ros.mavros import UgvMavrosClient
@@ -207,7 +207,7 @@ class Ros2UgvController:
         tracker: PlanTracker,
         cmd: PlanStepCommand,
     ) -> None:
-        """Publish the planned trajectory and active target point."""
+        """Publish the global window, active local trajectory, and target point."""
         if self._debug_pub.get_subscription_count() == 0:
             return
         stamp = self._node.get_clock().now().to_msg()
@@ -223,10 +223,30 @@ class Ros2UgvController:
             line.type = Marker.LINE_STRIP
             line.action = Marker.ADD
             line.scale.x = 0.03
-            line.color = _rgba(0.2, 0.8, 1.0, 0.85)
+            line.color = _rgba(0.2, 0.8, 1.0, 0.70)
             line.points = [_point(float(s[IX]), float(s[IY])) for s in states]
             markers.append(line)
 
+        local = tracker.local_plan
+        if local is not None and len(local.states) >= 2:
+            loc_line = Marker()
+            loc_line.header.stamp = stamp
+            loc_line.header.frame_id = _MAP_FRAME
+            loc_line.ns = "local_path"
+            loc_line.id = 0
+            loc_line.type = Marker.LINE_STRIP
+            loc_line.action = Marker.ADD
+            loc_line.scale.x = 0.04
+            loc_line.color = _rgba(0.2, 1.0, 0.45, 0.95)
+            loc_line.points = [_point(float(s[IX]), float(s[IY])) for s in local.states]
+            markers.append(loc_line)
+
+        dbg = tracker.last_debug
+        tx, ty = (
+            (float(dbg.ref_x[IX]), float(dbg.ref_x[IY]))
+            if dbg is not None
+            else (float(states[cmd.index, IX]), float(states[cmd.index, IY]))
+        )
         target = Marker()
         target.header.stamp = stamp
         target.header.frame_id = _MAP_FRAME
@@ -234,7 +254,7 @@ class Ros2UgvController:
         target.id = 0
         target.type = Marker.SPHERE
         target.action = Marker.ADD
-        target.pose.position = _point(float(states[cmd.index, IX]), float(states[cmd.index, IY]))
+        target.pose.position = _point(tx, ty)
         target.pose.orientation.w = 1.0
         target.scale.x = target.scale.y = target.scale.z = 0.10
         target.color = _rgba(1.0, 0.85, 0.1, 1.0)
@@ -307,40 +327,42 @@ class UgvManualController(Ros2UgvControllerBase):
         super().__init__(*args, **kwargs)
         self._planner = planner
         self._get_config = get_config
-        self._pending_plan: TrajectoryPlan | None = None
         self._tracker: PlanTracker | None = None
         self._last_cmd: PlanStepCommand | None = None
         self._last_step_s: float | None = None
 
-    def _plan(self, req: UgvManual.Goal) -> TrajectoryPlan | str:
-        x0 = self._inputs.initial_state()
-        if x0 is None:
-            return "no rover pose: /ugv/odom not received"
-        try:
-            return self._planner.plan_waypoints(x0, req.x, req.y, req.v)
-        except ValueError as exc:
-            return str(exc)
-
     def validate(self, request: UgvManual.Goal) -> str | None:
-        """Check rover inputs and build a feasible iLQR trajectory."""
+        """Validate rover readiness and waypoint inputs without blocking on iLQR solves."""
         why = self._inputs.not_ready()
         if why is not None:
             return why
-        plan = self._plan(request)
-        if isinstance(plan, str):
-            return plan
-        self._pending_plan = plan
+        try:
+            validate_waypoints(request.x, request.y, request.v)
+        except ValueError as exc:
+            return str(exc)
         return None
 
     def prepare(self, request: UgvManual.Goal) -> str | None:
-        """Create the ``PlanTracker`` from the validated or freshly planned trajectory."""
-        plan, self._pending_plan = self._pending_plan, None
-        if plan is None:
-            built = self._plan(request)
-            if isinstance(built, str):
-                return built
-            plan = built
-        self._tracker = PlanTracker(plan, config=self._get_config())
+        """Seed the bounded global/local plans and start the async ``PlanTracker`` worker."""
+        if self._tracker is not None:
+            self._tracker.close()
+            self._tracker = None
+        x0 = self._inputs.initial_state()
+        if x0 is None:
+            return "no rover pose: /ugv/odom not received"
+        params = self._inputs.drive_params or self._planner.params
+        try:
+            self._tracker = PlanTracker.from_waypoints(
+                x0,
+                request.x,
+                request.y,
+                request.v,
+                params,
+                config=self._get_config(),
+                async_solve=True,
+            )
+        except ValueError as exc:
+            return str(exc)
         self._last_cmd = None
         self._last_step_s = None
         self._debug.publish_waypoints(request.x, request.y)
@@ -352,7 +374,7 @@ class UgvManualController(Ros2UgvControllerBase):
             self._tracker.update_config(cfg)
 
     def step(self) -> ActionStep:
-        """Step the iLQR tracker and publish ``MANUAL_CONTROL``."""
+        """Step the 20 Hz LQR tracker and publish ``MANUAL_CONTROL`` without blocking."""
         if self._tracker is None:
             return ActionStep(done=True, phase="MANUAL")
         now_s = self._now_s()
@@ -378,10 +400,13 @@ class UgvManualController(Ros2UgvControllerBase):
                 dt_s=dt_s,
                 lead_s=lead_s,
                 allow_replan=allow_replan,
+                now_s=now_s,
             )
         else:
             self._last_cmd = self._tracker.step_open_loop(dt_s)
         if self._last_cmd is None:
+            self._tracker.close()
+            self._tracker = None
             self._debug.clear_debug()
             return ActionStep(done=True, phase="MANUAL")
         self._ugv.send_manual_control(self._last_cmd.steer, self._last_cmd.throttle)
@@ -404,9 +429,11 @@ class UgvManualController(Ros2UgvControllerBase):
         )
 
     def disarm(self) -> None:
-        """Drop tracker state and clear waypoint markers on teardown."""
+        """Stop background solver thread, drop tracker state, and clear waypoint markers."""
+        if self._tracker is not None:
+            self._tracker.close()
+            self._tracker = None
         self._debug.clear_debug()
-        self._tracker = None
         self._last_cmd = None
         self._last_step_s = None
 

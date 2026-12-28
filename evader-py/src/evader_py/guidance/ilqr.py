@@ -1,8 +1,9 @@
-"""Lean iLQR trajectory optimizer for ``evader_py.vehicles.rover.Rover``."""
+"""Lean iLQR trajectory optimizer, global plan manager, and async LQR tracker for ``Rover``."""
 
 from __future__ import annotations
 
 import math
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, fields
 
@@ -44,6 +45,7 @@ class IlqrConfig:
 
     # Planner solver
     dt: float = 0.1
+    global_dt: float = 0.4
     max_iterations: int = 35
 
     # Waypoint planning costs
@@ -65,12 +67,14 @@ class IlqrConfig:
     track_q_term_yaw: float = 5.0
     track_q_term_v: float = 2.0
 
-    # Tracker horizon and replan thresholds
+    # Tracker horizons and orthogonal progress / drift replan thresholds
     arrival_radius_m: float = 0.75
     search_window: int = 25
     horizon_steps: int = 20
     replan_stride: int = 5
     local_max_iterations: int = 8
+    global_horizon_steps: int = 25
+    global_replan_stride: int = 8
     global_max_iterations: int = 25
     local_replan_pos_m: float = 0.35
     local_replan_yaw_rad: float = 0.3
@@ -84,6 +88,7 @@ class IlqrConfig:
         """Validate that all weights, limits, and thresholds are finite and in range."""
         pos_floats = (
             "dt",
+            "global_dt",
             "r_steer",
             "r_throttle",
             "track_r_steer",
@@ -115,6 +120,8 @@ class IlqrConfig:
             "horizon_steps",
             "replan_stride",
             "local_max_iterations",
+            "global_horizon_steps",
+            "global_replan_stride",
             "global_max_iterations",
         )
         for name in pos_floats:
@@ -148,6 +155,7 @@ class TrajectoryPlan:
     cost: float
     iterations: int
     waypoints: tuple[tuple[int, float, float, float], ...] = ()
+    reaches_goal: bool = True
 
     @property
     def times(self) -> np.ndarray:
@@ -173,6 +181,83 @@ class PlanStepCommand:
     throttle: float
 
 
+@dataclass(frozen=True)
+class PlanStepDebug:
+    """Per-step LQR/iLQR tracking internals recorded by ``PlanTracker``."""
+
+    mode: str
+    allow_replan: bool
+    global_replanned: bool
+    local_replanned: bool
+    local_replan_reason: str
+    steer_saturated: bool
+    throttle_saturated: bool
+    plan_index: int
+    ref_index: int
+    segment_index: int
+    segment_sign: float
+    next_waypoint: int
+    local_cursor: float
+    steps_since_global: float
+    global_replans: int
+    x_meas: np.ndarray
+    x_curr: np.ndarray
+    ref_x: np.ndarray
+    dx: np.ndarray
+    global_pos_err_m: float
+    global_yaw_err_rad: float
+    pos_err_m: float
+    along_track_err_m: float
+    cross_track_err_m: float
+    yaw_err_rad: float
+    speed_err_mps: float
+    ref_u: np.ndarray
+    gain: np.ndarray
+    du_fb: np.ndarray
+    du_by_state: np.ndarray
+    u_raw: np.ndarray
+    u_cmd: np.ndarray
+    stage_cost_pos: float
+    stage_cost_yaw: float
+    stage_cost_v: float
+    stage_cost_u: float
+    stage_cost: float
+    global_plan_cost: float
+    global_plan_iterations: int
+    local_plan_cost: float
+    local_plan_iterations: int
+    global_replan_reason: str = ""
+    solve_inflight: bool = False
+
+
+def validate_waypoints(
+    xs: Sequence[float], ys: Sequence[float], vs: Sequence[float]
+) -> tuple[tuple[float, float, float], ...]:
+    """Validate non-empty equal-length finite ``(x, y, v)`` waypoints with positive speeds."""
+    if not (len(xs) == len(ys) == len(vs)) or len(xs) < 1:
+        raise ValueError("waypoints x, y, v must be non-empty and equal length")
+    out: list[tuple[float, float, float]] = []
+    for xi, yi, vi in zip(xs, ys, vs, strict=True):
+        xf, yf, vf = float(xi), float(yi), float(vi)
+        if not (math.isfinite(xf) and math.isfinite(yf) and math.isfinite(vf)) or vf <= 0.0:
+            raise ValueError("waypoints must be finite and speeds must be positive")
+        out.append((xf, yf, vf))
+    return tuple(out)
+
+
+def _stage_cost_breakdown(
+    dx: np.ndarray, du: np.ndarray, cfg: IlqrConfig
+) -> tuple[float, float, float, float]:
+    """Decompose quadratic tracking stage cost into position, yaw, speed, and control terms."""
+    c_pos = 0.5 * cfg.track_q_pos * float(dx[IX] * dx[IX] + dx[IY] * dx[IY])
+    c_yaw = 0.5 * cfg.track_q_yaw * float(dx[IYAW] * dx[IYAW])
+    c_v = 0.5 * cfg.track_q_v * float(dx[IV] * dx[IV])
+    c_u = 0.5 * (
+        cfg.track_r_steer * float(du[0] * du[0]) + cfg.track_r_throttle * float(du[1] * du[1])
+    )
+    return c_pos, c_yaw, c_v, c_u
+
+
 def _direction_segments(states: np.ndarray) -> list[tuple[int, int, float]]:
     """Split ``plan.states`` into contiguous forward (+1) / reverse (-1) segments."""
     n = len(states)
@@ -180,7 +265,6 @@ def _direction_segments(states: np.ndarray) -> list[tuple[int, int, float]]:
         return [(0, max(0, n - 1), 1.0)]
     vels = states[:, IV]
     signs = np.where(vels < -0.05, -1.0, np.where(vels > 0.05, 1.0, 0.0))
-    # Propagate non-zero direction across v≈0 transition samples.
     last = 1.0
     for i in range(n):
         if signs[i] != 0.0:
@@ -195,6 +279,99 @@ def _direction_segments(states: np.ndarray) -> list[tuple[int, int, float]]:
             start = i
     segs.append((start, n - 1, float(signs[start])))
     return segs
+
+
+def _sample_plan_state(rover: Rover, plan: TrajectoryPlan, cursor: float) -> np.ndarray:
+    """Sample ``plan`` at fractional step ``cursor`` along the exact ZOH RK4 trajectory."""
+    n_ctrl = len(plan.controls)
+    last_st = len(plan.states) - 1
+    c = max(0.0, min(float(cursor), float(last_st)))
+    k = int(c)
+    frac = c - k
+    if k >= n_ctrl or frac <= 1e-9:
+        return plan.states[min(k, last_st)].copy()
+    return _rk4_step(rover, plan.states[k], plan.controls[k], frac * plan.dt)
+
+
+def _sample_plan_gain(plan: TrajectoryPlan, cursor: float) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``(ref_u, K)`` from ``plan`` at fractional step ``cursor``."""
+    m = len(plan.controls)
+    c = max(0.0, min(float(cursor), float(m - 1)))
+    j = int(c)
+    return plan.controls[j].copy(), plan.gains[j].copy()
+
+
+def _project_cursor(
+    states: np.ndarray,
+    px: float,
+    py: float,
+    i0: int,
+    i1: int,
+    min_cursor: float,
+) -> float:
+    """Project ``(px, py)`` onto the polyline ``states[i0 : i1 + 1]`` returning fractional cursor."""
+    dists = np.hypot(states[i0 : i1 + 1, IX] - px, states[i0 : i1 + 1, IY] - py)
+    best_i = i0 + int(np.argmin(dists))
+    best_c = float(best_i)
+    best_d2 = float(dists[best_i - i0] ** 2)
+    for m in (best_i - 1, best_i):
+        if m < i0 or m >= i1:
+            continue
+        vx = float(states[m + 1, IX] - states[m, IX])
+        vy = float(states[m + 1, IY] - states[m, IY])
+        len2 = vx * vx + vy * vy
+        if len2 <= 1e-12:
+            continue
+        t = max(
+            0.0,
+            min(1.0, ((px - float(states[m, IX])) * vx + (py - float(states[m, IY])) * vy) / len2),
+        )
+        qx = float(states[m, IX]) + t * vx
+        qy = float(states[m, IY]) + t * vy
+        d2 = (px - qx) ** 2 + (py - qy) ** 2
+        if d2 < best_d2:
+            best_d2 = d2
+            best_c = float(m) + t
+    return max(min_cursor, best_c)
+
+
+def _resample_local_reference(
+    rover: Rover,
+    global_plan: TrajectoryPlan,
+    g_cursor: float,
+    seg_end: int,
+    local_dt: float,
+    horizon_steps: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Resample a ``horizon_steps`` local reference at ``local_dt`` up to ``seg_end``."""
+    n_ctrl = len(global_plan.controls)
+    g_end = float(min(seg_end, n_ctrl))
+    h = max(1, int(horizon_steps))
+    step_ratio = local_dt / global_plan.dt
+    ref_states = np.zeros((h + 1, NX), dtype=float)
+    ref_controls = np.zeros((h, NU), dtype=float)
+    max_k = max(0, min(seg_end - 1, n_ctrl - 1))
+    stop_at_end = seg_end < n_ctrl or global_plan.reaches_goal
+    end_state = _sample_plan_state(rover, global_plan, g_end)
+    if stop_at_end:
+        end_state[IV] = 0.0
+    end_u = np.zeros(NU, dtype=float) if stop_at_end else global_plan.controls[max_k].copy()
+
+    cur_end = end_state.copy()
+    for m in range(h + 1):
+        cm = g_cursor + m * step_ratio
+        if cm <= g_end:
+            ref_states[m] = _sample_plan_state(rover, global_plan, cm)
+            if m < h:
+                idx_u = min(max_k, max(0, int(cm)))
+                ref_controls[m] = global_plan.controls[idx_u]
+        else:
+            ref_states[m] = cur_end.copy()
+            if m < h:
+                ref_controls[m] = end_u
+                if not stop_at_end:
+                    cur_end = _rk4_step(rover, cur_end, end_u, local_dt)
+    return ref_states, ref_controls
 
 
 def _tracking_costs(
@@ -256,14 +433,242 @@ def _tracking_costs(
     return stage, terminal
 
 
+@dataclass(frozen=True)
+class _SolveRequest:
+    """Immutable snapshot passed to the background or inline iLQR solver."""
+
+    gen: int
+    req_time_s: float
+    x_req: np.ndarray
+    need_global: bool
+    global_reason: str
+    local_reason: str
+    next_wp: int
+    mission_waypoints: tuple[tuple[float, float, float], ...]
+    global_plan: TrajectoryPlan
+    seg_end: int
+    seg_sign: float
+    g_cursor: float
+    warm_controls: np.ndarray | None
+    config: IlqrConfig
+    params: RoverParams
+
+
+@dataclass(frozen=True)
+class _SolveResult:
+    """Completed global/local solve returned to ``PlanTracker``."""
+
+    gen: int
+    req_time_s: float
+    global_replanned: bool
+    global_reason: str
+    local_reason: str
+    next_wp: int
+    global_plan: TrajectoryPlan | None
+    local_plan: TrajectoryPlan
+
+
+def _execute_solve(req: _SolveRequest) -> _SolveResult:
+    """Run global (if requested) chained into local iLQR without touching tracker state."""
+    cfg = req.config
+    rover = Rover(req.params)
+    g_plan = req.global_plan
+    g_replanned = False
+    g_cursor = req.g_cursor
+    seg_end = req.seg_end
+    seg_sign = req.seg_sign
+
+    if req.need_global and req.next_wp < len(req.mission_waypoints):
+        rem = req.mission_waypoints[req.next_wp :]
+        g_planner = RoverPlanner(
+            req.params,
+            dt=cfg.global_dt,
+            max_iterations=cfg.global_max_iterations,
+            config=cfg,
+        )
+        g_plan = g_planner.plan_waypoints(
+            req.x_req,
+            [w[0] for w in rem],
+            [w[1] for w in rem],
+            [w[2] for w in rem],
+            dt=cfg.global_dt,
+            max_steps=cfg.global_horizon_steps,
+        )
+        g_replanned = True
+        g_cursor = 0.0
+        segs = _direction_segments(g_plan.states)
+        seg_end = segs[0][1]
+        seg_sign = segs[0][2]
+
+    ref_states, ref_controls = _resample_local_reference(
+        rover, g_plan, g_cursor, seg_end, cfg.dt, cfg.horizon_steps
+    )
+    u_init = ref_controls.copy()
+    if not g_replanned and req.warm_controls is not None and len(req.warm_controls) > 0:
+        n_copy = min(len(u_init), len(req.warm_controls))
+        u_init[:n_copy] = req.warm_controls[:n_copy]
+    if float(np.max(np.abs(u_init[:, 1]))) < 0.05 and abs(float(req.x_req[IV])) < 0.1:
+        u_init[:, 1] = 0.25 * seg_sign
+
+    l_planner = RoverPlanner(
+        req.params, dt=cfg.dt, max_iterations=cfg.local_max_iterations, config=cfg
+    )
+    stage, terminal = _tracking_costs(ref_states, ref_controls, cfg)
+    l_plan = l_planner.solve(req.x_req, u_init, stage, terminal, dt=cfg.dt)
+    return _SolveResult(
+        gen=req.gen,
+        req_time_s=req.req_time_s,
+        global_replanned=g_replanned,
+        global_reason=req.global_reason if g_replanned else "",
+        local_reason="global" if g_replanned and not req.local_reason else req.local_reason,
+        next_wp=req.next_wp,
+        global_plan=g_plan if g_replanned else None,
+        local_plan=l_plan,
+    )
+
+
+class _AsyncSolveWorker:
+    """Single-thread latest-wins background solver chaining global -> local plans."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cv = threading.Condition(self._lock)
+        self._pending: _SolveRequest | None = None
+        self._completed: _SolveResult | None = None
+        self._busy = False
+        self._inflight_global = False
+        self._closed = False
+        self._thread = threading.Thread(target=self._loop, name="evader_ilqr_solver", daemon=True)
+        self._thread.start()
+
+    @property
+    def busy(self) -> bool:
+        """True while a solve is executing or queued."""
+        with self._lock:
+            return self._busy or self._pending is not None
+
+    @property
+    def inflight_global(self) -> bool:
+        """True while a global solve is executing or queued."""
+        with self._lock:
+            return self._inflight_global or (
+                self._pending is not None and self._pending.need_global
+            )
+
+    def submit(self, req: _SolveRequest) -> None:
+        """Queue ``req`` without blocking, superseding any unstarted request."""
+        with self._cv:
+            if self._closed:
+                return
+            self._pending = req
+            self._cv.notify()
+
+    def poll(self) -> _SolveResult | None:
+        """Pop the latest completed solve result if ready, else None."""
+        with self._lock:
+            res, self._completed = self._completed, None
+            return res
+
+    def close(self, timeout_s: float = 1.0) -> None:
+        """Stop the background worker thread and join cleanly."""
+        with self._cv:
+            if self._closed:
+                return
+            self._closed = True
+            self._pending = None
+            self._cv.notify_all()
+        self._thread.join(timeout=timeout_s)
+
+    def _loop(self) -> None:
+        while True:
+            with self._cv:
+                while self._pending is None and not self._closed:
+                    self._cv.wait()
+                if self._closed:
+                    return
+                req, self._pending = self._pending, None
+                assert req is not None
+                self._busy = True
+                self._inflight_global = req.need_global
+            res = _execute_solve(req)
+            with self._lock:
+                self._busy = False
+                self._inflight_global = False
+                if not self._closed:
+                    self._completed = res
+
+
+class EvaderGlobalPlanner:
+    """Mission waypoint progress and bounded coarse-dt global trajectory manager."""
+
+    def __init__(
+        self,
+        waypoints_x: Sequence[float],
+        waypoints_y: Sequence[float],
+        waypoints_v: Sequence[float],
+        params: RoverParams | None = None,
+        *,
+        config: IlqrConfig | None = None,
+    ) -> None:
+        """Store validated mission waypoints and configure the coarse global solver."""
+        self.waypoints = validate_waypoints(waypoints_x, waypoints_y, waypoints_v)
+        self._config = config or IlqrConfig()
+        self._params = params or RoverParams()
+        self._planner = RoverPlanner(
+            self._params,
+            dt=self._config.global_dt,
+            max_iterations=self._config.global_max_iterations,
+            config=self._config,
+        )
+
+    @property
+    def params(self) -> RoverParams:
+        """Active rover model parameters."""
+        return self._params
+
+    @property
+    def config(self) -> IlqrConfig:
+        """Active iLQR configuration."""
+        return self._config
+
+    def update_params(self, params: RoverParams) -> None:
+        """Update rover model parameters."""
+        self._params = params
+        self._planner.update_params(params)
+
+    def update_config(self, config: IlqrConfig) -> None:
+        """Update iLQR solver configuration."""
+        self._config = config
+        self._planner = RoverPlanner(
+            self._params,
+            dt=config.global_dt,
+            max_iterations=config.global_max_iterations,
+            config=config,
+        )
+
+    def solve_window(self, x0: np.ndarray, next_wp: int = 0) -> TrajectoryPlan:
+        """Solve one bounded coarse-dt global trajectory window from ``x0`` and ``next_wp``."""
+        rem = self.waypoints[max(0, min(int(next_wp), len(self.waypoints) - 1)) :]
+        return self._planner.plan_waypoints(
+            x0,
+            [w[0] for w in rem],
+            [w[1] for w in rem],
+            [w[2] for w in rem],
+            dt=self._config.global_dt,
+            max_steps=self._config.global_horizon_steps,
+        )
+
+
 class PlanTracker:
-    """Receding-horizon iLQR tracker: nominal feedforward + ``K[k]`` perturbation feedback."""
+    """20 Hz LQR controller tracking a fine local plan backed by a coarse global window."""
 
     def __init__(  # noqa: PLR0913
         self,
         plan: TrajectoryPlan,
         *,
         config: IlqrConfig | None = None,
+        waypoints: Sequence[tuple[float, float, float]] | None = None,
+        async_solve: bool = False,
         arrival_radius_m: float | None = None,
         search_window: int | None = None,
         horizon_steps: int | None = None,
@@ -272,23 +677,110 @@ class PlanTracker:
         global_replan_yaw_rad: float | None = None,
         global_replan_cooldown_steps: int | None = None,
     ) -> None:
-        """Track ``plan`` with local iLQR, global replanning on large error, and ``K[k]``."""
+        """Initialize the 20 Hz controller from an initial global ``plan`` and optional worker."""
         cfg = config or IlqrConfig()
         self.plan = plan
         self._config = cfg
         self._rover = Rover(plan.params)
-        self._planner = RoverPlanner(
-            plan.params, dt=plan.dt, max_iterations=cfg.local_max_iterations, config=cfg
+        self._async_solve = bool(async_solve)
+        self._worker: _AsyncSolveWorker | None = _AsyncSolveWorker() if self._async_solve else None
+        if waypoints is not None:
+            self._mission_waypoints = tuple(
+                (float(w[0]), float(w[1]), float(w[2])) for w in waypoints
+            )
+        else:
+            self._mission_waypoints = tuple(
+                (float(w[1]), float(w[2]), float(w[3])) for w in plan.waypoints
+            )
+        self._apply_thresholds(
+            cfg,
+            arrival_radius_m=arrival_radius_m,
+            search_window=search_window,
+            horizon_steps=horizon_steps,
+            replan_stride=replan_stride,
+            global_replan_pos_m=global_replan_pos_m,
+            global_replan_yaw_rad=global_replan_yaw_rad,
+            global_replan_cooldown_steps=global_replan_cooldown_steps,
         )
-        self._global_planner = RoverPlanner(
-            plan.params, dt=plan.dt, max_iterations=cfg.global_max_iterations, config=cfg
+        self._steps_since_global = float(self._global_replan_cooldown)
+        self.global_replans = 0
+        self._segments = _direction_segments(plan.states)
+        self._seg = 0
+        self._idx = 0
+        self._cursor = 0.0
+        self._g_replan_anchor = 0.0
+        self._plan_wp_offset = 0
+        self._next_wp = 0
+        self._gen = 0
+        self._clock_s = 0.0
+        self._local: TrajectoryPlan | None = None
+        self._local_cursor = 0.0
+        self._pending_swap_flags: tuple[bool, str, bool, str] | None = None
+        self._last_u = np.zeros(NU, dtype=float)
+        self._est_steer = float(plan.states[0, ISTEER])
+        self._est_v_lag = float(plan.states[0, IV_LAG])
+        self.last_debug: PlanStepDebug | None = None
+
+    @classmethod
+    def from_waypoints(
+        cls,
+        x0: np.ndarray,
+        xs: Sequence[float],
+        ys: Sequence[float],
+        vs: Sequence[float],
+        params: RoverParams | None = None,
+        *,
+        config: IlqrConfig | None = None,
+        async_solve: bool = False,
+    ) -> PlanTracker:
+        """Seed a bounded coarse global window + initial local plan and return a ``PlanTracker``."""
+        cfg = config or IlqrConfig()
+        gm = EvaderGlobalPlanner(xs, ys, vs, params=params, config=cfg)
+        g_plan = gm.solve_window(x0, next_wp=0)
+        tracker = cls(g_plan, config=cfg, waypoints=gm.waypoints, async_solve=async_solve)
+        segs = tracker._segments
+        res = _execute_solve(
+            _SolveRequest(
+                gen=0,
+                req_time_s=0.0,
+                x_req=np.asarray(x0, dtype=float).copy(),
+                need_global=False,
+                global_reason="",
+                local_reason="init",
+                next_wp=0,
+                mission_waypoints=gm.waypoints,
+                global_plan=g_plan,
+                seg_end=segs[0][1],
+                seg_sign=segs[0][2],
+                g_cursor=0.0,
+                warm_controls=None,
+                config=cfg,
+                params=g_plan.params,
+            )
         )
+        tracker._local = res.local_plan
+        tracker._local_cursor = 0.0
+        return tracker
+
+    def _apply_thresholds(
+        self,
+        cfg: IlqrConfig,
+        *,
+        arrival_radius_m: float | None = None,
+        search_window: int | None = None,
+        horizon_steps: int | None = None,
+        replan_stride: int | None = None,
+        global_replan_pos_m: float | None = None,
+        global_replan_yaw_rad: float | None = None,
+        global_replan_cooldown_steps: int | None = None,
+    ) -> None:
         self._arrival_radius_m = float(
             cfg.arrival_radius_m if arrival_radius_m is None else arrival_radius_m
         )
         self._search_window = int(cfg.search_window if search_window is None else search_window)
         self._horizon_steps = int(cfg.horizon_steps if horizon_steps is None else horizon_steps)
         self._replan_stride = int(cfg.replan_stride if replan_stride is None else replan_stride)
+        self._global_replan_stride = int(cfg.global_replan_stride)
         self._local_replan_pos_m = float(cfg.local_replan_pos_m)
         self._local_replan_yaw_rad = float(cfg.local_replan_yaw_rad)
         self._global_replan_pos_m = float(
@@ -302,128 +794,303 @@ class PlanTracker:
             if global_replan_cooldown_steps is None
             else global_replan_cooldown_steps
         )
-        self._steps_since_global = float(self._global_replan_cooldown)
-        self.global_replans = 0
-        self._segments = _direction_segments(plan.states)
-        self._seg = 0
-        self._idx = 0
-        self._cursor = 0.0
-        self._next_wp = 0
-        self._local: TrajectoryPlan | None = None
-        self._local_cursor = 0.0
-        self._last_u = np.zeros(NU, dtype=float)
-        self._est_steer = float(plan.states[0, ISTEER])
-        self._est_v_lag = float(plan.states[0, IV_LAG])
 
     def update_config(self, config: IlqrConfig) -> None:
         """Apply updated tracker/planner parameters atomically."""
         self._config = config
-        self._planner = RoverPlanner(
-            self.plan.params,
-            dt=self.plan.dt,
-            max_iterations=config.local_max_iterations,
-            config=config,
-        )
-        self._global_planner = RoverPlanner(
-            self.plan.params,
-            dt=self.plan.dt,
-            max_iterations=config.global_max_iterations,
-            config=config,
-        )
-        self._arrival_radius_m = float(config.arrival_radius_m)
-        self._search_window = int(config.search_window)
-        self._horizon_steps = int(config.horizon_steps)
-        self._replan_stride = int(config.replan_stride)
-        self._local_replan_pos_m = float(config.local_replan_pos_m)
-        self._local_replan_yaw_rad = float(config.local_replan_yaw_rad)
-        self._global_replan_pos_m = float(config.global_replan_pos_m)
-        self._global_replan_yaw_rad = float(config.global_replan_yaw_rad)
-        self._global_replan_cooldown = int(config.global_replan_cooldown_steps)
+        self._apply_thresholds(config)
+        self._gen += 1
         self._local = None
+
+    def close(self) -> None:
+        """Shut down the background solver thread if running."""
+        if self._worker is not None:
+            self._worker.close()
+            self._worker = None
 
     @property
     def index(self) -> int:
         """Current tracked index along ``plan.states``."""
         return self._idx
 
+    @property
+    def local_plan(self) -> TrajectoryPlan | None:
+        """Active fine-dt local trajectory plan, if available."""
+        return self._local
+
+    def _global_search_steps(self) -> int:
+        """Search window converted from ``search_window * config.dt`` into ``self.plan.dt`` steps."""
+        window_s = self._search_window * self._config.dt
+        return max(2, math.ceil(window_s / max(self.plan.dt, 1e-3)))
+
+    def _global_cooldown_ready(self) -> bool:
+        """True once elapsed time since last global replan meets the configured cooldown."""
+        cooldown_s = self._global_replan_cooldown * self._config.dt
+        return (self._steps_since_global * self.plan.dt) >= cooldown_s - 1e-9
+
     def _to_command(self, k: int, u: np.ndarray, state: np.ndarray) -> PlanStepCommand:
         """Convert rover stick command ``u`` at ``state`` to body-frame ``(vx, yaw_rate)``."""
         p = self.plan.params
         vx = float(p.top_speed_mps * u[1])
         s_dot = float(self._rover.dynamics(state, u)[ISTEER])
+        dt_cmd = self._local.dt if self._local is not None else self.plan.dt
         steer_mid = max(
             -MAX_TAN_STEER_RAD,
-            min(MAX_TAN_STEER_RAD, float(state[ISTEER]) + 0.5 * s_dot * self.plan.dt),
+            min(MAX_TAN_STEER_RAD, float(state[ISTEER]) + 0.5 * s_dot * dt_cmd),
         )
         yaw_rate = float(state[IV]) * math.tan(steer_mid) / p.wheelbase_m
+        k_clamped = max(0, min(k, len(self.plan.states) - 1))
         return PlanStepCommand(
-            index=k,
-            course_rad=float(self.plan.states[k, IYAW]),
+            index=k_clamped,
+            course_rad=float(self.plan.states[k_clamped, IYAW]),
             vx_mps=vx,
             yaw_rate_rad_s=yaw_rate,
             steer=float(u[0]),
             throttle=float(u[1]),
         )
 
-    def _replan_local(self, k: int, x_curr: np.ndarray) -> None:
-        """Solve a short-horizon iLQR recovery plan from ``x_curr`` onto ``plan.states[k:]``."""
-        n = len(self.plan.controls)
-        h = min(self._horizon_steps, n - k)
-        ref_states = self.plan.states[k : k + h + 1]
-        ref_controls = self.plan.controls[k : k + h]
-        stage, terminal = _tracking_costs(ref_states, ref_controls, self._config)
-        self._local = self._planner.solve(x_curr, ref_controls, stage, terminal, dt=self.plan.dt)
-        self._local_cursor = 0.0
-
-    def _replan_global(self, x_curr: np.ndarray) -> bool:
-        """Re-solve the global trajectory from ``x_curr`` through remaining waypoints."""
-        remaining = list(self.plan.waypoints[self._next_wp :])
-        if not remaining:
-            return False
-        xs = [wp[1] for wp in remaining]
-        ys = [wp[2] for wp in remaining]
-        vs = [wp[3] for wp in remaining]
-        self.plan = self._global_planner.plan_waypoints(x_curr, xs, ys, vs, dt=self.plan.dt)
-        self._segments = _direction_segments(self.plan.states)
-        self._seg = 0
-        self._idx = 0
-        self._cursor = 0.0
-        self._next_wp = 0
-        self._local = None
-        self._local_cursor = 0.0
-        self._steps_since_global = 0.0
-        self.global_replans += 1
-        return True
-
-    def _advance_segment(self, px: float, py: float) -> bool:
-        """Advance waypoint and segment cursors to the closest state; False when complete."""
-        while self._next_wp < len(self.plan.waypoints):
-            _, wx, wy, _ = self.plan.waypoints[self._next_wp]
+    def _advance_waypoints(self, px: float, py: float, g_pos_err: float) -> None:
+        """Advance mission waypoint progress by arrival radius or tracked global step."""
+        n_wps = len(self._mission_waypoints)
+        while self._next_wp < n_wps:
+            wx, wy, _ = self._mission_waypoints[self._next_wp]
             if math.hypot(wx - px, wy - py) <= self._arrival_radius_m:
+                # Keep final waypoint open until the rover is near the end of the final segment.
+                if self._next_wp == n_wps - 1 and not self._near_final_end():
+                    break
                 self._next_wp += 1
             else:
                 break
+        if g_pos_err <= self._global_replan_pos_m:
+            for local_i, (wp_step, _wx, _wy, _wv) in enumerate(self.plan.waypoints):
+                mission_i = self._plan_wp_offset + local_i
+                if mission_i < n_wps - 1 and mission_i >= self._next_wp and self._idx > wp_step:
+                    self._next_wp = mission_i + 1
 
+    def _near_final_end(self) -> bool:
+        if not self.plan.reaches_goal or self._seg + 1 < len(self._segments):
+            return False
+        seg_end = self._segments[self._seg][1]
+        return self._idx + self._global_search_steps() >= seg_end
+
+    def _advance_segment(self, px: float, py: float) -> bool:
+        """Project onto active global segment and advance across cusps; False when goal reached."""
         states = self.plan.states
-        while self._seg < len(self._segments):
-            seg_start, seg_end, _sign = self._segments[self._seg]
-            self._idx = max(self._idx, seg_start)
-            end = min(seg_end + 1, self._idx + self._search_window + 1)
-            dists = np.hypot(states[self._idx : end, IX] - px, states[self._idx : end, IY] - py)
-            self._idx += int(np.argmin(dists))
-            self._cursor = float(self._idx)
+        g_search = self._global_search_steps()
+        if self._seg >= len(self._segments):
+            return False
+        seg_start, seg_end, _sign = self._segments[self._seg]
+        step_win = (
+            min(g_search, max(2, (seg_end - seg_start) // 2))
+            if len(self._segments) > 1
+            else g_search
+        )
+        i0 = max(self._idx, seg_start)
+        i1 = min(seg_end, i0 + step_win)
+        self._cursor = _project_cursor(states, px, py, i0, i1, max(float(seg_start), self._cursor))
+        self._idx = min(seg_end, int(self._cursor))
 
-            end_dist = math.hypot(float(states[seg_end, IX]) - px, float(states[seg_end, IY]) - py)
-            if end_dist <= self._arrival_radius_m:
+        end_dist = math.hypot(float(states[seg_end, IX]) - px, float(states[seg_end, IY]) - py)
+        at_seg_tail = self._idx + g_search >= seg_end and end_dist <= self._arrival_radius_m
+        if at_seg_tail:
+            if self._seg + 1 < len(self._segments):
                 self._seg += 1
+                self._gen += 1
                 self._local = None
-                if self._seg >= len(self._segments):
-                    return False
                 self._idx = self._segments[self._seg][0]
                 self._cursor = float(self._idx)
-                continue
-            return True
-        return False
+                self._g_replan_anchor = self._cursor
+                return True
+            if self.plan.reaches_goal:
+                if self._mission_waypoints:
+                    gx, gy, _ = self._mission_waypoints[-1]
+                    plan_err = math.hypot(
+                        gx - float(states[seg_end, IX]), gy - float(states[seg_end, IY])
+                    )
+                    if math.hypot(gx - px, gy - py) > max(self._arrival_radius_m, plan_err + 0.15):
+                        return True
+                return False
+        return True
+
+    def _check_global_replan(self, g_pos_err: float, g_yaw_err: float) -> str:
+        """Return orthogonal global replan trigger (``pos_err``, ``yaw_err``, ``stride``, or ``""``)."""
+        if not self._mission_waypoints or self._next_wp >= len(self._mission_waypoints):
+            return ""
+        if self._global_cooldown_ready():
+            if g_pos_err > self._global_replan_pos_m:
+                return "pos_err"
+            if g_yaw_err > self._global_replan_yaw_rad:
+                return "yaw_err"
+        if not self.plan.reaches_goal:
+            progressed = self._cursor - self._g_replan_anchor
+            rem_steps = len(self.plan.controls) - self._cursor
+            if progressed >= self._global_replan_stride or rem_steps <= max(
+                2.0, 0.25 * len(self.plan.controls)
+            ):
+                return "stride"
+        return ""
+
+    def _check_local_replan(self, px: float, py: float, pyaw: float) -> str:
+        """Return orthogonal local replan trigger (``none``, ``stride``, ``pos_err``, ``yaw_err``)."""
+        if self._local is None:
+            return "none"
+        m = len(self._local.controls)
+        if self._local_cursor >= float(min(self._replan_stride, m)):
+            return "stride"
+        ref = _sample_plan_state(self._rover, self._local, self._local_cursor)
+        if math.hypot(px - float(ref[IX]), py - float(ref[IY])) > self._local_replan_pos_m:
+            return "pos_err"
+        if abs(float(wrap_pi(pyaw - float(ref[IYAW])))) > self._local_replan_yaw_rad:
+            return "yaw_err"
+        return ""
+
+    def _warm_local_tail(self) -> np.ndarray | None:
+        """Return remaining controls of ``self._local`` from ``int(self._local_cursor)``."""
+        if self._local is None:
+            return None
+        j = int(self._local_cursor)
+        if j >= len(self._local.controls):
+            return None
+        return self._local.controls[j:].copy()
+
+    def _apply_solve_result(self, res: _SolveResult, t_now: float) -> tuple[bool, str, bool, str]:
+        """Atomically install ``res`` and fast-forward cursors by ``t_now - res.req_time_s``."""
+        if res.gen != self._gen:
+            return False, "", False, ""
+        lag_s = max(0.0, t_now - res.req_time_s)
+        g_rep = False
+        if res.global_replanned and res.global_plan is not None:
+            self.plan = res.global_plan
+            self._plan_wp_offset = res.next_wp
+            self._next_wp = max(self._next_wp, res.next_wp)
+            self._segments = _direction_segments(self.plan.states)
+            self._seg = 0
+            self._cursor = min(float(len(self.plan.controls)), lag_s / self.plan.dt)
+            self._idx = min(len(self.plan.states) - 1, int(self._cursor))
+            self._g_replan_anchor = 0.0
+            if res.global_reason in ("pos_err", "yaw_err"):
+                self._steps_since_global = lag_s / self.plan.dt
+            self.global_replans += 1
+            g_rep = True
+        self._local = res.local_plan
+        self._local_cursor = lag_s / res.local_plan.dt
+        return g_rep, res.global_reason, True, res.local_reason
+
+    def _dispatch_replan(
+        self,
+        t_now: float,
+        x_curr: np.ndarray,
+        g_reason: str,
+        l_reason: str,
+    ) -> tuple[bool, str, bool, str]:
+        """Execute inline or submit asynchronously when a global or local trigger fires."""
+        need_global = bool(g_reason)
+        if not need_global and not l_reason:
+            return False, "", False, ""
+        _seg_start, seg_end, seg_sign = self._segments[self._seg]
+        warm = self._warm_local_tail() if (not need_global and l_reason == "stride") else None
+        req = _SolveRequest(
+            gen=self._gen,
+            req_time_s=t_now,
+            x_req=x_curr.copy(),
+            need_global=need_global,
+            global_reason=g_reason,
+            local_reason=l_reason,
+            next_wp=self._next_wp,
+            mission_waypoints=self._mission_waypoints,
+            global_plan=self.plan,
+            seg_end=seg_end,
+            seg_sign=seg_sign,
+            g_cursor=self._cursor,
+            warm_controls=warm,
+            config=self._config,
+            params=self.plan.params,
+        )
+        if self._worker is None:
+            res = _execute_solve(req)
+            return self._apply_solve_result(res, t_now)
+
+        if (need_global and not self._worker.inflight_global) or (
+            not need_global and not self._worker.busy
+        ):
+            self._worker.submit(req)
+        return False, "", False, ""
+
+    def _record_debug(  # noqa: PLR0913
+        self,
+        *,
+        mode: str,
+        allow_replan: bool,
+        global_replanned: bool,
+        global_replan_reason: str,
+        local_replanned: bool,
+        local_replan_reason: str,
+        solve_inflight: bool,
+        steer_saturated: bool,
+        throttle_saturated: bool,
+        k: int,
+        k_ref: int,
+        seg_sign: float,
+        x_meas: np.ndarray,
+        x_curr: np.ndarray,
+        ref_x: np.ndarray,
+        active_dx: np.ndarray,
+        g_pos_err: float,
+        g_yaw_err: float,
+        ref_u: np.ndarray,
+        gain: np.ndarray,
+        du_fb: np.ndarray,
+        u_raw: np.ndarray,
+        u: np.ndarray,
+    ) -> None:
+        """Store a frozen ``PlanStepDebug`` snapshot on ``self.last_debug``."""
+        c_pos, c_yaw, c_v, c_u = _stage_cost_breakdown(active_dx, u - ref_u, self._config)
+        cy, sy = math.cos(float(ref_x[IYAW])), math.sin(float(ref_x[IYAW]))
+        self.last_debug = PlanStepDebug(
+            mode=mode,
+            allow_replan=allow_replan,
+            global_replanned=global_replanned,
+            local_replanned=local_replanned,
+            local_replan_reason=local_replan_reason,
+            steer_saturated=steer_saturated,
+            throttle_saturated=throttle_saturated,
+            plan_index=k,
+            ref_index=k_ref,
+            segment_index=self._seg,
+            segment_sign=float(seg_sign),
+            next_waypoint=self._next_wp,
+            local_cursor=float(self._local_cursor),
+            steps_since_global=float(self._steps_since_global),
+            global_replans=self.global_replans,
+            x_meas=x_meas.copy(),
+            x_curr=x_curr.copy(),
+            ref_x=ref_x.copy(),
+            dx=active_dx.copy(),
+            global_pos_err_m=float(g_pos_err),
+            global_yaw_err_rad=float(g_yaw_err),
+            pos_err_m=math.hypot(float(active_dx[IX]), float(active_dx[IY])),
+            along_track_err_m=cy * float(active_dx[IX]) + sy * float(active_dx[IY]),
+            cross_track_err_m=-sy * float(active_dx[IX]) + cy * float(active_dx[IY]),
+            yaw_err_rad=float(active_dx[IYAW]),
+            speed_err_mps=float(active_dx[IV]),
+            ref_u=ref_u.copy(),
+            gain=gain.copy(),
+            du_fb=du_fb.copy(),
+            du_by_state=(gain * active_dx[None, :]).copy(),
+            u_raw=u_raw.copy(),
+            u_cmd=u.copy(),
+            stage_cost_pos=c_pos,
+            stage_cost_yaw=c_yaw,
+            stage_cost_v=c_v,
+            stage_cost_u=c_u,
+            stage_cost=c_pos + c_yaw + c_v + c_u,
+            global_plan_cost=float(self.plan.cost),
+            global_plan_iterations=int(self.plan.iterations),
+            local_plan_cost=float(self._local.cost) if self._local is not None else math.nan,
+            local_plan_iterations=int(self._local.iterations) if self._local is not None else 0,
+            global_replan_reason=global_replan_reason,
+            solve_inflight=solve_inflight,
+        )
 
     def step(
         self,
@@ -435,16 +1102,18 @@ class PlanTracker:
         *,
         lead_s: float = 0.0,
         allow_replan: bool = True,
+        now_s: float | None = None,
     ) -> PlanStepCommand | None:
-        """Track ``plan`` with nominal feedforward + ``plan.gains[k] @ dx`` feedback, or None when done.
+        """Evaluate 20 Hz LQR feedback on the active local plan without blocking on solves."""
+        step_dt = self._config.dt if dt_s is None else max(0.0, float(dt_s))
+        self._clock_s += step_dt
+        t_now = self._clock_s if now_s is None else float(now_s)
 
-        When ``lead_s > 0``, propagates the measured state forward by ``lead_s``
-        under the previous command to compensate for estimator and actuation lag.
-        When ``allow_replan`` is False (e.g. high estimator covariance), skips
-        local and global replanning and tracks the existing plan.
-        """
-        step_dt = self.plan.dt if dt_s is None else max(0.0, float(dt_s))
-        dt_steps = step_dt / self.plan.dt
+        g_rep, g_reason, l_rep, l_reason = False, "", False, ""
+        if self._worker is not None:
+            completed = self._worker.poll()
+            if completed is not None:
+                g_rep, g_reason, l_rep, l_reason = self._apply_solve_result(completed, t_now)
 
         x_meas = np.zeros(NX, dtype=float)
         x_meas[IX], x_meas[IY], x_meas[IYAW], x_meas[IV] = x, y, yaw_rad, speed_mps
@@ -457,70 +1126,99 @@ class PlanTracker:
         if not self._advance_segment(px, py):
             return None
 
-        states = self.plan.states
+        self._steps_since_global += step_dt / self.plan.dt
+        g_ref = _sample_plan_state(self._rover, self.plan, self._cursor)
+        g_pos_err = math.hypot(px - float(g_ref[IX]), py - float(g_ref[IY]))
+        g_yaw_err = abs(float(wrap_pi(pyaw - float(g_ref[IYAW]))))
+        self._advance_waypoints(px, py, g_pos_err)
+
+        if allow_replan:
+            trig_g = self._check_global_replan(g_pos_err, g_yaw_err)
+            trig_l = "global" if trig_g else self._check_local_replan(px, py, pyaw)
+            ig, igr, il, ilr = self._dispatch_replan(t_now, x_curr, trig_g, trig_l)
+            if ig or il:
+                g_rep, g_reason, l_rep, l_reason = ig, igr, il, ilr
+                if g_rep:
+                    g_ref = _sample_plan_state(self._rover, self.plan, self._cursor)
+                    g_pos_err = math.hypot(px - float(g_ref[IX]), py - float(g_ref[IY]))
+                    g_yaw_err = abs(float(wrap_pi(pyaw - float(g_ref[IYAW]))))
+
+        return self._compute_feedback(
+            step_dt=step_dt,
+            allow_replan=allow_replan,
+            g_rep=g_rep,
+            g_reason=g_reason,
+            l_rep=l_rep,
+            l_reason=l_reason,
+            x_meas=x_meas,
+            x_curr=x_curr,
+            g_pos_err=g_pos_err,
+            g_yaw_err=g_yaw_err,
+        )
+
+    def _compute_feedback(  # noqa: PLR0913
+        self,
+        *,
+        step_dt: float,
+        allow_replan: bool,
+        g_rep: bool,
+        g_reason: str,
+        l_rep: bool,
+        l_reason: str,
+        x_meas: np.ndarray,
+        x_curr: np.ndarray,
+        g_pos_err: float,
+        g_yaw_err: float,
+    ) -> PlanStepCommand:
         _seg_start, seg_end, seg_sign = self._segments[self._seg]
         k = min(self._idx, len(self.plan.controls) - 1)
         k_ref = min(k + 1, seg_end, len(self.plan.controls) - 1)
 
-        # Outside the local stability region: trigger a full global replan when covariance allows.
-        self._steps_since_global += dt_steps
-        g_pos_err = math.hypot(px - float(states[k, IX]), py - float(states[k, IY]))
-        g_yaw_err = abs(float(wrap_pi(pyaw - float(states[k, IYAW]))))
-        if (
-            allow_replan
-            and self._steps_since_global >= self._global_replan_cooldown
-            and (g_pos_err > self._global_replan_pos_m or g_yaw_err > self._global_replan_yaw_rad)
-            and self._replan_global(x_curr)
-        ):
-            k = 0
-            _seg_start, seg_end, seg_sign = self._segments[self._seg]
-            k_ref = min(1, seg_end, len(self.plan.controls) - 1)
-            states = self.plan.states
-            x_curr = states[0].copy()
-            g_pos_err = 0.0
-            g_yaw_err = 0.0
-
-        dx = x_curr - states[k_ref]
-        dx[IYAW] = float(wrap_pi(dx[IYAW]))
-        if not allow_replan or (
-            g_pos_err <= self._local_replan_pos_m and g_yaw_err <= self._local_replan_yaw_rad
-        ):
-            self._local = None
-            ref_u = self.plan.controls[k_ref]
-            u = self._rover.clip_input(ref_u + self.plan.gains[k_ref] @ dx)
+        if self._local is not None and self._local_cursor < float(len(self._local.controls)):
+            mode = "local_ilqr"
+            ref_x = _sample_plan_state(self._rover, self._local, self._local_cursor)
+            ref_u, gain = _sample_plan_gain(self._local, self._local_cursor)
+            self._local_cursor += step_dt / self._local.dt
         else:
-            local_idx = int(self._local_cursor)
-            need_replan = self._local is None or local_idx >= min(
-                self._replan_stride, len(self._local.controls)
-            )
-            if not need_replan and self._local is not None:
-                ref = self._interp_local_state(self._local_cursor)
-                pos_err = math.hypot(px - float(ref[IX]), py - float(ref[IY]))
-                yaw_err = abs(float(wrap_pi(pyaw - float(ref[IYAW]))))
-                need_replan = (
-                    pos_err > self._local_replan_pos_m or yaw_err > self._local_replan_yaw_rad
-                )
-            if need_replan:
-                self._replan_local(k_ref, x_curr)
-            assert self._local is not None
-            m = len(self._local.controls)
-            cursor = min(self._local_cursor, float(m - 1))
-            j = int(cursor)
-            frac = cursor - j
-            ref_x = self._interp_local_state(cursor)
-            ref_u = (1.0 - frac) * self._local.controls[j] + frac * self._local.controls[
-                min(j + 1, m - 1)
-            ]
-            ldx = x_curr - ref_x
-            ldx[IYAW] = float(wrap_pi(ldx[IYAW]))
-            u = self._rover.clip_input(ref_u + self._local.gains[j] @ ldx)
-            self._local_cursor += dt_steps
+            mode = "global_fb"
+            c_fb = min(float(seg_end), self._cursor + step_dt / self.plan.dt)
+            ref_x = _sample_plan_state(self._rover, self.plan, c_fb)
+            ref_u, gain = _sample_plan_gain(self.plan, c_fb)
 
-        # Keep feedback from flipping drive direction mid-segment unless the plan itself does.
-        if (seg_sign > 0.0 and ref_u[1] >= 0.0 and u[1] < 0.0) or (
-            seg_sign < 0.0 and ref_u[1] <= 0.0 and u[1] > 0.0
-        ):
-            u[1] = 0.0
+        active_dx = x_curr - ref_x
+        active_dx[IYAW] = float(wrap_pi(active_dx[IYAW]))
+        du_fb = gain @ active_dx
+        u_raw = ref_u + du_fb
+        u = self._rover.clip_input(u_raw)
+        steer_sat = abs(float(u_raw[0])) > 1.0
+        thr_sat = float(u_raw[1]) != float(u[1])
+        inflight = self._worker.busy if self._worker is not None else False
+
+        self._record_debug(
+            mode=mode,
+            allow_replan=allow_replan,
+            global_replanned=g_rep,
+            global_replan_reason=g_reason,
+            local_replanned=l_rep,
+            local_replan_reason=l_reason,
+            solve_inflight=inflight,
+            steer_saturated=steer_sat,
+            throttle_saturated=thr_sat,
+            k=k,
+            k_ref=k_ref,
+            seg_sign=seg_sign,
+            x_meas=x_meas,
+            x_curr=x_curr,
+            ref_x=ref_x,
+            active_dx=active_dx,
+            g_pos_err=g_pos_err,
+            g_yaw_err=g_yaw_err,
+            ref_u=ref_u,
+            gain=gain,
+            du_fb=du_fb,
+            u_raw=u_raw,
+            u=u,
+        )
 
         self._last_u = u.copy()
         if step_dt > 0.0:
@@ -529,36 +1227,96 @@ class PlanTracker:
             self._est_v_lag = float(x_adv[IV_LAG])
         return self._to_command(k, u, x_curr)
 
-    def _interp_local_state(self, cursor: float) -> np.ndarray:
-        """Interpolate ``self._local.states`` at fractional step ``cursor``."""
-        assert self._local is not None
-        st = self._local.states
-        last = len(st) - 1
-        c = max(0.0, min(float(cursor), float(last)))
-        j = int(c)
-        if j >= last:
-            return st[last]
-        frac = c - j
-        out = (1.0 - frac) * st[j] + frac * st[j + 1]
-        out[IYAW] = float(
-            wrap_pi(float(st[j, IYAW]) + frac * float(wrap_pi(st[j + 1, IYAW] - st[j, IYAW])))
-        )
-        return out
-
     def step_open_loop(self, dt_s: float) -> PlanStepCommand | None:
         """Advance along the nominal feedforward (``dx = 0``) when visual lock is lost."""
+        self._gen += 1
         self._local = None
+        step_dt = max(0.0, float(dt_s))
+        self._clock_s += step_dt
         n = len(self.plan.controls)
-        self._cursor += max(0.0, float(dt_s)) / self.plan.dt
+        dt_steps = step_dt / self.plan.dt
+        self._steps_since_global += dt_steps
+        self._cursor += dt_steps
         k = int(self._cursor)
         if k >= n:
-            self._idx = n
-            return None
+            if not self.plan.reaches_goal and self._next_wp < len(self._mission_waypoints):
+                rem = self._mission_waypoints[self._next_wp :]
+                gp = RoverPlanner(
+                    self.plan.params,
+                    dt=self._config.global_dt,
+                    max_iterations=self._config.global_max_iterations,
+                    config=self._config,
+                )
+                self.plan = gp.plan_waypoints(
+                    self.plan.states[-1],
+                    [w[0] for w in rem],
+                    [w[1] for w in rem],
+                    [w[2] for w in rem],
+                    dt=self._config.global_dt,
+                    max_steps=self._config.global_horizon_steps,
+                )
+                self._segments = _direction_segments(self.plan.states)
+                self._seg = 0
+                self._cursor = 0.0
+                self._g_replan_anchor = 0.0
+                k = 0
+                n = len(self.plan.controls)
+            else:
+                self._idx = n
+                return None
         self._idx = k
         while self._seg + 1 < len(self._segments) and k > self._segments[self._seg][1]:
             self._seg += 1
         u = self.plan.controls[k]
-        s = self.plan.states[k]
+        s = _sample_plan_state(self._rover, self.plan, self._cursor)
+        zero_x = np.zeros(NX, dtype=float)
+        zero_u = np.zeros(NU, dtype=float)
+        zero_k = np.zeros((NU, NX), dtype=float)
+        self.last_debug = PlanStepDebug(
+            mode="open_loop",
+            allow_replan=False,
+            global_replanned=False,
+            local_replanned=False,
+            local_replan_reason="",
+            steer_saturated=False,
+            throttle_saturated=False,
+            plan_index=k,
+            ref_index=k,
+            segment_index=self._seg,
+            segment_sign=float(self._segments[self._seg][2]),
+            next_waypoint=self._next_wp,
+            local_cursor=0.0,
+            steps_since_global=float(self._steps_since_global),
+            global_replans=self.global_replans,
+            x_meas=s.copy(),
+            x_curr=s.copy(),
+            ref_x=s.copy(),
+            dx=zero_x,
+            global_pos_err_m=0.0,
+            global_yaw_err_rad=0.0,
+            pos_err_m=0.0,
+            along_track_err_m=0.0,
+            cross_track_err_m=0.0,
+            yaw_err_rad=0.0,
+            speed_err_mps=0.0,
+            ref_u=u.copy(),
+            gain=zero_k,
+            du_fb=zero_u,
+            du_by_state=zero_k.copy(),
+            u_raw=u.copy(),
+            u_cmd=u.copy(),
+            stage_cost_pos=0.0,
+            stage_cost_yaw=0.0,
+            stage_cost_v=0.0,
+            stage_cost_u=0.0,
+            stage_cost=0.0,
+            global_plan_cost=float(self.plan.cost),
+            global_plan_iterations=int(self.plan.iterations),
+            local_plan_cost=math.nan,
+            local_plan_iterations=0,
+            global_replan_reason="",
+            solve_inflight=False,
+        )
         self._last_u = u.copy()
         self._est_steer = float(s[ISTEER])
         self._est_v_lag = float(s[IV_LAG])
@@ -706,17 +1464,17 @@ def _vec_steer_gain(
     )
 
 
-def _batch_linearize(
-    rover: Rover, xs: np.ndarray, us: np.ndarray, dt: float
-) -> tuple[np.ndarray, np.ndarray]:
-    """Vectorized discrete Jacobians ``(F, G)`` for all steps via scaling-and-squaring."""
+def _augmented_expm(
+    rover: Rover, states: np.ndarray, controls: np.ndarray, dt: float
+) -> np.ndarray:
+    """Batched augmented matrix exponential ``expm(dt * [A, B; 0, 0])`` with dynamic squaring."""
     p = rover.params
-    n = len(xs) - 1
-    pitch, yaw, v = xs[:n, IPITCH], xs[:n, IYAW], xs[:n, IV]
-    steer_raw, v_lag = xs[:n, ISTEER], xs[:n, IV_LAG]
+    n = len(controls)
+    pitch, yaw, v = states[:, IPITCH], states[:, IYAW], states[:, IV]
+    steer_raw, v_lag = states[:, ISTEER], states[:, IV_LAG]
     steer = np.clip(steer_raw, -MAX_TAN_STEER_RAD, MAX_TAN_STEER_RAD)
-    u0 = np.clip(us[:, 0], -1.0, 1.0)
-    u1 = np.clip(us[:, 1], -1.0 if p.reverse else 0.0, 1.0)
+    u0 = np.clip(controls[:, 0], -1.0, 1.0)
+    u1 = np.clip(controls[:, 1], -1.0 if p.reverse else 0.0, 1.0)
 
     cp, sp, cy, sy, cs = np.cos(pitch), np.sin(pitch), np.cos(yaw), np.sin(yaw), np.cos(steer)
     u0_eff, d_dz = _vec_deadzone(u0, p.steer_deadzone)
@@ -752,14 +1510,44 @@ def _batch_linearize(
     else:
         aug[:, IV, NX + 1] = s_a * p.top_speed_mps / p.speed_time_constant_s
 
-    # Scaling and squaring: expm(dt * aug) = (I + h*A + h^2*A^2/2 + h^3*A^3/6)^4
-    h = 0.25 * dt
-    hA = aug * h
-    hA2 = hA @ hA
+    min_tau = min(p.steer_time_constant_s, p.speed_time_constant_s)
+    if p.speed_delay_s > 0.0:
+        min_tau = min(min_tau, p.speed_delay_s)
+    n_sq = max(2, math.ceil(math.log2(max(1.0, dt / max(0.25 * min_tau, 1e-3)))))
+    h = dt / float(1 << n_sq)
+    ha = aug * h
+    ha2 = ha @ ha
     eye = np.eye(NX + NU, dtype=float)
-    em = eye + hA + 0.5 * hA2 + (1.0 / 6.0) * (hA2 @ hA)
-    em = em @ em
-    em = em @ em
+    em = eye + ha + 0.5 * ha2 + (1.0 / 6.0) * (ha2 @ ha)
+    for _ in range(n_sq):
+        em = em @ em
+    return em
+
+
+def _batch_linearize(
+    rover: Rover, xs: np.ndarray, us: np.ndarray, dt: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Vectorized discrete Jacobians ``(F, G)`` for all steps, midpoint-chained for coarse ``dt``."""
+    n = len(xs) - 1
+    if dt <= 0.1:
+        em = _augmented_expm(rover, xs[:n], us, dt)
+        return em[:, :NX, :NX], em[:, :NX, NX:]
+
+    n_lin = max(2, math.ceil(dt / 0.05))
+    h_lin = dt / n_lin
+    mid_xs = np.zeros((n, n_lin, NX), dtype=float)
+    for k in range(n):
+        cur = xs[k]
+        uk = us[k]
+        for s in range(n_lin):
+            mid_xs[k, s] = _rk4_step(rover, cur, uk, 0.5 * h_lin)
+            cur = _rk4_step(rover, cur, uk, h_lin)
+    flat_xs = mid_xs.reshape(n * n_lin, NX)
+    flat_us = np.repeat(us, n_lin, axis=0)
+    em_sub = _augmented_expm(rover, flat_xs, flat_us, h_lin).reshape(n, n_lin, NX + NU, NX + NU)
+    em = em_sub[:, 0]
+    for s in range(1, n_lin):
+        em = em_sub[:, s] @ em
     return em[:, :NX, :NX], em[:, :NX, NX:]
 
 
@@ -850,6 +1638,8 @@ def _waypoint_costs(
     ref_v: np.ndarray,
     wp_steps: dict[int, tuple[float, float]],
     config: IlqrConfig | None = None,
+    *,
+    reaches_goal: bool = True,
 ) -> tuple[StageCostFn, TerminalCostFn]:
     """Bring-up (uncalibrated) quadratic stage and terminal costs for waypoints."""
     cfg = config or IlqrConfig()
@@ -858,6 +1648,7 @@ def _waypoint_costs(
     lux_const = np.zeros((NU, NX), dtype=float)
     q_pos, q_wp, q_v = cfg.q_pos, cfg.q_wp, cfg.q_v
     qt_pos, qt_v = cfg.q_term_pos, cfg.q_term_v
+    term_speed_target = 0.0 if reaches_goal else float(ref_v[-1])
 
     def stage(
         k: int, x: np.ndarray, u: np.ndarray
@@ -886,10 +1677,17 @@ def _waypoint_costs(
         dx, dy, v = float(x[IX] - ref_xy[-1, 0]), float(x[IY] - ref_xy[-1, 1]), float(x[IV])
         lx = np.zeros(NX, dtype=float)
         lxx = np.zeros((NX, NX), dtype=float)
-        lx[IX], lx[IY], lx[IV] = qt_pos * dx, qt_pos * dy, qt_v * v
+        lx[IX], lx[IY] = qt_pos * dx, qt_pos * dy
         lxx[IX, IX] = lxx[IY, IY] = qt_pos
         lxx[IV, IV] = qt_v
-        return 0.5 * qt_pos * (dx * dx + dy * dy) + 0.5 * qt_v * v * v, lx, lxx
+        if reaches_goal:
+            lx[IV] = qt_v * v
+            v_cost = 0.5 * qt_v * v * v
+        else:
+            dv = abs(v) - term_speed_target
+            lx[IV] = qt_v * dv * (1.0 if v >= 0.0 else -1.0)
+            v_cost = 0.5 * qt_v * dv * dv
+        return 0.5 * qt_pos * (dx * dx + dy * dy) + v_cost, lx, lxx
 
     return stage, terminal
 
@@ -901,25 +1699,37 @@ def _waypoint_reference(
     vs: Sequence[float],
     dt: float,
     top_speed_mps: float,
-) -> tuple[np.ndarray, np.ndarray, dict[int, tuple[float, float]]]:
-    if not (len(xs) == len(ys) == len(vs)) or len(xs) < 1:
-        raise ValueError("waypoints x, y, v must be non-empty and equal length")
+    *,
+    max_steps: int | None = None,
+) -> tuple[np.ndarray, np.ndarray, dict[int, tuple[float, float]], bool]:
+    wps = validate_waypoints(xs, ys, vs)
     ref_xy = [(float(x0[IX]), float(x0[IY]))]
-    ref_v = [min(float(vs[0]), top_speed_mps)]
+    ref_v = [min(wps[0][2], top_speed_mps)]
     wp_steps: dict[int, tuple[float, float]] = {}
     px, py = ref_xy[0]
-    for xi, yi, vi in zip(xs, ys, vs, strict=True):
-        if not (math.isfinite(xi) and math.isfinite(yi) and math.isfinite(vi)) or vi <= 0.0:
-            raise ValueError("waypoints must be finite and speeds must be positive")
-        spd = min(float(vi), top_speed_mps)
+    reaches_goal = True
+    cap = None if max_steps is None else max(2, int(max_steps))
+
+    for idx, (xi, yi, vi) in enumerate(wps):
+        spd = min(vi, top_speed_mps)
         steps = max(2, math.ceil((1.35 * math.hypot(xi - px, yi - py) / max(spd, 0.1)) / dt))
         for j in range(1, steps + 1):
+            if cap is not None and len(ref_xy) - 1 >= cap:
+                reaches_goal = False
+                break
             frac = j / steps
             ref_xy.append((px + frac * (xi - px), py + frac * (yi - py)))
             ref_v.append(spd)
-        wp_steps[len(ref_xy) - 1] = (float(xi), float(yi))
-        px, py = float(xi), float(yi)
-    return np.asarray(ref_xy, dtype=float), np.asarray(ref_v, dtype=float), wp_steps
+        else:
+            wp_steps[len(ref_xy) - 1] = (xi, yi)
+            px, py = xi, yi
+            if cap is not None and len(ref_xy) - 1 >= cap and idx + 1 < len(wps):
+                reaches_goal = False
+                break
+            continue
+        break
+
+    return np.asarray(ref_xy, dtype=float), np.asarray(ref_v, dtype=float), wp_steps, reaches_goal
 
 
 class RoverPlanner:
@@ -979,6 +1789,11 @@ class RoverPlanner:
         for it in range(1, self.max_iterations + 1):
             iters = it
             bp = _backward_pass(self._rover, xs, us, step_dt, reg, stage, terminal)
+            if bp is not None and it == 1:
+                gains = bp[1]
+            if bp is not None and float(np.max(np.abs(bp[0]))) < 1e-5:
+                gains = bp[1]
+                break
             ls = (
                 None
                 if bp is None
@@ -1007,14 +1822,21 @@ class RoverPlanner:
         v: Sequence[float],
         *,
         dt: float | None = None,
+        max_steps: int | None = None,
     ) -> TrajectoryPlan:
         """Plan a rover-feasible trajectory through ENU waypoints ``(x, y, v)``."""
         step_dt = self.dt if dt is None else float(dt)
-        ref_xy, ref_v, wp_steps = _waypoint_reference(
-            x0, x, y, v, step_dt, self._rover.params.top_speed_mps
+        ref_xy, ref_v, wp_steps, reaches_goal = _waypoint_reference(
+            x0, x, y, v, step_dt, self._rover.params.top_speed_mps, max_steps=max_steps
         )
-        # Warm-start with KTurnController rollout to avoid the v=0 steer singularity.
-        ctrl = KTurnController(x, y, v, self._rover.params)
+        n_warm_wps = min(len(x), len(wp_steps) + 1)
+        ctrl = KTurnController(
+            x[:n_warm_wps],
+            y[:n_warm_wps],
+            [float(vi) / 1.35 for vi in v[:n_warm_wps]],
+            self._rover.params,
+            reverse_threshold_rad=math.pi,
+        )
         u_init = np.zeros((len(ref_xy) - 1, NU), dtype=float)
         s = np.asarray(x0, dtype=float).copy()
         for k in range(len(u_init)):
@@ -1022,7 +1844,9 @@ class RoverPlanner:
             if cmd is not None:
                 u_init[k] = self._rover.clip_input(np.array([cmd.steer, cmd.throttle], dtype=float))
             s = _rk4_step(self._rover, s, u_init[k], step_dt)
-        stage, terminal = _waypoint_costs(ref_xy, ref_v, wp_steps, self._config)
+        stage, terminal = _waypoint_costs(
+            ref_xy, ref_v, wp_steps, self._config, reaches_goal=reaches_goal
+        )
         plan = self.solve(x0, u_init, stage, terminal, dt=step_dt)
         wps = tuple((step, wx, wy, float(ref_v[step])) for step, (wx, wy) in wp_steps.items())
         return TrajectoryPlan(
@@ -1034,4 +1858,5 @@ class RoverPlanner:
             plan.cost,
             plan.iterations,
             waypoints=wps,
+            reaches_goal=reaches_goal,
         )

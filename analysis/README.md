@@ -25,4 +25,5 @@ Recorded-run cells use `evader_py.replay`: `ReplayStore` and `load_truth` read e
 | `estimator_jumps.ipynb` | `evader_py.estimation.rover_ekf`, `evader_py.replay` (dataset of every jump in the recorded rover estimate, cached in `analysis/notebooks/cache/`, and the same routines run on each) |
 | `ground.ipynb` | `evader_py.estimation.ground` |
 | `waypoint.ipynb` | `evader_py.vehicles.rover`, `evader_py.goals` |
-| `planner.ipynb` | `evader_py.guidance.ilqr`, `evader_py.vehicles.rover`, `evader_py.goals` |
+| `planner.ipynb` | `evader_py.guidance.ilqr`, `evader_py.vehicles.rover`, `evader_py.goals`, `evader_py.replay` (synthetic plans, recorded-run ENU path, cursor index over time, tracking errors & commands) |
+| `ilqr-planning.ipynb` | `evader_py.guidance.ilqr`, `evader_py.vehicles.rover`, `evader_py.replay` (saturation anomaly scanner, estimator/UAV context, quadratic costs, feedforward/feedback split, LQR gain attribution, event log & closed-loop mismatch debugger) |
