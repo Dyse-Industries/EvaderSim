@@ -3,20 +3,22 @@
 from __future__ import annotations
 
 import math
+from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
 
-from evader_py.guidance.global_planner import upsample_waypoints
+from evader_py.guidance.global_planner import plan_global
 from evader_py.guidance.ilqr import _stage_cost_breakdown
 from evader_py.guidance.plan import (
     IlqrConfig,
     TrajectoryPlan,
-    _direction_segments,
+    _plan_segments,
     _project_cursor,
     _sample_plan_gain,
     _sample_plan_state,
+    resolve_cruise_speed,
     validate_waypoints,
 )
 from evader_py.guidance.solve_worker import (
@@ -104,14 +106,15 @@ class PlanStepDebug:
 
 
 class PlanTracker:
-    """20 Hz LQR controller tracking a fine local plan along the global plan's points."""
+    """20 Hz TVLQR controller tracking a fine local plan along a curvature-bounded global plan."""
 
     def __init__(  # noqa: PLR0913
         self,
         plan: TrajectoryPlan,
         *,
         config: IlqrConfig | None = None,
-        waypoints: Sequence[tuple[float, float, float]] | None = None,
+        waypoints: Sequence[tuple[float, float]] | None = None,
+        speed_mps: float | None = None,
         async_solve: bool = False,
         arrival_radius_m: float | None = None,
         search_window: int | None = None,
@@ -125,16 +128,15 @@ class PlanTracker:
         self.plan = plan
         self._config = cfg
         self._rover = Rover(plan.params)
+        self._speed_mps = (
+            None if speed_mps is None else resolve_cruise_speed(speed_mps, plan.params)
+        )
         self._async_solve = bool(async_solve)
         self._worker: _AsyncSolveWorker | None = _AsyncSolveWorker() if self._async_solve else None
         if waypoints is not None:
-            self._mission_waypoints = tuple(
-                (float(w[0]), float(w[1]), float(w[2])) for w in waypoints
-            )
+            self._mission_waypoints = tuple((float(w[0]), float(w[1])) for w in waypoints)
         else:
-            self._mission_waypoints = tuple(
-                (float(w[1]), float(w[2]), float(w[3])) for w in plan.waypoints
-            )
+            self._mission_waypoints = tuple((float(w[1]), float(w[2])) for w in plan.waypoints)
         self._apply_thresholds(
             cfg,
             arrival_radius_m=arrival_radius_m,
@@ -146,10 +148,10 @@ class PlanTracker:
         )
         self._steps_since_global = float(self._global_replan_cooldown)
         self.global_replans = 0
-        self._segments = _direction_segments(plan.states)
+        self._segments = _plan_segments(plan)
         self._seg = 0
-        self._idx = 0
-        self._cursor = 0.0
+        self._idx = self._segments[0][0]
+        self._cursor = float(self._idx)
         self._plan_wp_offset = 0
         self._next_wp = 0
         self._progress = (-1, math.inf)
@@ -158,9 +160,10 @@ class PlanTracker:
         self._clock_s = 0.0
         self._local: TrajectoryPlan | None = None
         self._local_cursor = 0.0
-        self._pending_swap_flags: tuple[bool, str, bool, str] | None = None
         self._last_u = np.zeros(NU, dtype=float)
         self._x_est = plan.states[0].copy()
+        # Ring buffer of (t_start, t_end, u_cmd, steer_at_t_start, v_lag_at_t_start)
+        self._cmd_history: deque[tuple[float, float, np.ndarray, float, float]] = deque(maxlen=64)
         self.last_debug: PlanStepDebug | None = None
 
     @classmethod
@@ -169,19 +172,28 @@ class PlanTracker:
         x0: np.ndarray,
         xs: Sequence[float],
         ys: Sequence[float],
-        vs: Sequence[float],
         params: RoverParams | None = None,
         *,
+        speed_mps: float | None = None,
         config: IlqrConfig | None = None,
         async_solve: bool = False,
     ) -> PlanTracker:
-        """Seed the global points + initial local plan and return a ``PlanTracker``."""
+        """Seed the curvature-bounded global plan + initial local plan and return a ``PlanTracker``."""
         cfg = config or IlqrConfig()
-        waypoints = validate_waypoints(xs, ys, vs)
-        g_plan = upsample_waypoints(x0, waypoints, params or RoverParams(), cfg.global_spacing_m)
-        tracker = cls(g_plan, config=cfg, waypoints=waypoints, async_solve=async_solve)
+        p = params or RoverParams()
+        raw_wps = validate_waypoints(xs, ys)
+        cruise_mps = resolve_cruise_speed(speed_mps, p)
+        g_plan = plan_global(x0, raw_wps, p, cfg, speed_mps=cruise_mps)
+        active_wps = tuple((float(w[1]), float(w[2])) for w in g_plan.waypoints) or raw_wps
+        tracker = cls(
+            g_plan,
+            config=cfg,
+            waypoints=active_wps,
+            speed_mps=cruise_mps,
+            async_solve=async_solve,
+        )
         tracker._x_est = np.asarray(x0, dtype=float).copy()
-        segs = tracker._segments
+        seg_start, seg_end, seg_sign = tracker._segments[0]
         res = _execute_solve(
             _SolveRequest(
                 gen=0,
@@ -191,11 +203,13 @@ class PlanTracker:
                 global_reason="",
                 local_reason="init",
                 next_wp=0,
-                mission_waypoints=waypoints,
+                mission_waypoints=active_wps,
+                speed_mps=cruise_mps,
                 global_plan=g_plan,
-                seg_end=segs[0][1],
-                seg_sign=segs[0][2],
-                g_cursor=0.0,
+                seg_start=seg_start,
+                seg_end=seg_end,
+                seg_sign=seg_sign,
+                g_cursor=float(seg_start),
                 warm_controls=None,
                 config=cfg,
                 params=g_plan.params,
@@ -291,22 +305,23 @@ class PlanTracker:
         """Advance mission waypoint progress by arrival radius or tracked global step."""
         n_wps = len(self._mission_waypoints)
         while self._next_wp < n_wps:
-            wx, wy, _ = self._mission_waypoints[self._next_wp]
+            wx, wy = self._mission_waypoints[self._next_wp]
             if math.hypot(wx - px, wy - py) <= self._arrival_radius_m:
-                # Keep final waypoint open until the rover is near the end of the final segment.
                 if self._next_wp == n_wps - 1 and not self._near_final_end():
                     break
                 self._next_wp += 1
             else:
                 break
         if g_pos_err <= self._global_replan_pos_m:
-            for local_i, (wp_step, _wx, _wy, _wv) in enumerate(self.plan.waypoints):
+            for local_i, (wp_step, _wx, _wy) in enumerate(self.plan.waypoints):
                 mission_i = self._plan_wp_offset + local_i
                 if mission_i < n_wps - 1 and mission_i >= self._next_wp and self._idx > wp_step:
                     self._next_wp = mission_i + 1
 
     def stalled(self, x: float, y: float, dt_s: float) -> bool:
-        """True after ``progress_timeout_s`` without getting one point closer to the next waypoint."""
+        """True after ``progress_timeout_s`` without getting one spacing closer to next waypoint."""
+        if not self._mission_waypoints:
+            return False
         wp = min(self._next_wp, len(self._mission_waypoints) - 1)
         left_m = math.hypot(self._mission_waypoints[wp][0] - x, self._mission_waypoints[wp][1] - y)
         best_wp, best_m = self._progress
@@ -341,17 +356,25 @@ class PlanTracker:
         self._idx = min(seg_end, int(self._cursor))
 
         end_dist = math.hypot(float(states[seg_end, IX]) - px, float(states[seg_end, IY]) - py)
-        at_seg_tail = self._idx + g_search >= seg_end and end_dist <= self._arrival_radius_m
-        if at_seg_tail:
-            if self._seg + 1 < len(self._segments):
+        if self._seg + 1 < len(self._segments):
+            seg_chord = math.hypot(
+                float(states[seg_end, IX] - states[seg_start, IX]),
+                float(states[seg_end, IY] - states[seg_start, IY]),
+            )
+            cusp_radius = min(0.40, self._arrival_radius_m, max(0.18, 0.35 * seg_chord))
+            near_cusp = (seg_end - self._cursor) <= max(2.5, 0.25 * (seg_end - seg_start))
+            if near_cusp and end_dist <= cusp_radius:
                 self._seg += 1
                 self._gen += 1
                 self._local = None
                 self._idx = self._segments[self._seg][0]
                 self._cursor = float(self._idx)
-                return True
+            return True
+
+        at_final_tail = self._idx + g_search >= seg_end and end_dist <= self._arrival_radius_m
+        if at_final_tail:
             if self._mission_waypoints:
-                gx, gy, _ = self._mission_waypoints[-1]
+                gx, gy = self._mission_waypoints[-1]
                 plan_err = math.hypot(
                     gx - float(states[seg_end, IX]), gy - float(states[seg_end, IY])
                 )
@@ -401,9 +424,10 @@ class PlanTracker:
             self.plan = res.global_plan
             self._plan_wp_offset = res.next_wp
             self._next_wp = max(self._next_wp, res.next_wp)
-            self._segments = _direction_segments(self.plan.states)
+            self._segments = _plan_segments(self.plan)
             self._seg = 0
-            self._cursor = min(float(self._segments[0][1]), lag_s / self.plan.dt)
+            seg_start, seg_end, _ = self._segments[0]
+            self._cursor = min(float(seg_end), float(seg_start) + lag_s / self.plan.dt)
             self._idx = int(self._cursor)
             if res.global_reason == "pos_err":
                 self._steps_since_global = lag_s / self.plan.dt
@@ -424,8 +448,8 @@ class PlanTracker:
         need_global = bool(g_reason)
         if not need_global and not l_reason:
             return False, "", False, ""
-        _seg_start, seg_end, seg_sign = self._segments[self._seg]
-        warm = self._warm_local_tail() if (not need_global and l_reason == "stride") else None
+        seg_start, seg_end, seg_sign = self._segments[self._seg]
+        warm = self._warm_local_tail() if not need_global else None
         req = _SolveRequest(
             gen=self._gen,
             req_time_s=t_now,
@@ -435,7 +459,9 @@ class PlanTracker:
             local_reason=l_reason,
             next_wp=self._next_wp,
             mission_waypoints=self._mission_waypoints,
+            speed_mps=self._speed_mps,
             global_plan=self.plan,
+            seg_start=seg_start,
             seg_end=seg_end,
             seg_sign=seg_sign,
             g_cursor=self._cursor,
@@ -452,6 +478,48 @@ class PlanTracker:
         ):
             self._worker.submit(req)
         return False, "", False, ""
+
+    def _predict_lead(self, x_meas: np.ndarray, t_now: float, lead_s: float) -> np.ndarray:
+        """Propagate ``x_meas`` from ``t_now - lead_s`` to ``t_now`` across applied command history."""
+        if lead_s <= 0.0:
+            return x_meas.copy()
+        if not self._cmd_history:
+            return _rk4_step(self._rover, x_meas, self._last_u, lead_s)
+
+        t_meas = t_now - lead_s
+        state = x_meas.copy()
+        # Time-align internal actuator states to t_meas using earliest overlapping history interval
+        for t0, t1, u_h, st_0, vl_0 in self._cmd_history:
+            if t1 > t_meas + 1e-9:
+                state[ISTEER] = st_0
+                state[IV_LAG] = vl_0
+                if t_meas > t0 + 1e-9:
+                    sub = _rk4_step(self._rover, state, u_h, t_meas - t0)
+                    state[ISTEER] = sub[ISTEER]
+                    state[IV_LAG] = sub[IV_LAG]
+                break
+
+        cur_t = t_meas
+        for t0, t1, u_h, _st_0, _vl_0 in self._cmd_history:
+            if t1 <= cur_t + 1e-9:
+                continue
+            if t0 > cur_t + 1e-9:
+                gap = min(t0, t_now) - cur_t
+                if gap > 1e-9:
+                    state = _rk4_step(self._rover, state, u_h, gap)
+                    cur_t += gap
+            if cur_t >= t_now - 1e-9:
+                break
+            span = min(t1, t_now) - cur_t
+            if span > 1e-9:
+                state = _rk4_step(self._rover, state, u_h, span)
+                cur_t += span
+            if cur_t >= t_now - 1e-9:
+                break
+
+        if t_now - cur_t > 1e-9:
+            state = _rk4_step(self._rover, state, self._last_u, t_now - cur_t)
+        return state
 
     def _record_debug(  # noqa: PLR0913
         self,
@@ -481,7 +549,7 @@ class PlanTracker:
         u: np.ndarray,
     ) -> None:
         """Store a frozen ``PlanStepDebug`` snapshot on ``self.last_debug``."""
-        c_pos, c_yaw, c_v, c_u = _stage_cost_breakdown(active_dx, u - ref_u, self._config)
+        c_pos, c_yaw, c_v, c_u = _stage_cost_breakdown(x_curr, ref_x, u - ref_u, self._config)
         cy, sy = math.cos(float(ref_x[IYAW])), math.sin(float(ref_x[IYAW]))
         self.last_debug = PlanStepDebug(
             mode=mode,
@@ -541,10 +609,13 @@ class PlanTracker:
         allow_replan: bool = True,
         now_s: float | None = None,
     ) -> PlanStepCommand | None:
-        """Evaluate 20 Hz LQR feedback on the active local plan without blocking on solves."""
+        """Evaluate 20 Hz TVLQR feedback on the active local plan without blocking on solves."""
         step_dt = self._config.dt if dt_s is None else max(0.0, float(dt_s))
-        self._clock_s += step_dt
-        t_now = self._clock_s if now_s is None else float(now_s)
+        if now_s is not None:
+            self._clock_s = float(now_s)
+        else:
+            self._clock_s += step_dt
+        t_now = self._clock_s
 
         g_rep, g_reason, l_rep, l_reason = False, "", False, ""
         if self._worker is not None:
@@ -555,16 +626,15 @@ class PlanTracker:
         x_meas = np.zeros(NX, dtype=float)
         x_meas[IX], x_meas[IY], x_meas[IYAW], x_meas[IV] = x, y, yaw_rad, speed_mps
         x_meas[ISTEER], x_meas[IV_LAG] = self._x_est[ISTEER], self._x_est[IV_LAG]
-        x_curr = (
-            _rk4_step(self._rover, x_meas, self._last_u, float(lead_s)) if lead_s > 0.0 else x_meas
-        )
+        x_curr = self._predict_lead(x_meas, t_now, max(0.0, float(lead_s)))
         px, py, pyaw = float(x_curr[IX]), float(x_curr[IY]), float(x_curr[IYAW])
 
         if not self._advance_segment(px, py):
             return None
 
+        seg_end = self._segments[self._seg][1]
         self._steps_since_global += step_dt / self.plan.dt
-        g_ref = _sample_plan_state(self._rover, self.plan, self._cursor)
+        g_ref = _sample_plan_state(self._rover, self.plan, self._cursor, seg_end=seg_end)
         g_pos_err = math.hypot(px - float(g_ref[IX]), py - float(g_ref[IY]))
         g_yaw_err = abs(float(wrap_pi(pyaw - float(g_ref[IYAW]))))
         self._advance_waypoints(px, py, g_pos_err)
@@ -576,11 +646,15 @@ class PlanTracker:
             if ig or il:
                 g_rep, g_reason, l_rep, l_reason = ig, igr, il, ilr
                 if g_rep:
-                    g_ref = _sample_plan_state(self._rover, self.plan, self._cursor)
+                    seg_end = self._segments[self._seg][1]
+                    g_ref = _sample_plan_state(
+                        self._rover, self.plan, self._cursor, seg_end=seg_end
+                    )
                     g_pos_err = math.hypot(px - float(g_ref[IX]), py - float(g_ref[IY]))
                     g_yaw_err = abs(float(wrap_pi(pyaw - float(g_ref[IYAW]))))
 
         return self._compute_feedback(
+            t_now=t_now,
             step_dt=step_dt,
             allow_replan=allow_replan,
             g_rep=g_rep,
@@ -596,6 +670,7 @@ class PlanTracker:
     def _compute_feedback(  # noqa: PLR0913
         self,
         *,
+        t_now: float,
         step_dt: float,
         allow_replan: bool,
         g_rep: bool,
@@ -607,7 +682,7 @@ class PlanTracker:
         g_pos_err: float,
         g_yaw_err: float,
     ) -> PlanStepCommand:
-        _seg_start, seg_end, seg_sign = self._segments[self._seg]
+        seg_start, seg_end, seg_sign = self._segments[self._seg]
         k = min(self._idx, len(self.plan.controls) - 1)
         k_ref = min(k + 1, seg_end, len(self.plan.controls) - 1)
 
@@ -618,9 +693,9 @@ class PlanTracker:
             self._local_cursor += step_dt / self._local.dt
         else:
             mode = "global_fb"
-            c_fb = min(float(seg_end), self._cursor + step_dt / self.plan.dt)
-            ref_x = _sample_plan_state(self._rover, self.plan, c_fb)
-            ref_u, gain = _sample_plan_gain(self.plan, c_fb)
+            c_fb = max(float(seg_start), min(float(seg_end), self._cursor))
+            ref_x = _sample_plan_state(self._rover, self.plan, c_fb, seg_end=seg_end)
+            ref_u, gain = _sample_plan_gain(self.plan, c_fb, seg_start=seg_start, seg_end=seg_end)
 
         active_dx = x_curr - ref_x
         active_dx[IYAW] = float(wrap_pi(active_dx[IYAW]))
@@ -659,13 +734,33 @@ class PlanTracker:
 
         self._last_u = u.copy()
         if step_dt > 0.0:
-            self._x_est = _rk4_step(self._rover, x_meas, u, step_dt)
+            self._cmd_history.append(
+                (
+                    t_now,
+                    t_now + step_dt,
+                    u.copy(),
+                    float(x_curr[ISTEER]),
+                    float(x_curr[IV_LAG]),
+                )
+            )
+            while self._cmd_history and self._cmd_history[0][1] < t_now - 1.0:
+                self._cmd_history.popleft()
+            self._x_est = _rk4_step(self._rover, x_curr, u, step_dt)
         return self._to_command(k, u, x_curr)
 
-    def step_open_loop(self, dt_s: float) -> PlanStepCommand | None:
-        """Keep following the plan from the model-predicted pose when visual lock is lost."""
+    def step_open_loop(self, dt_s: float, *, now_s: float | None = None) -> PlanStepCommand | None:
+        """Follow the active plan from dead-reckoned state without replanning when odom is lost."""
         s = self._x_est
-        cmd = self.step(float(s[IX]), float(s[IY]), float(s[IYAW]), float(s[IV]), dt_s)
+        cmd = self.step(
+            float(s[IX]),
+            float(s[IY]),
+            float(s[IYAW]),
+            float(s[IV]),
+            dt_s,
+            lead_s=0.0,
+            allow_replan=False,
+            now_s=now_s,
+        )
         if cmd is not None and self.last_debug is not None:
             self.last_debug = replace(self.last_debug, mode="open_loop")
         return cmd

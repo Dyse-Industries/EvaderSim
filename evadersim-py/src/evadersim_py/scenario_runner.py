@@ -385,11 +385,11 @@ def _drive(
         if trajectory and len(trajectory[0]) > 2
         else float(content.get("speed_mps", content.get("v", 1.5)))
     )
-    x, y, v, course = enu_drive(pose, trajectory, speed_mps, float(content.get("distance_m", 4.0)))
+    x, y, _v, course = enu_drive(pose, trajectory, speed_mps, float(content.get("distance_m", 4.0)))
     _publish_waypoints(node, x, y)
     run["stage"] = "drive"
     run["drive_start_sim"] = round(clock_s(node), 4)
-    started = flight.start_drive(x, y, v, course)
+    started = flight.start_drive(x[1:], y[1:], speed_mps, course)
     if content.get("expect") == "reject":
         if started:
             run.setdefault("stopped_at", "drive_rejected")

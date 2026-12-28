@@ -144,7 +144,7 @@ class OperatorClient:
                     "ugv",
                     UgvManual.Goal,
                 ),
-                prepare=self._prepare_operator_authority,
+                prepare=self._prepare_ugv_manual,
             ),
             ActionSpec(
                 name="ugv_guided",
@@ -237,7 +237,7 @@ class OperatorClient:
             spec.prepare(goal, opts)
         schema_opts = (
             {k: v for k, v in opts.items() if k not in _SHAPE_OPTION_KEYS}
-            if action == "ugv_auto" and "shape" in opts
+            if action in ("ugv_auto", "ugv_manual") and "shape" in opts
             else opts
         )
         apply_options(goal, schema_opts, spec.schema)
@@ -278,10 +278,9 @@ class OperatorClient:
         self._prepare_operator_authority(goal, options)
         goal.target.header.frame_id = "map"
 
-    def _prepare_ugv_auto(self, goal: Any, options: Mapping[str, Any]) -> None:
-        self._prepare_operator_authority(goal, options)
-        if "shape" not in options:
-            return
+    def _shape_waypoints_from_odom(
+        self, options: Mapping[str, Any]
+    ) -> tuple[list[float], list[float], list[float]]:
         pose = self.ugv_pose()
         if pose is None:
             raise ValueError("no rover pose: /ugv/odom not received")
@@ -295,7 +294,7 @@ class OperatorClient:
             seed = int(raw_seed) if raw_seed not in (None, "") else 0
         except (TypeError, ValueError) as exc:
             raise ValueError(f"invalid seed {raw_seed!r}") from exc
-        xs, ys, vs = shape_enu_waypoints(
+        return shape_enu_waypoints(
             shape,
             size_label,
             speed_label,
@@ -303,6 +302,22 @@ class OperatorClient:
             origin_y=pose[1],
             seed=seed,
         )
+
+    def _prepare_ugv_manual(self, goal: Any, options: Mapping[str, Any]) -> None:
+        self._prepare_operator_authority(goal, options)
+        if "shape" not in options:
+            return
+        xs, ys, vs = self._shape_waypoints_from_odom(options)
+        goal.x = xs[1:]
+        goal.y = ys[1:]
+        if "speed_mps" not in options:
+            goal.speed_mps = float(vs[0])
+
+    def _prepare_ugv_auto(self, goal: Any, options: Mapping[str, Any]) -> None:
+        self._prepare_operator_authority(goal, options)
+        if "shape" not in options:
+            return
+        xs, ys, vs = self._shape_waypoints_from_odom(options)
         goal.x = xs
         goal.y = ys
         goal.v = vs

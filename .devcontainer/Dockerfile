@@ -15,7 +15,7 @@ FROM evader:ros
 # Stay on the companion USER. Root uses apt directly; the host user has sudo.
 RUN SUDO="$(test "$(id -u)" -eq 0 || command -v sudo 2>/dev/null || true)" \
  && $SUDO apt-get update \
- && $SUDO apt-get install -y --no-install-recommends git \
+ && $SUDO apt-get install -y --no-install-recommends git vim curl \
  && $SUDO git config --system --add safe.directory /workspace \
  && $SUDO rm -rf /var/lib/apt/lists/*
 

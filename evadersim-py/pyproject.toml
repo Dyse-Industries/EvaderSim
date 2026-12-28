@@ -11,7 +11,7 @@ requires-python = ">=3.12"
 dependencies = ["rosbags"]
 
 [project.optional-dependencies]
-test = ["pytest==9.2.0", "pyyaml"]
+test = ["pytest==9.2.0", "pytest-benchmark==5.3.1", "pyyaml"]
 
 [project.scripts]
 evadersim = "evadersim_py.cli:main"

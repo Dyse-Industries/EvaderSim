@@ -3,20 +3,22 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from dataclasses import dataclass
 
 import numpy as np
 
-from evader_py.guidance.global_planner import upsample_waypoints
-from evader_py.guidance.ilqr import RoverPlanner, _tracking_costs
+from evader_py.guidance.global_planner import plan_global
+from evader_py.guidance.ilqr import RoverPlanner, _rollout, _total_cost, _tracking_costs
 from evader_py.guidance.plan import (
     IlqrConfig,
     TrajectoryPlan,
-    _direction_segments,
+    _plan_segments,
+    _sample_plan_gain,
     _sample_plan_state,
 )
-from evader_py.vehicles.rover import IV, NU, NX, Rover, RoverParams
+from evader_py.vehicles.rover import IV, IV_LAG, IX, IY, NU, NX, Rover, RoverParams
 
 _LOG = logging.getLogger(__name__)
 
@@ -25,28 +27,30 @@ def _resample_local_reference(
     rover: Rover,
     global_plan: TrajectoryPlan,
     g_cursor: float,
+    seg_start: int,
     seg_end: int,
     local_dt: float,
     horizon_steps: int,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Resample a ``horizon_steps`` local reference at ``local_dt`` up to ``seg_end``."""
+    """Resample a ``horizon_steps`` local reference at ``local_dt`` within ``[seg_start, seg_end]``."""
     n_ctrl = len(global_plan.controls)
     g_end = float(min(seg_end, n_ctrl))
     h = max(1, int(horizon_steps))
     step_ratio = local_dt / global_plan.dt
     ref_states = np.zeros((h + 1, NX), dtype=float)
     ref_controls = np.zeros((h, NU), dtype=float)
-    max_k = max(0, min(seg_end - 1, n_ctrl - 1))
-    end_state = _sample_plan_state(rover, global_plan, g_end)
+    end_state = _sample_plan_state(rover, global_plan, g_end, seg_end=seg_end)
     end_state[IV] = 0.0
+    end_state[IV_LAG] = 0.0
 
     for m in range(h + 1):
-        cm = g_cursor + m * step_ratio
-        if cm <= g_end:
-            ref_states[m] = _sample_plan_state(rover, global_plan, cm)
+        cm = max(float(seg_start), g_cursor + m * step_ratio)
+        if cm < g_end - 1e-9:
+            ref_states[m] = _sample_plan_state(rover, global_plan, cm, seg_end=seg_end)
             if m < h:
-                idx_u = min(max_k, max(0, int(cm)))
-                ref_controls[m] = global_plan.controls[idx_u]
+                ref_controls[m] = _sample_plan_gain(
+                    global_plan, cm, seg_start=seg_start, seg_end=seg_end
+                )[0]
         else:
             ref_states[m] = end_state
     return ref_states, ref_controls
@@ -63,8 +67,10 @@ class _SolveRequest:
     global_reason: str
     local_reason: str
     next_wp: int
-    mission_waypoints: tuple[tuple[float, float, float], ...]
+    mission_waypoints: tuple[tuple[float, float], ...]
+    speed_mps: float | None
     global_plan: TrajectoryPlan
+    seg_start: int
     seg_end: int
     seg_sign: float
     g_cursor: float
@@ -88,38 +94,54 @@ class _SolveResult:
 
 
 def _execute_solve(req: _SolveRequest) -> _SolveResult:
-    """Run global (if requested) chained into local iLQR without touching tracker state."""
+    """Run global (if requested) chained into local Box-DDP iLQR without touching tracker state."""
     cfg = req.config
     rover = Rover(req.params)
     g_plan = req.global_plan
     g_replanned = False
     g_cursor = req.g_cursor
+    seg_start = req.seg_start
     seg_end = req.seg_end
     seg_sign = req.seg_sign
 
     if req.need_global and req.next_wp < len(req.mission_waypoints):
         rem = req.mission_waypoints[req.next_wp :]
-        g_plan = upsample_waypoints(req.x_req, rem, req.params, cfg.global_spacing_m)
+        g_plan = plan_global(req.x_req, rem, req.params, cfg, speed_mps=req.speed_mps)
         g_replanned = True
-        g_cursor = 0.0
-        segs = _direction_segments(g_plan.states)
-        seg_end = segs[0][1]
-        seg_sign = segs[0][2]
+        segs = _plan_segments(g_plan)
+        seg_start, seg_end, seg_sign = segs[0]
+        g_cursor = float(seg_start)
 
     ref_states, ref_controls = _resample_local_reference(
-        rover, g_plan, g_cursor, seg_end, cfg.dt, cfg.horizon_steps
+        rover, g_plan, g_cursor, seg_start, seg_end, cfg.dt, cfg.horizon_steps
     )
-    u_init = ref_controls.copy()
+    stage, terminal = _tracking_costs(ref_states, ref_controls, cfg)
+
+    u_ref_init = ref_controls.copy()
+    dist_to_end = math.hypot(
+        float(req.x_req[IX] - ref_states[-1, IX]),
+        float(req.x_req[IY] - ref_states[-1, IY]),
+    )
+    if (
+        dist_to_end > 0.05
+        and float(np.max(np.abs(u_ref_init[:, 1]))) < 0.05
+        and abs(float(req.x_req[IV])) < 0.1
+    ):
+        u_ref_init[:, 1] = 0.25 * seg_sign
+
+    u_init = u_ref_init
     if not g_replanned and req.warm_controls is not None and len(req.warm_controls) > 0:
-        n_copy = min(len(u_init), len(req.warm_controls))
-        u_init[:n_copy] = req.warm_controls[:n_copy]
-    if float(np.max(np.abs(u_init[:, 1]))) < 0.05 and abs(float(req.x_req[IV])) < 0.1:
-        u_init[:, 1] = 0.25 * seg_sign
+        u_warm = u_ref_init.copy()
+        n_copy = min(len(u_warm), len(req.warm_controls))
+        u_warm[:n_copy] = req.warm_controls[:n_copy]
+        cost_ref = _total_cost(*_rollout(rover, req.x_req, u_ref_init, cfg.dt), stage, terminal)
+        cost_warm = _total_cost(*_rollout(rover, req.x_req, u_warm, cfg.dt), stage, terminal)
+        if math.isfinite(cost_warm) and cost_warm <= cost_ref:
+            u_init = u_warm
 
     l_planner = RoverPlanner(
         req.params, dt=cfg.dt, max_iterations=cfg.local_max_iterations, config=cfg
     )
-    stage, terminal = _tracking_costs(ref_states, ref_controls, cfg)
     l_plan = l_planner.solve(req.x_req, u_init, stage, terminal, dt=cfg.dt)
     return _SolveResult(
         gen=req.gen,

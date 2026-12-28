@@ -24,6 +24,6 @@ Recorded-run cells use `evader_py.replay`: `ReplayStore` and `load_truth` read e
 | `estimator.ipynb` | `evader_py.vehicles.rover`, `evader_py.perception` (8-state EKF, NEES & NIS) |
 | `estimator_jumps.ipynb` | `evader_py.estimation.rover_ekf`, `evader_py.replay` (dataset of every jump in the recorded rover estimate, cached in `analysis/notebooks/cache/`, and the same routines run on each) |
 | `ground.ipynb` | `evader_py.estimation.ground` |
-| `waypoint.ipynb` | `evader_py.vehicles.rover`, `evader_py.goals` |
-| `planner.ipynb` | `evader_py.guidance.ilqr`, `evader_py.guidance.plan_tracker`, `evader_py.vehicles.rover`, `evader_py.goals`, `evader_py.replay` (synthetic plans, recorded-run ENU path, cursor index over time, tracking errors & commands) |
-| `ilqr-planning.ipynb` | `evader_py.guidance.ilqr`, `evader_py.guidance.plan_tracker`, `evader_py.vehicles.rover`, `evader_py.replay` (saturation anomaly scanner, estimator/UAV context, quadratic costs, feedforward/feedback split, LQR gain attribution, event log & closed-loop mismatch debugger) |
+| `k-turn-controller.ipynb` | `evader_py.guidance.playback`, `evader_py.vehicles.rover`, `evader_py.goals` (legacy open-loop chord playback & pose-feedback `KTurnController`) |
+| `global_planner.ipynb` | `evader_py.guidance.global_planner`, `evader_py.guidance.plan`, `evader_py.vehicles.rover`, `evader_py.goals`, `evader_py.replay` (Reeds-Shepp / Dubins primitive gallery, corridor DAG sweep shapes, `RoverParams` longitudinal speed profiling, matched feedforward & global TVLQR gains, recorded-run replan latency) |
+| `ilqr_controller.ipynb` | `evader_py.guidance.ilqr`, `evader_py.guidance.plan_tracker`, `evader_py.guidance.solve_worker`, `evader_py.vehicles.rover`, `evader_py.replay` (2D Box-DDP active-set KKT solver, world-velocity drift-compatible cost, 20 Hz closed-loop plant-mismatch & latency-buffer debugger, recorded-run saturation scanner & per-state LQR gain attribution) |

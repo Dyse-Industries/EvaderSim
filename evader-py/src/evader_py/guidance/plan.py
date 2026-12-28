@@ -16,29 +16,19 @@ from evader_py.vehicles.rover_dynamics import _rk4_step
 class IlqrConfig:
     """Cost weights, solver limits, and tracker thresholds for ``RoverPlanner`` / ``PlanTracker``."""
 
-    # Planner solver
+    # Planner discretization & stall timeout
     dt: float = 0.1
     global_spacing_m: float = 0.5
     progress_timeout_s: float = 30.0
-    max_iterations: int = 35
 
-    # Waypoint planning costs
-    q_pos: float = 1.0
-    q_wp: float = 20.0
-    q_v: float = 0.5
-    r_steer: float = 0.1
-    r_throttle: float = 0.05
-    q_term_pos: float = 50.0
-    q_term_v: float = 1.0
-
-    # Local tracking costs
+    # Local tracking costs (world-velocity vector + position; yaw defaults to 0 for slip freedom)
     track_q_pos: float = 10.0
-    track_q_yaw: float = 2.0
+    track_q_yaw: float = 0.0
     track_q_v: float = 1.0
     track_r_steer: float = 0.1
     track_r_throttle: float = 0.05
     track_q_term_pos: float = 30.0
-    track_q_term_yaw: float = 5.0
+    track_q_term_yaw: float = 0.0
     track_q_term_v: float = 2.0
 
     # Tracker horizons and orthogonal progress / drift replan thresholds
@@ -60,18 +50,11 @@ class IlqrConfig:
             "dt",
             "global_spacing_m",
             "progress_timeout_s",
-            "r_steer",
-            "r_throttle",
             "track_r_steer",
             "track_r_throttle",
             "arrival_radius_m",
         )
         nonneg_floats = (
-            "q_pos",
-            "q_wp",
-            "q_v",
-            "q_term_pos",
-            "q_term_v",
             "track_q_pos",
             "track_q_yaw",
             "track_q_v",
@@ -85,7 +68,6 @@ class IlqrConfig:
             "replan_max_yaw_std_rad",
         )
         pos_ints = (
-            "max_iterations",
             "search_window",
             "horizon_steps",
             "replan_stride",
@@ -112,7 +94,7 @@ class IlqrConfig:
 
 @dataclass(frozen=True)
 class TrajectoryPlan:
-    """Optimized rover trajectory, stick controls, and local iLQR gains."""
+    """Optimized rover trajectory, stick controls, local TVLQR gains, and segment metadata."""
 
     dt: float
     states: np.ndarray
@@ -121,7 +103,8 @@ class TrajectoryPlan:
     params: RoverParams
     cost: float
     iterations: int
-    waypoints: tuple[tuple[int, float, float, float], ...] = ()
+    waypoints: tuple[tuple[int, float, float], ...] = ()
+    segments: tuple[tuple[int, int, float], ...] = ()
 
     @property
     def times(self) -> np.ndarray:
@@ -135,29 +118,41 @@ class TrajectoryPlan:
         return np.column_stack((vx, vx * np.tan(steer) / self.params.wheelbase_m))
 
 
-def validate_waypoints(
-    xs: Sequence[float], ys: Sequence[float], vs: Sequence[float]
-) -> tuple[tuple[float, float, float], ...]:
-    """Validate non-empty equal-length finite ``(x, y, v)`` waypoints with positive speeds."""
-    if not (len(xs) == len(ys) == len(vs)) or len(xs) < 1:
-        raise ValueError("waypoints x, y, v must be non-empty and equal length")
-    out: list[tuple[float, float, float]] = []
-    for xi, yi, vi in zip(xs, ys, vs, strict=True):
-        xf, yf, vf = float(xi), float(yi), float(vi)
-        if not (math.isfinite(xf) and math.isfinite(yf) and math.isfinite(vf)) or vf <= 0.0:
-            raise ValueError("waypoints must be finite and speeds must be positive")
-        out.append((xf, yf, vf))
+def validate_waypoints(xs: Sequence[float], ys: Sequence[float]) -> tuple[tuple[float, float], ...]:
+    """Validate non-empty equal-length finite ``(x, y)`` waypoints, collapsing adjacent duplicates."""
+    if len(xs) != len(ys) or len(xs) < 1:
+        raise ValueError("waypoints x and y must be non-empty and equal length")
+    out: list[tuple[float, float]] = []
+    for xi, yi in zip(xs, ys, strict=True):
+        xf, yf = float(xi), float(yi)
+        if not (math.isfinite(xf) and math.isfinite(yf)):
+            raise ValueError("waypoints must be finite")
+        if not out or math.hypot(xf - out[-1][0], yf - out[-1][1]) > 1e-4:
+            out.append((xf, yf))
     return tuple(out)
 
 
+def resolve_cruise_speed(speed_mps: float | None, params: RoverParams) -> float:
+    """Validate optional cruise speed cap (None or 0 -> ``params.top_speed_mps``)."""
+    if speed_mps is None:
+        return float(params.top_speed_mps)
+    spd = float(speed_mps)
+    if not math.isfinite(spd) or spd < 0.0:
+        raise ValueError("speed_mps must be finite and non-negative")
+    if spd == 0.0:
+        return float(params.top_speed_mps)
+    return min(spd, float(params.top_speed_mps))
+
+
 def _direction_segments(states: np.ndarray) -> list[tuple[int, int, float]]:
-    """Split ``plan.states`` into contiguous forward (+1) / reverse (-1) segments."""
+    """Fallback segmentation splitting ``states`` into forward (+1) / reverse (-1) intervals."""
     n = len(states)
     if n < 2:
         return [(0, max(0, n - 1), 1.0)]
     vels = states[:, IV]
     signs = np.where(vels < -0.05, -1.0, np.where(vels > 0.05, 1.0, 0.0))
-    last = 1.0
+    nz = np.flatnonzero(signs != 0.0)
+    last = float(signs[nz[0]]) if len(nz) > 0 else 1.0
     for i in range(n):
         if signs[i] != 0.0:
             last = float(signs[i])
@@ -173,23 +168,43 @@ def _direction_segments(states: np.ndarray) -> list[tuple[int, int, float]]:
     return segs
 
 
-def _sample_plan_state(rover: Rover, plan: TrajectoryPlan, cursor: float) -> np.ndarray:
+def _plan_segments(plan: TrajectoryPlan) -> list[tuple[int, int, float]]:
+    """Return explicit gear segments from ``plan`` if present, else velocity-inferred segments."""
+    if plan.segments:
+        return [(int(s[0]), int(s[1]), float(s[2])) for s in plan.segments]
+    return _direction_segments(plan.states)
+
+
+def _sample_plan_state(
+    rover: Rover,
+    plan: TrajectoryPlan,
+    cursor: float,
+    *,
+    seg_end: int | None = None,
+) -> np.ndarray:
     """Sample ``plan`` at fractional step ``cursor`` along the exact ZOH RK4 trajectory."""
     n_ctrl = len(plan.controls)
-    last_st = len(plan.states) - 1
+    last_st = len(plan.states) - 1 if seg_end is None else min(int(seg_end), len(plan.states) - 1)
     c = max(0.0, min(float(cursor), float(last_st)))
     k = int(c)
     frac = c - k
-    if k >= n_ctrl or frac <= 1e-9:
+    if k >= n_ctrl or k >= last_st or frac <= 1e-9:
         return plan.states[min(k, last_st)].copy()
     return _rk4_step(rover, plan.states[k], plan.controls[k], frac * plan.dt)
 
 
-def _sample_plan_gain(plan: TrajectoryPlan, cursor: float) -> tuple[np.ndarray, np.ndarray]:
-    """Return ``(ref_u, K)`` from ``plan`` at fractional step ``cursor``."""
+def _sample_plan_gain(
+    plan: TrajectoryPlan,
+    cursor: float,
+    *,
+    seg_start: int = 0,
+    seg_end: int | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``(ref_u, K)`` from ``plan`` clamped within the active segment's control indices."""
     m = len(plan.controls)
-    c = max(0.0, min(float(cursor), float(m - 1)))
-    j = int(c)
+    hi = m - 1 if seg_end is None else max(int(seg_start), min(int(seg_end) - 1, m - 1))
+    lo = max(0, min(int(seg_start), hi))
+    j = int(max(float(lo), min(float(cursor), float(hi))))
     return plan.controls[j].copy(), plan.gains[j].copy()
 
 

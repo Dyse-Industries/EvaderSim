@@ -1,9 +1,9 @@
 # Put the UGV into ArduRover MANUAL mode and track map-frame ENU waypoints via iLQR MANUAL_CONTROL.
-# x, y, v have equal length; v is the target speed on the segment ending at that waypoint.
+# x and y have equal length; speed_mps caps cruise speed (0 uses RoverParams.top_speed_mps).
 uint8 authority 0               # GoalAuthority: MISSION=0, AUTONOMY=1, OPERATOR=2
 float64[] x
 float64[] y
-float64[] v
+float64 speed_mps 0.0           # 0 uses RoverParams.top_speed_mps
 ---
 bool success
 string message

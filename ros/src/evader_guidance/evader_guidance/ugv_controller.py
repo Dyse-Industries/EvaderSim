@@ -19,7 +19,7 @@ from evader_guidance.goal_server_base import ActionStep
 from evader_interfaces.action import UgvAuto, UgvGuided, UgvManual
 from evader_interfaces.msg import TrackStatus
 from evader_py.guidance.ilqr import RoverPlanner
-from evader_py.guidance.plan import IlqrConfig, validate_waypoints
+from evader_py.guidance.plan import IlqrConfig, resolve_cruise_speed, validate_waypoints
 from evader_py.guidance.plan_tracker import PlanStepCommand, PlanTracker
 from evader_py.vehicles.rover import IV, IX, IY, IYAW, NX, RoverParams
 from evader_ros.mavros import UgvMavrosClient
@@ -28,6 +28,7 @@ from evader_ros.msg_io import yaw_of
 _DEBUG_TOPIC = "/_debug/ugv/playback"
 _MAP_FRAME = "map"
 _MARKER_Z_M = 0.2
+_ODOM_STALE_S = 0.5
 
 
 def _rgba(r: float, g: float, b: float, a: float = 0.9) -> ColorRGBA:
@@ -58,6 +59,7 @@ class RoverInputs:
         self.odom_stamp_s: float | None = None
         self.pos_std_m: float = 0.0
         self.yaw_std_rad: float = 0.0
+        self.track_state: int = int(TrackStatus.ACQUIRING)
         self.track_locked: bool = False
         self.drive_params: RoverParams | None = None
         node.create_subscription(
@@ -91,8 +93,9 @@ class RoverInputs:
         return state
 
     def _on_track_status(self, msg: TrackStatus) -> None:
-        """Track whether the beacon estimator currently has a locked visual fix."""
-        self.track_locked = int(msg.state) == TrackStatus.LOCKED
+        """Track the beacon estimator state and whether it holds a locked visual fix."""
+        self.track_state = int(msg.state)
+        self.track_locked = self.track_state == TrackStatus.LOCKED
 
     def _on_odom(self, msg: Odometry) -> None:
         """Record the rover's latest ENU pose ``(x, y, yaw_rad)``, speed, stamp, and stds."""
@@ -332,8 +335,10 @@ class UgvManualController(Ros2UgvControllerBase):
         why = self._inputs.not_ready()
         if why is not None:
             return why
+        params = self._inputs.drive_params or self._planner.params
         try:
-            validate_waypoints(request.x, request.y, request.v)
+            validate_waypoints(request.x, request.y)
+            resolve_cruise_speed(float(request.speed_mps), params)
         except ValueError as exc:
             return str(exc)
         return None
@@ -352,8 +357,8 @@ class UgvManualController(Ros2UgvControllerBase):
                 x0,
                 request.x,
                 request.y,
-                request.v,
                 params,
+                speed_mps=float(request.speed_mps),
                 config=self._get_config(),
                 async_solve=True,
             )
@@ -381,13 +386,19 @@ class UgvManualController(Ros2UgvControllerBase):
         )
         self._last_step_s = now_s
         pose = self._inputs.pose
-        if self._inputs.track_locked and pose is not None:
-            odom_stamp = self._inputs.odom_stamp_s
-            odom_age_s = 0.0 if odom_stamp is None else max(0.0, min(0.5, now_s - odom_stamp))
-            lead_s = odom_age_s + self._step_period_s()
+        odom_stamp = self._inputs.odom_stamp_s
+        raw_age_s = 0.0 if odom_stamp is None else max(0.0, now_s - odom_stamp)
+        odom_fresh = (
+            pose is not None
+            and raw_age_s <= _ODOM_STALE_S
+            and self._inputs.track_state != TrackStatus.LOST
+        )
+        if odom_fresh and pose is not None:
+            lead_s = min(_ODOM_STALE_S, raw_age_s)
             cfg = self._get_config()
             allow_replan = (
-                self._inputs.pos_std_m <= cfg.replan_max_pos_std_m
+                self._inputs.track_locked
+                and self._inputs.pos_std_m <= cfg.replan_max_pos_std_m
                 and self._inputs.yaw_std_rad <= cfg.replan_max_yaw_std_rad
             )
             self._last_cmd = self._tracker.step(
@@ -401,7 +412,7 @@ class UgvManualController(Ros2UgvControllerBase):
             if self._last_cmd is not None and self._tracker.stalled(pose[0], pose[1], dt_s):
                 raise RuntimeError(f"no progress for {cfg.progress_timeout_s:g} s")
         else:
-            self._last_cmd = self._tracker.step_open_loop(dt_s)
+            self._last_cmd = self._tracker.step_open_loop(dt_s, now_s=now_s)
         if self._last_cmd is None:
             self._tracker.close()
             self._tracker = None

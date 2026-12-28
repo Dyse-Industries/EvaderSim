@@ -343,7 +343,7 @@ class MissionClient:
         self,
         x: Sequence[float],
         y: Sequence[float],
-        v: Sequence[float],
+        speed_mps: float = 0.0,
         initial_course_rad: float = 0.0,
         timeout_s: float = 30.0,
     ) -> bool:
@@ -354,7 +354,7 @@ class MissionClient:
         goal = self._DriveTrajectory.Goal()
         goal.x = [float(value) for value in x]
         goal.y = [float(value) for value in y]
-        goal.v = [float(value) for value in v]
+        goal.speed_mps = float(speed_mps)
         self.drive_done = False
         self.drive_status = None
         fut = self._drive_client.send_goal_async(goal)
