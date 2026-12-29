@@ -1,4 +1,4 @@
-"""Discrete rover model step and its Jacobians."""
+"""Discrete ``RoverROM`` step and batched Jacobians, including asymmetric parameters and terrain."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import math
 import numpy as np
 
 from evader_py.vehicles.rover import (
+    DRIVE_BLEND_STICK,
     IPITCH,
     IROLL,
     ISTEER,
@@ -27,8 +28,29 @@ from evader_py.vehicles.rover import (
 )
 
 
+def _scalar_drive_profile(p: RoverParams, u_v_eff: float) -> float:
+    v_fwd = p.top_speed_mps
+    v_rev = p.top_reverse_speed_mps
+    if abs(v_fwd - v_rev) < 1e-12:
+        return v_fwd * u_v_eff
+    au = 0.5 * (1.0 + math.tanh(u_v_eff / DRIVE_BLEND_STICK))
+    return (v_rev + au * (v_fwd - v_rev)) * u_v_eff
+
+
+def _vec_drive_profile(p: RoverParams, u_v_eff: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    v_fwd = p.top_speed_mps
+    v_rev = p.top_reverse_speed_mps
+    if abs(v_fwd - v_rev) < 1e-12:
+        return v_fwd * u_v_eff, np.full_like(u_v_eff, v_fwd)
+    th = np.tanh(u_v_eff / DRIVE_BLEND_STICK)
+    au = 0.5 * (1.0 + th)
+    dau = 0.5 * (1.0 - th * th) / DRIVE_BLEND_STICK
+    v_scale = v_rev + au * (v_fwd - v_rev)
+    return v_scale * u_v_eff, v_scale + dau * (v_fwd - v_rev) * u_v_eff
+
+
 def _rk4_step(rover: Rover, x: np.ndarray, u: np.ndarray, dt: float) -> np.ndarray:
-    """Sub-stepped RK4 step of ``Rover.dynamics`` using scalar math for speed."""
+    """Sub-stepped RK4 step of ``RoverROM.dynamics`` using scalar math for speed."""
     if dt <= 0.0:
         return np.asarray(x, dtype=float).copy()
     p = rover.params
@@ -44,6 +66,7 @@ def _rk4_step(rover: Rover, x: np.ndarray, u: np.ndarray, dt: float) -> np.ndarr
     a_max = p.max_accel_mps2
     s_rate_max = p.steer_rate_max_rad_s
     u0_eff, _ = smooth_deadzone(u0, p.steer_deadzone)
+    u1_eff, _ = smooth_deadzone(u1, p.drivetrain.deadzone)
     au = 0.5 * (1.0 + math.tanh(u0_eff / STEER_BLEND_STICK))
     d_fwd = p.max_steer_rad * (
         p.steer_gain_fwd_right + au * (p.steer_gain_fwd_left - p.steer_gain_fwd_right)
@@ -52,34 +75,37 @@ def _rk4_step(rover: Rover, x: np.ndarray, u: np.ndarray, dt: float) -> np.ndarr
         p.steer_gain_rev_right + au * (p.steer_gain_rev_left - p.steer_gain_rev_right)
     )
     has_rev_steer = d_rev != d_fwd
-    top_spd = p.top_speed_mps
+    trim_rad = p.steering.trim_rad
+    yaw_bias = p.lateral_yaw_bias_per_m
+    grav = p.chassis.gravity
 
     px, py, pz = float(x[IX]), float(x[IY]), float(x[2])
     roll, pitch, yaw = float(x[IROLL]), float(x[IPITCH]), float(x[IYAW])
     v, steer, v_lag = float(x[IV]), float(x[ISTEER]), float(x[IV_LAG])
     cp, sp = math.cos(pitch), math.sin(pitch)
-    g_sp = 9.80665 * sp
+    g_sp = grav * sp
 
     def deriv(
         yw: float, vel: float, st: float, vl: float
     ) -> tuple[float, float, float, float, float, float, float]:
         se = max(-MAX_TAN_STEER_RAD, min(MAX_TAN_STEER_RAD, st))
-        u_v_eff = vl if has_delay else u1
-        a_raw = (top_spd * u_v_eff - vel) * inv_tau_v
+        u_v_eff = vl if has_delay else u1_eff
+        v_tgt = _scalar_drive_profile(p, u_v_eff)
+        a_raw = (v_tgt - vel) * inv_tau_v
         a_drv = a_max * math.tanh(a_raw / a_max) if a_max > 0.0 else a_raw
         d_max = (
             (d_rev + 0.5 * (1.0 + math.tanh(vel / STEER_BLEND_SPEED_MPS)) * (d_fwd - d_rev))
             if has_rev_steer
             else d_fwd
         )
-        s_raw = (d_max * u0_eff - st) * inv_tau_s
+        s_raw = (trim_rad + d_max * u0_eff - st) * inv_tau_s
         s_dot = s_rate_max * math.tanh(s_raw / s_rate_max) if s_rate_max > 0.0 else s_raw
-        vl_dot = (u1 - vl) * inv_tau_d if has_delay else 0.0
+        vl_dot = (u1_eff - vl) * inv_tau_d if has_delay else 0.0
         return (
             vel * cp * math.cos(yw),
             vel * cp * math.sin(yw),
             vel * sp,
-            vel * math.tan(se) * inv_l,
+            vel * (math.tan(se) * inv_l + yaw_bias),
             a_drv - g_sp,
             s_dot,
             vl_dot,
@@ -125,6 +151,8 @@ def _rk4_step(rover: Rover, x: np.ndarray, u: np.ndarray, dt: float) -> np.ndarr
     out[IPITCH] = math.remainder(pitch, math.tau)
     out[IYAW] = math.remainder(yaw, math.tau)
     out[IV], out[ISTEER], out[IV_LAG] = v, steer, v_lag
+    if rover.surface is not None:
+        out = rover.settle_on_surface(out)
     return out
 
 
@@ -138,11 +166,12 @@ def _vec_deadzone(u: np.ndarray, deadzone: float) -> tuple[np.ndarray, np.ndarra
 
 
 def _vec_rk4_step(rover: Rover, states: np.ndarray, controls: np.ndarray, dt: float) -> np.ndarray:
-    """Vectorized single RK4 step of ``Rover.dynamics`` across a batch of ``(states, controls)``."""
+    """Vectorized single RK4 step of ``RoverROM.dynamics`` across a batch of ``(states, controls)``."""
     p = rover.params
     u0 = np.clip(controls[:, 0], -1.0, 1.0)
     u1 = np.clip(controls[:, 1], -1.0 if p.reverse else 0.0, 1.0)
     u0_eff, _ = _vec_deadzone(u0, p.steer_deadzone)
+    u1_eff, _ = _vec_deadzone(u1, p.drivetrain.deadzone)
     au = 0.5 * (1.0 + np.tanh(u0_eff / STEER_BLEND_STICK))
     d_fwd = p.max_steer_rad * (
         p.steer_gain_fwd_right + au * (p.steer_gain_fwd_left - p.steer_gain_fwd_right)
@@ -157,28 +186,30 @@ def _vec_rk4_step(rover: Rover, states: np.ndarray, controls: np.ndarray, dt: fl
     inv_l = 1.0 / p.wheelbase_m
     a_max = p.max_accel_mps2
     s_rate_max = p.steer_rate_max_rad_s
-    top_spd = p.top_speed_mps
+    trim_rad = p.steering.trim_rad
+    yaw_bias = p.lateral_yaw_bias_per_m
 
     cp = np.cos(states[:, IPITCH])
     sp = np.sin(states[:, IPITCH])
-    g_sp = 9.80665 * sp
+    g_sp = p.chassis.gravity * sp
 
     def deriv(
         yw: np.ndarray, vel: np.ndarray, st: np.ndarray, vl: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         se = np.clip(st, -MAX_TAN_STEER_RAD, MAX_TAN_STEER_RAD)
-        u_v_eff = vl if has_delay else u1
-        a_raw = (top_spd * u_v_eff - vel) * inv_tau_v
+        u_v_eff = vl if has_delay else u1_eff
+        v_tgt, _ = _vec_drive_profile(p, u_v_eff)
+        a_raw = (v_tgt - vel) * inv_tau_v
         a_drv = a_max * np.tanh(a_raw / a_max) if a_max > 0.0 else a_raw
         d_max = d_rev + 0.5 * (1.0 + np.tanh(vel / STEER_BLEND_SPEED_MPS)) * (d_fwd - d_rev)
-        s_raw = (d_max * u0_eff - st) * inv_tau_s
+        s_raw = (trim_rad + d_max * u0_eff - st) * inv_tau_s
         s_dot = s_rate_max * np.tanh(s_raw / s_rate_max) if s_rate_max > 0.0 else s_raw
-        vl_dot = (u1 - vl) * inv_tau_d if has_delay else np.zeros_like(vel)
+        vl_dot = (u1_eff - vl) * inv_tau_d if has_delay else np.zeros_like(vel)
         return (
             vel * cp * np.cos(yw),
             vel * cp * np.sin(yw),
             vel * sp,
-            vel * np.tan(se) * inv_l,
+            vel * (np.tan(se) * inv_l + yaw_bias),
             a_drv - g_sp,
             s_dot,
             vl_dot,
@@ -269,14 +300,15 @@ def _augmented_expm(
     u1 = np.clip(controls[:, 1], -1.0 if p.reverse else 0.0, 1.0)
 
     cp, sp, cy, sy, cs = np.cos(pitch), np.sin(pitch), np.cos(yaw), np.sin(yaw), np.cos(steer)
-    u0_eff, d_dz = _vec_deadzone(u0, p.steer_deadzone)
-    u_v_eff = v_lag if p.speed_delay_s > 0.0 else u1
-    s_a = _vec_sat_slope(
-        (p.top_speed_mps * u_v_eff - v) / p.speed_time_constant_s, p.max_accel_mps2
-    )
+    u0_eff, d_dz_st = _vec_deadzone(u0, p.steer_deadzone)
+    u1_eff, d_dz_th = _vec_deadzone(u1, p.drivetrain.deadzone)
+    u_v_eff = v_lag if p.speed_delay_s > 0.0 else u1_eff
+    v_tgt, dv_tgt_du = _vec_drive_profile(p, u_v_eff)
+    s_a = _vec_sat_slope((v_tgt - v) / p.speed_time_constant_s, p.max_accel_mps2)
     d_max, dd_dv, dd_du_term = _vec_steer_gain(p, v, u0_eff)
     s_d = _vec_sat_slope(
-        (d_max * u0_eff - steer_raw) / p.steer_time_constant_s, p.steer_rate_max_rad_s
+        (p.steering.trim_rad + d_max * u0_eff - steer_raw) / p.steer_time_constant_s,
+        p.steer_rate_max_rad_s,
     )
 
     aug = np.zeros((n, NX + NU, NX + NU), dtype=float)
@@ -288,19 +320,19 @@ def _augmented_expm(
     aug[:, IY, IV] = cp * sy
     aug[:, 2, IPITCH] = v * cp
     aug[:, 2, IV] = sp
-    aug[:, IYAW, IV] = np.tan(steer) / p.wheelbase_m
+    aug[:, IYAW, IV] = np.tan(steer) / p.wheelbase_m + p.lateral_yaw_bias_per_m
     aug[:, IYAW, ISTEER] = v / (p.wheelbase_m * cs * cs)
-    aug[:, IV, IPITCH] = -9.80665 * cp
+    aug[:, IV, IPITCH] = -p.chassis.gravity * cp
     aug[:, IV, IV] = -s_a / p.speed_time_constant_s
     aug[:, ISTEER, IV] = (s_d * dd_dv * u0_eff) / p.steer_time_constant_s
     aug[:, ISTEER, ISTEER] = -s_d / p.steer_time_constant_s
-    aug[:, ISTEER, NX] = (s_d * dd_du_term / p.steer_time_constant_s) * d_dz
+    aug[:, ISTEER, NX] = (s_d * dd_du_term / p.steer_time_constant_s) * d_dz_st
     if p.speed_delay_s > 0.0:
-        aug[:, IV, IV_LAG] = s_a * p.top_speed_mps / p.speed_time_constant_s
+        aug[:, IV, IV_LAG] = s_a * dv_tgt_du / p.speed_time_constant_s
         aug[:, IV_LAG, IV_LAG] = -1.0 / p.speed_delay_s
-        aug[:, IV_LAG, NX + 1] = 1.0 / p.speed_delay_s
+        aug[:, IV_LAG, NX + 1] = d_dz_th / p.speed_delay_s
     else:
-        aug[:, IV, NX + 1] = s_a * p.top_speed_mps / p.speed_time_constant_s
+        aug[:, IV, NX + 1] = (s_a * dv_tgt_du / p.speed_time_constant_s) * d_dz_th
 
     min_tau = min(p.steer_time_constant_s, p.speed_time_constant_s)
     if p.speed_delay_s > 0.0:

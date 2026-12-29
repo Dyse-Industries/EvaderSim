@@ -48,8 +48,8 @@ def test_load_vehicle_models_merges_urdf_geometry(robot: str, asset: str) -> Non
     rover = json.loads(values["rover"])
     expected = json.loads((PARAMS_DIR / asset).read_text(encoding="utf-8"))
     layout, height = rover_geometry_from_urdf(urdf)
-    assert rover.pop("beacon_height_m") == pytest.approx(height, abs=1e-12)
-    expected.pop("beacon_height_m")
+    assert rover["chassis"].pop("beacon_height_m") == pytest.approx(height, abs=1e-12)
+    expected["chassis"].pop("beacon_height_m")
     assert rover == expected
     np.testing.assert_allclose(json.loads(values["beacon"])["leds_beacon_m"], layout, atol=1e-9)
 

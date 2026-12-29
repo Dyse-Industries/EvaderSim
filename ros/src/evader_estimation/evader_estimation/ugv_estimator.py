@@ -61,9 +61,11 @@ from tf2_ros import Buffer, TransformBroadcaster, TransformException, TransformL
 
 from evader_interfaces.msg import BeaconObservation, EkfDebug, RoverReprojection, TrackStatus
 from evader_py.estimation.beacon_detector import quat_to_matrix
+from evader_py.estimation.ground import GroundSurface, slope_from_normal
 from evader_py.estimation.rc_mapping import RcChannel, manual_command
 from evader_py.estimation.rover_ekf import CorrectionFade, EkfNoiseParams, RoverEkf
 from evader_py.perception.model import BeaconParams, CameraModel, CameraParams
+from evader_py.terrain import GroundSurfaceAdapter, TerrainSurface
 from evader_py.vehicles.rover import (
     IPITCH,
     IROLL,
@@ -74,7 +76,7 @@ from evader_py.vehicles.rover import (
     IYAW,
     IZ,
     NX,
-    Rover,
+    RigidBodyNLRover,
     RoverParams,
 )
 from evader_ros.diagnostics import DiagnosticsPublisher, RateTracker
@@ -185,6 +187,7 @@ class UgvEstimator(Node):
             }
         )
         self.ekf: RoverEkf | None = None
+        self.surface: TerrainSurface = GroundSurfaceAdapter(GroundSurface())
         self.layout: np.ndarray | None = None
         self._started = False
         # Filter steps (t_ns, x, P, u): the state at t_ns and the command that drove it there.
@@ -214,12 +217,14 @@ class UgvEstimator(Node):
         self._start_when_ready()
 
     def on_rover(self, text: str) -> None:
-        """Use this rover model in the filter from now on."""
+        """Use this RigidBodyNLRover model (via its derived RoverROM) in the filter from now on."""
         params = RoverParams.from_json(text)
-        rover = Rover(params)
+        rover = RigidBodyNLRover(params, surface=self.surface)
         self.record.record("rover", params)
         if self.ekf is None:
-            self.ekf = RoverEkf(rover, self.noise, use_rk4=True)
+            self.ekf = RoverEkf(
+                rover, self.noise, surface=self.surface, use_rk4=True, couple_terrain=False
+            )
         else:
             self.ekf.rover = rover
         self._start_when_ready()
@@ -369,8 +374,20 @@ class UgvEstimator(Node):
         """Restart the filter at ``stamp_ns`` from the fix, keeping speed and steering."""
         x0 = np.zeros(NX, dtype=float) if self.ekf.x is None else self.ekf.x.copy()
         x0[:6] = z_pose6
-        x0[IROLL] = 0.0
-        x0[IPITCH] = 0.0
+        surface = getattr(self, "surface", None)
+        sq = (
+            surface.query(np.array([float(z_pose6[0]), float(z_pose6[1])], dtype=float))
+            if surface is not None
+            else None
+        )
+        if sq is not None and float(sq.confidence) > 0.1:
+            gx, gy = float(sq.grad[0]), float(sq.grad[1])
+            cy, sy = math.cos(float(z_pose6[5])), math.sin(float(z_pose6[5]))
+            x0[IROLL] = math.atan(-gx * sy + gy * cy)
+            x0[IPITCH] = math.atan(gx * cy + gy * sy)
+        else:
+            x0[IROLL] = 0.0
+            x0[IPITCH] = 0.0
         self.ekf.reset(x0)
         self.history.clear()
         self.history.append((stamp_ns, self.ekf.x, self.ekf.P, self.rover_command.copy()))
@@ -475,6 +492,7 @@ class UgvEstimator(Node):
                 self.publish_ekf_debug(obs.header.stamp, EkfDebug.KIND_RESET, accepted=True)
                 updated, nis_ok, nis_val = True, True, math.nan
             if updated:
+                self._update_ground_surface(z_pose6)
                 self.publish_vision_pose(obs.header.stamp, z_pose6, self.ekf.noise.R_pose)
             self.publish_reprojection(obs.header, R_mc, t_mc, updated, nis_val, nis_ok)
             for t, u in replay:
@@ -487,6 +505,30 @@ class UgvEstimator(Node):
 
         if self.ekf.x is not None:
             self.publish_reprojection(obs.header, R_mc, t_mc, updated, nis_val, nis_ok)
+
+    def _update_ground_surface(self, z_pose6: np.ndarray) -> None:
+        """Feed accepted beacon height & normal samples into the live GroundSurfaceAdapter."""
+        surf = getattr(self, "surface", None)
+        if not isinstance(surf, GroundSurfaceAdapter):
+            return
+        bh = self.ekf.rover.params.beacon_height_m
+        r_std = self.ekf.noise.r_pose_std
+        surf.ground.add(
+            float(z_pose6[0]),
+            float(z_pose6[1]),
+            float(z_pose6[2]) - bh,
+            sigma=max(float(r_std[2]), 0.05),
+        )
+        R_wr = Rotation.from_euler("xyz", z_pose6[3:6]).as_matrix()
+        slope = slope_from_normal(R_wr[:, 2])
+        if slope is not None:
+            surf.ground.add_slope(
+                float(z_pose6[0]),
+                float(z_pose6[1]),
+                slope[0],
+                slope[1],
+                sigma=max(0.5 * (float(r_std[3]) + float(r_std[4])), 0.05),
+            )
 
     def publish_diagnostics(self) -> None:
         """Publish command, observation, TF, and track-status rates as one array."""

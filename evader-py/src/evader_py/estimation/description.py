@@ -96,12 +96,7 @@ def rover_geometry_from_urdf(text: str) -> tuple[np.ndarray, float]:
 
 
 def rover_rigid_body(text: str) -> tuple[float, float, float, float]:
-    """base_link mass, base_link izz, lf, lr.
-
-    lf is the shared +x of the two ``*_steer`` joints whose parent is base_link.
-    lr is the absolute value of the shared x of ``rear_left_wheel`` and
-    ``rear_right_wheel``. Raise if the two joints on an axle disagree.
-    """
+    """base_link mass, base_link izz, mean lf, mean lr from URDF wheel/steer joints."""
     root = ET.fromstring(text)
     base = root.find(f"link[@name='{BEACON_LINK}']")
     if base is None:
@@ -133,11 +128,16 @@ def rover_rigid_body(text: str) -> tuple[float, float, float, float]:
         elif cname in ("rear_left_wheel", "rear_right_wheel"):
             rear_x.append(xyz[0])
 
-    if len(front_x) != 2 or abs(front_x[0] - front_x[1]) > 1e-12:
-        raise ValueError(f"expected two agreeing *_steer joints on {BEACON_LINK}; got {front_x}")
-    if len(rear_x) != 2 or abs(rear_x[0] - rear_x[1]) > 1e-12:
-        raise ValueError(f"expected two agreeing rear wheel joints on {BEACON_LINK}; got {rear_x}")
-    return mass, izz, float(front_x[0]), float(abs(rear_x[0]))
+    if len(front_x) != 2:
+        raise ValueError(f"expected two *_steer joints on {BEACON_LINK}; got {front_x}")
+    if len(rear_x) != 2:
+        raise ValueError(f"expected two rear wheel joints on {BEACON_LINK}; got {rear_x}")
+    return (
+        mass,
+        izz,
+        0.5 * (float(front_x[0]) + float(front_x[1])),
+        0.5 * (abs(float(rear_x[0])) + abs(float(rear_x[1]))),
+    )
 
 
 def _control_peak(control: ET.Element) -> float:
@@ -147,12 +147,10 @@ def _control_peak(control: ET.Element) -> float:
     return abs(multiplier) * max(abs(offset), abs(1.0 + offset))
 
 
-def _agreeing(values: list[float], what: str) -> float:
+def _max_or_raise(values: list[float], what: str) -> float:
     if not values:
         raise ValueError(f"URDF has no {what}")
-    if max(values) - min(values) > 1e-12:
-        raise ValueError(f"{what} disagree: {values}")
-    return values[0]
+    return max(values)
 
 
 def rover_drive_limits(text: str) -> tuple[float, float]:
@@ -161,8 +159,7 @@ def rover_drive_limits(text: str) -> tuple[float, float]:
     A control maps the normalized servo command s in [0, 1] to ``(s + offset) * multiplier``.
     Speed is the peak of the ``VELOCITY`` wheel controls times that wheel's collision
     cylinder radius. Steer is the peak of the ``POSITION`` steering controls, capped at the
-    steering joint limit. The torque limit (``cmd_max``) and the autopilot's servo
-    scaling are not modeled.
+    steering joint limit. Asymmetric left/right or front/rear controls resolve to the peak envelope.
     """
     root = ET.fromstring(text)
     joints = {joint.get("name"): joint for joint in root.findall("joint")}
@@ -190,7 +187,7 @@ def rover_drive_limits(text: str) -> tuple[float, float]:
                     peak, float(limit.get("upper", "inf")), -float(limit.get("lower", "-inf"))
                 )
             steers.append(peak)
-    return _agreeing(speeds, "wheel VELOCITY controls"), _agreeing(
+    return _max_or_raise(speeds, "wheel VELOCITY controls"), _max_or_raise(
         steers, "steering POSITION controls"
     )
 
@@ -239,7 +236,11 @@ def load_vehicle_models(
         if asset.is_file():
             params = json.loads(asset.read_text(encoding="utf-8"))
             if name == "rover":
-                params["beacon_height_m"] = rover_geometry_from_urdf(urdf)[1]
+                bh = rover_geometry_from_urdf(urdf)[1]
+                if "chassis" in params and isinstance(params["chassis"], dict):
+                    params["chassis"]["beacon_height_m"] = bh
+                else:
+                    params["beacon_height_m"] = bh
             elif name == "beacon":
                 params["leds_beacon_m"] = rover_geometry_from_urdf(urdf)[0].tolist()
                 params["led_radius_m"] = led_disk_radius(urdf)
