@@ -305,47 +305,32 @@ def print_status(
         None if show_all else (max(0, tail) if tail is not None else _DEFAULT_VERBOSE_TAIL)
     )
 
-    sections: list[tuple[str, str]] = [
-        (
-            "Latest Sweep (results/sweep.status)",
-            _format_sweep_status(
-                results_dir,
-                fail_limit=fail_limit,
-                verbose=verbose,
-                tail_limit=verbose_limit,
-            ),
+    blocks = [
+        _format_sweep_status(
+            results_dir,
+            fail_limit=fail_limit,
+            verbose=verbose,
+            tail_limit=verbose_limit,
         )
     ]
 
     val_body = _validate_status(results_dir, verbose=verbose)
     if val_body is not None:
-        sections.append(("Latest Validation (results/validate.status)", val_body))
+        blocks.append(val_body)
 
     if verbose:
-        runs_label = (
-            "All Runs (results/runs)"
-            if verbose_limit is None
-            else f"Recent Runs (top {verbose_limit}, results/runs)"
-        )
-        replays_label = (
-            "All Replays (results/replay/runs)"
-            if verbose_limit is None
-            else f"Replays (top {verbose_limit})"
-        )
-        sections.extend(
+        blocks.extend(
             [
-                (
-                    "Docker Containers",
-                    _run_text(
-                        ["docker", "compose", "-f", str(sim_dir / "compose.yaml"), "ps", "-a"]
-                    ),
-                ),
-                ("Docker Stats", _run_text(["docker", "stats", "--no-stream"])),
-                ("Related Docker Containers", _docker_containers()),
-                (runs_label, "\n".join(_sim_runs(results_dir, verbose_limit))),
-                (replays_label, "\n".join(_replays(sim_dir, verbose_limit))),
+                _run_text(["docker", "compose", "-f", str(sim_dir / "compose.yaml"), "ps", "-a"]),
+                _run_text(["docker", "stats", "--no-stream"]),
+                _docker_containers(),
             ]
         )
+        runs = "\n".join(_sim_runs(results_dir, verbose_limit))
+        replays = "\n".join(_replays(sim_dir, verbose_limit))
+        if verbose_limit is not None:
+            runs = f"Recent Runs (top {verbose_limit}, results/runs)\n{runs}"
+            replays = f"Top {verbose_limit} Replays\n{replays}"
+        blocks.extend([runs, replays])
 
-    for title, body in sections:
-        sys.stdout.write(f"{title}\n{body}\n\n")
+    sys.stdout.write("\n\n".join(blocks) + "\n")

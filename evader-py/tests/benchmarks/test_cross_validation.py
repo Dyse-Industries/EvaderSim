@@ -89,6 +89,24 @@ def test_same_answer(name: str) -> None:
     np.testing.assert_allclose(ours(), library(), rtol=0, atol=tol)
 
 
+@pytest.mark.parametrize(
+    "axis", [(1, 0, 0), (0, 1, 0), (0, 0, 1), (0.6, -0.8, 0), (0.36, 0.48, -0.8)]
+)
+@pytest.mark.parametrize("short_of_pi", [0.0, 1e-9, 1e-3])
+def test_quaternions_near_half_turn(axis: tuple[float, float, float], short_of_pi: float) -> None:
+    """Near 180 degrees the quaternion matches scipy up to sign and converts back."""
+    rot = Rotation.from_rotvec((np.pi - short_of_pi) * np.array(axis))
+    quat = np.array(quat_xyzw(rot.as_matrix()))
+    assert abs(quat @ rot.as_quat()) == pytest.approx(1.0, abs=1e-12)
+    np.testing.assert_allclose(quat_to_matrix(*quat), rot.as_matrix(), atol=1e-12)
+
+
+def test_quaternions_stay_finite_without_a_rotation() -> None:
+    """A zero matrix or zero quaternion, as in an unset message, gives no NaN."""
+    assert np.linalg.norm(quat_xyzw(np.zeros((3, 3)))) == pytest.approx(1.0)
+    np.testing.assert_array_equal(quat_to_matrix(0.0, 0.0, 0.0, 0.0), np.eye(3))
+
+
 @pytest.mark.parametrize("side", ["ours", "library"])
 @pytest.mark.parametrize("name", CASES)
 def test_speed(benchmark: Any, name: str, side: str) -> None:

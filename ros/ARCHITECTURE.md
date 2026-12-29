@@ -72,7 +72,7 @@ In: `/uav/bore_ir/image_raw`, `/uav/bore_ir/camera_info`. Out: `/uav/beacon/obse
 - Publishes `/ugv/track_status` at 10 Hz: ACQUIRING before the first fix; LOCKED while an accepted fix is newer than `locked_hold_s` (1.5 s in sim) with no fix rejected since; COASTING while the estimate is held on RC predict otherwise; LOST after `lost_after_s`.
 - Height above the beacon on that status is from the PnP range alone, and only when the frame has a valid pose. Baro fusion is not in the node. Height variance is `-1`.
 - Reads the rover's RC servo output from `/ugv/mavros/rc/out`, gets RC_CHANNELS at 20 Hz from the rover's `SR1_RC_CHAN` (`evadersim_py` `assets/params/ugv.parm`), and converts steering and throttle as ArduRover Manual does (`evader_py.estimation.rc_mapping`). Until the first message the command is `(0, 0)`. The channel numbers and RC calibration are parameters with no default; `companion.yaml` carries the SITL rover's, and a field launch loads that same map.
-- Does not publish `/ugv/model_param`. The process and the pose update are in [`../analysis/notebooks/estimator.ipynb`](../analysis/notebooks/estimator.ipynb).
+- Does not publish `/ugv/model_param`. The process and the pose update are in [`../analysis/notebooks/08_estimator.ipynb`](../analysis/notebooks/08_estimator.ipynb).
 - Publishes `/diagnostics` once a second as one array. Status names are `/ugv/ugv_estimator: command`, `obs`, `tf`, and `track`. The hardware id is the rover's MAVROS UAS id, `uas:///uas2`.
 
 ## run_stats

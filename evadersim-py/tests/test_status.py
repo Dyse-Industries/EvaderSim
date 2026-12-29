@@ -113,13 +113,11 @@ def test_brief_status_shows_latest_sweep_counts_and_failures(
         run_text.assert_not_called()
 
     out = capsys.readouterr().out
-    assert "Latest Sweep (results/sweep.status)" in out
     assert "3/4 completed  pass=1  fail=2  (running: case_d)" in out
     assert "Failing (2):" in out
     assert "  case_b" in out
     assert "  case_c" in out
     assert "case_a" not in out
-    assert "Latest Validation (results/validate.status)" in out
     assert "pass=1  fail=1  error=0" in out
     assert "  FAIL  evade  (waypoint_proximity)" in out
     assert "PASS  track" not in out
@@ -178,11 +176,8 @@ def test_verbose_status_includes_docker_runs_and_replays_without_git(
 
     out = capsys.readouterr().out
     assert "Git" not in out
-    assert "Docker Containers" in out
-    assert "Docker Stats" in out
-    assert "Related Docker Containers" in out
     assert "Recent sweep log:" in out
     assert "total=3  pass=1  fail=1  incomplete=1" in out
     assert "evadersim_rover-air_ground-follow-asterisk_small_fast" in out
     assert "(quad_distance)" in out
-    assert "Replays (top 5)" in out
+    assert "Top 5 Replays" in out

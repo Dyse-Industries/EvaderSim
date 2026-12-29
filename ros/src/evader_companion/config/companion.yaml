@@ -31,7 +31,7 @@
     # update_rate 30), so each frame is about one predict step. A timer predicts at this
     # rate between beacon frames so RC coasts the estimate when detections are sparse.
     process_dt_s: 0.0333333333
-    # 8-state RoverEkf noise parameters (evader_py.estimation.rover_ekf; tuned in estimator.ipynb).
+    # 8-state RoverEkf noise parameters (evader_py.estimation.rover_ekf; tuned in 08_estimator.ipynb).
     ekf:
       q_std_per_sqrt_s: [0.05, 0.05, 0.03, 0.03, 0.03, 0.08, 0.35, 0.08]
       r_pose_std: [0.12, 0.12, 0.20, 0.16, 0.16, 0.09]

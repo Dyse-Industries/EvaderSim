@@ -1,0 +1,12 @@
+{
+  "@jupyterlab/apputils-extension:themes": {
+    "theme": "JupyterLab Dark"
+  },
+  "@jupyterlab/codemirror-extension:plugin": {
+    "defaultConfig": {
+      "customStyles": {
+        "fontSize": 11
+      }
+    }
+  }
+}

@@ -13,7 +13,7 @@ Nodes import `estimation` and `guidance`. Everything under `host` stays off the 
 | Module | Called by | Does | Notebook |
 | :--- | :--- | :--- | :--- |
 | `estimation.defaults` | `bore_debug_view`, replay | Sim cameras and beacon layouts. Nothing measured | |
-| `estimation.rover_ekf` | `ugv_estimator` | EKF over `vehicles.rover` with 6DoF beacon pose updates | [`estimator.ipynb`](../analysis/notebooks/estimator.ipynb) |
+| `estimation.rover_ekf` | `ugv_estimator` | EKF over `vehicles.rover` with 6DoF beacon pose updates | [`08_estimator.ipynb`](../analysis/notebooks/08_estimator.ipynb) |
 | `estimation.rc_mapping` | `ugv_estimator` | Manual command from RC channels (ArduRover Manual) | |
 | `estimation.beacon_detector` | `beacon_detector` | LED blobs → P3P pose in the optical frame | [`perception.ipynb`](../analysis/notebooks/perception.ipynb) |
 | `estimation.camera_attitude` | FPV | Nadir derotation of bore images for display | [`perception.ipynb`](../analysis/notebooks/perception.ipynb) |
@@ -30,7 +30,7 @@ Analytical vehicle models stepped by the companion filter, planner, and notebook
 
 | Module | Does | Notebook |
 | :--- | :--- | :--- |
-| `vehicles.rover` | 3D bicycle: lagged steer and speed, pitch along the terrain | [`rover.ipynb`](../analysis/notebooks/rover.ipynb) |
+| `vehicles.rover` | 3D bicycle: lagged steer and speed, pitch along the terrain | [`01_rover.ipynb`](../analysis/notebooks/01_rover.ipynb) |
 | `vehicles.quad` | Velocity lag, drag, and a tilt cap | [`quad.ipynb`](../analysis/notebooks/quad.ipynb) |
 
 ## Host modules

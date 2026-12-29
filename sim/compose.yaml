@@ -160,6 +160,7 @@ services:
       - "../evader-py:/src/evader-py:ro"
       - "../evadersim-py:/src/evadersim-py:ro"
       - "../ros/src:/ws/src:ro"
+      - "../ros/src:/workspace/ros/src:ro"
     working_dir: /workspace
     read_only: true
     tmpfs: ["/tmp"]

@@ -12,18 +12,18 @@ Recorded-run cells use `evader_py.replay`: `ReplayStore` and `load_truth` read e
 
 | Notebook | Steps |
 | :--- | :--- |
-| `rover.ipynb` | `evader_py.vehicles.rover` (intro/onboarding reference & synthetic flat/hill drives) |
-| `rover_sysid_decoupled.ipynb` | `evader_py.vehicles.rover` (`ugv_cmd_vel -> rc -> joint_states -> world` polarity & delay audit, decoupled channel fit) |
+| `01_rover.ipynb` | `evader_py.vehicles.rover` (intro/onboarding reference & six synthetic scenarios on flat ground and hills) |
+| `02_rover_sysid_decoupled.ipynb` | `evader_py.vehicles.rover` (`ugv_cmd_vel -> rc -> joint_states -> world` polarity & delay audit, decoupled channel fit) |
+| `03_rover_sysid_trajopt.ipynb` | `evader_py.vehicles.rover` (windowed multi-run forward-sensitivity `L-BFGS-B` trajectory fit) |
+| `04_global_planner.ipynb` | `evader_py.guidance.global_planner`, `evader_py.guidance.plan`, `evader_py.vehicles.rover`, `evader_py.goals`, `evader_py.replay` (Reeds-Shepp / Dubins primitive gallery, corridor DAG sweep shapes, `RoverParams` longitudinal speed profiling, matched feedforward & global TVLQR gains, recorded-run replan latency) |
+| `05_ilqr_controller.ipynb` | `evader_py.guidance.ilqr`, `evader_py.guidance.plan_tracker`, `evader_py.guidance.solve_worker`, `evader_py.vehicles.rover`, `evader_py.replay` (2D Box-DDP active-set KKT solver, world-velocity drift-compatible cost, 20 Hz closed-loop plant-mismatch & latency-buffer debugger, recorded-run saturation scanner & per-state LQR gain attribution) |
+| `06_detector.ipynb` | `evader_py.perception.solvers` (IR blob detection, pixel noise & dropout) |
+| `07_reprojection.ipynb` | `evader_py.perception.model`, `evader_py.perception.solvers` (inverse 6DoF PnP pose) |
+| `08_estimator.ipynb` | `evader_py.vehicles.rover`, `evader_py.perception` (8-state EKF, NEES & NIS) |
+| `09_estimator_jumps.ipynb` | `evader_py.estimation.rover_ekf`, `evader_py.replay` (dataset of every jump in the recorded rover estimate, cached in `analysis/notebooks/cache/`, and the same routines run on each) |
 | `rover_sysid_lstsq.ipynb` | `evader_py.vehicles.rover` (direct tall linear least-squares `X_{k+1} = F X_k + G U_k` / DMDc closed-form fit) |
-| `rover_sysid_trajopt.ipynb` | `evader_py.vehicles.rover` (windowed multi-run forward-sensitivity `L-BFGS-B` trajectory fit) |
 | `low-fidelity-rover.ipynb` | 4-wheel PyTorch rover model & autograd trajectory fit (`analysis/reports/low-fidelity-rover.tex`) |
 | `quad.ipynb` | `evader_py.vehicles.quad` |
 | `camera.ipynb` | `evader_py.perception.model` (forward image projection & IR intensity) |
-| `detector.ipynb` | `evader_py.perception.solvers` (IR blob detection, pixel noise & dropout) |
-| `reprojection.ipynb` | `evader_py.perception.model`, `evader_py.perception.solvers` (inverse 6DoF PnP pose) |
-| `estimator.ipynb` | `evader_py.vehicles.rover`, `evader_py.perception` (8-state EKF, NEES & NIS) |
-| `estimator_jumps.ipynb` | `evader_py.estimation.rover_ekf`, `evader_py.replay` (dataset of every jump in the recorded rover estimate, cached in `analysis/notebooks/cache/`, and the same routines run on each) |
 | `ground.ipynb` | `evader_py.estimation.ground` |
 | `k-turn-controller.ipynb` | `evader_py.guidance.playback`, `evader_py.vehicles.rover`, `evader_py.goals` (legacy open-loop chord playback & pose-feedback `KTurnController`) |
-| `global_planner.ipynb` | `evader_py.guidance.global_planner`, `evader_py.guidance.plan`, `evader_py.vehicles.rover`, `evader_py.goals`, `evader_py.replay` (Reeds-Shepp / Dubins primitive gallery, corridor DAG sweep shapes, `RoverParams` longitudinal speed profiling, matched feedforward & global TVLQR gains, recorded-run replan latency) |
-| `ilqr_controller.ipynb` | `evader_py.guidance.ilqr`, `evader_py.guidance.plan_tracker`, `evader_py.guidance.solve_worker`, `evader_py.vehicles.rover`, `evader_py.replay` (2D Box-DDP active-set KKT solver, world-velocity drift-compatible cost, 20 Hz closed-loop plant-mismatch & latency-buffer debugger, recorded-run saturation scanner & per-state LQR gain attribution) |

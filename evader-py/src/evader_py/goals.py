@@ -10,7 +10,8 @@ SWEEP_SIZES = {"small": 4.0, "medium": 8.0, "large": 12.0}
 SWEEP_SPEEDS = {"slow": 0.8, "nominal": 1.5, "fast": 2.4}
 
 
-def _shape_points(shape: str, size_m: float, seed: int) -> list[tuple[float, float]]:
+def make_shape(shape: str, size_m: float, seed: int) -> list[tuple[float, float]]:
+    """Generates a shape centered at the origin."""
     if shape == "rectangle":
         return [
             (size_m / 2.0, -size_m / 2.0),
@@ -66,7 +67,7 @@ def shape_enu_waypoints(
         raise ValueError("origin_x and origin_y must be finite")
     size_m = SWEEP_SIZES[size_label]
     speed_mps = SWEEP_SPEEDS[speed_label]
-    pts = _shape_points(shape, size_m, int(seed))
+    pts = make_shape(shape, size_m, int(seed))
     xs = [ox, *(ox + de for _dn, de in pts)]
     ys = [oy, *(oy + dn for dn, _de in pts)]
     vs = [speed_mps] * len(xs)
@@ -138,7 +139,7 @@ class GoalBuilder:
         speed_mps = SWEEP_SPEEDS[speed_label]
         origin_n = float((pose or {}).get("n", 0.0))
         origin_e = float((pose or {}).get("e", 0.0))
-        pts = _shape_points(shape, size_m, seed)
+        pts = make_shape(shape, size_m, seed)
         trajectory = [[origin_n + dn, origin_e + de, speed_mps] for dn, de in pts]
         return (
             {"name": "follow", "timestamp": 0.0, "content": {}},

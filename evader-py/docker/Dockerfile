@@ -52,4 +52,6 @@ RUN apt-get update \
        && rm -rf /var/lib/apt/lists/*
 
 RUN /opt/.venv/bin/pip install --no-cache-dir -e '/src/evader-py[analysis]'
+COPY evader-py/docker/overrides.json /opt/.venv/share/jupyter/lab/settings/overrides.json
+RUN chmod -R a+rX /opt/.venv/share/jupyter/lab/settings
 ENTRYPOINT []
