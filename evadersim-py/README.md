@@ -190,6 +190,8 @@ The drive has to be accepted (`drive_start` when it is refused). The wait is at 
 
 The runner then cancels the follow. The cancel has to finish within 180 s (`release` otherwise). The lock record is written as `lock_acquired`, `lock_losses`, and `locked_frac`, from `track_state` in the `FollowRover` feedback. `LOCKED` acquires the lock. `COASTING` leaves the loss count unchanged. `LOST` after `LOCKED` or `COASTING` increments it. `LOST` before the first `LOCKED` leaves it unchanged. `lock_fail` is set when the lock was never acquired or a loss was counted, and the host status is 3. On a track run whose last stage is the drive, that failure is recorded as `stopped_at=drive`. The verdict line carries that name. `lock_fail` itself is only in `run.json`. An earlier `stopped_at`, such as `follow_ended`, stays.
 
+While following, the quad has to stay within `FoV * altitude / 2` of the rover horizontally (`quad_distance`), with the bore camera's horizontal FoV in radians: about 10.5 m at 20 m.
+
 ## Operator services
 
 The browser session is the companion operator console ([`../ros/src/evader_operator/README.md`](../ros/src/evader_operator/README.md)). The page controls the rover. Rover sticks go through the quad-mounted RC radio abstraction, remapped in sim to SITL UDP `5511` so the rover's receiver path still sees normal RC. Losing the rover controller is a simulator error: the bridge pauses Gazebo via `gz_controls`. The console does not open a MAVLink client. Channel maps ship in the package.

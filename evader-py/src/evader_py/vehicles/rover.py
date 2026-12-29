@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ import numpy as np
 from scipy.integrate import solve_ivp
 from scipy.linalg import expm
 
+from evader_py.estimation.description import DEFAULT_ROVER_MODEL, model_param_path
 from evader_py.json_params import JsonParams
 
 G = 9.80665
@@ -21,6 +23,8 @@ STEER_BLEND_STICK = 0.05  # smooth transition width around u = 0 for left/right 
 IX, IY, IZ, IROLL, IPITCH, IYAW, IV, ISTEER, IV_LAG = range(9)
 NX = 9
 NU = 2  # [steer_stick, throttle_stick] in [-1, 1]
+
+_DEFAULTS = json.loads(model_param_path(DEFAULT_ROVER_MODEL).read_text(encoding="utf-8"))
 
 
 def wrap_pi(angle: float | np.ndarray) -> float | np.ndarray:
@@ -77,24 +81,27 @@ def smooth_steer_gain_quad(
 
 @dataclass(frozen=True)
 class RoverParams(JsonParams):
-    """Mechanical and lumped behavioral parameters for the analytical rover model."""
+    """Mechanical and lumped behavioral parameters for the analytical rover model.
 
-    wheelbase_m: float = 0.32
-    track_m: float = 0.25
-    beacon_height_m: float = 0.13
-    max_steer_rad: float = 0.2044
-    steer_gain_fwd_left: float = 1.0
-    steer_gain_fwd_right: float = 1.0
-    steer_gain_rev_left: float = 1.0
-    steer_gain_rev_right: float = 1.0
-    steer_time_constant_s: float = 0.0523
-    top_speed_mps: float = 2.2611
-    speed_time_constant_s: float = 0.7918
-    reverse: bool = True
-    speed_delay_s: float = 0.0
-    max_accel_mps2: float = 0.0
-    steer_rate_max_rad_s: float = 0.0
-    steer_deadzone: float = 0.0
+    The defaults are the values in ``assets/params/rover.json``.
+    """
+
+    wheelbase_m: float = _DEFAULTS["wheelbase_m"]
+    track_m: float = _DEFAULTS["track_m"]
+    beacon_height_m: float = _DEFAULTS["beacon_height_m"]
+    max_steer_rad: float = _DEFAULTS["max_steer_rad"]
+    steer_gain_fwd_left: float = _DEFAULTS["steer_gain_fwd_left"]
+    steer_gain_fwd_right: float = _DEFAULTS["steer_gain_fwd_right"]
+    steer_gain_rev_left: float = _DEFAULTS["steer_gain_rev_left"]
+    steer_gain_rev_right: float = _DEFAULTS["steer_gain_rev_right"]
+    steer_time_constant_s: float = _DEFAULTS["steer_time_constant_s"]
+    top_speed_mps: float = _DEFAULTS["top_speed_mps"]
+    speed_time_constant_s: float = _DEFAULTS["speed_time_constant_s"]
+    reverse: bool = _DEFAULTS["reverse"]
+    speed_delay_s: float = _DEFAULTS["speed_delay_s"]
+    max_accel_mps2: float = _DEFAULTS["max_accel_mps2"]
+    steer_rate_max_rad_s: float = _DEFAULTS["steer_rate_max_rad_s"]
+    steer_deadzone: float = _DEFAULTS["steer_deadzone"]
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> RoverParams:

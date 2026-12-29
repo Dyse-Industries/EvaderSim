@@ -226,6 +226,9 @@
             0.0225
           ]
         },
+        "/_debug/uav/target": {
+          "visible": true
+        },
         "/_debug/beacon/pose": {
           "visible": true,
           "namespaces": {
@@ -578,6 +581,9 @@
             0.01,
             0.01
           ]
+        },
+        "/_debug/uav/target": {
+          "visible": true
         },
         "/_debug/beacon/pose": {
           "visible": false,
@@ -944,6 +950,9 @@
             0.05,
             0.05
           ]
+        },
+        "/_debug/uav/target": {
+          "visible": true
         },
         "/_debug/beacon/pose": {
           "visible": true,

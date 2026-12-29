@@ -9,10 +9,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from evader_py.estimation.description import bore_camera
 from evadersim_py.paths import assets_dir
 
 WAYPOINT_RADIUS_M = 1.0
-QUAD_MAX_HORIZ_M = 2.0
 
 
 def load_track_criteria(path: str | Path | None = None) -> dict[str, float]:
@@ -22,16 +22,15 @@ def load_track_criteria(path: str | Path | None = None) -> dict[str, float]:
     sec = raw.get("track", raw)
     return {
         "waypoint_radius_m": float(sec["waypoint_radius_m"]),
-        "quad_max_horiz_m": float(sec["quad_max_horiz_m"]),
     }
 
 
 def _read_window(
     path: Path, start_sim: float, end_sim: float, quad_start_sim: float
-) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
-    """Read rover positions in ``[start_sim, end_sim]`` and quad distances from ``quad_start_sim``."""
+) -> tuple[list[tuple[float, float]], list[tuple[float, float, float]]]:
+    """Rover positions in ``[start_sim, end_sim]``, and quad (distance, altitude, time) in follow."""
     rover: list[tuple[float, float]] = []
-    quad_dists: list[tuple[float, float]] = []
+    quad_dists: list[tuple[float, float, float]] = []
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         if not line.strip():
             continue
@@ -49,7 +48,7 @@ def _read_window(
         rover.append((rn, re))
         if t >= quad_start_sim and rec.get("quad") is not None:
             qn, qe = float(rec["quad"]["n"]), float(rec["quad"]["e"])
-            quad_dists.append((math.hypot(qn - rn, qe - re), t))
+            quad_dists.append((math.hypot(qn - rn, qe - re), -float(rec["quad"]["d"]), t))
     return rover, quad_dists
 
 
@@ -98,21 +97,17 @@ def evaluate_tracking(
     *,
     quad_start_sim: float | None = None,
     waypoint_radius_m: float | None = None,
-    quad_max_horiz_m: float | None = None,
 ) -> dict[str, Any]:
-    """Check sequential rover waypoint proximity/order and quad horizontal distance."""
-    defaults = (
-        load_track_criteria() if (waypoint_radius_m is None or quad_max_horiz_m is None) else {}
-    )
+    """Check sequential rover waypoint proximity/order and quad distance <= FoV * altitude / 2."""
     wp_rad = float(
-        defaults["waypoint_radius_m"] if waypoint_radius_m is None else waypoint_radius_m
+        load_track_criteria()["waypoint_radius_m"]
+        if waypoint_radius_m is None
+        else waypoint_radius_m
     )
-    q_max = float(defaults["quad_max_horiz_m"] if quad_max_horiz_m is None else quad_max_horiz_m)
     base: dict[str, Any] = {
         "waypoint_ok": False,
         "quad_dist_ok": False,
         "waypoint_radius_m": wp_rad,
-        "quad_max_horiz_m": q_max,
     }
     path = Path(tru)
     if (
@@ -142,10 +137,12 @@ def evaluate_tracking(
     }
     if not quad_dists:
         return {**result, "quad_error": "no quad truth samples in follow window"}
-    max_quad, max_quad_t = max(quad_dists, key=lambda x: x[0])
+    half_fov = bore_camera().theta_h_rad / 2
+    dist, alt, t = max(quad_dists, key=lambda x: x[0] - half_fov * x[1])
     return {
         **result,
-        "quad_dist_ok": max_quad <= q_max,
-        "max_quad_rover_horiz_m": round(max_quad, 4),
-        "max_quad_rover_horiz_sim_time": round(max_quad_t, 4),
+        "quad_dist_ok": dist <= half_fov * alt,
+        "max_quad_rover_horiz_m": round(dist, 4),
+        "quad_max_horiz_m": round(half_fov * alt, 4),
+        "max_quad_rover_horiz_sim_time": round(t, 4),
     }

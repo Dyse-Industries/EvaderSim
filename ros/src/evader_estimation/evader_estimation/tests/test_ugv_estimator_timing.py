@@ -31,10 +31,19 @@ from scipy.spatial.transform import Rotation
 
 from evader_estimation.ugv_estimator import TrackStatus, UgvEstimator
 from evader_py.estimation.rover_ekf import CorrectionFade, EkfNoiseParams, RoverEkf
-from evader_py.vehicles.rover import IROLL, IV, IX, IYAW, IZ, NX, Rover
+from evader_py.vehicles.rover import IROLL, IV, IX, IYAW, IZ, NX, Rover, RoverParams
 
 START_NS = 1_000_000_000
 DT_NS = 33_333_333  # bore IR frame period (~30 Hz)
+# Unit steer gains keep full stick inside the filter's 1.5 * max_steer_rad limit.
+ROVER = Rover(
+    RoverParams(
+        steer_gain_fwd_left=1.0,
+        steer_gain_fwd_right=1.0,
+        steer_gain_rev_left=1.0,
+        steer_gain_rev_right=1.0,
+    )
+)
 
 
 class _FakeClock:
@@ -60,7 +69,7 @@ def _make_estimator() -> tuple[UgvEstimator, _FakeClock, list[float], list[tuple
     node.nis_count = 0
     node.nis_accepted_count = 0
     node.last_nis = float("nan")
-    node.ekf = RoverEkf(Rover(), EkfNoiseParams(nis_gate=None), use_rk4=True)
+    node.ekf = RoverEkf(ROVER, EkfNoiseParams(nis_gate=None), use_rk4=True)
     x0 = np.zeros(NX)
     x0[IV] = 1.0
     node.ekf.reset(x0)
@@ -140,7 +149,7 @@ def test_rewind_replays_recorded_commands() -> None:
     """A zero-innovation late frame leaves the head where the commands alone put it."""
     node, clock, _, _ = _make_estimator()
     commands = [(0.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, 0.5), (0.0, 1.0)]
-    ref = RoverEkf(Rover(), EkfNoiseParams(nis_gate=None), use_rk4=True)
+    ref = RoverEkf(ROVER, EkfNoiseParams(nis_gate=None), use_rk4=True)
     ref.reset(node.ekf.x)
     states = {START_NS: ref.x.copy()}
     for k, u in enumerate(commands, start=1):
@@ -153,7 +162,7 @@ def test_rewind_replays_recorded_commands() -> None:
 
     # Halfway into the third step, on that step's command; the reference splits the step there.
     frame_ns = START_NS + 2 * DT_NS + DT_NS // 2
-    mid = RoverEkf(Rover(), EkfNoiseParams(nis_gate=None), use_rk4=True)
+    mid = RoverEkf(ROVER, EkfNoiseParams(nis_gate=None), use_rk4=True)
     mid.reset(states[START_NS + 2 * DT_NS])
     mid.predict(np.array(commands[2]), (DT_NS // 2) * 1e-9)
     ref.reset(mid.x)

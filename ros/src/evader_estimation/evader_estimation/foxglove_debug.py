@@ -17,6 +17,10 @@ Trails (``nav_msgs/Path`` in the map, decimated by distance, republished on a ti
   with ``uav_path_source: sim``
 - ``/_debug/uav/path_actual`` from ``/sim/uav/pose`` (sim only; quad Gazebo truth)
 
+``/_debug/uav/target`` is a sphere at the target ArduCopter says it is tracking
+(``/uav/mavros/setpoint_raw/target_global``), with a line to it from the quad. It is drawn
+at the quad's height because the message altitude is above sea level, not map z.
+
 Detector pose: each beacon observation with a pose is placed in the map with the camera
 TF at its frame stamp, and published as ``/_debug/beacon/pose`` (an arrow on the beacon
 origin and a sphere per LED) and ``/_debug/beacon/odom``. The observation's pose covariance
@@ -35,8 +39,9 @@ from collections.abc import Callable
 import numpy as np
 import rclpy
 from evader_description.client import Ros2ModelParamClient
+from geographic_msgs.msg import GeoPointStamped
 from geometry_msgs.msg import Point, Pose, PoseArray, PoseStamped
-from mavros_msgs.msg import RCOut
+from mavros_msgs.msg import GlobalPositionTarget, RCOut
 from nav_msgs.msg import Odometry, Path
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
@@ -55,6 +60,7 @@ from evader_py.estimation.rc_mapping import RcChannel, manual_command
 from evader_py.estimation.reprojection import led_color
 from evader_py.perception.model import BeaconParams
 from evader_py.vehicles.rover import RoverParams
+from evader_ros.mavros import wgs84_to_en
 from evader_ros.models import ModelRecord
 from evader_ros.qos import LATCHED
 
@@ -74,6 +80,7 @@ UAV_SOURCES = {
     "autopilot": ("/uav/mavros/local_position/odom", Odometry),
     "sim": ("/sim/uav/pose", PoseStamped),
 }
+TARGET_DIAMETER_M = 0.4
 
 
 def _rgba(bgr: tuple[int, int, int]) -> ColorRGBA:
@@ -192,6 +199,7 @@ class FoxgloveDebug(Node):
         )
 
         self._arm_command()
+        self._arm_target()
 
         # Detector pose in the map.
         self.layout: np.ndarray | None = None
@@ -364,6 +372,54 @@ class FoxgloveDebug(Node):
         arrow.scale.x, arrow.scale.y, arrow.scale.z = COMMAND_ARROW_M
         arrow.color = _rgba((51, 64, 255) if throttle < 0.0 else (77, 242, 51))
         self.command_pub.publish(arrow)
+
+    # --- quad target ---
+
+    def _arm_target(self) -> None:
+        """Draw the target ArduCopter reports it is tracking."""
+        self.origin: tuple[float, float] | None = None
+        self.uav_position: Point | None = None
+        self.target_pub = self.create_publisher(MarkerArray, "/_debug/uav/target", 10)
+        self.create_subscription(
+            GeoPointStamped, "/uav/mavros/global_position/gp_origin", self.on_origin, LATCHED
+        )
+        self.create_subscription(
+            PoseStamped,
+            "/uav/mavros/local_position/pose",
+            self.on_uav_pose,
+            qos_profile_sensor_data,
+        )
+        self.create_subscription(
+            GlobalPositionTarget,
+            "/uav/mavros/setpoint_raw/target_global",
+            self.on_target,
+            qos_profile_sensor_data,
+        )
+
+    def on_origin(self, msg: GeoPointStamped) -> None:
+        """Keep the quad's EKF origin, which is the map origin."""
+        self.origin = (msg.position.latitude, msg.position.longitude)
+
+    def on_uav_pose(self, msg: PoseStamped) -> None:
+        """Keep the quad position, for the target height and the line."""
+        self.uav_position = msg.pose.position
+
+    def on_target(self, msg: GlobalPositionTarget) -> None:
+        """Draw the target and the quad's distance to it. Both expire when the target stops."""
+        if self.origin is None or self.uav_position is None:
+            return
+        x, y = wgs84_to_en(msg.latitude, msg.longitude, *self.origin)
+        target = Point(x=x, y=y, z=self.uav_position.z)
+        ball = _marker(msg.header.stamp, self.map, "target", 0, Marker.SPHERE)
+        ball.pose.position = target
+        ball.scale.x = ball.scale.y = ball.scale.z = TARGET_DIAMETER_M
+        line = _marker(msg.header.stamp, self.map, "error", 0, Marker.LINE_STRIP)
+        line.points = [self.uav_position, target]
+        line.scale.x = 0.04
+        for marker in (ball, line):
+            marker.color = ColorRGBA(r=1.0, g=0.85, b=0.0, a=0.9)
+            marker.lifetime = Duration(seconds=1.0).to_msg()
+        self.target_pub.publish(MarkerArray(markers=[ball, line]))
 
     # --- detector pose ---
 

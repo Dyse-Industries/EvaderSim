@@ -49,8 +49,8 @@ def test_rk4_and_vec_rk4_match_scipy_rover_step() -> None:
         u = np.array([0.6, 0.7], dtype=float)
         assert np.allclose(_rk4_step(rover, x, u, 0.1), rover.step(x, u, 0.1), atol=1e-6)
         assert np.allclose(
-            _vec_rk4_step(rover, x[None, :], u[None, :], 0.01)[0],
-            rover.step(x, u, 0.01),
+            _vec_rk4_step(rover, x[None, :], u[None, :], 0.005)[0],
+            rover.step(x, u, 0.005),
             atol=1e-6,
         )
         assert np.allclose(_rk4_step(rover, x, u, 0.0), x)

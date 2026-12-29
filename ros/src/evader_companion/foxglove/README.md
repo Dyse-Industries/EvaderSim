@@ -21,6 +21,7 @@ shows them because the companion launch sets its `include_hidden` parameter.
 | `/_debug/ugv/path_estimate` | Where the filter has put the rover (`/ugv/odom`, green) |
 | `/_debug/ugv/path_actual` | Where the rover model has been (Gazebo pose, sim only, orange) |
 | `/_debug/uav/path` | Where the quad has been (mavros `local_position/odom`, cyan; `uav_path_source: sim` uses the Gazebo pose) |
+| `/_debug/uav/target` | The target ArduCopter is tracking, FOLLOW included (yellow sphere, with a line from the quad). Drawn at the quad's height |
 | `/_debug/beacon/pose` | Detector pose in the map: a magenta arrow on the beacon, and a sphere on each LED |
 | `/_debug/beacon/odom` | The same detector pose as odometry. Its covariance is unmeasured, so it has no ellipse |
 | `/_debug/ugv/odom` | `/ugv/odom` with any unmeasured (`-1`) axes set to 0. Hidden in the layout: `/ugv/odom` now carries the full pose covariance |

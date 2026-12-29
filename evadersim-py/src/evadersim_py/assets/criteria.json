@@ -3,8 +3,7 @@
   "source": "documentation/conops/closed-area-evasion.md and track validation baseline",
   "uncertainty": "deterministic pass/fail thresholds",
   "track": {
-    "waypoint_radius_m": 1.0,
-    "quad_max_horiz_m": 3.01
+    "waypoint_radius_m": 1.0
   },
   "evade": {
     "capture_radius_m": 0.75,

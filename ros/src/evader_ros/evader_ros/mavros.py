@@ -48,6 +48,7 @@ LOCAL_POSITION_NED = 32
 GLOBAL_POSITION_INT = 33
 ATTITUDE_QUATERNION = 31
 SERVO_OUTPUT_RAW = 36
+POSITION_TARGET_GLOBAL_INT = 87
 EXTENDED_SYS_STATE = 245
 FOLLOW_TARGET_SYSID = 2
 FOLLOW_TARGET_COMPID = 191
@@ -77,6 +78,15 @@ def enu_to_wgs84(
     )
     alt = float(origin_alt_m) + float(z_u)
     return lat, lon, alt
+
+
+def wgs84_to_en(
+    lat_deg: float, lon_deg: float, origin_lat_deg: float, origin_lon_deg: float
+) -> tuple[float, float]:
+    """Convert WGS84 into ``(x_e, y_n)`` meters from an EKF origin. Inverse of :func:`enu_to_wgs84`."""
+    cos_lat = math.cos(math.radians(origin_lat_deg))
+    x_e = math.radians(lon_deg - origin_lon_deg) * _EARTH_RADIUS_M * max(abs(cos_lat), 1e-6)
+    return x_e, math.radians(lat_deg - origin_lat_deg) * _EARTH_RADIUS_M
 
 
 class _MavlinkRouterFollowLink:
@@ -776,7 +786,7 @@ class UavMavrosClient(VehicleMavrosClient):
         return self._wait(self.pose_ready, timeout_s)
 
     def request_pose_rates(self, hz: float) -> bool:
-        """Ask MAVROS for local position and attitude at ``hz``.
+        """Ask MAVROS for local position, attitude and the tracked target at ``hz``.
 
         Accepted once per connection. A later connect asks again.
         """
@@ -792,6 +802,8 @@ class UavMavrosClient(VehicleMavrosClient):
                 (LOCAL_POSITION_NED, float(hz)),
                 (GLOBAL_POSITION_INT, float(hz)),
                 (ATTITUDE_QUATERNION, float(hz)),
+                # The target ArduCopter is tracking, FOLLOW included: setpoint_raw/target_global.
+                (POSITION_TARGET_GLOBAL_INT, float(hz)),
                 (EXTENDED_SYS_STATE, min(float(hz), _EXTENDED_STATE_RATE_HZ)),
             )
             for message_id, rate in streams:

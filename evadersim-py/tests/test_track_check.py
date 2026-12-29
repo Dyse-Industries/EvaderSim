@@ -12,6 +12,8 @@ from evadersim_py.evaluate import evaluate_run
 from evadersim_py.scenario_orchestrator import procedure_status
 from evadersim_py.track_check import evaluate_tracking, load_track_criteria
 
+ALT_M = 20.0  # limit: 60 deg FoV in rad * 20 / 2 = 10.47 m
+
 
 def _write_truth(
     path: Path, rows: list[tuple[float, tuple[float, float], tuple[float, float] | None]]
@@ -20,7 +22,7 @@ def _write_truth(
         {
             "sim_time": t,
             "rover": {"n": r[0], "e": r[1]},
-            **({"quad": {"n": q[0], "e": q[1]}} if q is not None else {}),
+            **({"quad": {"n": q[0], "e": q[1], "d": -ALT_M}} if q is not None else {}),
         }
         for t, r, q in rows
     ]
@@ -29,8 +31,8 @@ def _write_truth(
 
 
 def test_tracking_pass_and_window_bounds(tmp_path: Path) -> None:
-    """In-order waypoints <= 1 m and quad <= 3.01 m pass; out-of-window excursions are ignored."""
-    assert load_track_criteria() == {"waypoint_radius_m": 1.0, "quad_max_horiz_m": 3.01}
+    """In-order waypoints <= 1 m and quad within FoV * alt / 2 pass; out-of-window excursions are ignored."""
+    assert load_track_criteria() == {"waypoint_radius_m": 1.0}
     tru = _write_truth(
         tmp_path / "truth.jsonl",
         [
@@ -62,10 +64,11 @@ def test_negative_controls(tmp_path: Path) -> None:
     assert not r_ooo["waypoint_ok"] and r_ooo["waypoints_out_of_order"]
 
     quad = _write_truth(
-        tmp_path / "quad.jsonl", [(10.0, (3.0, 0.0), (3.0, 3.2)), (11.0, (3.0, 4.0), (3.0, 4.0))]
+        tmp_path / "quad.jsonl", [(10.0, (3.0, 0.0), (3.0, 10.5)), (11.0, (3.0, 4.0), (3.0, 4.0))]
     )
     r_quad = evaluate_tracking(quad, [(3.0, 0.0), (3.0, 4.0)], 10.0, 11.0)
     assert r_quad["waypoint_ok"] and not r_quad["quad_dist_ok"]
+    assert r_quad["quad_max_horiz_m"] == 10.472
 
     no_quad = _write_truth(tmp_path / "no_quad.jsonl", [(10.0, (3.0, 0.0), None)])
     assert not evaluate_tracking(no_quad, [(3.0, 0.0)], 10.0, 11.0)["quad_dist_ok"]
@@ -116,7 +119,7 @@ def test_runner_is_pure_execution_and_post_evaluator_scores(
     run_dir = results_dir / "runs" / "case"
     run_dir.mkdir(parents=True)
     tru = _write_truth(
-        run_dir / "truth.jsonl", [(10.0, (0.0, 0.0), (0.0, 0.0)), (11.0, (3.0, 0.0), (3.0, 3.2))]
+        run_dir / "truth.jsonl", [(10.0, (0.0, 0.0), (0.0, 0.0)), (11.0, (3.0, 0.5), (3.0, 11.5))]
     )
     flight = type(
         "F",
@@ -165,8 +168,6 @@ def test_runner_is_pure_execution_and_post_evaluator_scores(
     assert procedure_status(results_dir, "case") == 3
 
     custom_cfg = tmp_path / "criteria.json"
-    custom_cfg.write_text(
-        json.dumps({"track": {"waypoint_radius_m": 1.0, "quad_max_horiz_m": 3.5}}), encoding="utf-8"
-    )
-    relaxed = evaluate_run(run_dir, criteria_path=custom_cfg)
-    assert "quad_dist_fail" not in relaxed and relaxed["status_code"] == 0
+    custom_cfg.write_text(json.dumps({"track": {"waypoint_radius_m": 0.4}}), encoding="utf-8")
+    assert "waypoint_fail" not in scored
+    assert evaluate_run(run_dir, criteria_path=custom_cfg)["waypoint_fail"]

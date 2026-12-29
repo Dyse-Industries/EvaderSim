@@ -110,6 +110,9 @@ def close_node(executor: Any, node: Any) -> None:
         node.destroy_node()
 
 
+TRACK_LOCKED = 1  # evader_interfaces/TrackStatus.LOCKED
+
+
 class LockHold:
     """Track whether ``FollowRover`` feedback ``track_state`` holds ``LOCKED`` without dropping to ``LOST``."""
 
@@ -267,10 +270,16 @@ class MissionClient:
                     self.uav_goal_phase_s = clock_s(self.node)
 
     def _on_follow_feedback(self, msg: Any) -> None:
+        """Record the lock, and the first time the quad is in FOLLOW with the rover LOCKED."""
         self.follow_phase = str(msg.feedback.phase)
-        if self.follow_phase == "FOLLOW" and self.follow_entered_sim_s is None:
+        track_state = int(msg.feedback.track_state)
+        if (
+            self.follow_phase == "FOLLOW"
+            and track_state == TRACK_LOCKED
+            and self.follow_entered_sim_s is None
+        ):
             self.follow_entered_sim_s = clock_s(self.node)
-        self.lock.observe(int(msg.feedback.track_state))
+        self.lock.observe(track_state)
 
     def start(self, duration_s: float = 0.0, timeout_s: float = 30.0) -> bool:
         """Send ``FollowRover`` and wait for acceptance. ``duration_s`` 0 follows until canceled."""
