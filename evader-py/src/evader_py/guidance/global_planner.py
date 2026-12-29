@@ -39,16 +39,12 @@ def _mod2pi(angle: float) -> float:
     return angle % _TWO_PI
 
 
-def _wrap_scalar(angle: float) -> float:
-    return (angle + math.pi) % _TWO_PI - math.pi
-
-
 def _polar(x: float, y: float) -> tuple[float, float]:
     return math.hypot(x, y), math.atan2(y, x)
 
 
 @dataclass(frozen=True)
-class _Primitive:
+class _EvaderPathPrimitive:
     """One metric circular-arc or straight primitive: steer in {-1, 0, +1}, signed length."""
 
     steer_sign: int  # +1 left, 0 straight, -1 right
@@ -79,7 +75,7 @@ def _advance_pose(
     return (
         x + steer_sign * radius_m * (math.sin(yaw_end) - math.sin(yaw)),
         y - steer_sign * radius_m * (math.cos(yaw_end) - math.cos(yaw)),
-        _wrap_scalar(yaw_end),
+        math.remainder(yaw_end, math.tau),
     )
 
 
@@ -101,11 +97,7 @@ def _verify_unit_word(
             x += s * (math.sin(nyaw) - math.sin(yaw))
             y -= s * (math.cos(nyaw) - math.cos(yaw))
             yaw = nyaw
-    if (
-        abs(x - tx) > 1e-5
-        or abs(y - ty) > 1e-5
-        or abs((yaw - tphi + math.pi) % _TWO_PI - math.pi) > 1e-5
-    ):
+    if abs(x - tx) > 1e-5 or abs(y - ty) > 1e-5 or abs(math.remainder(yaw - tphi, math.tau)) > 1e-5:
         return None
     return cleaned
 
@@ -121,8 +113,8 @@ def _words_csc(
     if t <= math.pi + 1e-6 or not allow_reverse:
         out.append([(1, t), (0, u), (1, v)])
     if allow_reverse:
-        t_w = _wrap_scalar(t_ang)
-        out.append([(1, t_w), (0, u), (1, _wrap_scalar(phi - t_w))])
+        t_w = math.remainder(t_ang, math.tau)
+        out.append([(1, t_w), (0, u), (1, math.remainder(phi - t_w, math.tau))])
 
     u1, t1 = _polar(x + sin_p, y - 1.0 - cos_p)
     if u1 * u1 >= 4.0:
@@ -131,8 +123,8 @@ def _words_csc(
         t_sr = _mod2pi(t1 + theta)
         out.append([(1, t_sr), (0, u_sr), (-1, _mod2pi(t_sr - phi))])
         if allow_reverse:
-            t_w = _wrap_scalar(t1 + theta)
-            out.append([(1, t_w), (0, u_sr), (-1, _wrap_scalar(t_w - phi))])
+            t_w = math.remainder(t1 + theta, math.tau)
+            out.append([(1, t_w), (0, u_sr), (-1, math.remainder(t_w - phi, math.tau))])
     return out
 
 
@@ -153,11 +145,11 @@ def _words_ccc(
     for u_c in u_roots:
         su, omc = math.sin(u_c), 1.0 - math.cos(u_c)
         t_base = math.atan2(a * omc + b * su, a * su - b * omc) if r > 1e-8 else 0.0
-        tm, tw = _mod2pi(t_base), _wrap_scalar(t_base)
+        tm, tw = _mod2pi(t_base), math.remainder(t_base, math.tau)
         t_opts = (tm, tw) if (allow_reverse and abs(tm - tw) > 1e-9) else (tm,)
         for t_c in t_opts:
             v_base = phi - t_c + u_c
-            vm, vw = _mod2pi(v_base), _wrap_scalar(v_base)
+            vm, vw = _mod2pi(v_base), math.remainder(v_base, math.tau)
             v_opts = (vm, vw) if (allow_reverse and abs(vm - vw) > 1e-9) else (vm,)
             for v_c in v_opts:
                 if allow_reverse or (t_c >= -1e-9 and u_c >= -1e-9 and v_c >= -1e-9):
@@ -175,7 +167,7 @@ def _words_ccsc(
     if rho2 >= 8.0:
         two_d = math.sqrt(rho2 - 4.0)
         t_c = math.atan2(two_d * xi - 2.0 * eta, -2.0 * xi - two_d * eta)
-        v_c = _wrap_scalar(t_c + 0.5 * math.pi - phi)
+        v_c = math.remainder(t_c + 0.5 * math.pi - phi, math.tau)
         if t_c >= -1e-9 and v_c >= -1e-9:
             out.append(
                 [(1, max(0.0, t_c)), (-1, -0.5 * math.pi), (0, -(two_d - 2.0)), (1, -max(0.0, v_c))]
@@ -185,7 +177,7 @@ def _words_ccsc(
     rho_b = math.hypot(xi2, eta2)
     if rho_b >= 2.0:
         t_b = math.atan2(xi2, eta2)
-        v_b = _wrap_scalar(phi - t_b - 0.5 * math.pi)
+        v_b = math.remainder(phi - t_b - 0.5 * math.pi, math.tau)
         if t_b >= -1e-9 and v_b >= -1e-9:
             out.append(
                 [
@@ -237,10 +229,10 @@ def _unit_paths_ccsc_only(x: float, y: float, phi: float) -> list[list[tuple[int
 
 
 def _prune_pareto_paths(
-    candidates: list[list[_Primitive]], v_cruise: float, cusp_penalty_s: float
-) -> list[list[_Primitive]]:
+    candidates: list[list[_EvaderPathPrimitive]], v_cruise: float, cusp_penalty_s: float
+) -> list[list[_EvaderPathPrimitive]]:
     """Keep only the minimum-cost path per ``(first_gear, last_gear)`` pair."""
-    best: dict[tuple[int, int], tuple[float, list[_Primitive]]] = {}
+    best: dict[tuple[int, int], tuple[float, list[_EvaderPathPrimitive]]] = {}
     inv_v = 1.0 / max(v_cruise, 0.1)
     for prims in candidates:
         if not prims:
@@ -279,10 +271,10 @@ def _candidate_se2_paths(
     cusp_penalty_s: float,
     *,
     allow_reverse: bool,
-) -> list[list[_Primitive]]:
+) -> list[list[_EvaderPathPrimitive]]:
     """Return Pareto-pruned feasible ``_Primitive`` sequences connecting ``q0 -> q1``."""
     dx, dy = q1[0] - q0[0], q1[1] - q0[1]
-    dphi = _wrap_scalar(q1[2] - q0[2])
+    dphi = math.remainder(q1[2] - q0[2], math.tau)
     if math.hypot(dx, dy) <= 1e-6 and abs(dphi) <= 1e-6:
         return [[]]
 
@@ -291,7 +283,7 @@ def _candidate_se2_paths(
 
     if not allow_reverse:
         raw = [
-            [_Primitive(s, d * r_fwd, r_fwd) for s, d in w]
+            [_EvaderPathPrimitive(s, d * r_fwd, r_fwd) for s, d in w]
             for w in _unit_paths_one_way(lx / r_fwd, ly / r_fwd, dphi, allow_reverse=False)
         ]
         return _prune_pareto_paths(raw, v_cruise, cusp_penalty_s)
@@ -302,18 +294,18 @@ def _candidate_se2_paths(
     if abs(r_fwd - r_rev) > 0.08 * r_mix:
         if r_fwd < r_mix:
             raw.extend(
-                [_Primitive(s, d * r_fwd, r_fwd) for s, d in w]
+                [_EvaderPathPrimitive(s, d * r_fwd, r_fwd) for s, d in w]
                 for w in _unit_paths_one_way(lx / r_fwd, ly / r_fwd, dphi, allow_reverse=False)
             )
         if r_rev < r_mix:
             for w in _unit_paths_one_way(-lx / r_rev, ly / r_rev, -dphi, allow_reverse=False):
                 mapped = [(s, -d) for s, d in w]
                 if _verify_unit_word(mapped, lx / r_rev, ly / r_rev, dphi) is not None:
-                    raw.append([_Primitive(s, d * r_rev, r_rev) for s, d in mapped])
+                    raw.append([_EvaderPathPrimitive(s, d * r_rev, r_rev) for s, d in mapped])
 
     nx, ny = lx / r_mix, ly / r_mix
     for w in _unit_paths_one_way(nx, ny, dphi, allow_reverse=True):
-        raw.append([_Primitive(s, d * r_mix, r_mix) for s, d in w])
+        raw.append([_EvaderPathPrimitive(s, d * r_mix, r_mix) for s, d in w])
 
     c1, s1 = math.cos(q1[2]), math.sin(q1[2])
     bx = (c1 * (-dx) + s1 * (-dy)) / r_mix
@@ -321,7 +313,7 @@ def _candidate_se2_paths(
     for w in _unit_paths_ccsc_only(bx, by, -dphi):
         checked = _verify_unit_word([(s, -d) for s, d in reversed(w)], nx, ny, dphi)
         if checked is not None:
-            raw.append([_Primitive(s, d * r_mix, r_mix) for s, d in checked])
+            raw.append([_EvaderPathPrimitive(s, d * r_mix, r_mix) for s, d in checked])
 
     return _prune_pareto_paths(raw, v_cruise, cusp_penalty_s)
 
@@ -336,7 +328,7 @@ def _planning_radii(params: RoverParams) -> tuple[float, float]:
 
 
 def _intrinsic_cost(
-    prims: list[_Primitive], v_cruise: float, cusp_penalty_s: float
+    prims: list[_EvaderPathPrimitive], v_cruise: float, cusp_penalty_s: float
 ) -> tuple[float, float]:
     """Internal traversal time + internal cusp penalties of non-empty ``prims``."""
     cost = 0.0
@@ -354,7 +346,7 @@ def _intrinsic_cost(
 
 
 def _transition_cost(
-    prims: list[_Primitive],
+    prims: list[_EvaderPathPrimitive],
     prev_gear: float | None,
     v_cruise: float,
     cusp_penalty_s: float,
@@ -376,7 +368,7 @@ def _transition_cost(
 
 def _intermediate_waypoint_arcs(
     q_start: tuple[float, float, float],
-    prims: list[_Primitive],
+    prims: list[_EvaderPathPrimitive],
     inter_wps: Sequence[tuple[float, float]],
     corridor_m: float,
     poly_len_m: float,
@@ -442,26 +434,32 @@ def _waypoint_heading_candidates(
         nx, ny = pts[idx + 1]
         if math.hypot(nx - wx, ny - wy) > 1e-6:
             out_chord = math.atan2(ny - wy, nx - wx)
-            dchi = _wrap_scalar(out_chord - in_chord)
+            dchi = math.remainder(out_chord - in_chord, math.tau)
             fwd_angles.append(out_chord)
             rev_seeds.append(out_chord)
             if abs(dchi) < 0.96 * math.pi:
-                bis = _wrap_scalar(in_chord + 0.5 * dchi)
-                fwd_angles.extend([bis, _wrap_scalar(bis - 0.35), _wrap_scalar(bis + 0.35)])
+                bis = math.remainder(in_chord + 0.5 * dchi, math.tau)
+                fwd_angles.extend(
+                    [
+                        bis,
+                        math.remainder(bis - 0.35, math.tau),
+                        math.remainder(bis + 0.35, math.tau),
+                    ]
+                )
                 rev_seeds.append(bis)
     else:
         for offset in (-0.8, -0.4, 0.4, 0.8):
-            fwd_angles.append(_wrap_scalar(in_chord + offset))
+            fwd_angles.append(math.remainder(in_chord + offset, math.tau))
 
     unique: list[float] = []
     for a in fwd_angles:
-        if all(abs(_wrap_scalar(a - u)) > 0.05 for u in unique):
+        if all(abs(math.remainder(a - u, math.tau)) > 0.05 for u in unique):
             unique.append(a)
     n_fwd = len(unique)
     if allow_reverse:
         for a in rev_seeds:
-            ra = _wrap_scalar(a + math.pi)
-            if all(abs(_wrap_scalar(ra - u)) > 0.05 for u in unique):
+            ra = math.remainder(a + math.pi, math.tau)
+            if all(abs(math.remainder(ra - u, math.tau)) > 0.05 for u in unique):
                 unique.append(ra)
     return unique, n_fwd
 
@@ -472,7 +470,7 @@ _NodeTuple = tuple[
     float,
     int,
     int,
-    list[_Primitive],
+    list[_EvaderPathPrimitive],
     list[tuple[float, float, float]],
 ]
 
@@ -550,7 +548,7 @@ def _solve_primitive_route(
     params: RoverParams,
     v_cruise: float,
     corridor_m: float,
-) -> list[tuple[list[_Primitive], list[tuple[float, float, float]]]]:
+) -> list[tuple[list[_EvaderPathPrimitive], list[tuple[float, float, float]]]]:
     """Select minimum-time Reeds-Shepp/Dubins route visiting all ``waypoints`` in order."""
     p0 = (float(x0[IX]), float(x0[IY]))
     yaw0, v0 = float(x0[IYAW]), float(x0[IV])
@@ -606,7 +604,7 @@ def _solve_primitive_route(
         else:
             layers.append(list(best_at_node.values()))
 
-    route_spans: list[tuple[list[_Primitive], list[tuple[float, float, float]]]] = []
+    route_spans: list[tuple[list[_EvaderPathPrimitive], list[tuple[float, float, float]]]] = []
     cur_layer = len(layers) - 1
     cur_idx = int(np.argmin([node[2] for node in layers[cur_layer]]))
     while cur_layer > 0:
@@ -619,12 +617,12 @@ def _solve_primitive_route(
 
 def _evaluate_spatial_geometry(
     q_start: tuple[float, float, float],
-    prims: list[_Primitive],
+    prims: list[_EvaderPathPrimitive],
     gear: float,
     s_grid: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, tuple[float, float, float]]:
     """Evaluate exact piecewise-analytic ``(x, y, yaw, kappa)`` along ``s_grid``."""
-    cum_ends: list[tuple[float, _Primitive, tuple[float, float, float]]] = []
+    cum_ends: list[tuple[float, _EvaderPathPrimitive, tuple[float, float, float]]] = []
     qx, qy, qyaw = q_start
     acc = 0.0
     for p in prims:
@@ -691,7 +689,7 @@ def _longitudinal_speed_profile(
 
 def _sample_gear_segment(
     q_start: tuple[float, float, float],
-    prims: list[_Primitive],
+    prims: list[_EvaderPathPrimitive],
     gear: float,
     v_start_mag: float,
     v_cruise: float,
@@ -750,11 +748,13 @@ def _sample_gear_segment(
 
 
 def _group_gear_segments(
-    route_spans: list[tuple[list[_Primitive], list[tuple[float, float, float]]]],
-) -> list[tuple[float, list[_Primitive], list[tuple[float, float, float]]]]:
+    route_spans: list[tuple[list[_EvaderPathPrimitive], list[tuple[float, float, float]]]],
+) -> list[tuple[float, list[_EvaderPathPrimitive], list[tuple[float, float, float]]]]:
     """Group consecutive primitives of equal gear sign and map waypoint arc-lengths."""
-    seg_groups: list[tuple[float, list[_Primitive], list[tuple[float, float, float]]]] = []
-    cur_prims: list[_Primitive] = []
+    seg_groups: list[
+        tuple[float, list[_EvaderPathPrimitive], list[tuple[float, float, float]]]
+    ] = []
+    cur_prims: list[_EvaderPathPrimitive] = []
     cur_wps: list[tuple[float, float, float]] = []
     cur_arc = 0.0
     cur_gear: float | None = None

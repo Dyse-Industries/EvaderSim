@@ -121,19 +121,6 @@ def _diag_level(
     return DiagnosticStatus.OK, "ok"
 
 
-def _euler_xyz_to_quat(roll: float, pitch: float, yaw: float) -> tuple[float, float, float, float]:
-    """Intrinsic/extrinsic XYZ Euler angles (rad) to quaternion ``(x, y, z, w)``."""
-    cr, sr = math.cos(0.5 * roll), math.sin(0.5 * roll)
-    cp, sp = math.cos(0.5 * pitch), math.sin(0.5 * pitch)
-    cy, sy = math.cos(0.5 * yaw), math.sin(0.5 * yaw)
-    return (
-        sr * cp * cy - cr * sp * sy,
-        cr * sp * cy + sr * cp * sy,
-        cr * cp * sy - sr * sp * cy,
-        cr * cp * cy + sr * sp * sy,
-    )
-
-
 class UgvEstimator(Node):
     """ROS node that estimates the rover pose in the map frame."""
 
@@ -677,7 +664,7 @@ class UgvEstimator(Node):
         pub = getattr(self, "vision_pose_pub", None)
         if pub is None:
             return
-        qx, qy, qz, qw = _euler_xyz_to_quat(float(z_pose6[3]), float(z_pose6[4]), float(z_pose6[5]))
+        qx, qy, qz, qw = Rotation.from_euler("xyz", z_pose6[3:6]).as_quat().tolist()
         msg = PoseWithCovarianceStamped()
         msg.header.stamp = stamp
         msg.header.frame_id = self.map
@@ -693,7 +680,7 @@ class UgvEstimator(Node):
 
     def publish_odom(self, stamp: TimeMsg, x: np.ndarray, P: np.ndarray) -> None:
         """Publish full 6DoF rover odometry on ``~/odom`` and optionally the map-to-rover TF."""
-        qx, qy, qz, qw = _euler_xyz_to_quat(float(x[IROLL]), float(x[IPITCH]), float(x[IYAW]))
+        qx, qy, qz, qw = Rotation.from_euler("xyz", x[[IROLL, IPITCH, IYAW]]).as_quat().tolist()
         od = Odometry()
         od.header.stamp = stamp
         od.header.frame_id = self.map

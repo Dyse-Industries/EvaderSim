@@ -7,6 +7,7 @@ from dataclasses import dataclass, fields
 from typing import Any
 
 import numpy as np
+from scipy.linalg import expm
 from scipy.stats import chi2
 
 from evader_py.json_params import JsonParams
@@ -25,7 +26,6 @@ from evader_py.vehicles.rover_dynamics import _rk4_step
 ANGLE_IDX = (IROLL, IPITCH, IYAW)
 H_POSE = np.hstack([np.eye(6, dtype=float), np.zeros((6, NX - 6), dtype=float)])
 _EYE_NX = np.eye(NX, dtype=float)
-_TWO_PI = 2.0 * math.pi
 
 
 @dataclass(frozen=True)
@@ -80,20 +80,6 @@ class EkfNoiseParams(JsonParams):
         return np.diag(np.asarray(self.p0_std, dtype=float) ** 2)
 
 
-def _wrap_pi_scalar(a: float) -> float:
-    return (a + math.pi) % _TWO_PI - math.pi
-
-
-def _discrete_F(rover: Rover, x: np.ndarray, u: np.ndarray, dt: float) -> np.ndarray:
-    """Fast 9x9 discrete state Jacobian ``expm(A * dt)`` via scaling-and-squaring."""
-    A, _ = rover.continuous_jacobians(x, u)
-    hA = A * (0.25 * dt)
-    hA2 = hA @ hA
-    M = _EYE_NX + hA + 0.5 * hA2 + (1.0 / 6.0) * (hA2 @ hA) + (1.0 / 24.0) * (hA2 @ hA2)
-    M = M @ M
-    return M @ M
-
-
 class RoverEkf:
     """8-state EKF over ``evader_py.vehicles.rover.Rover`` with Joseph 6DoF pose updates."""
 
@@ -130,7 +116,7 @@ class RoverEkf:
         """Initialize or reseed state mean and covariance."""
         self.x = np.asarray(x0, dtype=float).copy()
         for idx in ANGLE_IDX:
-            self.x[idx] = _wrap_pi_scalar(float(self.x[idx]))
+            self.x[idx] = math.remainder(float(self.x[idx]), math.tau)
         max_st = 1.5 * self.rover.params.max_steer_rad
         self.x[ISTEER] = max(-max_st, min(max_st, float(self.x[ISTEER])))
         min_v_lag = -1.0 if self.rover.params.reverse else 0.0
@@ -158,7 +144,7 @@ class RoverEkf:
         h = float(dt) / n_sub
         Q_h = self._Q_rate * h
         for _ in range(n_sub):
-            F = _discrete_F(self.rover, x, u, h)
+            F = expm(self.rover.continuous_jacobians(x, u)[0] * h)
             x = _rk4_step(self.rover, x, u, h) if self.use_rk4 else self.rover.step(x, u, h)
             P = F @ P @ F.T + Q_h
         return x, 0.5 * (P + P.T)
@@ -174,9 +160,9 @@ class RoverEkf:
             raise RuntimeError("RoverEkf.update_pose called before initializing")
         R_mat = self._R_pose if R is None else np.asarray(R, dtype=float)
         innov = np.asarray(z_pose6, dtype=float) - self.x[:6]
-        innov[3] = _wrap_pi_scalar(float(innov[3]))
-        innov[4] = _wrap_pi_scalar(float(innov[4]))
-        innov[5] = _wrap_pi_scalar(float(innov[5]))
+        innov[3] = math.remainder(float(innov[3]), math.tau)
+        innov[4] = math.remainder(float(innov[4]), math.tau)
+        innov[5] = math.remainder(float(innov[5]), math.tau)
         S = self.P[:6, :6] + R_mat
         S_inv = np.linalg.inv(S)
         nis = float(innov @ S_inv @ innov)
@@ -186,7 +172,7 @@ class RoverEkf:
         K = self.P[:, :6] @ S_inv
         self.x = self.x + K @ innov
         for idx in ANGLE_IDX:
-            self.x[idx] = _wrap_pi_scalar(float(self.x[idx]))
+            self.x[idx] = math.remainder(float(self.x[idx]), math.tau)
         max_st = 1.5 * self.rover.params.max_steer_rad
         self.x[ISTEER] = max(-max_st, min(max_st, float(self.x[ISTEER])))
         min_v_lag = -1.0 if self.rover.params.reverse else 0.0
@@ -224,7 +210,7 @@ class CorrectionFade:
         if self.fade_s > 0.0:
             self.offset = self.offset + before[:6] - after[:6]
             for idx in ANGLE_IDX:
-                self.offset[idx] = _wrap_pi_scalar(float(self.offset[idx]))
+                self.offset[idx] = math.remainder(float(self.offset[idx]), math.tau)
 
     def output(self, x: np.ndarray, P: np.ndarray, t_s: float) -> tuple[np.ndarray, np.ndarray]:
         """``(x, P)`` to publish at ``t_s``. The inputs are unchanged."""
@@ -236,7 +222,7 @@ class CorrectionFade:
         x, P = x.copy(), P.copy()
         x[:6] += self.offset
         for idx in ANGLE_IDX:
-            x[idx] = _wrap_pi_scalar(float(x[idx]))
+            x[idx] = math.remainder(float(x[idx]), math.tau)
         P[:6, :6] += np.outer(self.offset, self.offset)
         return x, P
 

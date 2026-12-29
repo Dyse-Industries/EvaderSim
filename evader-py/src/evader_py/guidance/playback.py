@@ -32,10 +32,6 @@ class DriveSegment:
     duration_s: float
 
 
-def _wrap_pi(angle: float) -> float:
-    return (angle + math.pi) % (2.0 * math.pi) - math.pi
-
-
 def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
@@ -81,7 +77,7 @@ def playback_schedule(
         if chord < 1e-6:
             continue
         bearing = math.atan2(y1 - y0, x1 - x0)
-        half = _wrap_pi(bearing - heading)
+        half = math.remainder(bearing - heading, math.tau)
         throttle = _clamp(speed / p.top_speed_mps, 0.0, 1.0)
         if abs(half) > math.pi / 2.0:
             steer = 0.0
@@ -208,7 +204,7 @@ class KTurnController:
 
         wp = self._waypoints[self._idx]
         bearing = math.atan2(wp.y - y, wp.x - x)
-        err = _wrap_pi(bearing - yaw_rad)
+        err = math.remainder(bearing - yaw_rad, math.tau)
         if not self._reversing and abs(err) > self._reverse_threshold_rad:
             self._reversing = True
         elif self._reversing and abs(err) < max(
@@ -219,7 +215,7 @@ class KTurnController:
         mag = _clamp(wp.speed_mps / self._params.top_speed_mps, 0.0, 1.0)
         if self._reversing:
             throttle = -mag
-            rear_err = _wrap_pi(err - math.pi)
+            rear_err = math.remainder(err - math.pi, math.tau)
             g_rev = (
                 self._params.steer_gain_rev_left
                 if -rear_err >= 0.0

@@ -121,9 +121,9 @@ def _rk4_step(rover: Rover, x: np.ndarray, u: np.ndarray, dt: float) -> np.ndarr
 
     out = np.empty(NX, dtype=float)
     out[IX], out[IY], out[2] = px, py, pz
-    out[IROLL] = (roll + math.pi) % (2.0 * math.pi) - math.pi
-    out[IPITCH] = (pitch + math.pi) % (2.0 * math.pi) - math.pi
-    out[IYAW] = (yaw + math.pi) % (2.0 * math.pi) - math.pi
+    out[IROLL] = math.remainder(roll, math.tau)
+    out[IPITCH] = math.remainder(pitch, math.tau)
+    out[IYAW] = math.remainder(yaw, math.tau)
     out[IV], out[ISTEER], out[IV_LAG] = v, steer, v_lag
     return out
 

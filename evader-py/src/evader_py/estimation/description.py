@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import math
 import os
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 from evader_py.geom.pinhole_frames import CameraGeometry, make_camera
 
@@ -54,17 +54,6 @@ def _fixed_offset(joint: ET.Element) -> np.ndarray:
     if any(abs(v) > 1e-12 for v in rpy):
         raise ValueError(f"joint {joint.get('name')} rotates its child; expected a pure offset")
     return np.array(xyz, dtype=np.float64)
-
-
-def _rpy_matrix(r: float, p: float, y: float) -> np.ndarray:
-    """Rotation matrix Rz(y) @ Ry(p) @ Rx(r) from URDF roll-pitch-yaw."""
-    cr, sr = math.cos(r), math.sin(r)
-    cp, sp = math.cos(p), math.sin(p)
-    cy, sy = math.cos(y), math.sin(y)
-    rz = np.array([[cy, -sy, 0.0], [sy, cy, 0.0], [0.0, 0.0, 1.0]])
-    ry = np.array([[cp, 0.0, sp], [0.0, 1.0, 0.0], [-sp, 0.0, cp]])
-    rx = np.array([[1.0, 0.0, 0.0], [0.0, cr, -sr], [0.0, sr, cr]])
-    return rz @ ry @ rx
 
 
 def rover_geometry_from_urdf(text: str) -> tuple[np.ndarray, float]:
@@ -301,7 +290,7 @@ def camera_from_urdf(text: str, sensor_name: str, name: str) -> CameraGeometry:
             if origin is None
             else [float(v) for v in origin.get("rpy", "0 0 0").split()]
         )
-        jrot = _rpy_matrix(*rpy)
+        jrot = Rotation.from_euler("xyz", rpy).as_matrix()  # URDF rpy: Rz(y) @ Ry(p) @ Rx(r)
         pos = xyz + jrot @ pos
         rot = jrot @ rot
         parent = joint.find("parent")

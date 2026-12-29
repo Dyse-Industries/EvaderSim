@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 import yaml
+from scipy.integrate import solve_ivp
 from scipy.spatial.transform import Rotation
 
 from evader_py.estimation.defaults import BoreCamera
@@ -97,12 +98,19 @@ class Quad:
         return dx
 
     def step(self, x: np.ndarray, u: np.ndarray, dt: float) -> np.ndarray:
-        """Advance state by dt using RK4 integration."""
-        k1 = self.dynamics(x, u)
-        k2 = self.dynamics(x + 0.5 * dt * k1, u)
-        k3 = self.dynamics(x + 0.5 * dt * k2, u)
-        k4 = self.dynamics(x + dt * k3, u)
-        xn = x + (dt / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+        """Advance state by dt with ``solve_ivp``. The command is held constant over the step."""
+        sol = solve_ivp(
+            fun=lambda _t, y: self.dynamics(y, u),
+            t_span=(0.0, float(dt)),
+            y0=np.asarray(x, dtype=float),
+            method="RK45",
+            rtol=1e-8,
+            atol=1e-10,
+            t_eval=(float(dt),),
+        )
+        if not sol.success:
+            raise RuntimeError(sol.message)
+        xn = sol.y[:, -1].copy()
         xn[QROLL : QYAW + 1] = wrap_pi(xn[QROLL : QYAW + 1])
         return xn
 

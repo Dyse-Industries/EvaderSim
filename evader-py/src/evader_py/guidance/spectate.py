@@ -11,9 +11,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-
-def _wrap(angle: float) -> float:
-    return (angle + math.pi) % (2.0 * math.pi) - math.pi
+import numpy as np
 
 
 def _require_trail(trail: Sequence[tuple[float, float]]) -> tuple[tuple[float, float], ...]:
@@ -26,16 +24,6 @@ def _require_trail(trail: Sequence[tuple[float, float]]) -> tuple[tuple[float, f
     if any(not math.isfinite(distance) or distance < 0.0 for _, distance in table):
         raise ValueError("trail distances must be finite and non-negative")
     return table
-
-
-def _trail_distance(speed: float, table: Sequence[tuple[float, float]]) -> float:
-    s = abs(speed)
-    if s <= table[0][0]:
-        return table[0][1]
-    for (s0, d0), (s1, d1) in itertools.pairwise(table):
-        if s <= s1:
-            return d0 + (d1 - d0) * (s - s0) / (s1 - s0)
-    return table[-1][1]
 
 
 @dataclass(frozen=True)
@@ -112,7 +100,8 @@ class SpectatorController:
         """Horizontal point behind the rover along its direction of travel."""
         speed = rover.speed if math.isfinite(rover.speed) else 0.0
         travel = rover.heading + (math.pi if speed < 0.0 else 0.0)
-        distance = _trail_distance(speed, self.gains.trail)
+        speeds, distances = zip(*self.gains.trail, strict=True)
+        distance = float(np.interp(abs(speed), speeds, distances))
         return rover.x - distance * math.cos(travel), rover.y - distance * math.sin(travel)
 
     def command(self, rover: RoverEstimate, quad: QuadState) -> Command:
@@ -131,7 +120,8 @@ class SpectatorController:
         speed = math.hypot(quad.vx, quad.vy)
         yr = 0.0
         if speed > 0.0:
-            rate = g.k_yaw * speed * _wrap(math.atan2(quad.vy, quad.vx) - quad.heading)
+            course_err = math.remainder(math.atan2(quad.vy, quad.vx) - quad.heading, math.tau)
+            rate = g.k_yaw * speed * course_err
             yr = max(-g.yaw_rate_max, min(g.yaw_rate_max, rate))
         return Command(vx, vy, vz, yr, z_m=g.height_m)
 
