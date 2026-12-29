@@ -22,4 +22,4 @@ where = ["src"]
 include = ["evader_py*"]
 
 [tool.setuptools.package-data]
-evader_py = ["assets/*"]
+evader_py = ["assets/**/*"]

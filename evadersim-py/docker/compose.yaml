@@ -1,4 +1,4 @@
-# evadersim is the runner. From sim/: evadersim sim, evadersim validate, evadersim stop.
+# evadersim is the runner: evadersim sim, evadersim validate, evadersim stop.
 # sim (evader:gazebo) is Gazebo, both SITL binaries, truth, controls, and serial 0.
 # companion (evader:ros) shares that network and runs the companion launch.
 # test (evader:ros, profile test) runs one procedure. jupyter and latex (profile analysis) use evader:py.
@@ -8,31 +8,29 @@ name: sim
 
 x-run: &run
   PYTHONUNBUFFERED: "1"
-  EVADER_ORCHESTRATOR_PROC_ID: ${EVADER_ORCHESTRATOR_PROC_ID:-sim}
-  EVADER_ORCHESTRATOR_RUN_ID: ${EVADER_ORCHESTRATOR_RUN_ID:-}
+  EVADER_PROC_ID: ${EVADER_PROC_ID:-sim}
+  EVADER_RUN_ID: ${EVADER_RUN_ID:-}
 
 x-gz: &gz
-  EVADER_GZ_WORLD_FILE: ${EVADER_ORCHESTRATOR_WORLD_FILE:-/src/evadersim-py/src/evadersim_py/assets/worlds/air_ground.sdf}
-  EVADER_GZ_WORLD_NAME: ${EVADER_ORCHESTRATOR_WORLD_NAME:-air_ground}
-  EVADER_GZ_WORLD_LIGHTING: ${EVADER_ORCHESTRATOR_WORLD_LIGHTING:-}
-  EVADER_GZ_ROVER_NORTH: ${EVADER_ORCHESTRATOR_ROVER_NORTH:-3}
-  EVADER_GZ_ROVER_EAST: ${EVADER_ORCHESTRATOR_ROVER_EAST:-0}
-  EVADER_GZ_ROVER_HEADING: ${EVADER_ORCHESTRATOR_ROVER_HEADING:-0}
-  EVADER_GZ_ROVER_MODEL: ${EVADER_ORCHESTRATOR_ROVER_MODEL:-evadersim_rover}
-  EVADER_GZ_QUAD_MODEL: ${EVADER_ORCHESTRATOR_QUAD_MODEL:-evadersim_quad}
+  EVADER_WORLD_FILE: ${EVADER_WORLD_FILE:-/src/evadersim-py/src/evadersim_py/assets/worlds/air_ground.sdf}
+  EVADER_WORLD_NAME: ${EVADER_WORLD_NAME:-air_ground}
+  EVADER_WORLD_LIGHTING: ${EVADER_WORLD_LIGHTING:-}
+  EVADER_ROVER_NORTH: ${EVADER_ROVER_NORTH:-3}
+  EVADER_ROVER_EAST: ${EVADER_ROVER_EAST:-0}
+  EVADER_ROVER_HEADING: ${EVADER_ROVER_HEADING:-0}
+  EVADER_ROVER_MODEL: ${EVADER_ROVER_MODEL:-rover}
+  EVADER_QUAD_MODEL: ${EVADER_QUAD_MODEL:-quad}
   GZ_PARTITION: evader
 
 x-ros-env: &ros-env
-  EVADER_ROS_PROC_ID: ${EVADER_ORCHESTRATOR_PROC_ID:-sim}
-  EVADER_ROS_RUN_ID: ${EVADER_ORCHESTRATOR_RUN_ID:-}
-  EVADER_ROS_BAG_DIR: ${EVADER_ORCHESTRATOR_BAG_DIR:-}
-  EVADER_ROS_RECORD: ${EVADER_ORCHESTRATOR_RECORD:-true}
-  EVADER_ROS_DEBUG: ${EVADER_ORCHESTRATOR_DEBUG:-false}
-  EVADER_ROS_ROVER_MODEL: ${EVADER_ORCHESTRATOR_ROVER_MODEL:-}
-  EVADER_ROS_QUAD_MODEL: ${EVADER_ORCHESTRATOR_QUAD_MODEL:-}
+  EVADER_BAG_DIR: ${EVADER_BAG_DIR:-}
+  EVADER_RECORD: ${EVADER_RECORD:-true}
+  EVADER_DEBUG: ${EVADER_DEBUG:-false}
+  EVADER_ROVER_MODEL: ${EVADER_ROVER_MODEL:-}
+  EVADER_QUAD_MODEL: ${EVADER_QUAD_MODEL:-}
 
 x-ros-build: &ros-build
-  context: ..
+  context: ../..
   dockerfile: ros/docker/Dockerfile
   target: companion
   args:
@@ -45,20 +43,21 @@ services:
     image: evader:gazebo
     container_name: sim
     build:
-      context: ..
-      dockerfile: sim/docker/Dockerfile
+      context: ../..
+      dockerfile: evadersim-py/docker/Dockerfile
       target: gazebo
     ipc: shareable
     init: true
     ports: ["127.0.0.1:8090:8090", "127.0.0.1:8765:8765"]
     volumes:
-      - "../evadersim-py:/src/evadersim-py:ro"
-      - "./results:/sim/results"
+      - "../../evader-py/src/evader_py/assets/models:/opt/evader/models:ro"
+      - "../../evadersim-py:/src/evadersim-py:ro"
+      - "${EVADERSIM_RESULTS_DIR:-../../sim}:/sim"
     environment:
       <<: [*run, *gz]
-    command: ["python", "-m", "evadersim_py.gz.stack"]
+    command: ["python3", "-m", "evadersim_py.gz.stack"]
     healthcheck:
-      test: ["CMD", "python", "-m", "evadersim_py.gz.startup", "wait", "stack", "--timeout", "5"]
+      test: ["CMD", "python3", "-m", "evadersim_py.gz.startup", "wait", "stack", "--timeout", "5"]
       interval: 2s
       timeout: 10s
       retries: 90
@@ -79,10 +78,10 @@ services:
     stop_signal: SIGINT
     stop_grace_period: 90s
     volumes:
-      - "../ros/src:/ws/src:ro"
-      - "../evader-py:/src/evader-py:ro"
-      - "../evadersim-py:/src/evadersim-py:ro"
-      - "./results:/sim/results"
+      - "../../ros/src:/ws/src:ro"
+      - "../../evader-py:/src/evader-py:ro"
+      - "../../evadersim-py:/src/evadersim-py:ro"
+      - "${EVADERSIM_RESULTS_DIR:-../../sim}:/sim"
     environment:
       <<: [*run, *ros-env]
       ROS_DOMAIN_ID: "11"
@@ -108,9 +107,9 @@ services:
     depends_on:
       sim: { condition: service_healthy }
     volumes:
-      - "../ros/src:/ws/src:ro"
-      - "../evader-py:/src/evader-py:ro"
-      - "../evadersim-py:/src/evadersim-py:ro"
+      - "../../ros/src:/ws/src:ro"
+      - "../../evader-py:/src/evader-py:ro"
+      - "../../evadersim-py:/src/evadersim-py:ro"
     environment:
       <<: *run
       ROS_DOMAIN_ID: "11"
@@ -135,9 +134,9 @@ services:
       sim: { condition: service_healthy }
       companion: { condition: service_healthy }
     volumes:
-      - "../evader-py:/src/evader-py:ro"
-      - "../evadersim-py:/src/evadersim-py:ro"
-      - "./results:/sim/results"
+      - "../../evader-py:/src/evader-py:ro"
+      - "../../evadersim-py:/src/evadersim-py:ro"
+      - "${EVADERSIM_RESULTS_DIR:-../../sim}:/sim"
     environment:
       <<: *run
       ROS_DOMAIN_ID: "11"
@@ -148,19 +147,23 @@ services:
     image: evader:py
     profiles: [analysis]
     build:
-      context: ..
+      context: ../..
       dockerfile: evader-py/docker/Dockerfile
       target: tex
     user: "${USER_UID:-1000}:${USER_GID:-1000}"
     ports: ["127.0.0.1:8888:8888"]
     volumes:
-      - "../analysis/notebooks:/workspace/notebooks"
-      - "../analysis/reports:/workspace/reports:ro"
-      - "./results:/workspace/results:ro"
-      - "../evader-py/docker/evadersim.css:/usr/local/etc/jupyter/custom/custom.css"
-      - "../evader-py/src/evader_py/assets/evadersim-banner.png:/usr/local/etc/jupyter/custom/evadersim-banner.png:ro"
-      - "../evader-py/docker/jupyter_lab_config.py:/usr/local/etc/jupyter/jupyter_lab_config.py"
-      - "../evader-py/docker/overrides.json:/usr/local/share/jupyter/lab/settings/overrides.json"
+      - "../../evader-py:/src/evader-py:ro"
+      - "../../evadersim-py:/src/evadersim-py:ro"
+      - "../../ros/src:/ws/src:ro"
+      - "../../analysis/notebooks:/workspace/notebooks"
+      - "../../analysis/reports:/workspace/reports:ro"
+      - "${EVADERSIM_RESULTS_DIR:-../../sim}:/workspace/sim:ro"
+      - "${EVADERSIM_RESULTS_DIR:-../../sim}:/workspace/notebooks/sim:ro"
+      - "../../evader-py/docker/evadersim.css:/usr/local/etc/jupyter/custom/custom.css"
+      - "../../evader-py/src/evader_py/assets/evadersim-banner.png:/usr/local/etc/jupyter/custom/evadersim-banner.png:ro"
+      - "../../evader-py/docker/jupyter_lab_config.py:/usr/local/etc/jupyter/jupyter_lab_config.py"
+      - "../../evader-py/docker/overrides.json:/usr/local/share/jupyter/lab/settings/overrides.json"
     working_dir: /workspace
     read_only: true
     tmpfs: ["/tmp"]
@@ -184,8 +187,8 @@ services:
     profiles: [analysis]
     user: "${USER_UID:-1000}:${USER_GID:-1000}"
     volumes:
-      - "../analysis/reports:/workspace/analysis/reports"
-      - "../analysis/references.bib:/workspace/analysis/references.bib:ro"
+      - "../../analysis/reports:/workspace/analysis/reports"
+      - "../../analysis/references.bib:/workspace/analysis/references.bib:ro"
     working_dir: /workspace/analysis/reports
     read_only: true
     tmpfs: ["/tmp"]

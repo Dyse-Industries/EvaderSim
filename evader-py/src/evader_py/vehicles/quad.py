@@ -11,7 +11,7 @@ import yaml
 from scipy.integrate import solve_ivp
 from scipy.spatial.transform import Rotation
 
-from evader_py.estimation.defaults import BoreCamera
+from evader_py.estimation.description import bore_camera
 
 from .rover import G, wrap_pi
 
@@ -55,9 +55,9 @@ class Quad:
     """Pure functional quad velocity/attitude plant for camera-frame dynamics."""
 
     def __init__(self, params: QuadParams | None = None) -> None:
-        """Initialize quad plant with optional parameters. The camera mount is ``BoreCamera``'s."""
+        """Initialize quad plant with optional parameters. The camera mount is ``bore_camera``'s."""
         self.params = params or QuadParams()
-        bore = BoreCamera()
+        bore = bore_camera()
         self._R_bc = np.asarray(bore.rotation_body_from_optical, dtype=float)
         self._t_bc = np.asarray(bore.position_body_m, dtype=float)
 

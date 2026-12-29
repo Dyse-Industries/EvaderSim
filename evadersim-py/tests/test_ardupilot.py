@@ -14,6 +14,7 @@ from evadersim_py.ardupilot import (
 from evadersim_py.ardupilot import (
     test_docker_args as ardupilot_test_docker_args,
 )
+from evadersim_py.paths import SimPaths
 
 
 @pytest.mark.parametrize(
@@ -60,15 +61,16 @@ def test_ardupilot_cli_dispatches_build_and_test(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """CLI ``evadersim ardupilot build|test`` dispatches the expected docker command."""
-    sim_dir = tmp_path / "sim"
-    sim_dir.mkdir()
-    (sim_dir / "compose.yaml").write_text("services: {}\n", encoding="utf-8")
+    compose_dir = tmp_path / "evadersim-py" / "docker"
+    compose_dir.mkdir(parents=True)
+    (compose_dir / "compose.yaml").write_text("services: {}\n", encoding="utf-8")
     (tmp_path / "ardupilot.lock").write_text(
         "ARDUPILOT_REPO=https://example.com/ardupilot.git\n"
         "ARDUPILOT_REF=0123456789abcdef0123456789abcdef01234567\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv("EVADERSIM_SIM_DIR", str(sim_dir))
+    paths = SimPaths(compose_dir, tmp_path / "results", tmp_path)
+    monkeypatch.setattr(cli, "sim_paths", lambda: paths)
 
     executed: list[list[str]] = []
     monkeypatch.setattr(cli, "_require_docker", lambda _cmd: None)

@@ -6,7 +6,7 @@
 **/*.egg-info
 **/.ipynb_checkpoints
 **/.DS_Store
-sim/results
+sim
 documentation
 target
 ros/build

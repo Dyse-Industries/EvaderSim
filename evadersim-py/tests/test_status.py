@@ -9,36 +9,39 @@ from unittest import mock
 import pytest
 
 from evadersim_py.cli import build_parser
+from evadersim_py.paths import SimPaths
 from evadersim_py.status import print_status
 
 
-def _write_sweep(sim_dir: Path, lines: list[str]) -> None:
-    results = sim_dir / "results"
-    results.mkdir(parents=True, exist_ok=True)
-    (results / "sweep.status").write_text("\n".join(lines) + "\n", encoding="utf-8")
+def _paths(results_dir: Path) -> SimPaths:
+    return SimPaths(results_dir, results_dir, results_dir)
 
 
-def _write_validate(sim_dir: Path, verdicts: list[dict[str, object]]) -> None:
-    results = sim_dir / "results"
-    results.mkdir(parents=True, exist_ok=True)
-    (results / "validate.status").write_text(
+def _write_sweep(results_dir: Path, lines: list[str]) -> None:
+    results_dir.mkdir(parents=True, exist_ok=True)
+    (results_dir / "sweep.status").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _write_validate(results_dir: Path, verdicts: list[dict[str, object]]) -> None:
+    results_dir.mkdir(parents=True, exist_ok=True)
+    (results_dir / "validate.status").write_text(
         json.dumps(verdicts, indent=2) + "\n", encoding="utf-8"
     )
 
 
 def _write_run(
-    sim_dir: Path,
+    results_dir: Path,
     run_id: str,
     *,
     status_code: int | None,
     stopped_at: str | None = None,
     shape: str = "rectangle",
 ) -> None:
-    run_dir = sim_dir / "results" / "runs" / run_id
+    run_dir = results_dir / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     scenario = {
         "name": "track",
-        "rover": "evadersim_rover",
+        "rover": "rover",
         "world": "air_ground",
         "lighting": "",
         "pose": {"n": 3.0, "e": 0.0, "yaw_deg": 0.0},
@@ -85,7 +88,7 @@ def test_brief_status_shows_latest_sweep_counts_and_failures(
     _write_sweep(
         tmp_path,
         [
-            "0/4 start rover_models=evadersim_rover worlds=air_ground",
+            "0/4 start rover_models=rover worlds=air_ground",
             "1/4 running case_a (3 left)",
             "1/4 ok case_a",
             "2/4 running case_b (2 left)",
@@ -109,7 +112,7 @@ def test_brief_status_shows_latest_sweep_counts_and_failures(
     )
 
     with mock.patch("evadersim_py.status._run_text") as run_text:
-        print_status(tmp_path)
+        print_status(_paths(tmp_path))
         run_text.assert_not_called()
 
     out = capsys.readouterr().out
@@ -135,14 +138,14 @@ def test_brief_status_truncates_failures_until_all(
     lines.append("25/25 done (25 failed)")
     _write_sweep(tmp_path, lines)
 
-    print_status(tmp_path)
+    print_status(_paths(tmp_path))
     brief = capsys.readouterr().out
     assert "25/25 done  pass=0  fail=25" in brief
     assert "  case_20" in brief
     assert "  case_21" not in brief
     assert "... 5 more (use --all to show all)" in brief
 
-    print_status(tmp_path, show_all=True)
+    print_status(_paths(tmp_path), show_all=True)
     full = capsys.readouterr().out
     assert "  case_25" in full
     assert "use --all" not in full
@@ -168,7 +171,7 @@ def test_verbose_status_includes_docker_runs_and_replays_without_git(
     _write_run(tmp_path, "eeee5555ffff6666", status_code=None, shape="rectangle")
 
     with mock.patch("evadersim_py.status._run_text", return_value="(none)") as run_text:
-        print_status(tmp_path, verbose=True)
+        print_status(_paths(tmp_path), verbose=True)
 
     called_cmds = [call.args[0][0] for call in run_text.call_args_list]
     assert "git" not in called_cmds
@@ -178,6 +181,6 @@ def test_verbose_status_includes_docker_runs_and_replays_without_git(
     assert "Git" not in out
     assert "Recent sweep log:" in out
     assert "total=3  pass=1  fail=1  incomplete=1" in out
-    assert "evadersim_rover-air_ground-follow-asterisk_small_fast" in out
+    assert "rover-air_ground-follow-asterisk_small_fast" in out
     assert "(quad_distance)" in out
     assert "Top 5 Replays" in out

@@ -10,8 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from evader_py.estimation.defaults import rover_platform
-from evader_py.estimation.description import model_urdf_text
+from evader_py.estimation.description import DEFAULT_ROVER_MODEL, model_urdf_text
 from evader_py.goals import enu_drive
 from evader_py.guidance.playback import playback_params, playback_schedule
 from evader_py.vehicles.rover import RoverParams
@@ -22,7 +21,7 @@ def rover_playback_params(rover: str | None) -> RoverParams:
 
     An empty rover is the model the sim spawns by default.
     """
-    return playback_params(model_urdf_text(rover_platform(rover or None).model))
+    return playback_params(model_urdf_text(rover or DEFAULT_ROVER_MODEL))
 
 
 def drive_fault(pose: dict[str, float], content: dict[str, Any], params: RoverParams) -> str | None:

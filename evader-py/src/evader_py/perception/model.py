@@ -7,23 +7,31 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from evader_py.estimation.description import (
+    DEFAULT_ROVER_MODEL,
+    led_disk_radius,
+    model_urdf_text,
+    rover_geometry_from_urdf,
+)
 from evader_py.json_params import JsonParams
+
+_NOMINAL_URDF = model_urdf_text(DEFAULT_ROVER_MODEL)
+_DEFAULT_LEDS_BEACON_M: tuple[tuple[float, float, float], ...] = tuple(
+    (float(row[0]), float(row[1]), float(row[2]))
+    for row in rover_geometry_from_urdf(_NOMINAL_URDF)[0]
+)
+_DEFAULT_LED_RADIUS_M = led_disk_radius(_NOMINAL_URDF)
 
 
 @dataclass(frozen=True)
 class BeaconParams(JsonParams):
     """Active NIR LED constellation in the rover's beacon frame (N x 3, meters).
 
-    The default is the ``evadersim_rover`` URDF layout (``led_0`` .. ``led_3`` on ``base_link``).
+    The default comes directly from the ``rover`` URDF layout (``led_0`` .. ``led_3``).
     """
 
-    leds_beacon_m: tuple[tuple[float, float, float], ...] = (
-        (0.02, -0.10, 0.12),
-        (0.02, 0.10, 0.12),
-        (0.19320508075688772, 0.0, 0.12),
-        (-0.18, -0.10, 0.12),
-    )
-    led_radius_m: float = 0.035
+    leds_beacon_m: tuple[tuple[float, float, float], ...] = _DEFAULT_LEDS_BEACON_M
+    led_radius_m: float = _DEFAULT_LED_RADIUS_M
     led_intensity_dn: float = 255.0
 
     @property

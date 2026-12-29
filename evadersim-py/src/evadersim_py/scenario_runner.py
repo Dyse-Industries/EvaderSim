@@ -429,7 +429,7 @@ def _drive(
 
 
 def main() -> int:
-    """Run the scenario from ``$EVADER_ORCHESTRATOR_RUN_ID`` and write ``run.json`` there."""
+    """Run the scenario from ``$EVADER_RUN_ID`` and write ``run.json`` there."""
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     run_dir = require_run_directory()
     scenario_path = run_dir / "scenario.json"

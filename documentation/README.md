@@ -11,7 +11,7 @@ Start the sim first: [`quickstart.md`](quickstart.md). Model derivations are the
 
 How the stack is wired:
 
-- [`../sim/README.md`](../sim/README.md) — compose stack, orchestrator, runner, and goal-server ownership
+- [`../evadersim-py/README.md`](../evadersim-py/README.md) — compose stack, orchestrator, runner, and goal-server ownership
 - [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md) — companion nodes, interfaces, and open items
 - [`../evader-py/README.md`](../evader-py/README.md) — algorithms the nodes import, and the `evader` command
 - [`../CONTRIBUTING.md`](../CONTRIBUTING.md) — editor devcontainer and style rules

@@ -11,8 +11,9 @@ from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
 from launch_ros.actions import Node
 from launch_ros.substitutions import ExecutableInPackage
 
+from evader_py.estimation.description import model_urdf_text
+
 CONFIG = Path(get_package_share_directory("evader_companion")) / "config"
-MODELS = Path(get_package_share_directory("evader_description")) / "models"
 
 
 def companion(context: LaunchContext) -> list:
@@ -22,7 +23,7 @@ def companion(context: LaunchContext) -> list:
     params = str(CONFIG / "companion.yaml")
     clock = {"use_sim_time": sim}
     rover = cfg["rover_model"]
-    quad = cfg["quad_model"] or ("evadersim_quad" if sim else "")
+    quad = cfg["quad_model"] or ("quad" if sim else "")
     if not quad:
         raise RuntimeError("config:=field needs quad_model:=<name>; its URDF has the camera mounts")
 
@@ -65,7 +66,7 @@ def companion(context: LaunchContext) -> list:
                 respawn_delay=0.5,
                 parameters=[
                     {
-                        "robot_description": (MODELS / model / "model.urdf").read_text(),
+                        "robot_description": model_urdf_text(model),
                         "frame_prefix": f"{vehicle}/",
                     },
                     clock,
@@ -133,26 +134,26 @@ def generate_launch_description() -> LaunchDescription:
         [
             DeclareLaunchArgument("config", choices=["sim", "field"]),
             DeclareLaunchArgument(
-                "rover_model", default_value=env("EVADER_ROS_ROVER_MODEL") or "evadersim_rover"
+                "rover_model", default_value=env("EVADER_ROVER_MODEL") or "rover"
             ),
-            DeclareLaunchArgument("quad_model", default_value=env("EVADER_ROS_QUAD_MODEL") or ""),
+            DeclareLaunchArgument("quad_model", default_value=env("EVADER_QUAD_MODEL") or ""),
             DeclareLaunchArgument(
-                "debug", default_value=env("EVADER_ROS_DEBUG") or "false", choices=flag
+                "debug", default_value=env("EVADER_DEBUG") or "false", choices=flag
             ),
             DeclareLaunchArgument(
-                "record", default_value=env("EVADER_ROS_RECORD") or "true", choices=flag
+                "record", default_value=env("EVADER_RECORD") or "true", choices=flag
             ),
-            DeclareLaunchArgument("bag_dir", default_value=env("EVADER_ROS_BAG_DIR") or "/log"),
+            DeclareLaunchArgument("bag_dir", default_value=env("EVADER_BAG_DIR") or "/log"),
             DeclareLaunchArgument(
                 "bag_stamp",
-                default_value=env("EVADER_ROS_RUN_ID") or time.strftime("%Y-%m-%d_%H-%M-%S"),
+                default_value=env("EVADER_RUN_ID") or time.strftime("%Y-%m-%d_%H-%M-%S"),
             ),
             # The next two change only when the companion runs on a board and the sim elsewhere.
             DeclareLaunchArgument(
-                "gz_bridge", default_value=env("EVADER_ROS_GZ_BRIDGE") or "true", choices=flag
+                "gz_bridge", default_value=env("EVADER_GZ_BRIDGE") or "true", choices=flag
             ),
             DeclareLaunchArgument(
-                "mavlink_host", default_value=env("EVADER_ROS_MAVLINK_HOST") or "127.0.0.1"
+                "mavlink_host", default_value=env("EVADER_MAVLINK_HOST") or "127.0.0.1"
             ),
             OpaqueFunction(function=companion),
         ]

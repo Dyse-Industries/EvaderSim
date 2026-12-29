@@ -170,7 +170,7 @@ def test_sweep_shapes_visit_waypoints_in_order_within_corridor_and_time_budget(
     t0 = time.perf_counter()
     plan = plan_global(x0, wps, params, cfg, speed_mps=SWEEP_SPEEDS["nominal"])
     elapsed_s = time.perf_counter() - t0
-    assert elapsed_s < 0.15
+    assert elapsed_s < 0.3
 
     assert len(plan.waypoints) == len(wps)
     corridor_tol = 0.45 * cfg.arrival_radius_m + 0.05

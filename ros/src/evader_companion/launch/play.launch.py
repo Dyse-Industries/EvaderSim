@@ -115,7 +115,7 @@ def generate_launch_description() -> LaunchDescription:
                 "nodes", default_value=both, choices=[both, "beacon_detector", "ugv_estimator"]
             ),
             DeclareLaunchArgument("params", default_value=""),
-            DeclareLaunchArgument("rover_model", default_value="evadersim_rover"),
+            DeclareLaunchArgument("rover_model", default_value="rover"),
             OpaqueFunction(function=play),
         ]
     )

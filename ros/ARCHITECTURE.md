@@ -2,7 +2,7 @@
 
 **Status:** Describes the tree as of 2026-12-13 · Light, not traced. The code wins where this page differs.
 
-The companion is the software that runs on the quad's Raspberry Pi 5. In the sim it is the `companion` service of [`../sim/README.md`](../sim/README.md), from the same image. Build and development steps are in [`README.md`](README.md).
+The companion is the software that runs on the quad's Raspberry Pi 5. In the sim it is the `companion` service of [`../evadersim-py/README.md`](../evadersim-py/README.md), from the same image. Build and development steps are in [`README.md`](README.md).
 
 ## Image
 
@@ -57,7 +57,7 @@ The quad's local position goes on TF as `map` → `uav/base_link`. The operator 
 
 One bore IR frame in, one `BeaconObservation` out, stateless. It publishes only while the goal server has activated it. Thresholds the mono8 image, takes intensity-weighted blob centroids, solves P3P on one LED triangle, projects every LED and matches it to a blob, and keeps the pose the most LEDs agree on. The observation is in the camera optical frame (`uav/bore_ir_optical`), stamped with the frame's capture time. The solver is `evader_py.estimation.beacon_detector` (pure, no ROS). The projection and the display homography are in [`../analysis/notebooks/perception.ipynb`](../analysis/notebooks/perception.ipynb).
 
-- Layout and triangles: `SIM_LED_LAYOUT_BODY` and `SIM_LED_TRIANGLES` from `evader_py.estimation.defaults`, the 4-LED shared-edge layout (a right triangle and an equilateral triangle on a 0.20 m shared edge).
+- Layout: 4-LED shared-edge layout (a right triangle and an equilateral triangle on a 0.20 m shared edge) from `/ugv/description` (`evader_py/assets/models/`).
 - `min_matched` is 4: all four LEDs must match. Match gate 3 px, pose RMS limit 1 px. All bring-up values, not tuned on sim or field frames.
 - Pose covariance is not estimated (`-1`).
 

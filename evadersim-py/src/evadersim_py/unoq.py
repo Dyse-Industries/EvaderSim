@@ -119,7 +119,7 @@ def start(
         check=True,
     )
     env_line = shlex.quote(f"SIM_HOST={resolved}")
-    env_prefix = f"EVADER_ROS_DEBUG={'true' if debug else 'false'}"
+    env_prefix = f"EVADER_DEBUG={'true' if debug else 'false'}"
     remote = (
         f"{_remote_compose(remote_dir, 'up -d --no-build --force-recreate', env_prefix=env_prefix)}"
     )

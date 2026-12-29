@@ -18,6 +18,7 @@ RUN apt-get update \
 # Editable installs. /src and /ws/src hold the image's copy; compose mounts the host trees there.
 COPY evader-py /src/evader-py
 COPY evadersim-py /src/evadersim-py
+COPY ros/src/evader_description /ws/src/evader_description
 COPY ros/src/evader_guidance /ws/src/evader_guidance
 COPY ros/src/evader_estimation /ws/src/evader_estimation
 COPY ros/src/evader_perception /ws/src/evader_perception
@@ -27,6 +28,7 @@ RUN chmod -R a+rX /src /ws/src \
        && pip install --no-cache-dir \
         -e /src/evader-py \
         -e /src/evadersim-py \
+        -e /ws/src/evader_description \
         -e /ws/src/evader_guidance \
         -e /ws/src/evader_estimation \
         -e /ws/src/evader_perception \

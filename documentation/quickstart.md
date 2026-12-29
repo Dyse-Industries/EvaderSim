@@ -1,10 +1,6 @@
 # Quickstart (Mac-OS)
 
-Everything runs in Docker. You need Docker Desktop. Run the commands from the `sim/` directory:
-
-```bash
-cd sim
-```
+Everything runs in Docker. You need Docker Desktop. Run `evadersim` from the repository root (or any subdirectory):
 
 ## 1. Build the containers
 
@@ -22,13 +18,13 @@ A node or `evader-py` edit needs no rebuild: the next start of that process impo
 evadersim sim && evadersim log
 ```
 
-This starts Gazebo, both autopilots, the companion and the browser controller in the background. `evadersim log` follows container output; each service also writes a log under `results/runs/<id>/`.
+This starts Gazebo, both autopilots, the companion and the browser controller in the background. `evadersim log` follows container output; each service also writes a log under `sim/runs/<id>/`.
 
 Wait until `serial0-hold` logs that the quad is connected, about a minute after start-up on the Mac. The companion does not take off on its own. **Follow rover**, **Hover**, and **Cancel and land** are buttons on the page, and they do not require **Take control**.
 
 ## 3. Attach to the companion
 
-In a second terminal, from `sim/`:
+In a second terminal:
 
 ```bash
 evadersim attach
@@ -85,10 +81,10 @@ See [`../ros/src/evader_companion/foxglove/README.md`](../ros/src/evader_compani
 evadersim stop
 ```
 
-Logs from the session stay in `sim/results/runs/<id>/`. The companion writes the bag as a child of that directory, and the harness writes `truth_<id>.jsonl` beside it. Model notebooks are in [`../analysis/README.md`](../analysis/README.md). Bags without the sim are the `evader` command in [`../evader-py/README.md`](../evader-py/README.md#the-evader-command).
+Logs from the session stay in `sim/runs/<id>/`. The companion writes the bag as a child of that directory, and the harness writes `truth_<id>.jsonl` beside it. Model notebooks are in [`../analysis/README.md`](../analysis/README.md). Bags without the sim are the `evader` command in [`../evader-py/README.md`](../evader-py/README.md#the-evader-command).
 
 ## Automated tests
 
 Unit tests run from the repository root: `source .venv/bin/activate`, then `pytest`.
 
-`evadersim validate smoke`, `evadersim validate launch`, `evadersim validate latch`, and `evadersim validate track` each start a fresh stack, run one procedure, and tear it down. `evadersim validate all` runs those four in that order. See [`../sim/README.md`](../sim/README.md) for flags and runner details.
+`evadersim validate smoke`, `evadersim validate launch`, `evadersim validate latch`, and `evadersim validate track` each start a fresh stack, run one procedure, and tear it down. `evadersim validate all` runs those four in that order. See [`../evadersim-py/README.md`](../evadersim-py/README.md) for flags and runner details.

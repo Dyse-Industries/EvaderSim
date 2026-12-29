@@ -28,18 +28,18 @@ def test_install_completion(
     assert "evadersim completion runs" in installed.read_text()
 
 
-def test_completion_runs_uses_sim_dir_and_orders_newest_first(
+def test_completion_runs_uses_results_dir_and_orders_newest_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """List run IDs from EVADERSIM_SIM_DIR ordered newest-first by metadata mtime."""
-    runs = tmp_path / "results" / "runs"
+    """List run IDs from EVADERSIM_RESULTS_DIR ordered newest-first by metadata mtime."""
+    results_dir = tmp_path / "results"
+    runs = results_dir / "runs"
     for run_id, mtime in (("old", 100), ("new", 200)):
         metadata = runs / run_id / run_id / "metadata.yaml"
         metadata.parent.mkdir(parents=True)
         metadata.touch()
         os.utime(metadata, (mtime, mtime))
-    (tmp_path / "compose.yaml").touch()
-    monkeypatch.setenv("EVADERSIM_SIM_DIR", str(tmp_path))
+    monkeypatch.setenv("EVADERSIM_RESULTS_DIR", str(results_dir))
 
     cli.main(["completion", "runs"])
 

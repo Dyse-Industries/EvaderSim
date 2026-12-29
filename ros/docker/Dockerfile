@@ -93,7 +93,7 @@ RUN chmod -R a+rX /ws/src \
 # The image is not built unless the test suite passes. /test has the repository's
 # layout (pytest.ini, conftest.py, and links to this image's evader-py, evadersim-py and
 # ros/src), so bare pytest collects what it collects in any ROS container. Discovery
-# stays on localhost. test_compose_service_invariants reads sim/compose.yaml, which is
+# stays on localhost. test_compose_service_invariants reads evadersim-py/docker/compose.yaml, which is
 # not in the image; the host run covers it.
 COPY pytest.ini conftest.py /test/
 RUN mkdir -p /test/ros \
@@ -174,7 +174,7 @@ ENV RMW_IMPLEMENTATION=rmw_fastrtps_cpp \
 COPY evader-py /src/evader-py
 RUN chmod -R a+rX /src \
  && pip install --no-cache-dir --ignore-installed \
-       -e /src/evader-py 'xacro==2.1.2' pymavlink
+       -e /src/evader-py pymavlink
 
 COPY ros/src /ws/src
 RUN chmod -R a+rX /ws/src \

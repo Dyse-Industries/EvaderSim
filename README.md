@@ -13,7 +13,7 @@ A quadcopter (ArduCopter) flies above a 1/8 scale RC rover (ArduRover) and track
 | :--- | :--- |
 | [`documentation/quickstart.md`](documentation/quickstart.md) | Build containers, run the sim, drive the rover, open Foxglove, and run smoke/track tests |
 | [`documentation/roadmap.md`](documentation/roadmap.md) | High-level project roadmap: ConOps scenario gymnasium, operator training UI, fitting, and autonomy |
-| [`sim/README.md`](sim/README.md) | The stack that runs, and who owns the orchestrator, runner, and goal servers |
+| [`evadersim-py/README.md`](evadersim-py/README.md) | The simulation stack, Docker Compose orchestration, runner contract, and goal-server ownership |
 | [`ros/ARCHITECTURE.md`](ros/ARCHITECTURE.md) | Companion nodes, interfaces, and open items |
 | [`analysis/README.md`](analysis/README.md) | Notebooks that step each model |
 | [`documentation/README.md`](documentation/README.md) | Quickstart, roadmap, compose, and conops |
@@ -23,7 +23,8 @@ A quadcopter (ArduCopter) flies above a 1/8 scale RC rover (ArduRover) and track
 
 | Path | Contents |
 | :--- | :--- |
-| `sim/` | Simulation stack: Docker/Compose, services, ports, assets, and `evadersim-py` test harness. See [`sim/README.md`](sim/README.md). |
+| `evadersim-py/` | Simulation harness & Docker/Compose orchestration (`evadersim` CLI, `evader:gazebo` Dockerfile, SITL runner, worlds/params). See [`evadersim-py/README.md`](evadersim-py/README.md). |
+| `sim/` | Runtime output only, git-ignored: `sim/runs/` and `sim/replays/`. No source lives here. |
 | `ros/` | Companion ROS 2 workspace: beacon detector, rover estimator, quad controller, goal server, and operator console. See [`ros/README.md`](ros/README.md) and [`ros/ARCHITECTURE.md`](ros/ARCHITECTURE.md). |
 | `evader-py/` | Pure-Python algorithms the ROS nodes import, plus host replay and verification CLI. See [`evader-py/README.md`](evader-py/README.md). |
 | `analysis/` | Interactive GNC/algorithm notebooks. See [`analysis/README.md`](analysis/README.md). |
@@ -39,7 +40,7 @@ The quad's downward IR camera sees a 4-LED infrared beacon on the rover's roof, 
 
 ## Development approach
 
-Model derivations are the notebooks under [`analysis/notebooks/`](analysis/README.md). How the companion and the sim are wired is in [`ros/ARCHITECTURE.md`](ros/ARCHITECTURE.md) and [`sim/README.md`](sim/README.md). Simulation verifies a design against its requirements before field testing; it does not by itself demonstrate the system. Hardware testing follows the architecture roadmap: bench, fixed mast, hovering drone, then follow-me.
+Model derivations are the notebooks under [`analysis/notebooks/`](analysis/README.md). How the companion and the sim are wired is in [`ros/ARCHITECTURE.md`](ros/ARCHITECTURE.md) and [`evadersim-py/README.md`](evadersim-py/README.md). Simulation verifies a design against its requirements before field testing; it does not by itself demonstrate the system. Hardware testing follows the architecture roadmap: bench, fixed mast, hovering drone, then follow-me.
 
 ## Safety
 

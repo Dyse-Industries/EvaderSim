@@ -15,6 +15,7 @@ from evadersim_py.drive_check import (
     scenario_drive_faults,
     schedule_basis,
 )
+from evadersim_py.paths import SimPaths
 from evadersim_py.scenario_orchestrator import run_sweep, run_test
 
 POSE = {"n": 3.0, "e": 0.0, "yaw_deg": 0.0}
@@ -24,7 +25,7 @@ def _fault(shape: str, size: str, speed: str, seed: int, yaw: float) -> str | No
     pose = {"n": 3.0, "e": 0.0, "yaw_deg": yaw}
     goals = GoalBuilder.guidance(shape, size, speed, pose=pose, seed=seed)
     content = next(goal["content"] for goal in goals if goal["name"] == "drive_path")
-    return drive_fault(pose, content, rover_playback_params("evadersim_rover"))
+    return drive_fault(pose, content, rover_playback_params("rover"))
 
 
 def _track(shape: str, size: str, speed: str, seed: int = 0, yaw: float = 0.0) -> Scenario:
@@ -33,7 +34,7 @@ def _track(shape: str, size: str, speed: str, seed: int = 0, yaw: float = 0.0) -
         name="track",
         world="air_ground",
         pose=pose,
-        rover="evadersim_rover",
+        rover="rover",
         goals=GoalBuilder.guidance(shape, size, speed, pose=pose, seed=seed),
     )
 
@@ -77,16 +78,14 @@ def test_asterisk_return_is_playable() -> None:
 
 def test_latch_leg_is_playable() -> None:
     """The latch drive is a straight leg. Its rejection in the mission is the latch, not the path."""
-    scenario = Scenario(
-        name="latch", pose=POSE, goals=GoalBuilder.latch(POSE), rover="evadersim_rover"
-    )
+    scenario = Scenario(name="latch", pose=POSE, goals=GoalBuilder.latch(POSE), rover="rover")
     assert scenario_drive_faults(scenario) == []
 
 
 def test_schedule_limits_follow_the_rover_urdf() -> None:
     """Each rover schedules with the speed and steer its URDF actuator mapping gives."""
-    nominal = schedule_basis("evadersim_rover")
-    heavy = schedule_basis("evadersim_rover_heavy")
+    nominal = schedule_basis("rover")
+    heavy = schedule_basis("rover_heavy")
     # 0.5 * 148 rad/s * 0.0575 m and 0.5 * 1.04 rad (under the 0.6 rad joint limit).
     assert nominal == pytest.approx(
         {"schedule_top_speed_mps": 4.255, "schedule_max_steer_rad": 0.52}
@@ -105,19 +104,20 @@ def test_bad_speed_skips_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(orch.subprocess, "run", boom)
     monkeypatch.setattr(orch.subprocess, "Popen", boom)
-    for key in ("CASE", "STAMP", "TEST", "RUN", "EVADER_ORCHESTRATOR_RUN_ID", "ROVER_MODEL"):
+    for key in ("EVADER_RUN_ID", "EVADER_ROVER_MODEL"):
         monkeypatch.delenv(key, raising=False)
     scenario = Scenario(
         name="track",
         world="air_ground",
         pose=POSE,
-        rover="evadersim_rover",
+        rover="rover",
         goals=(
             {"name": "drive_path", "timestamp": 0.0, "content": {"trajectory": [[7.0, 0.0, 0.0]]}},
         ),
     )
-    assert run_test(tmp_path, scenario) == 3
-    runs = list((tmp_path / "results" / "runs").glob("*/run.json"))
+    results_dir = tmp_path / "results"
+    assert run_test(SimPaths(tmp_path / "compose", results_dir, tmp_path), scenario) == 3
+    runs = list((results_dir / "runs").glob("*/run.json"))
     assert len(runs) == 1
     run = json.loads(runs[0].read_text(encoding="utf-8"))
     assert run["stopped_at"] == "drive_admissibility"
@@ -127,12 +127,12 @@ def test_bad_speed_skips_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert check["schedule_top_speed_mps"] == pytest.approx(4.255)
 
 
-def test_dry_run_keeps_a_triangle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_dry_run_keeps_a_triangle(tmp_path: Path) -> None:
     """A playable drive is recorded as a dry-run and the sweep exits 0."""
-    for key in ("CASE", "STAMP"):
-        monkeypatch.delenv(key, raising=False)
     scenario = _track("triangle", "small", "nominal")
-    assert run_sweep(tmp_path, [scenario], dry_run=True) == 0
-    status = (tmp_path / "results" / "sweep.status").read_text(encoding="utf-8")
+    results_dir = tmp_path / "results"
+    paths = SimPaths(tmp_path / "compose", results_dir, tmp_path)
+    assert run_sweep(paths, [scenario], dry_run=True) == 0
+    status = (results_dir / "sweep.status").read_text(encoding="utf-8")
     assert f"1/1 dry-run {scenario.case_name()}" in status
     assert status.rstrip().endswith("1/1 done")

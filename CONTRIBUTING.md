@@ -13,7 +13,7 @@ flowchart LR
   sim -->|runs| ros
 ```
 
-The editor image is `evader:ros` plus git, pymavlink, and Ruff. The ROS image supplies the Gazebo Python bindings. Cursor's language server runs in that container. The repository is bind-mounted at `/workspace`. [`sim/compose.yaml`](sim/compose.yaml) and [`ros/compose.yaml`](ros/compose.yaml) use `evader:ros`. `evadersim sim` does not start the editor container.
+The editor image is `evader:ros` plus git, pymavlink, and Ruff. The ROS image supplies the Gazebo Python bindings. Cursor's language server runs in that container. The repository is bind-mounted at `/workspace`. [`evadersim-py/docker/compose.yaml`](evadersim-py/docker/compose.yaml) and [`ros/compose.yaml`](ros/compose.yaml) use `evader:ros`. `evadersim sim` does not start the editor container.
 
 The host `.venv` is for host tools and pytest. Pip installs the packages editable and reads dependencies from each package:
 
@@ -22,6 +22,7 @@ python3 -m venv .venv
 .venv/bin/pip install \
   -e "./evader-py[companion,property]" \
   -e "./evadersim-py[test]" \
+  -e ./ros/src/evader_description \
   -e ./ros/src/evader_guidance \
   -e ./ros/src/evader_estimation \
   -e ./ros/src/evader_perception \
@@ -42,7 +43,7 @@ The container interpreter is `/usr/bin/python3`; the editable packages are insta
 
 ## Open it
 
-Build the ROS image first, from `sim/`:
+Build the ROS image first:
 
 ```bash
 evadersim build companion
@@ -77,7 +78,7 @@ Ruff formats Python. The formatting matches Black: 100 columns, 4-space indent, 
 
 Save formats the open Python or C/C++ file. The dev container installs the Ruff and clang-format extensions; reopen the container after this file changes so those extensions install. A commit runs `ruff check --fix` and `ruff format` against the staged Python files (pre-commit). On save, the editor uses the root `ruff.toml`. `clang-format` has to be on `PATH` before a C++ file is formatted (`brew install clang-format`). There are no C++ sources yet.
 
-A package that owns its own formatter is listed in `ruff.toml` `extend-exclude` so the root run leaves it alone. Generated trees (`ros/build`, `sim/results`, …) are excluded the same way.
+A package that owns its own formatter is listed in `ruff.toml` `extend-exclude` so the root run leaves it alone. Generated trees (`ros/build`, `sim`, …) are excluded the same way.
 
 The check also requires all of the following. The formatter rewrites layout and imports. It does not add the missing annotations or docstrings, convert existing `os.path` calls, remove a `print`, or split a complex function.
 

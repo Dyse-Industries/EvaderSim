@@ -44,6 +44,6 @@ jobs:
         with:
           name: evadersim-${{ github.run_id }}
           path: |
-            sim/results/runs/**/run.json
-            sim/results/runs/**/*.log
+            sim/runs/**/run.json
+            sim/runs/**/*.log
           retention-days: 14

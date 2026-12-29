@@ -39,6 +39,7 @@ jobs:
           .venv/bin/pip install \
             -e "./evader-py[companion,property]" \
             -e "./evadersim-py[test]" \
+            -e ./ros/src/evader_description \
             -e ./ros/src/evader_guidance \
             -e ./ros/src/evader_estimation \
             -e ./ros/src/evader_perception \
@@ -50,6 +51,7 @@ jobs:
           .venv/bin/python -m pytest \
             evader-py/tests \
             evadersim-py/tests \
+            ros/src/evader_description/tests \
             ros/src/evader_guidance/tests \
             ros/src/evader_estimation/evader_estimation/tests \
             ros/src/evader_operator/evader_operator/tests \

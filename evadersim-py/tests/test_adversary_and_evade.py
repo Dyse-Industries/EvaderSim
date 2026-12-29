@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import json
 import math
+import os
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +21,7 @@ from evadersim_py.gz.adversaries import (
     pure_pursuit_lead_step,
 )
 from evadersim_py.gz.startup import adversary_sdf
+from evadersim_py.paths import SimPaths
 from evadersim_py.scenario_orchestrator import (
     build_run_header,
     build_sweep_scenarios,
@@ -118,19 +120,18 @@ def test_evasion_pass_and_negative_controls(tmp_path: Path) -> None:
     ]
 
 
-def test_cli_post_eval_truth_loader_and_companion_boundary(tmp_path: Path) -> None:
+def test_cli_post_eval_truth_loader_and_companion_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """CLI evade/evaluate, load_truth adversary series, and companion package boundary all hold."""
-    sim_dir = tmp_path / "sim"
-    (sim_dir / "assets" / "worlds").mkdir(parents=True)
-    (sim_dir / "compose.yaml").write_text("services: {}\n", encoding="utf-8")
-    (sim_dir / "assets" / "worlds" / "air_ground.sdf").write_text(
-        '<sdf><world name="air_ground"/></sdf>', encoding="utf-8"
-    )
+    monkeypatch.setattr(os, "environ", os.environ.copy())
+    results_dir = tmp_path / "results"
+    compose_dir = tmp_path / "compose"
     parser = cli.build_parser()
     assert cli._VALIDATE_PROCEDURES == ("smoke", "launch", "latch", "track")
-    evade_sc = cli._scenario_from_args(sim_dir, parser.parse_args(["validate", "evade"]), "evade")
+    evade_sc = cli._scenario_from_args(parser.parse_args(["validate", "evade"]), "evade")
     assert evade_sc.name == "evade" and len(evade_sc.adversaries) == 2
-    hdr = build_run_header(sim_dir, evade_sc, prepare_scenario(sim_dir, evade_sc))
+    hdr = build_run_header(results_dir, evade_sc, prepare_scenario(results_dir, evade_sc))
     assert hdr["goals"] == ["follow", "drive_path"]
     assert hdr["adversaries"] == [
         {"name": "adversary_0", "north": -5.0, "east": -4.0, "heading": 0.0},
@@ -154,7 +155,7 @@ def test_cli_post_eval_truth_loader_and_companion_boundary(tmp_path: Path) -> No
     )
     assert sweep[0].name == "evade" and sweep[0].case_name().endswith("-adv2")
 
-    run_dir = sim_dir / "results" / "runs" / "evade_case"
+    run_dir = results_dir / "runs" / "evade_case"
     run_dir.mkdir(parents=True)
     sc = Scenario(
         name="evade",
@@ -189,12 +190,11 @@ def test_cli_post_eval_truth_loader_and_companion_boundary(tmp_path: Path) -> No
     np.testing.assert_allclose(load_truth(tru)["adversary_0_pos"][0], [0.0, 2.7, 0.0])
 
     scored = evaluate_run(run_dir)
-    assert scored["capture_fail"] and procedure_status(sim_dir, "evade_case") == 3
-    (sim_dir / "results" / ".last_run").write_text(
-        "EVADER_ORCHESTRATOR_RUN_ID=evade_case\n", encoding="utf-8"
-    )
+    assert scored["capture_fail"] and procedure_status(results_dir, "evade_case") == 3
+    (results_dir / ".last_run").write_text("EVADER_RUN_ID=evade_case\n", encoding="utf-8")
+    paths = SimPaths(compose_dir=compose_dir, results_dir=results_dir, repo_root=tmp_path)
     with pytest.raises(SystemExit) as exc:
-        cli._cmd_evaluate(sim_dir, parser.parse_args(["evaluate"]))
+        cli._cmd_evaluate(paths, parser.parse_args(["evaluate"]))
     assert exc.value.code == 3
 
     repo_root = Path(__file__).resolve().parents[2]

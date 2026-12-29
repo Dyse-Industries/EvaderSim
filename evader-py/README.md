@@ -12,7 +12,7 @@ Nodes import `estimation` and `guidance`. Everything under `host` stays off the 
 
 | Module | Called by | Does | Notebook |
 | :--- | :--- | :--- | :--- |
-| `estimation.defaults` | `bore_debug_view`, replay | Sim cameras and beacon layouts. Nothing measured | |
+| `estimation.description` | `evader_description`, `companion.launch.py`, `bore_debug_view`, replay | URDF geometry/sensor parser and vehicle JSON model loader (`assets/{models,urdf,params}`) | |
 | `estimation.rover_ekf` | `ugv_estimator` | EKF over `vehicles.rover` with 6DoF beacon pose updates | [`08_estimator.ipynb`](../analysis/notebooks/08_estimator.ipynb) |
 | `estimation.rc_mapping` | `ugv_estimator` | Manual command from RC channels (ArduRover Manual) | |
 | `estimation.beacon_detector` | `beacon_detector` | LED blobs → P3P pose in the optical frame | [`perception.ipynb`](../analysis/notebooks/perception.ipynb) |

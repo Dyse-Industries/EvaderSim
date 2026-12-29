@@ -36,7 +36,7 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 from evader_interfaces.msg import BeaconObservation, RoverReprojection, TrackStatus
 from evader_py.estimation.beacon_detector import quat_to_matrix
-from evader_py.estimation.defaults import BoreCamera
+from evader_py.estimation.description import bore_camera
 from evader_py.estimation.reprojection import FrameReprojection, draw_bore_semantic
 from evader_py.perception.model import BeaconParams, CameraModel, CameraParams
 from evader_ros.models import ModelRecord
@@ -145,7 +145,7 @@ class BoreDebugView(Node):
     def on_info(self, msg: CameraInfo) -> None:
         """Intrinsics, distortion and image size for the reproduction."""
         k = msg.k
-        self.geometry = BoreCamera(
+        self.geometry = bore_camera(
             width=int(msg.width),
             height=int(msg.height),
             f_px=float(k[0]),

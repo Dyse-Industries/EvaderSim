@@ -112,7 +112,8 @@ def test_runner_is_pure_execution_and_post_evaluator_scores(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
     """``_drive`` executes without reading truth; ``evaluate_run`` scores truth post-hoc."""
-    run_dir = tmp_path / "results" / "runs" / "case"
+    results_dir = tmp_path / "results"
+    run_dir = results_dir / "runs" / "case"
     run_dir.mkdir(parents=True)
     tru = _write_truth(
         run_dir / "truth.jsonl", [(10.0, (0.0, 0.0), (0.0, 0.0)), (11.0, (3.0, 0.0), (3.0, 3.2))]
@@ -161,7 +162,7 @@ def test_runner_is_pure_execution_and_post_evaluator_scores(
 
     scored = evaluate_run(run_dir)
     assert scored["quad_dist_fail"] and scored["status_code"] == 3
-    assert procedure_status(tmp_path, "case") == 3
+    assert procedure_status(results_dir, "case") == 3
 
     custom_cfg = tmp_path / "criteria.json"
     custom_cfg.write_text(

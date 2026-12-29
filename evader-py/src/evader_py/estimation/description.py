@@ -1,41 +1,44 @@
-"""Read vehicle geometry, inertial properties, and sensors from checked-in URDFs."""
+"""Read vehicle geometry, inertial properties, sensors, and model parameters from checked-in URDFs."""
 
 from __future__ import annotations
 
-import os
+import functools
+import json
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
 from evader_py.geom.pinhole_frames import CameraGeometry, make_camera
 
-DESCRIPTION_ROOT = Path(__file__).resolve().parents[4] / "ros" / "src" / "evader_description"
+ASSETS_ROOT = Path(__file__).resolve().parents[1] / "assets"
+MODELS_DIR = ASSETS_ROOT / "models"
+URDF_DIR = ASSETS_ROOT / "urdf"
+PARAMS_DIR = ASSETS_ROOT / "params"
+
+DEFAULT_ROVER_MODEL = "rover"
+HEAVY_ROVER_MODEL = "rover_heavy"
+DEFAULT_QUAD_MODEL = "quad"
 
 BEACON_LINK = "base_link"
 GROUND_LINK = "base_footprint"
 LED_LINK = re.compile(r"led_(\d+)")
 
 
-def _description_roots() -> list[Path]:
-    roots = [DESCRIPTION_ROOT]
-    for prefix in os.environ.get("AMENT_PREFIX_PATH", "").split(os.pathsep):
-        if prefix:
-            roots.append(Path(prefix) / "share" / "evader_description")
-    roots.append(Path("/opt/evader/share/evader_description"))
-    return roots
-
-
 def model_urdf_text(model: str) -> str:
     """Return the checked-in ``model.urdf`` text for ``model``."""
-    rel = Path("models") / model / "model.urdf"
-    for root in _description_roots():
-        path = root / rel
-        if path.is_file():
-            return path.read_text()
-    raise FileNotFoundError(DESCRIPTION_ROOT / rel)
+    return (MODELS_DIR / model / "model.urdf").read_text(encoding="utf-8")
+
+
+def model_param_path(robot: str, name: str = "rover") -> Path:
+    """Return ``params/<name>.json`` (or per-robot rover file for ``name='rover'``)."""
+    stem = robot if name == "rover" else name
+    return PARAMS_DIR / f"{stem}.json"
 
 
 def _fixed_offset(joint: ET.Element) -> np.ndarray:
@@ -213,6 +216,39 @@ def led_disk_radius(text: str) -> float:
     return r0
 
 
+def load_vehicle_models(
+    robot: str, models: Iterable[str] | None = None
+) -> tuple[str, tuple[str, ...], dict[str, str]]:
+    """Load ``robot``'s URDF and serialized JSON models with URDF geometry applied."""
+    urdf = model_urdf_text(robot)
+    names = (
+        tuple(models)
+        if models is not None
+        else tuple(
+            sorted(
+                {
+                    "rover" if p.stem.startswith("rover_") else p.stem
+                    for p in PARAMS_DIR.glob("*.json")
+                }
+            )
+        )
+    )
+    values: dict[str, str] = {}
+    for name in names:
+        asset = model_param_path(robot, name)
+        if asset.is_file():
+            params = json.loads(asset.read_text(encoding="utf-8"))
+            if name == "rover":
+                params["beacon_height_m"] = rover_geometry_from_urdf(urdf)[1]
+            elif name == "beacon":
+                params["leds_beacon_m"] = rover_geometry_from_urdf(urdf)[0].tolist()
+                params["led_radius_m"] = led_disk_radius(urdf)
+            values[name] = json.dumps(params)
+        elif name == "rover":
+            raise FileNotFoundError(f"no rover model for robot {robot!r}: {asset}")
+    return urdf, names, values
+
+
 def _resolve_optical_link(
     sensor: ET.Element, camera_link: str, by_child: dict[str, ET.Element]
 ) -> str:
@@ -298,5 +334,15 @@ def camera_from_urdf(text: str, sensor_name: str, name: str) -> CameraGeometry:
             raise ValueError(f"joint for {link!r} missing parent")
         link = parent.attrib["link"]
 
-    source = f"ros/src/evader_description/models/{model_name}/model.urdf {sensor_name}"
+    source = f"evader-py/src/evader_py/assets/models/{model_name}/model.urdf {sensor_name}"
     return make_camera(name, width, height, hfov, pos, rot, source)
+
+
+@functools.cache
+def _default_bore() -> CameraGeometry:
+    return camera_from_urdf(model_urdf_text(DEFAULT_QUAD_MODEL), "downcam", "bore")
+
+
+def bore_camera(**overrides: Any) -> CameraGeometry:
+    """Return ``quad``'s ``downcam`` ``CameraGeometry`` with optional overrides."""
+    return replace(_default_bore(), **overrides)

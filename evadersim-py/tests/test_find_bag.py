@@ -8,8 +8,8 @@ import pytest
 from evadersim_py import cli
 
 
-def _bag(sim_dir: Path, run: str, mtime: int) -> Path:
-    bag = sim_dir / "results" / "runs" / run / run
+def _bag(results_dir: Path, run: str, mtime: int) -> Path:
+    bag = results_dir / "runs" / run / run
     bag.mkdir(parents=True)
     (bag / "metadata.yaml").touch()
     os.utime(bag / "metadata.yaml", (mtime, mtime))
@@ -21,12 +21,12 @@ def test_find_bag(
 ) -> None:
     """Newest by default, unique prefix, path from the caller's directory; else an error."""
     new, old = _bag(tmp_path, "ab12", 200), _bag(tmp_path, "ab34", 100)
-    (tmp_path / "results" / "runs" / "ff00").mkdir()  # still recording: no metadata.yaml
+    (tmp_path / "runs" / "ff00").mkdir()  # still recording: no metadata.yaml
     assert cli._find_bag(tmp_path, cli.build_parser().parse_args(["play"]).bag) == new
     assert cli._find_bag(tmp_path, "ab3") == old
     monkeypatch.chdir(old.parent.parent)
     for raw in ("ab34", "ab34/ab34", "ab34/ab34/metadata.yaml"):
-        assert cli._find_bag(tmp_path, cli._bag_arg(raw)) == old
+        assert cli._find_bag(tmp_path, cli._path_arg(raw)) == old
     monkeypatch.chdir(tmp_path)
     for raw in ("ab", "ff", "zz", "/no/such/bag"):
         with pytest.raises(SystemExit):

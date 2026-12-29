@@ -22,7 +22,7 @@ def _write_run(tmp_path: Path, models: dict) -> Path:
         name="test_run",
         recorded_at=datetime.now(UTC),
         time_source="sim",
-        tags=Scenario(name="test", rover="evadersim_rover"),
+        tags=Scenario(name="test", rover="rover"),
         models=models,
     )
     return store.write(

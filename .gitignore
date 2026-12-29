@@ -13,7 +13,6 @@
 
 # Generated runs and session scratch
 log/
-/sim/results/
 /target/
 evader-py/notebooks/data/
 analysis/notebooks/*.pdf

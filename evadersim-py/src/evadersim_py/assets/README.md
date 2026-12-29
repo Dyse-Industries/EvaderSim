@@ -20,7 +20,7 @@ Static simulation content (not Python): Gazebo worlds, Gazebo models (`model://â
 | `mud_box` | Flat mud patch (Fuel texture, PBR) |
 | `Oak tree`, `Pine Tree` | Fuel OpenRobotics trees for `offroad_drive` landmarks |
 
-The rovers (`evadersim_rover`, `evadersim_rover_heavy`) are URDFs in `ros/src/evader_description/models/`, because the companion publishes the same file on `/ugv/robot_description`. The Gazebo image copies that folder to `/opt/evader/share/evader_description/models`, and the spawner creates the rover from `<rover_model>/model.urdf` there (Gazebo converts URDF on load).
+Vehicle files are shared with the companion, so they live in `evader-py/src/evader_py/assets/` (`models/`, `urdf/`, `params/`); this directory holds sim-only files. One name selects a vehicle everywhere: `rover`, `rover_heavy`, or `quad` is the `models/` directory, the `urdf/<name>.urdf.xacro` source, and, for the rovers, `params/<name>.json`. The Gazebo image copies `models/` to `/opt/evader/models`, and the spawner creates the vehicles from `<model>/model.urdf` there (Gazebo converts URDF on load).
 
 ## Parameters (`params/`)
 

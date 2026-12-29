@@ -45,7 +45,7 @@ def build_docker_args(repo_root: Path, target: str, *, no_cache: bool = False) -
         "docker",
         "build",
         "-f",
-        str(repo_root / "sim" / "docker" / "Dockerfile"),
+        str(repo_root / "evadersim-py" / "docker" / "Dockerfile"),
         "--target",
         "sitl",
         "--build-arg",

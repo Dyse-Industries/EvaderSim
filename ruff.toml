@@ -11,7 +11,7 @@ extend-exclude = [
     "ros/build",
     "ros/install",
     "ros/log",
-    "sim/results",
+    "sim",
     "target",
     "*.ipynb",
     "evader-py/docker/jupyter_lab_config.py",

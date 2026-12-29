@@ -14,7 +14,7 @@
       <excludeFolder url="file://$MODULE_DIR$/ros/src/evader_guidance/evader_guidance.egg-info" />
       <excludeFolder url="file://$MODULE_DIR$/ros/src/evader_operator/evader_operator.egg-info" />
       <excludeFolder url="file://$MODULE_DIR$/ros/src/evader_perception/evader_perception.egg-info" />
-      <excludeFolder url="file://$MODULE_DIR$/sim/results" />
+      <excludeFolder url="file://$MODULE_DIR$/sim" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
       <excludeFolder url="file://$MODULE_DIR$/ros/src/evader_interfaces/evader_interfaces.egg-info" />
     </content>

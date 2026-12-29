@@ -11,7 +11,7 @@ Each package under `src/` has its own short guide:
 | `src/evader_interfaces/` | Messages `BeaconObservation`, `TrackStatus`, `FlightPhase`, `ModelParam`, `RoverReprojection`, `RoverDriveCommand`; actions `HoverAt`, `FollowRover`, `DriveTrajectory`. `ModelParam` is published on `/companion/run_stats` |
 | `src/evader_ros/` | Shared ROS edge: QoS, MAVROS clients, diagnostics, lifecycle management, message builders. See [`src/evader_ros/README.md`](src/evader_ros/README.md) |
 | `src/evader_companion/` | `launch/companion.launch.py`, `launch/play.launch.py`, `foxglove/evadersim.json`, `config/companion.yaml`, `config/mavros/`, `config/mavlink-router/`, `config/gz_bridge/` |
-| `src/evader_description/` | Rover and quad URDFs. See [`src/evader_description/README.md`](src/evader_description/README.md) |
+| `src/evader_description/` | Description node and parameter client serving URDFs and JSON models from `evader-py`. See [`src/evader_description/README.md`](src/evader_description/README.md) |
 | `src/evader_perception/` | `beacon_detector` and `bore_debug_view`. The solver is `evader_py.estimation.beacon_detector` |
 | `src/evader_estimation/` | `ugv_estimator`: the rover filter on `/ugv/odom`, and `/ugv/track_status` |
 | `src/evader_guidance/` | `uav_goal_server` and `ugv_goal_server`: one goal at a time per vehicle; they publish the setpoints |
@@ -21,7 +21,7 @@ Each package under `src/` has its own short guide:
 
 ## Build
 
-Run from this `ros/` directory. The image context is the repository root. The tag is `evader:ros`. Built from here, the image user is root. `evadersim build companion` from `sim/` rebuilds the same tag as the host user ([why](../documentation/compose.md)).
+Run from this `ros/` directory. The image context is the repository root. The tag is `evader:ros`. Built from here, the image user is root. `evadersim build companion` rebuilds the same tag as the host user ([why](../documentation/compose.md)).
 
 ```bash
 docker compose build companion

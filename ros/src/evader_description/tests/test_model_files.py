@@ -1,4 +1,4 @@
-"""Each robot publishes the rover model from its own asset file."""
+"""Each robot publishes the rover model from its own asset file in evader_py."""
 
 from __future__ import annotations
 
@@ -6,7 +6,12 @@ import json
 from typing import Any
 
 import pytest
-from evader_description.node import SHARE, VehicleDescription
+
+pytest.importorskip("rclpy")
+
+from evader_description.node import VehicleDescription
+
+from evader_py.estimation.description import PARAMS_DIR
 
 
 class _Publisher:
@@ -37,7 +42,7 @@ class _Node:
 @pytest.mark.parametrize("models", [("rover", "beacon"), None])
 @pytest.mark.parametrize(
     ("robot", "asset"),
-    [("evadersim_rover", "rover.json"), ("evadersim_rover_heavy", "rover_heavy.json")],
+    [("rover", "rover.json"), ("rover_heavy", "rover_heavy.json")],
 )
 def test_robot_publishes_its_own_rover_file(
     robot: str, asset: str, models: tuple[str, ...] | None
@@ -48,7 +53,7 @@ def test_robot_publishes_its_own_rover_file(
     published = json.loads(node.publishers_by_topic["description/models"].sent[-1].data)
     assert set(published) == {"rover", "beacon"}
     rover = json.loads(published["rover"])
-    expected = json.loads((SHARE / "assets" / asset).read_text(encoding="utf-8"))
+    expected = json.loads((PARAMS_DIR / asset).read_text(encoding="utf-8"))
     rover.pop("beacon_height_m")
     expected.pop("beacon_height_m")
     assert rover == expected
@@ -57,5 +62,5 @@ def test_robot_publishes_its_own_rover_file(
 def test_quad_loads_without_a_rover_model() -> None:
     """The quad's description needs no rover file."""
     node = _Node()
-    VehicleDescription(node, "evadersim_quad", models=("camera",))  # type: ignore[arg-type]
+    VehicleDescription(node, "quad", models=("camera",))  # type: ignore[arg-type]
     assert node.params == {"camera": ""}

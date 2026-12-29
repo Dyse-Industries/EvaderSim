@@ -1,5 +1,5 @@
 // Zenoh ROS 2 DDS bridge allowlist for the remote companion (e.g. UNO Q) in companion_hitl mode.
-// Mirrors sim/zenoh_hitl.json5 so MAVROS internals, parameter services, and FPV video stay local.
+// Mirrors evadersim-py/docker/zenoh_hitl.json5 so MAVROS internals, parameter services, and FPV video stay local.
 {
   plugins: {
     ros2dds: {

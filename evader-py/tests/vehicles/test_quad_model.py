@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from evader_py.estimation.defaults import BoreCamera
+from evader_py.estimation.description import bore_camera
 from evader_py.vehicles import (
     QNU,
     QNX,
@@ -55,9 +55,9 @@ def test_quad_tilt_cap_and_velocity_tracking() -> None:
 
 
 def test_quad_camera_pose_mount() -> None:
-    """Verify the camera pose uses the BoreCamera mount and looks down when level."""
+    """Verify the camera pose uses the bore_camera mount and looks down when level."""
     quad = Quad()
-    bore = BoreCamera()
+    bore = bore_camera()
     x = np.zeros(QNX, dtype=float)
     x[QPX], x[QPY], x[QPZ] = 1.0, 2.0, 5.0
     R_wc, t_wc = quad.camera_pose(x)

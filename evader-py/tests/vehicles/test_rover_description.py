@@ -1,56 +1,57 @@
-"""The rover URDFs (evader_description) against the rover registry and their xacro source.
-
-At runtime the companion reads the LED layout and beacon height from the URDF, the same
-file Gazebo spawns and robot_state_publisher publishes. Offline tools read the registry.
-These tests keep the two equal, and keep each checked-in model.urdf equal to what its
-xacro source generates, so a change made in one place fails here.
-"""
+"""The vehicle URDFs (evader_py/assets) against their xacro sources and JSON model loader."""
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
-from pathlib import Path
 
 import numpy as np
 import pytest
 
-from evader_py.estimation.defaults import DEFAULT_ROVER_MODEL, HEAVY_ROVER_MODEL, rover_platform
-from evader_py.estimation.description import rover_geometry_from_urdf
-
-PACKAGE = Path(__file__).resolve().parents[2] / "ros" / "src" / "evader_description"
-MODELS = (DEFAULT_ROVER_MODEL, HEAVY_ROVER_MODEL)
-
-
-def _urdf(model: str) -> str:
-    path = PACKAGE / "models" / model / "model.urdf"
-    if not path.is_file():
-        pytest.skip(f"rover URDF not in this tree ({path})")
-    return path.read_text()
+from evader_py.estimation.description import (
+    ASSETS_ROOT,
+    DEFAULT_QUAD_MODEL,
+    DEFAULT_ROVER_MODEL,
+    HEAVY_ROVER_MODEL,
+    PARAMS_DIR,
+    load_vehicle_models,
+    model_urdf_text,
+    rover_geometry_from_urdf,
+)
 
 
-@pytest.mark.parametrize("model", MODELS)
-def test_registry_matches_urdf(model: str) -> None:
-    """The registry's LED layout (by LED index) and beacon height equal the URDF's."""
-    layout, height = rover_geometry_from_urdf(_urdf(model))
-    platform = rover_platform(model)
-    np.testing.assert_allclose(layout, platform.led_layout_body, atol=1e-9)
-    assert height == pytest.approx(platform.beacon_height_m, abs=1e-12)
-
-
-@pytest.mark.parametrize("model", MODELS)
+@pytest.mark.parametrize("model", (DEFAULT_ROVER_MODEL, HEAVY_ROVER_MODEL, DEFAULT_QUAD_MODEL))
 def test_model_urdf_is_the_xacro_output(model: str) -> None:
     """Each checked-in model.urdf is exactly what `xacro urdf/<model>.urdf.xacro` writes."""
-    text = _urdf(model)
+    text = model_urdf_text(model)
     xacro = shutil.which("xacro")
     if xacro is None:
         pytest.skip("xacro is not installed")
     out = subprocess.run(
-        [xacro, f"urdf/{model}.urdf.xacro"], cwd=PACKAGE, capture_output=True, text=True, check=True
+        [xacro, f"urdf/{model}.urdf.xacro"],
+        cwd=ASSETS_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
-    assert out == text, (
-        f"regenerate: cd {PACKAGE} && xacro urdf/{model}.urdf.xacro > models/{model}/model.urdf"
-    )
+    assert out == text
+
+
+@pytest.mark.parametrize(
+    ("robot", "asset"),
+    [(DEFAULT_ROVER_MODEL, "rover.json"), (HEAVY_ROVER_MODEL, "rover_heavy.json")],
+)
+def test_load_vehicle_models_merges_urdf_geometry(robot: str, asset: str) -> None:
+    """Loaded rover and beacon JSON reflect the parameter file with URDF geometry applied."""
+    urdf, _, values = load_vehicle_models(robot)
+    rover = json.loads(values["rover"])
+    expected = json.loads((PARAMS_DIR / asset).read_text(encoding="utf-8"))
+    layout, height = rover_geometry_from_urdf(urdf)
+    assert rover.pop("beacon_height_m") == pytest.approx(height, abs=1e-12)
+    expected.pop("beacon_height_m")
+    assert rover == expected
+    np.testing.assert_allclose(json.loads(values["beacon"])["leds_beacon_m"], layout, atol=1e-9)
 
 
 def _joint(child: str, xyz: str, *, parent: str = "base_link", kind: str = "fixed") -> str:

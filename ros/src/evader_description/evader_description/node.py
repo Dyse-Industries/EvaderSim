@@ -1,22 +1,20 @@
 """Vehicle description: a vehicle's URDF and model set as parameters and a latched topic.
 
-``VehicleDescription`` attaches to an existing node (e.g., a vehicle's goal server), builds
-``urdf/<robot>.urdf.xacro``, publishes the URDF latched on ``robot_description``, declares
-each model in its set as a string parameter (with URDF-derived fields applied via
-``FROM_URDF``), and publishes all ready models latched on ``description/models``. Parameter
-updates re-publish ``description/models``. When ``camera_info_topic`` is set, incoming
-``CameraInfo`` messages sync the ``camera`` model parameter and re-publish on change.
+``VehicleDescription`` attaches to an existing node (e.g., a vehicle's goal server), loads
+the vehicle's checked-in URDF and model parameters from ``evader_py.estimation.description``,
+publishes the URDF latched on ``robot_description``, declares each model in its set as a
+string parameter (with URDF-derived fields applied via ``FROM_URDF``), and publishes all
+ready models latched on ``description/models``. Parameter updates re-publish
+``description/models``. When ``camera_info_topic`` is set, incoming ``CameraInfo`` messages
+sync the ``camera`` model parameter and re-publish on change.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable
-from pathlib import Path
+from collections.abc import Iterable
 
 import rclpy
-import xacro
-from ament_index_python.packages import get_package_share_directory
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -24,40 +22,9 @@ from rclpy.parameter import Parameter
 from sensor_msgs.msg import CameraInfo
 from std_msgs.msg import String
 
-from evader_py.estimation.description import led_disk_radius, rover_geometry_from_urdf
+from evader_py.estimation.description import load_vehicle_models
 from evader_py.perception.model import CameraParams
 from evader_ros.qos import LATCHED
-
-SHARE = Path(get_package_share_directory("evader_description"))
-
-
-def rover_from_urdf(urdf: str, params: dict) -> None:
-    """Beacon height: ``base_link`` above ``base_footprint``."""
-    params["beacon_height_m"] = rover_geometry_from_urdf(urdf)[1]
-
-
-def beacon_from_urdf(urdf: str, params: dict) -> None:
-    """LED layout (the ``led_<i>`` links) and LED disk radius."""
-    params["leds_beacon_m"] = rover_geometry_from_urdf(urdf)[0].tolist()
-    params["led_radius_m"] = led_disk_radius(urdf)
-
-
-FROM_URDF: dict[str, Callable[[str, dict], None]] = {
-    "rover": rover_from_urdf,
-    "beacon": beacon_from_urdf,
-}
-
-
-def asset_path(robot: str, name: str) -> Path:
-    """Model ``name``'s file; ``rover`` is per robot (``evadersim_rover_heavy`` -> ``rover_heavy``)."""
-    stem = robot.removeprefix("evadersim_") if name == "rover" else name
-    return SHARE / "assets" / f"{stem}.json"
-
-
-def all_models() -> tuple[str, ...]:
-    """Model names in ``assets/``, with the per-robot rover files as the one ``rover`` model."""
-    stems = (p.stem for p in (SHARE / "assets").glob("*.json"))
-    return tuple(sorted({"rover" if s.startswith("rover_") else s for s in stems}))
 
 
 class VehicleDescription:
@@ -71,29 +38,17 @@ class VehicleDescription:
         *,
         camera_info_topic: str | None = None,
     ) -> None:
-        """Build the URDF, declare the requested models on ``node``, and publish them latched."""
+        """Load the URDF, declare the requested models on ``node``, and publish them latched."""
         self._node = node
-        urdf = xacro.process_file(str(SHARE / "urdf" / f"{robot}.urdf.xacro")).toxml()
+        urdf, model_names, values = load_vehicle_models(robot, models)
         self.urdf_pub = node.create_publisher(String, "robot_description", LATCHED)
         self.urdf_pub.publish(String(data=urdf))
 
-        model_names = tuple(models) if models is not None else all_models()
         self._model_names: frozenset[str] = frozenset(model_names)
-        self._values: dict[str, str] = {}
+        self._values: dict[str, str] = dict(values)
 
         for name in model_names:
-            asset = asset_path(robot, name)
-            if asset.is_file():
-                params = json.loads(asset.read_text(encoding="utf-8"))
-                if name in FROM_URDF:
-                    FROM_URDF[name](urdf, params)
-                text = json.dumps(params)
-                self._values[name] = text
-                node.declare_parameter(name, text)
-            else:
-                if name == "rover":
-                    raise FileNotFoundError(f"no rover model for robot {robot!r}: {asset}")
-                node.declare_parameter(name, "")
+            node.declare_parameter(name, self._values.get(name, ""))
 
         self._models_pub = node.create_publisher(String, "description/models", LATCHED)
         self._publish_models()

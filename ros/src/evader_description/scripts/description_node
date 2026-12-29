@@ -1,6 +1,0 @@
-#!/usr/bin/env python3
-"""Description ros node executable."""
-
-from evader_description.node import main
-
-main()

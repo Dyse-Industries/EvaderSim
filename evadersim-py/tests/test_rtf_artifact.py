@@ -9,8 +9,8 @@ from pathlib import Path
 
 from evadersim_py.scenario_runner import compute_rtf
 
-# Host path under sim/; set EVADER_RTF_RUN to a results/runs/<id> directory.
-_DEFAULT_HINT = Path(__file__).resolve().parents[2] / "sim" / "results"
+# Host path under sim/; set EVADER_RTF_RUN to a sim/runs/<id> directory.
+_DEFAULT_HINT = Path(__file__).resolve().parents[2] / "sim"
 
 
 class RtfArtifact(unittest.TestCase):
@@ -20,7 +20,7 @@ class RtfArtifact(unittest.TestCase):
         """Optional live-run check: clock RTF matches run.json when env is set."""
         raw = os.environ.get("EVADER_RTF_RUN", "").strip()
         if not raw:
-            self.skipTest("set EVADER_RTF_RUN to results/runs/<id> to check a live run")
+            self.skipTest("set EVADER_RTF_RUN to sim/runs/<id> to check a live run")
         run_dir = Path(raw)
         if not run_dir.is_dir():
             run_dir = _DEFAULT_HINT / raw

@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from evader_py.scenario import Scenario
+from evadersim_py.paths import SimPaths
 from evadersim_py.scenario_orchestrator import run_status_code
 
 _ERROR_TOKENS = ("ERROR", "Traceback", "died", "ModuleNotFoundError")
@@ -274,32 +275,29 @@ def _format_sweep_status(
     return "\n".join(out)
 
 
-def _replays(sim_dir: Path, limit: int | None) -> list[str]:
-    replay_runs = sim_dir / "results" / "replay" / "runs"
+def _replays(results_dir: Path, limit: int | None) -> list[str]:
+    replay_runs = results_dir / "replays" / "runs"
     if not replay_runs.is_dir():
         return ["(none)"]
     files = [p for p in replay_runs.glob("*.h5") if p.is_file() and not p.is_symlink()]
     files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     if not files:
         return ["(none)"]
-    header = f"{len(files)} file(s) in results/replay/runs/"
+    header = f"{len(files)} file(s) in sim/replays/runs/"
     shown = files if limit is None else files[:limit]
-    rows = [
-        f"{p.relative_to(sim_dir / 'results')}  ({p.stat().st_size} B, {_iso_mtime(p)})"
-        for p in shown
-    ]
+    rows = [f"{p.relative_to(results_dir)}  ({p.stat().st_size} B, {_iso_mtime(p)})" for p in shown]
     return [header, *rows]
 
 
 def print_status(
-    sim_dir: Path,
+    paths: SimPaths,
     tail: int | None = None,
     *,
     verbose: bool = False,
     show_all: bool = False,
 ) -> None:
     """Print latest sweep summary by default, or full diagnostics when verbose."""
-    results_dir = sim_dir / "results"
+    results_dir = paths.results_dir
     fail_limit = None if show_all else (max(0, tail) if tail is not None else _DEFAULT_FAIL_LIMIT)
     verbose_limit = (
         None if show_all else (max(0, tail) if tail is not None else _DEFAULT_VERBOSE_TAIL)
@@ -319,17 +317,18 @@ def print_status(
         blocks.append(val_body)
 
     if verbose:
+        compose = str(paths.compose_dir / "compose.yaml")
         blocks.extend(
             [
-                _run_text(["docker", "compose", "-f", str(sim_dir / "compose.yaml"), "ps", "-a"]),
+                _run_text(["docker", "compose", "-f", compose, "ps", "-a"]),
                 _run_text(["docker", "stats", "--no-stream"]),
                 _docker_containers(),
             ]
         )
         runs = "\n".join(_sim_runs(results_dir, verbose_limit))
-        replays = "\n".join(_replays(sim_dir, verbose_limit))
+        replays = "\n".join(_replays(results_dir, verbose_limit))
         if verbose_limit is not None:
-            runs = f"Recent Runs (top {verbose_limit}, results/runs)\n{runs}"
+            runs = f"Recent Runs (top {verbose_limit}, sim/runs)\n{runs}"
             replays = f"Top {verbose_limit} Replays\n{replays}"
         blocks.extend([runs, replays])
 

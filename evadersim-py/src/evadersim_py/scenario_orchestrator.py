@@ -24,6 +24,7 @@ from evadersim_py.paths import (
     PROC_ID,
     QUAD_MODEL,
     RECORD,
+    RESULTS_DIR_ENV,
     ROVER_EAST,
     ROVER_HEADING,
     ROVER_MODEL,
@@ -32,47 +33,17 @@ from evadersim_py.paths import (
     WORLD_FILE,
     WORLD_LIGHTING,
     WORLD_NAME,
+    SimPaths,
     run_directory,
 )
 
-# Prefixed names this process used to write. A later prepare drops them.
-_RETIRED_ENV = (
-    "EVADER_ORCHESTRATOR_QUAD_ALT_M",
-    "EVADER_ORCHESTRATOR_QUAD_ALT_COAST_M",
-    "EVADER_ORCHESTRATOR_FOLLOW_DURATION_S",
-    "EVADER_ORCHESTRATOR_FPV_RELIABLE",
-    "EVADER_ORCHESTRATOR_SWEEP_SHAPE",
-    "EVADER_ORCHESTRATOR_SWEEP_SIZE_M",
-    "EVADER_ORCHESTRATOR_SWEEP_SPEED_MPS",
-    "EVADER_ORCHESTRATOR_SWEEP_SEED",
-)
-
-_LEAKED_ENV = (
-    "CASE",
-    "TEST",
-    "RUN",
-    "STAMP",
-    "WORLD_FILE",
-    "WORLD_NAME",
-    "WORLD_LIGHTING",
-    "ROVER_NORTH",
-    "ROVER_EAST",
-    "ROVER_HEADING",
-    "ROVER_MODEL",
-    "QUAD_MODEL",
-    "QUAD_ALT_M",
-    "QUAD_ALT_COAST_M",
-    "RECORD",
-    "FOLLOW_DURATION_S",
-    "FPV_RELIABLE",
-    "BAG_DIR",
-    "SWEEP_SHAPE",
-    "SWEEP_SIZE_M",
-    "SWEEP_SPEED_MPS",
-    "SWEEP_SEED",
-)
-
 DEFAULT_WORLDS_DIR = f"{CONTAINER_ASSETS}/worlds"
+
+
+def _compose_env(results_dir: Path) -> dict[str, str]:
+    env = os.environ.copy()
+    env[RESULTS_DIR_ENV] = str(results_dir.resolve())
+    return env
 
 
 def _world_file(world: str) -> str:
@@ -95,17 +66,25 @@ def _drive_path(scenario: Scenario) -> dict[str, Any]:
     return {}
 
 
-def save_last_run(sim_dir: Path) -> None:
-    """Write ``results/.last_run`` from the run id and the procedure id."""
+def _rel_to_results(path: Path, results_dir: Path) -> str:
+    """Format ``path`` as ``sim/<rel>`` when inside ``results_dir``, else ``str(path)``."""
+    if path.resolve().is_relative_to(results_dir.resolve()):
+        return f"sim/{path.resolve().relative_to(results_dir.resolve())}"
+    return str(path)
+
+
+def save_last_run(results_dir: Path) -> None:
+    """Write ``<results_dir>/.last_run`` from the run id and the procedure id."""
+    results_dir.mkdir(parents=True, exist_ok=True)
     run_id = os.environ[RUN_ID]
     proc = os.environ.get(PROC_ID, "")
-    (sim_dir / "results" / ".last_run").write_text(
+    (results_dir / ".last_run").write_text(
         f"{RUN_ID}={run_id}\n{PROC_ID}={proc}\n",
         encoding="utf-8",
     )
 
 
-def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
+def prepare_scenario(results_dir: Path, scenario: Scenario) -> dict[str, str]:
     """Export compose env from ``scenario``, write ``scenario.json``, and save ``.last_run``."""
     if not scenario.name.strip():
         raise ValueError("scenario name is empty")
@@ -117,8 +96,6 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
     world_name = _world_name(scenario.world)
     world_file = _world_file(scenario.world)
     run_id = uuid.uuid4().hex
-    for key in (*_LEAKED_ENV, *_RETIRED_ENV):
-        os.environ.pop(key, None)
 
     env = {
         RUN_ID: run_id,
@@ -129,9 +106,9 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
         ROVER_EAST: east,
         ROVER_HEADING: heading,
         ROVER_MODEL: scenario.rover,
-        QUAD_MODEL: "evadersim_quad",
+        QUAD_MODEL: "quad",
         RECORD: "true",
-        BAG_DIR: f"/sim/results/runs/{run_id}",
+        BAG_DIR: f"/sim/runs/{run_id}",
     }
     os.environ.update(env)
 
@@ -141,12 +118,12 @@ def prepare_scenario(sim_dir: Path, scenario: Scenario) -> dict[str, str]:
     else:
         os.environ.pop(WORLD_LIGHTING, None)
 
-    run_dir = run_directory(sim_dir / "results", run_id)
+    run_dir = run_directory(results_dir, run_id)
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "scenario.json").write_text(
         json.dumps(scenario.to_json(), indent=2) + "\n", encoding="utf-8"
     )
-    save_last_run(sim_dir)
+    save_last_run(results_dir)
     return env
 
 
@@ -170,11 +147,11 @@ def run_status_code(run: dict[str, Any]) -> int:
     return 0 if _run_stage(run) == "done" else 3
 
 
-def procedure_status(sim_dir: Path, run_id: str | None = None) -> int:
-    """Logical status from ``results/runs/<id>/run.json``, or 3 when missing."""
+def procedure_status(results_dir: Path, run_id: str | None = None) -> int:
+    """Logical status from ``<results_dir>/runs/<id>/run.json``, or 3 when missing."""
     rid = run_id if run_id is not None else os.environ.get(RUN_ID, "")
     try:
-        run_path = run_directory(sim_dir / "results", rid) / "run.json"
+        run_path = run_directory(results_dir, rid) / "run.json"
     except ValueError:
         return 3
     if not run_path.is_file():
@@ -266,27 +243,21 @@ def _load_run(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def scan_finished_runs(sim_dir: Path) -> None:
-    """Write one replay file per closed bag under ``results/runs``. A failure is logged."""
+def scan_finished_runs(results_dir: Path) -> None:
+    """Write one replay file per closed bag under ``<results_dir>/runs``. A failure is logged."""
     try:
         from evader_py.replay.store import ReplayStore
         from evadersim_py.extract import scan_runs
 
-        written = scan_runs(
-            sim_dir / "results" / "runs", ReplayStore(sim_dir / "results" / "replay"), False
-        )
+        written = scan_runs(results_dir / "runs", ReplayStore(results_dir / "replays"), False)
     except Exception as exc:
         sys.stderr.write(f"extract: skipped ({exc})\n")
         return
     sys.stdout.write(f"extract: {len(written)} run(s)\n")
 
 
-def _drive_check_dir(sim_dir: Path, env: dict[str, str]) -> Path:
-    return run_directory(sim_dir / "results", env[RUN_ID])
-
-
 def refuse_inadmissible_drive(
-    sim_dir: Path,
+    results_dir: Path,
     scenario: Scenario,
     env: dict[str, str],
     *,
@@ -300,7 +271,7 @@ def refuse_inadmissible_drive(
 
     faults = scenario_drive_faults(scenario)
     basis = schedule_basis(scenario.rover)
-    run_dir = _drive_check_dir(sim_dir, env)
+    run_dir = run_directory(results_dir, env[RUN_ID])
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "drive_check.json").write_text(
         json.dumps({"faults": faults, **basis}, indent=2) + "\n", encoding="utf-8"
@@ -317,8 +288,8 @@ def refuse_inadmissible_drive(
     }
     run_path = run_dir / "run.json"
     run_path.write_text(json.dumps(run, indent=2) + "\n", encoding="utf-8")
-    rel = run_path.relative_to(sim_dir)
-    verdict = build_verdict(env[PROC_ID], 3, run, str(rel))
+    rel = _rel_to_results(run_path, results_dir)
+    verdict = build_verdict(env[PROC_ID], 3, run, rel)
     if on_verdict is not None:
         on_verdict(verdict)
     sys.stdout.write("\n" + json.dumps(verdict, indent=2) + "\n")
@@ -326,16 +297,16 @@ def refuse_inadmissible_drive(
     return 3
 
 
-def build_test_images(sim_dir: Path, *, no_cache: bool = False) -> None:
+def build_test_images(compose_dir: Path, *, no_cache: bool = False) -> None:
     """Build the distinct images needed by the test profile (``sim`` and ``companion``)."""
     build = ["docker", "compose", "-p", "sim", "--profile", "test", "build"]
     if no_cache:
         build.append("--no-cache")
     for svc in _TEST_BUILD_SERVICES:
-        subprocess.run([*build, svc], cwd=sim_dir, check=True)
+        subprocess.run([*build, svc], cwd=compose_dir, check=True)
 
 
-def build_run_header(sim_dir: Path, scenario: Scenario, env: dict[str, str]) -> dict[str, Any]:
+def build_run_header(results_dir: Path, scenario: Scenario, env: dict[str, str]) -> dict[str, Any]:
     """Build the run summary header printed before compose starts."""
     goals = [
         f"{g['name']}@{t:g}s" if (t := float(g.get("timestamp") or 0.0)) > 0.0 else str(g["name"])
@@ -353,7 +324,7 @@ def build_run_header(sim_dir: Path, scenario: Scenario, env: dict[str, str]) -> 
             "model": env[ROVER_MODEL],
         },
         "goals": goals,
-        "logs": f"{run_directory(sim_dir / 'results', env[RUN_ID]).relative_to(sim_dir)}/",
+        "logs": f"{_rel_to_results(run_directory(results_dir, env[RUN_ID]), results_dir)}/",
     }
     path = _drive_path(scenario)
     if "shape" in path:
@@ -378,7 +349,7 @@ def build_run_header(sim_dir: Path, scenario: Scenario, env: dict[str, str]) -> 
 
 
 def run_test(
-    sim_dir: Path,
+    paths: SimPaths,
     scenario: Scenario,
     no_cache: bool = False,
     *,
@@ -390,15 +361,16 @@ def run_test(
     An inadmissible ``drive_path`` is failed here, before compose starts.
     Analysis runs from ``evadersim stop``. Replay files are written by a scan, not here.
     """
-    env = prepare_scenario(sim_dir, scenario)
-    refused = refuse_inadmissible_drive(sim_dir, scenario, env, on_verdict=on_verdict)
+    results_dir = paths.results_dir
+    env = prepare_scenario(results_dir, scenario)
+    refused = refuse_inadmissible_drive(results_dir, scenario, env, on_verdict=on_verdict)
     if refused is not None:
         return refused
 
-    sys.stdout.write(json.dumps(build_run_header(sim_dir, scenario, env), indent=2) + "\n")
+    sys.stdout.write(json.dumps(build_run_header(results_dir, scenario, env), indent=2) + "\n")
 
     if build_images:
-        build_test_images(sim_dir, no_cache=no_cache)
+        build_test_images(paths.compose_dir, no_cache=no_cache)
 
     up = subprocess.Popen(
         [
@@ -416,7 +388,8 @@ def run_test(
             "test",
             "--quiet-pull",
         ],
-        cwd=sim_dir,
+        cwd=paths.compose_dir,
+        env=_compose_env(results_dir),
     )
     interrupted = False
     try:
@@ -430,29 +403,30 @@ def run_test(
     finally:
         subprocess.run(
             ["docker", "compose", "-p", "sim", "--profile", "test", "down"],
-            cwd=sim_dir,
+            cwd=paths.compose_dir,
+            env=_compose_env(results_dir),
             check=False,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
     if interrupted:
         raise KeyboardInterrupt
-    run_dir = run_directory(sim_dir / "results", env[RUN_ID])
+    run_dir = run_directory(results_dir, env[RUN_ID])
     run_path = run_dir / "run.json"
     if run_path.is_file():
         from evadersim_py.evaluate import evaluate_run
 
         evaluate_run(run_dir)
-    status = procedure_status(sim_dir, env[RUN_ID])
+    status = procedure_status(results_dir, env[RUN_ID])
     compose_code = int(up.returncode or 0)
     if compose_code != 0:
         status = status or compose_code
-    rel = run_path.relative_to(sim_dir)
+    rel = _rel_to_results(run_path, results_dir)
     verdict = build_verdict(
         env[PROC_ID],
         status,
         _load_run(run_path),
-        str(rel),
+        rel,
         compose_code=compose_code,
     )
     if on_verdict is not None:
@@ -465,7 +439,7 @@ def run_test(
 def build_sweep_scenarios(ns: argparse.Namespace) -> list[Scenario]:
     """Build the ordered (or shuffled) list of sweep Scenarios from parsed args."""
     rovers = (
-        ["evadersim_rover_heavy"]
+        ["rover_heavy"]
         if ns.heavy
         else (
             [ns.rover_model]
@@ -507,7 +481,7 @@ def build_sweep_scenarios(ns: argparse.Namespace) -> list[Scenario]:
 
 
 def run_sweep(
-    sim_dir: Path,
+    paths: SimPaths,
     scenarios: list[Scenario],
     *,
     dry_run: bool = False,
@@ -522,7 +496,7 @@ def run_sweep(
     rovers = list(dict.fromkeys(s.rover for s in scenarios))
     worlds = list(dict.fromkeys(_world_name(s.world) for s in scenarios))
     n = len(scenarios)
-    status_path = sim_dir / "results" / "sweep.status"
+    status_path = paths.results_dir / "sweep.status"
     status_path.parent.mkdir(parents=True, exist_ok=True)
     status_path.write_text(
         f"0/{n} start rover_models={','.join(rovers)} worlds={','.join(worlds)}\n", encoding="utf-8"
@@ -533,7 +507,7 @@ def run_sweep(
             fh.write(line + "\n")
 
     if not dry_run:
-        build_test_images(sim_dir)
+        build_test_images(paths.compose_dir)
     failed: list[tuple[str, int]] = []
     for i, sc in enumerate(scenarios, start=1):
         label = sc.case_name()
@@ -547,7 +521,7 @@ def run_sweep(
             else:
                 append(f"{i}/{n} dry-run {label}")
             continue
-        code = run_test(sim_dir, sc, build_images=False)
+        code = run_test(paths, sc, build_images=False)
         if code != 0:
             failed.append((sc.case_name(), code))
             append(f"{i}/{n} failed {label} status_code={code}")
@@ -555,7 +529,7 @@ def run_sweep(
             append(f"{i}/{n} ok {label}")
 
     if not dry_run:
-        scan_finished_runs(sim_dir)
+        scan_finished_runs(paths.results_dir)
     case_status = 1 if failed else 0
     summary = f"{len(failed)} failed" if failed else "all passed"
     append(f"{n}/{n} done ({summary})" if failed else f"{n}/{n} done")

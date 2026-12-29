@@ -6,28 +6,28 @@ from __future__ import annotations
 
 import math
 import xml.etree.ElementTree as ET
-from pathlib import Path
 
 import pytest
 
+from evader_py.estimation.description import MODELS_DIR
 from evadersim_py.gz import startup as gz_boot
 
-MODELS = Path(__file__).resolve().parents[2] / "ros" / "src" / "evader_description" / "models"
+MODELS = MODELS_DIR
 
 
 def test_quad_request_names_quad_and_faces_north(monkeypatch: pytest.MonkeyPatch) -> None:
     """Heading 0 (north) is ENU yaw 90 deg, as the world include used to place it."""
     monkeypatch.setattr(gz_boot, "DESCRIPTION_MODELS", MODELS)
-    req = gz_boot.entity_request("evadersim_quad", "quad", 0.0, 0.0, gz_boot.QUAD_SPAWN_Z_M, 0.0)
+    req = gz_boot.entity_request("quad", "quad", 0.0, 0.0, gz_boot.QUAD_SPAWN_Z_M, 0.0)
     assert 'name: "quad"' in req
-    assert str(MODELS / "evadersim_quad" / "model.urdf") in req
+    assert str(MODELS / "quad" / "model.urdf") in req
     assert f"z: {math.sin(math.pi / 4)}" in req
     assert f"z: {gz_boot.QUAD_SPAWN_Z_M}" in req
 
 
 def test_spawn_height_is_the_leg_bottom() -> None:
     """QUAD_SPAWN_Z_M equals the lowest leg collision point below base_link in the URDF."""
-    path = MODELS / "evadersim_quad" / "model.urdf"
+    path = MODELS / "quad" / "model.urdf"
     if not path.is_file():
         pytest.skip(f"not in this tree: {path}")
     base = ET.parse(path).getroot().find("link[@name='base_link']")

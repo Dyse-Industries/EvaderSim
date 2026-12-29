@@ -1,0 +1,69 @@
+# Native amd64 + arm64 image builds pushed as multi-arch manifests to GHCR.
+name: publish-images
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    paths: [".dockerignore", "ardupilot.lock", "evader-py/**", "evadersim-py/**", "ros/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: publish-images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ${{ matrix.arch.runner }}
+    timeout-minutes: 90
+    permissions: { contents: read, packages: write }
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - { slug: amd64, platform: linux/amd64, runner: ubuntu-24.04 }
+          - { slug: arm64, platform: linux/arm64, runner: ubuntu-24.04-arm }
+        image:
+          - { name: evader-ros, file: ros/docker/Dockerfile, target: companion }
+          - { name: evader-ros-headless, file: ros/docker/Dockerfile, target: companion-headless }
+          - { name: evader-gazebo, file: evadersim-py/docker/Dockerfile, target: gazebo }
+          - { name: evader-py, file: evader-py/docker/Dockerfile, target: tex }
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - id: ref
+        run: echo "repo=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image.name }}" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.image.file }}
+          target: ${{ matrix.image.target }}
+          platforms: ${{ matrix.arch.platform }}
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.ref.outputs.repo }}:sha-${{ github.sha }}-${{ matrix.arch.slug }}
+          cache-from: type=gha,scope=${{ matrix.image.name }}-${{ matrix.arch.slug }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}-${{ matrix.arch.slug }}
+
+  manifest:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          for img in evader-ros evader-ros-headless evader-gazebo evader-py; do
+            repo="ghcr.io/${owner}/${img}"
+            args=(-t "${repo}:sha-${GITHUB_SHA::12}")
+            [[ "${GITHUB_REF}" == "refs/heads/main" ]] && args+=(-t "${repo}:latest")
+            [[ "${GITHUB_REF}" == refs/tags/v* ]] && args+=(-t "${repo}:${GITHUB_REF_NAME#v}")
+            docker buildx imagetools create "${args[@]}" \
+              "${repo}:sha-${GITHUB_SHA}-amd64" "${repo}:sha-${GITHUB_SHA}-arm64"
+          done

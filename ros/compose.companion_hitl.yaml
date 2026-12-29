@@ -54,12 +54,12 @@ services:
       PYTHONUNBUFFERED: "1"
       ROS_DOMAIN_ID: "11"
       RMW_IMPLEMENTATION: rmw_cyclonedds_cpp
-      EVADER_ROS_GZ_BRIDGE: "false"
-      EVADER_ROS_MAVLINK_HOST: "${SIM_HOST:?Set SIM_HOST to the sim host LAN IP}"
-      EVADER_ROS_RECORD: "${EVADER_ROS_RECORD:-false}"
-      EVADER_ROS_DEBUG: "${EVADER_ROS_DEBUG:-false}"
-      EVADER_ROS_ROVER_MODEL: "${EVADER_ROS_ROVER_MODEL:-}"
-      EVADER_ROS_QUAD_MODEL: "${EVADER_ROS_QUAD_MODEL:-}"
+      EVADER_GZ_BRIDGE: "false"
+      EVADER_MAVLINK_HOST: "${SIM_HOST:?Set SIM_HOST to the sim host LAN IP}"
+      EVADER_RECORD: "${EVADER_RECORD:-false}"
+      EVADER_DEBUG: "${EVADER_DEBUG:-false}"
+      EVADER_ROVER_MODEL: "${EVADER_ROVER_MODEL:-}"
+      EVADER_QUAD_MODEL: "${EVADER_QUAD_MODEL:-}"
     command:
       - ros2
       - launch

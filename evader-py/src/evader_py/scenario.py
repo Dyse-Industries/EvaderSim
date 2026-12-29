@@ -11,7 +11,7 @@ from typing import Any
 from evader_py.goals import SWEEP_SHAPES, SWEEP_SIZES, SWEEP_SPEEDS, GoalBuilder
 
 LIGHTING_PRESETS = ("cave", "normal", "ultra-bright")
-SWEEP_ROVER_MODELS = ("evadersim_rover", "evadersim_rover_heavy")
+SWEEP_ROVER_MODELS = ("rover", "rover_heavy")
 SWEEP_WORLDS = ("air_ground", "offroad_drive")
 
 

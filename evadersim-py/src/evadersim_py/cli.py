@@ -23,7 +23,16 @@ from evader_py.scenario import (
     Scenario,
 )
 from evadersim_py.gz.adversaries import default_adversaries
-from evadersim_py.paths import CONTAINER_ASSETS, RUN_ID, assets_dir, run_directory
+from evadersim_py.paths import (
+    CONTAINER_ASSETS,
+    DEBUG,
+    RESULTS_DIR_ENV,
+    RUN_ID,
+    SimPaths,
+    assets_dir,
+    run_directory,
+    sim_paths,
+)
 from evadersim_py.scenario_orchestrator import (
     build_sweep_scenarios,
     build_test_images,
@@ -36,6 +45,8 @@ from evadersim_py.scenario_orchestrator import (
 _WORLD_NAME_RE = re.compile(r'<world name="([^"]*)"')
 _VALIDATE_PROCEDURES = ("smoke", "launch", "latch", "track")
 _VALIDATE_CHOICES = (*_VALIDATE_PROCEDURES, "evade", "all")
+_FOXGLOVE = Path("/Applications/Foxglove.app/Contents/MacOS/Foxglove")
+_FOXGLOVE_URL = "foxglove://open?ds=foxglove-websocket&ds.url=ws://localhost:8765"
 _ROS_SOURCE = "source /opt/ros/jazzy/setup.bash && source /opt/evader/setup.bash"
 
 
@@ -43,31 +54,8 @@ def _err(msg: str) -> None:
     sys.stderr.write(f"{msg}\n")
 
 
-def _find_sim_dir() -> Path | None:
-    candidates = [Path(d) for d in [os.environ.get("EVADERSIM_SIM_DIR", "")] if d]
-    candidates += [
-        Path(__file__).resolve().parents[3] / "sim",
-        Path("/workspace/sim"),
-        Path("/sim"),
-    ]
-    for candidate in candidates:
-        if (candidate / "compose.yaml").is_file():
-            return candidate.resolve()
-    return None
-
-
-def _resolve_sim_dir() -> Path:
-    sim_dir = _find_sim_dir()
-    if sim_dir is not None:
-        return sim_dir
-    _err(
-        "evadersim: could not locate sim/ directory containing compose.yaml (set EVADERSIM_SIM_DIR)"
-    )
-    raise SystemExit(1)
-
-
-def _compose_lines(sim_dir: Path, *args: str) -> tuple[str, ...]:
-    compose = sim_dir / "compose.yaml"
+def _compose_lines(compose_dir: Path, *args: str) -> tuple[str, ...]:
+    compose = compose_dir / "compose.yaml"
     try:
         res = subprocess.run(
             ["docker", "compose", "-f", str(compose), "-p", "sim", *args],
@@ -82,13 +70,13 @@ def _compose_lines(sim_dir: Path, *args: str) -> tuple[str, ...]:
     return tuple(line.strip() for line in res.stdout.splitlines() if line.strip())
 
 
-def _compose_profile_args(sim_dir: Path) -> tuple[str, ...]:
-    profiles = _compose_lines(sim_dir, "config", "--profiles")
+def _compose_profile_args(compose_dir: Path) -> tuple[str, ...]:
+    profiles = _compose_lines(compose_dir, "config", "--profiles")
     return tuple(arg for p in profiles for arg in ("--profile", p))
 
 
-def _compose_services(sim_dir: Path) -> tuple[str, ...]:
-    return _compose_lines(sim_dir, *_compose_profile_args(sim_dir), "config", "--services")
+def _compose_services(compose_dir: Path) -> tuple[str, ...]:
+    return _compose_lines(compose_dir, *_compose_profile_args(compose_dir), "config", "--services")
 
 
 def _require_docker(cmd: str) -> None:
@@ -109,11 +97,27 @@ def _require_docker(cmd: str) -> None:
         raise SystemExit(1)
 
 
+def _open_foxglove() -> None:
+    """Open Foxglove on the live bridge. ``_close_foxglove`` finds it by the link in its arguments."""
+    if _FOXGLOVE.exists():
+        subprocess.Popen(
+            [_FOXGLOVE, _FOXGLOVE_URL],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+
+
+def _close_foxglove() -> None:
+    if _FOXGLOVE.exists():
+        subprocess.run(["pkill", "-f", "MacOS/Foxglove foxglove://"], check=False)
+
+
 def _exec(argv: Sequence[str]) -> None:
     os.execvp(argv[0], list(argv))
 
 
-def _resolve_world(sim_dir: Path, raw: str) -> tuple[str, str]:
+def _resolve_world(raw: str) -> tuple[str, str]:
     host_path = assets_dir() / raw.removeprefix("assets/")
 
     if not host_path.is_file():
@@ -135,9 +139,9 @@ def _docker_ps(*filters: str) -> list[tuple[str, str]]:
     return [tuple(line.split("\t", 1)) for line in out.splitlines() if "\t" in line]  # type: ignore[misc]
 
 
-def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Scenario:
+def _scenario_from_args(ns: argparse.Namespace, name: str) -> Scenario:
     world_arg = "assets/worlds/offroad_drive.sdf" if ns.off_road and ns.world is None else ns.world
-    _world_file, world_name = _resolve_world(sim_dir, world_arg or "assets/worlds/air_ground.sdf")
+    _world_file, world_name = _resolve_world(world_arg or "assets/worlds/air_ground.sdf")
     pose = {
         "n": float(ns.rover_north),
         "e": float(ns.rover_east),
@@ -151,29 +155,34 @@ def _scenario_from_args(sim_dir: Path, ns: argparse.Namespace, name: str) -> Sce
         name=name,
         world=world_name,
         pose=pose,
-        rover="evadersim_rover_heavy" if ns.heavy else (ns.rover_model or "evadersim_rover"),
+        rover="rover_heavy" if ns.heavy else (ns.rover_model or "rover"),
         lighting=ns.lighting or "",
         goals=goals,
         adversaries=default_adversaries(adv_count),
     )
 
 
-def _cmd_build(sim_dir: Path, ns: argparse.Namespace) -> None:
+def _cmd_build(paths: SimPaths, ns: argparse.Namespace) -> None:
     services = [] if list(ns.services) == ["all"] else list(ns.services)
     if services:
         services.insert(0, "--no-cache")
-    _exec(["docker", "compose", "-p", "sim", *_compose_profile_args(sim_dir), "build", *services])
+    profiles = _compose_profile_args(paths.compose_dir)
+    _exec(["docker", "compose", "-p", "sim", *profiles, "build", *services])
 
 
-def _cmd_sim(sim_dir: Path, ns: argparse.Namespace) -> None:
-    os.environ["EVADER_ORCHESTRATOR_DEBUG"] = "true" if ns.debug else "false"
-    prepare_scenario(sim_dir, _scenario_from_args(sim_dir, ns, "sim"))
+def _cmd_sim(paths: SimPaths, ns: argparse.Namespace) -> None:
+    os.environ[DEBUG] = "true" if ns.debug else "false"
+    prepare_scenario(paths.results_dir, _scenario_from_args(ns, "sim"))
     compose = ["docker", "compose", "-p", "sim"]
     if ns.hitl:
         compose += ["-f", "compose.yaml", "-f", "compose.companion_hitl.yaml"]
         profile = "companion_hitl"
     else:
         profile = "operator"
+
+    if ns.debug or ns.hitl:
+        _open_foxglove()
+
     subprocess.run([*compose, "--profile", profile, "up", "-d", *ns.compose_args], check=True)
     if ns.detach:
         wait = [*compose, "--profile", profile, "up", "-d", "--wait"]
@@ -184,34 +193,39 @@ def _cmd_sim(sim_dir: Path, ns: argparse.Namespace) -> None:
     _exec([*compose, "logs", "-f"])
 
 
-def _cmd_log(_sim_dir: Path, ns: argparse.Namespace) -> None:
+def _cmd_log(_paths: SimPaths, ns: argparse.Namespace) -> None:
     _exec(["docker", "compose", "-p", "sim", "logs", "-f", *ns.services])
 
 
-def _cmd_status(sim_dir: Path, ns: argparse.Namespace) -> None:
+def _cmd_status(paths: SimPaths, ns: argparse.Namespace) -> None:
     from evadersim_py.status import print_status
 
-    print_status(sim_dir, tail=ns.tail, verbose=ns.verbose, show_all=ns.show_all)
+    print_status(
+        paths,
+        tail=ns.tail,
+        verbose=ns.verbose,
+        show_all=ns.show_all,
+    )
 
 
-def _cmd_validate(sim_dir: Path, ns: argparse.Namespace) -> None:
+def _cmd_validate(paths: SimPaths, ns: argparse.Namespace) -> None:
     import json
 
-    os.environ["EVADER_ORCHESTRATOR_DEBUG"] = "true"
+    os.environ[DEBUG] = "true"
     names = _VALIDATE_PROCEDURES if ns.procedure == "all" else (ns.procedure,)
     verdicts: list[dict[str, object]] = []
-    status_path = sim_dir / "results" / "validate.status"
+    status_path = paths.results_dir / "validate.status"
     status_path.parent.mkdir(parents=True, exist_ok=True)
 
     def _record(verdict: dict[str, object]) -> None:
         verdicts.append(verdict)
         status_path.write_text(json.dumps(verdicts, indent=2) + "\n", encoding="utf-8")
 
-    build_test_images(sim_dir, no_cache=ns.no_cache)
+    build_test_images(paths.compose_dir, no_cache=ns.no_cache)
     for name in names:
         status = run_test(
-            sim_dir,
-            _scenario_from_args(sim_dir, ns, name),
+            paths,
+            _scenario_from_args(ns, name),
             build_images=False,
             on_verdict=_record,
         )
@@ -220,14 +234,14 @@ def _cmd_validate(sim_dir: Path, ns: argparse.Namespace) -> None:
     raise SystemExit(0)
 
 
-def _cmd_evaluate(sim_dir: Path, ns: argparse.Namespace) -> None:
+def _cmd_evaluate(paths: SimPaths, ns: argparse.Namespace) -> None:
     import json
 
     from evadersim_py.evaluate import evaluate_run
 
     run_id = ns.run
     if not run_id:
-        last = sim_dir / "results" / ".last_run"
+        last = paths.results_dir / ".last_run"
         kv = (
             dict(
                 ln.split("=", 1)
@@ -241,13 +255,13 @@ def _cmd_evaluate(sim_dir: Path, ns: argparse.Namespace) -> None:
     if not run_id:
         _err("evaluate: pass a run id or directory (or run a scenario first)")
         raise SystemExit(2)
-    rdir = Path(run_id) if Path(run_id).is_dir() else run_directory(sim_dir / "results", run_id)
+    rdir = Path(run_id) if Path(run_id).is_dir() else run_directory(paths.results_dir, run_id)
     updated = evaluate_run(rdir)
     sc = Scenario.from_json(json.loads((rdir / "scenario.json").read_text(encoding="utf-8")))
     code = int(updated.get("status_code", 3))
     rel = (
-        str((rdir / "run.json").relative_to(sim_dir))
-        if rdir.resolve().is_relative_to(sim_dir.resolve())
+        f"sim/{(rdir / 'run.json').resolve().relative_to(paths.results_dir.resolve())}"
+        if rdir.resolve().is_relative_to(paths.results_dir.resolve())
         else str(rdir / "run.json")
     )
     sys.stdout.write(format_verdict(sc.name or rdir.name, code, updated, rel))
@@ -255,12 +269,12 @@ def _cmd_evaluate(sim_dir: Path, ns: argparse.Namespace) -> None:
         raise SystemExit(code)
 
 
-def _cmd_extract(sim_dir: Path, _ns: argparse.Namespace) -> None:
+def _cmd_extract(paths: SimPaths, _ns: argparse.Namespace) -> None:
     from evader_py.replay.store import ReplayStore
     from evadersim_py.extract import scan_runs
 
     written = scan_runs(
-        sim_dir / "results" / "runs", ReplayStore(sim_dir / "results" / "replay"), _ns.force
+        paths.results_dir / "runs", ReplayStore(paths.results_dir / "replays"), _ns.force
     )
     for path in written:
         sys.stdout.write(f"{path}\n")
@@ -268,9 +282,17 @@ def _cmd_extract(sim_dir: Path, _ns: argparse.Namespace) -> None:
         sys.stdout.write("extract: 0 run(s)\n")
 
 
-def _cmd_sweep(sim_dir: Path, ns: argparse.Namespace) -> None:
-    os.environ["EVADER_ORCHESTRATOR_DEBUG"] = "true"
-    raise SystemExit(run_sweep(sim_dir, build_sweep_scenarios(ns), dry_run=ns.dry_run))
+def _cmd_sweep(paths: SimPaths, ns: argparse.Namespace) -> None:
+    os.environ[DEBUG] = "true"
+    scenarios = build_sweep_scenarios(ns)
+    if ns.dry_run:
+        raise SystemExit(run_sweep(paths, scenarios, dry_run=True))
+    _open_foxglove()
+    try:
+        status = run_sweep(paths, scenarios)
+    finally:
+        _close_foxglove()
+    raise SystemExit(status)
 
 
 _PLAY_DOMAIN = "12"
@@ -285,19 +307,19 @@ def _require_companion_image() -> None:
         raise SystemExit(1)
 
 
-def _bag_arg(raw: str) -> str:
-    """Make a path absolute while still in the caller's directory; leave a run id as typed."""
+def _path_arg(raw: str) -> str:
+    """Resolve an existing filesystem path against the caller's CWD before chdir."""
     return str(Path(raw).resolve()) if raw and Path(raw).exists() else raw
 
 
-def _find_bag(sim_dir: Path, raw: str) -> Path:
+def _find_bag(results_dir: Path, raw: str) -> Path:
     """Bag folder for a path or the start of a run id. Blank is the newest finished run."""
     path = Path(raw)
     if raw and path.exists():
         path = path.parent if path.is_file() else path
         found = [*path.glob("metadata.yaml"), *path.glob("*/metadata.yaml")]
     else:
-        runs = (sim_dir / "results" / "runs").glob("*/*/metadata.yaml")
+        runs = (results_dir / "runs").glob("*/*/metadata.yaml")
         found = [m for m in runs if m.parts[-3].startswith(raw)]
         if raw and len(found) > 1:
             _err(f"{len(found)} runs start with {raw}, newest first:")
@@ -309,7 +331,9 @@ def _find_bag(sim_dir: Path, raw: str) -> Path:
                 _err(f"tab completion: evadersim completion install {shell}")
             raise SystemExit(2)
     if not found:
-        _err(f"no finished bag for {raw!r}" if raw else "no finished bag in sim/results/runs")
+        _err(
+            f"no finished bag for {raw!r}" if raw else f"no finished bag in {results_dir / 'runs'}"
+        )
         raise SystemExit(2)
     return max(found, key=lambda m: m.stat().st_mtime).parent
 
@@ -331,23 +355,25 @@ def _install_completion(shell: str) -> None:
         sys.stdout.write("Add 'fpath=(~/.zfunc $fpath)' before compinit in ~/.zshrc.\n")
 
 
-def _completion_runs(sim_dir: Path) -> None:
-    metadata = (sim_dir / "results" / "runs").glob("*/*/metadata.yaml")
+def _completion_runs(results_dir: Path) -> None:
+    metadata = (results_dir / "runs").glob("*/*/metadata.yaml")
     runs = sorted(metadata, key=lambda path: path.stat().st_mtime, reverse=True)
     for path in runs:
         sys.stdout.write(f"{path.parts[-3]}\n")
 
 
-def _cmd_play(sim_dir: Path, ns: argparse.Namespace) -> None:
+def _cmd_play(paths: SimPaths, ns: argparse.Namespace) -> None:
     """Replay one bag through the companion nodes in a one-off container on ROS domain 12."""
     _require_companion_image()
-    bag = _find_bag(sim_dir, ns.bag)
-    repo = sim_dir.parent
+    bag = _find_bag(paths.results_dir, ns.bag)
+    repo = paths.repo_root
     src = repo / "ros" / "src"
-    mounts = [f"{src}:/ws/src:ro"]
+    evader_py_src = repo / "evader-py"
+    mounts = [f"{src}:/ws/src:ro", f"{evader_py_src}:/src/evader-py:ro"]
     launch = ["bag:=/bag"]
     if ns.params:
-        params = (repo / ns.params).resolve()
+        raw_params = Path(ns.params)
+        params = raw_params.resolve() if raw_params.is_absolute() else (repo / raw_params).resolve()
         if not params.is_file() or not params.is_relative_to(repo.resolve()):
             _err(f"params file must be an existing file under {repo}: {ns.params}")
             raise SystemExit(2)
@@ -357,8 +383,8 @@ def _cmd_play(sim_dir: Path, ns: argparse.Namespace) -> None:
         if getattr(ns, arg):
             launch.append(f"{arg}:={getattr(ns, arg)}")
     # rosbag2 unzips a .mcap.zstd beside itself, so play a copy and never write the source run.
-    # The copy sits under sim/ because Docker Desktop shares it (not the macOS temp folder).
-    out_dir = sim_dir / "results" / "play" / datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    # The copy sits under results_dir because Docker Desktop shares it (not the macOS temp folder).
+    out_dir = paths.results_dir / "play" / datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     bag_copy = out_dir / "input"
     sys.stdout.write(f"play: copying {bag}\n")
     out_dir.mkdir(parents=True)
@@ -376,7 +402,7 @@ def _cmd_play(sim_dir: Path, ns: argparse.Namespace) -> None:
     raise SystemExit(status)
 
 
-def _cmd_attach(_sim_dir: Path, ns: argparse.Namespace) -> None:
+def _cmd_attach(_paths: SimPaths, ns: argparse.Namespace) -> None:
     entries = _docker_ps(
         "label=com.docker.compose.service=companion",
         "label=com.docker.compose.project=sim",
@@ -429,7 +455,7 @@ def _run_quiet(argv: Sequence[str]) -> str:
     return res.stdout
 
 
-def _cmd_analysis(sim_dir: Path, ns: argparse.Namespace) -> None:
+def _cmd_analysis(paths: SimPaths, ns: argparse.Namespace) -> None:
     base = ["docker", "compose", "-p", "sim-analysis", "--profile", "analysis"]
     if ns.action == "start":
         import webbrowser
@@ -455,9 +481,9 @@ def _cmd_analysis(sim_dir: Path, ns: argparse.Namespace) -> None:
     if ns.action == "log":
         _exec([*base, "logs", "-f", *ns.services])
 
-    nb_dir = sim_dir.parent / "analysis" / "notebooks"
+    nb_dir = paths.repo_root / "analysis" / "notebooks"
     targets = [
-        f"/workspace/analysis/notebooks/{Path(p).name}"
+        f"/workspace/notebooks/{Path(p).name}"
         for p in (ns.notebooks or sorted(nb_dir.glob("*.ipynb")))
     ]
     if not targets:
@@ -481,9 +507,12 @@ def _cmd_analysis(sim_dir: Path, ns: argparse.Namespace) -> None:
     )
 
 
-def _cmd_stop(sim_dir: Path, _ns: argparse.Namespace) -> None:
+def _cmd_stop(paths: SimPaths, _ns: argparse.Namespace) -> None:
+    _close_foxglove()
     subprocess.run(
-        ["docker", "compose", "-p", "sim", "stop", "companion"], cwd=sim_dir, check=False
+        ["docker", "compose", "-p", "sim", "stop", "companion"],
+        cwd=paths.compose_dir,
+        check=False,
     )
     subprocess.run(
         [
@@ -491,15 +520,15 @@ def _cmd_stop(sim_dir: Path, _ns: argparse.Namespace) -> None:
             "compose",
             "-p",
             "sim",
-            *_compose_profile_args(sim_dir),
+            *_compose_profile_args(paths.compose_dir),
             "down",
             "--remove-orphans",
         ],
-        cwd=sim_dir,
+        cwd=paths.compose_dir,
         check=True,
     )
-    profiles = _compose_profile_args(sim_dir)
-    left = _compose_lines(sim_dir, *profiles, "ps", "-a", "--format", "{{.Name}}")
+    profiles = _compose_profile_args(paths.compose_dir)
+    left = _compose_lines(paths.compose_dir, *profiles, "ps", "-a", "--format", "{{.Name}}")
     label = "label=com.docker.compose.project=sim"
     nets = ["docker", "network", "ls", "--filter", label, "--format", "{{.Name}}"]
     left += tuple(subprocess.run(nets, capture_output=True, text=True, check=True).stdout.split())
@@ -508,10 +537,10 @@ def _cmd_stop(sim_dir: Path, _ns: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
-def _cmd_ardupilot(sim_dir: Path, ns: argparse.Namespace) -> None:
+def _cmd_ardupilot(paths: SimPaths, ns: argparse.Namespace) -> None:
     from evadersim_py.ardupilot import build_docker_args, test_docker_args, update_fork_base
 
-    repo = sim_dir.parent
+    repo = paths.repo_root
     if ns.action == "build":
         _exec(build_docker_args(repo, ns.target, no_cache=ns.no_cache))
     elif ns.action == "test":
@@ -529,12 +558,12 @@ def _cmd_ardupilot(sim_dir: Path, ns: argparse.Namespace) -> None:
         )
 
 
-def _cmd_unoq(sim_dir: Path, ns: argparse.Namespace) -> None:
+def _cmd_unoq(paths: SimPaths, ns: argparse.Namespace) -> None:
     from evadersim_py import unoq
 
     if ns.action == "deploy":
         unoq.deploy(
-            sim_dir.parent,
+            paths.repo_root,
             host=ns.host,
             remote_dir=ns.remote_dir,
             code_only=ns.code_only,
@@ -542,7 +571,7 @@ def _cmd_unoq(sim_dir: Path, ns: argparse.Namespace) -> None:
         )
     elif ns.action == "start":
         unoq.start(
-            sim_dir.parent,
+            paths.repo_root,
             host=ns.host,
             remote_dir=ns.remote_dir,
             sim_host=ns.sim_host,
@@ -563,7 +592,7 @@ def _add_validate_flags(p: argparse.ArgumentParser) -> None:
 
 def _add_pin_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--rover-model", default=None, metavar="NAME", help="Rover URDF/model name.")
-    p.add_argument("--heavy", action="store_true", help="Use evadersim_rover_heavy.")
+    p.add_argument("--heavy", action="store_true", help="Use rover_heavy.")
     p.add_argument(
         "--world",
         default=None,
@@ -612,7 +641,7 @@ def _add_play_flags(p: argparse.ArgumentParser) -> None:
         "bag",
         nargs="?",
         default="",
-        type=_bag_arg,
+        type=_path_arg,
         help="Start of a run id, or a path to a run or bag. Default is the newest finished run.",
     )
     p.add_argument(
@@ -623,6 +652,7 @@ def _add_play_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--params",
         default=None,
+        type=_path_arg,
         help="YAML overlay under the repository, appended to each live node.",
     )
     p.add_argument("--rover-model", default=None)
@@ -680,6 +710,7 @@ def _add_ardupilot_subcommands(ap: argparse.ArgumentParser) -> None:
     ap_update.add_argument(
         "--repo",
         default=".",
+        type=_path_arg,
         metavar="PATH",
         help="Path to the local ArduPilot fork checkout (default: current directory).",
     )
@@ -728,7 +759,7 @@ def _add_unoq_subcommands(uq: argparse.ArgumentParser) -> None:
     uq_start.add_argument(
         "--debug",
         action="store_true",
-        help="Set EVADER_ROS_DEBUG=true on the UNO Q.",
+        help="Set EVADER_DEBUG=true on the UNO Q.",
     )
 
     uq_sub.add_parser("stop", help="Stop the UNO Q companion stack.")
@@ -820,12 +851,12 @@ def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
     p.set_defaults(func=_cmd_validate)
 
     p = sub.add_parser("evaluate", help="Post-process a run against assets/criteria.json.")
-    p.add_argument("run", nargs="?", default="", help="Run ID or directory (default: .last_run).")
+    p.add_argument("run", nargs="?", default="", type=_path_arg, help="Run ID or directory.")
     p.set_defaults(func=_cmd_evaluate)
 
     p = sub.add_parser(
         "extract",
-        help="Scan results/runs and write results/replay/runs/<id>.h5 for each closed bag.",
+        help="Scan sim/runs and write sim/replays/runs/<id>.h5 for each closed bag.",
     )
     p.set_defaults(func=_cmd_extract)
     p.add_argument(
@@ -883,25 +914,24 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else list(argv)
     build_services: tuple[str, ...] = ()
     if args and args[0] == "build":
-        sim_dir = _find_sim_dir()
-        if sim_dir is not None:
-            build_services = _compose_services(sim_dir)
+        build_services = _compose_services(sim_paths().compose_dir)
     ns = build_parser(build_services=build_services).parse_args(args)
     if ns.command == "completion":
         if ns.completion_action == "install":
             _install_completion(ns.shell)
         else:
-            _completion_runs(_resolve_sim_dir())
+            _completion_runs(sim_paths().results_dir)
         return
-    sim_dir = _resolve_sim_dir()
-    os.chdir(sim_dir)
+    paths = sim_paths()
+    os.environ[RESULTS_DIR_ENV] = str(paths.results_dir.resolve())
+    os.chdir(paths.compose_dir)
     os.environ.setdefault("USERNAME", getpass.getuser())
     os.environ.setdefault("USER_UID", str(os.getuid()))
     os.environ.setdefault("USER_GID", str(os.getgid()))
     if ns.command != "evaluate":
         _require_docker(ns.command)
     try:
-        ns.func(sim_dir, ns)
+        ns.func(paths, ns)
     except KeyboardInterrupt:
         sys.stderr.write("evadersim: interrupted\n")
         raise SystemExit(130) from None

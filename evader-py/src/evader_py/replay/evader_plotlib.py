@@ -19,7 +19,7 @@ from scipy.spatial.transform import Rotation
 
 from evader_py.estimation.beacon_detector import body_in_map, quat_to_matrix
 from evader_py.estimation.debug_views import Sample, Trail
-from evader_py.estimation.defaults import SIM_LED_RADIUS_M, BoreCamera, rover_platform
+from evader_py.estimation.description import DEFAULT_ROVER_MODEL, bore_camera, load_vehicle_models
 from evader_py.estimation.reprojection import led_color
 from evader_py.goals import enu_drive
 from evader_py.perception import BeaconParams, CameraParams
@@ -27,7 +27,7 @@ from evader_py.replay.store import FLIGHT_PHASES, ReplayStore, RunMeta
 from evader_py.replay.truth import load_truth
 from evader_py.vehicles.rover import RoverParams
 
-_BORE = BoreCamera()
+_BORE = bore_camera()
 PALETTE: dict[str, str] = {
     "ugv_truth": "#ff8000",
     "ugv_est": "#2ca02c",
@@ -124,28 +124,28 @@ class RunView:
         return None
 
 
-def _rover_params_from_meta(meta: RunMeta) -> RoverParams | None:
-    """Extract ``RoverParams`` from ``meta.models`` (preferring ``/ugv/ugv_estimator``, then ``/ugv/description``)."""
+def _recorded_model(meta: RunMeta, name: str) -> dict[str, Any] | None:
+    """Last ``name`` model in ``meta.models`` (preferring ``/ugv/ugv_estimator``, then ``/ugv/description``)."""
     models = meta.models or {}
     for node in ("/ugv/ugv_estimator", "/ugv/description", *models.keys()):
         entries = models.get(node)
         if not entries:
             continue
         for _stamp, payload in reversed(entries):
-            if not isinstance(payload, Mapping) or "rover" not in payload:
+            if not isinstance(payload, Mapping) or name not in payload:
                 continue
-            raw = payload["rover"]
+            raw = payload[name]
             if isinstance(raw, str):
                 raw = json.loads(raw)
             if isinstance(raw, Mapping):
-                return RoverParams.from_dict(dict(raw))
+                return dict(raw)
     return None
 
 
 def load_run(
-    replay_root: str | Path = "sim/results/replay",
+    replay_root: str | Path = "sim/replays",
     *,
-    runs_root: str | Path = "sim/results/runs",
+    runs_root: str | Path = "sim/runs",
     tag: str | None = None,
     index: int = -1,
     h5_path: str | Path | None = None,
@@ -162,15 +162,15 @@ def load_run(
     signals, meta = ReplayStore.load(resolved)
     tp = Path(runs_root) / run_id / "truth.jsonl"
     truth = load_truth(tp) if tp.is_file() else {"t": np.empty(0, dtype=float)}
-    try:
-        plat = rover_platform(meta.tags.rover or tag)
-    except KeyError:
-        plat = rover_platform()
-    rp = _rover_params_from_meta(meta)
-    if rp is None:
-        rp = RoverParams(beacon_height_m=plat.beacon_height_m)
-    leds = tuple((float(r[0]), float(r[1]), float(r[2])) for r in plat.led_layout_body)
-    return RunView(run_id, resolved, meta, signals, truth, rp, BeaconParams(leds, SIM_LED_RADIUS_M))
+    rover, beacon = _recorded_model(meta, "rover"), _recorded_model(meta, "beacon")
+    if rover is None or beacon is None:
+        _, _, assets = load_vehicle_models(
+            meta.tags.rover or DEFAULT_ROVER_MODEL, ("rover", "beacon")
+        )
+        rover = rover or json.loads(assets["rover"])
+        beacon = beacon or json.loads(assets["beacon"])
+    rp, bp = RoverParams.from_dict(rover), BeaconParams.from_json(json.dumps(beacon))
+    return RunView(run_id, resolved, meta, signals, truth, rp, bp)
 
 
 def enu_axes(

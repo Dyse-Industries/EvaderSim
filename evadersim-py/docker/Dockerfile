@@ -97,7 +97,7 @@ RUN git init /opt/ardupilot_gazebo \
  && cmake -S /opt/ardupilot_gazebo -B /opt/ardupilot_gazebo/build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
  && cmake --build /opt/ardupilot_gazebo/build -j"$(nproc)"
 # Rover and quad models: Gazebo spawns the same files the companion's robot_description reads.
-COPY ros/src/evader_description/models /opt/evader/share/evader_description/models
+COPY evader-py/src/evader_py/assets/models /opt/evader/models
 
 # The sim runs only evadersim_py.gz. Editable from /src, like the ROS image; compose mounts
 # the host tree there, so assets resolve under /src/evadersim-py.
@@ -108,6 +108,6 @@ RUN chmod -R a+rX /src \
 ENV GZ_VERSION=harmonic \
     GZ_SIM_SYSTEM_PLUGIN_PATH=/opt/ardupilot_gazebo/build \
     GZ_PARTITION=evader \
-    ROVER_DESCRIPTION_MODELS=/opt/evader/share/evader_description/models \
-    GZ_SIM_RESOURCE_PATH=/src/evadersim-py/src/evadersim_py/assets/models:/opt/evader/share/evader_description/models:/src/evadersim-py/src/evadersim_py/assets/worlds:/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds \
+    ROVER_DESCRIPTION_MODELS=/opt/evader/models \
+    GZ_SIM_RESOURCE_PATH=/src/evadersim-py/src/evadersim_py/assets/models:/opt/evader/models:/src/evadersim-py/src/evadersim_py/assets/worlds:/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds \
     PYTHONUNBUFFERED=1

@@ -22,8 +22,8 @@ from evadersim_py.gz.startup import (
 )
 from evadersim_py.paths import (
     CONTAINER_ASSETS,
-    GZ_WORLD_LIGHTING,
     RUN_ID,
+    WORLD_LIGHTING,
     require_run_directory,
 )
 
@@ -135,7 +135,7 @@ def _start_helpers(
         logs,
         children,
         [
-            "python",
+            "python3",
             "-m",
             "evadersim_py.gz.truth_logger",
             "--world",
@@ -148,7 +148,7 @@ def _start_helpers(
         "truth.log",
     )
     controls = [
-        "python",
+        "python3",
         "-m",
         "evadersim_py.gz.world_controls",
         "--world",
@@ -156,7 +156,7 @@ def _start_helpers(
         "--port",
         "8091",
     ]
-    lighting = os.environ.get(GZ_WORLD_LIGHTING, "")
+    lighting = os.environ.get(WORLD_LIGHTING, "")
     if lighting in _LIGHTING:
         controls += ["--lighting", lighting]
     _popen(run, logs, children, controls, "gz_controls.log")
@@ -164,7 +164,7 @@ def _start_helpers(
         run,
         logs,
         children,
-        ["python", "-m", "evadersim_py.gz.spectator_camera", "--world", world_name],
+        ["python3", "-m", "evadersim_py.gz.spectator_camera", "--world", world_name],
         "gz_follow_camera.log",
     )
     if adversaries:
@@ -173,7 +173,7 @@ def _start_helpers(
             logs,
             children,
             [
-                "python",
+                "python3",
                 "-m",
                 "evadersim_py.gz.adversaries",
                 "--world",
