@@ -11,6 +11,9 @@ ARG ARDUPILOT_REPO=https://github.com/ArduPilot/ardupilot.git
 ARG ARDUPILOT_REF=63841147ce29107121c126f03e541c355b178d40
 ARG FIRMWARE_TARGETS="rover copter"
 
+ENV PIP_BREAK_SYSTEM_PACKAGES=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         build-essential \
@@ -22,14 +25,11 @@ RUN apt-get update \
         libxslt1-dev \
         python3 \
         python3-dev \
-        python3-venv \
+        python3-pip \
         rsync \
  && rm -rf /var/lib/apt/lists/*
 
-# waf does not run on Ubuntu 24.04's Python without these. The sim runs this venv's python.
-RUN python3 -m venv --system-site-packages /opt/.venv
-ENV VIRTUAL_ENV=/opt/.venv \
-    PATH=/opt/.venv/bin:$PATH
+# waf does not run on Ubuntu 24.04's Python without these.
 RUN pip install --no-cache-dir \
         dronecan \
         empy==3.3.4 \

@@ -1,0 +1,98 @@
+/* EvaderSim — Angular Sci-Fi Dark Theme */
+
+:root,
+body[data-jp-theme-name="JupyterLab Dark"],
+body[data-jp-theme-light="false"] {
+  /* Base Surfaces (Deep Space Charcoal & Dark Purple) */
+  --jp-layout-color0: #0d0b14;
+  --jp-layout-color1: #14111f;
+  --jp-layout-color2: #1f1a30;
+  --jp-layout-color3: #2e2747;
+  --jp-layout-color4: #453a69;
+
+  /* Borders */
+  --jp-border-color0: #2e2747;
+  --jp-border-color1: #3b3159;
+  --jp-border-color2: #241e38;
+  --jp-border-color3: #1a1529;
+
+  /* Typography */
+  --jp-ui-font-color0: #f4f1fa;
+  --jp-ui-font-color1: #e2dcf0;
+  --jp-ui-font-color2: #a39ab8;
+  --jp-ui-font-color3: #6e6585;
+
+  /* Brand & Accent Colors (Neon Magenta + Toxic Green) */
+  --jp-brand-color0: #d9006c;
+  --jp-brand-color1: #ff1e8a; /* Primary active borders, buttons, focus */
+  --jp-brand-color2: #ff5ca8;
+  --jp-brand-color3: #ff99c8;
+
+  --jp-accent-color0: #28c710;
+  --jp-accent-color1: #39ff14; /* Secondary highlights, running indicators */
+  --jp-accent-color2: #7dff66;
+
+  /* Status Colors */
+  --jp-success-color1: #39ff14;
+  --jp-warn-color1: #ffb703;
+  --jp-error-color1: #ff2a55;
+  --jp-info-color1: #9d4edd;
+
+  /* Code Editor & Cells */
+  --jp-cell-editor-background: #110e1a;
+  --jp-cell-editor-active-background: #161224;
+  --jp-cell-editor-active-border-color: #ff1e8a;
+  --jp-cell-prompt-not-active-font-color: #7b6b9e;
+  --jp-cell-inprompt-font-color: #39ff14;
+  --jp-cell-outprompt-font-color: #ff1e8a;
+
+  /* Fonts (falls back cleanly if JetBrains Mono isn't installed locally) */
+  --jp-code-font-family: "JetBrains Mono", "Fira Code", monospace;
+}
+
+/* Active tab neon magenta top indicator */
+.lm-TabBar-tab.lm-mod-current {
+  border-top: 2px solid var(--jp-brand-color1) !important;
+  background: var(--jp-layout-color0) !important;
+}
+
+/* Subtle toxic-green glow on active notebook cell border */
+.jp-Notebook .jp-Cell.jp-mod-active .jp-Collapser {
+  background: var(--jp-accent-color1);
+}
+
+#jp-top-panel {
+  height: 48px !important;
+  min-height: 48px !important;
+  overflow: hidden !important;
+}
+
+#jp-MainLogo {
+  height: 48px !important;
+  width: auto !important;
+  display: flex !important;
+  align-items: center !important;
+  overflow: hidden !important;
+  flex-shrink: 0 !important;
+}
+
+#jp-MainLogo img,
+#jp-MainLogo svg {
+  height: 48px !important; /* Keeps your current visual size */
+  width: auto !important;
+  max-height: none !important;
+  max-width: none !important;
+}
+
+.jp-Launcher-content::before {
+  content: "";
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 450px;
+  margin: 0 auto 24px auto;
+  background-image: url("./evadersim-banner.png");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+}

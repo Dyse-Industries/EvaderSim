@@ -154,13 +154,13 @@ services:
     user: "${USER_UID:-1000}:${USER_GID:-1000}"
     ports: ["127.0.0.1:8888:8888"]
     volumes:
-      - "../analysis/notebooks:/workspace/analysis/notebooks"
-      - "../analysis/reports:/workspace/analysis/reports:ro"
-      - "./results:/workspace/sim/results:ro"
-      - "../evader-py:/src/evader-py:ro"
-      - "../evadersim-py:/src/evadersim-py:ro"
-      - "../ros/src:/ws/src:ro"
-      - "../ros/src:/workspace/ros/src:ro"
+      - "../analysis/notebooks:/workspace/notebooks"
+      - "../analysis/reports:/workspace/reports:ro"
+      - "./results:/workspace/results:ro"
+      - "../evader-py/docker/evadersim.css:/usr/local/etc/jupyter/custom/custom.css"
+      - "../evader-py/src/evader_py/assets/evadersim-banner.png:/usr/local/etc/jupyter/custom/evadersim-banner.png:ro"
+      - "../evader-py/docker/jupyter_lab_config.py:/usr/local/etc/jupyter/jupyter_lab_config.py"
+      - "../evader-py/docker/overrides.json:/usr/local/share/jupyter/lab/settings/overrides.json"
     working_dir: /workspace
     read_only: true
     tmpfs: ["/tmp"]
@@ -176,8 +176,8 @@ services:
       interval: 5s
       start_period: 1s
     command: >
-      jupyter notebook --no-browser --ip=0.0.0.0 --port=8888
-      --ServerApp.root_dir=/workspace/analysis
+      jupyter lab --no-browser --ip=0.0.0.0 --port=8888
+      --ServerApp.root_dir=/workspace/notebooks
 
   latex:
     image: evader:py

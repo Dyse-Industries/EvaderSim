@@ -20,3 +20,6 @@ dev = ["ruff==0.17.6", "pre-commit==4.7.0"]
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["evader_py*"]
+
+[tool.setuptools.package-data]
+evader_py = ["assets/*"]

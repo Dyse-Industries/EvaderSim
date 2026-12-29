@@ -4,6 +4,7 @@ target-version = "py312"
 line-length = 100
 
 # Generated trees and any package that owns its own formatter go here.
+force-exclude = true
 extend-exclude = [
     ".venv",
     "venv",
@@ -13,6 +14,7 @@ extend-exclude = [
     "sim/results",
     "target",
     "*.ipynb",
+    "evader-py/docker/jupyter_lab_config.py",
 ]
 
 [format]

@@ -4,12 +4,15 @@ FROM ubuntu:24.04 AS analysis
 
 ARG DEBIAN_FRONTEND=noninteractive
 
+ENV PIP_BREAK_SYSTEM_PACKAGES=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONUNBUFFERED=1
+
 RUN apt-get update \
        && apt-get install -y --no-install-recommends \
        ca-certificates \
        python3 \
        python3-pip \
-       python3-venv \
        && rm -rf /var/lib/apt/lists/*
 
 # Editable installs. /src and /ws/src hold the image's copy; compose mounts the host trees there.
@@ -21,23 +24,20 @@ COPY ros/src/evader_perception /ws/src/evader_perception
 COPY ros/src/evader_operator /ws/src/evader_operator
 COPY ros/src/evader_ros /ws/src/evader_ros
 RUN chmod -R a+rX /src /ws/src \
-       && python3 -m venv /opt/.venv \
-       && /opt/.venv/bin/pip install --no-cache-dir \
-       -e /src/evader-py \
-       -e /src/evadersim-py \
-       -e /ws/src/evader_guidance \
-       -e /ws/src/evader_estimation \
-       -e /ws/src/evader_perception \
-       -e /ws/src/evader_operator \
-       -e /ws/src/evader_ros
-
-ENV VIRTUAL_ENV=/opt/.venv \
-       PATH="/opt/.venv/bin:${PATH}" \
-       PYTHONUNBUFFERED=1
+       && pip install --no-cache-dir \
+        -e /src/evader-py \
+        -e /src/evadersim-py \
+        -e /ws/src/evader_guidance \
+        -e /ws/src/evader_estimation \
+        -e /ws/src/evader_perception \
+        -e /ws/src/evader_operator \
+        -e /ws/src/evader_ros
 
 FROM analysis AS tex
 
 ARG DEBIAN_FRONTEND=noninteractive
+
+ENV JUPYTER_CONFIG_DIR=/usr/local/etc/jupyter
 
 RUN apt-get update \
        && apt-get install -y --no-install-recommends \
@@ -51,7 +51,12 @@ RUN apt-get update \
        texlive-publishers \
        && rm -rf /var/lib/apt/lists/*
 
-RUN /opt/.venv/bin/pip install --no-cache-dir -e '/src/evader-py[analysis]'
-COPY evader-py/docker/overrides.json /opt/.venv/share/jupyter/lab/settings/overrides.json
-RUN chmod -R a+rX /opt/.venv/share/jupyter/lab/settings
+RUN pip install --no-cache-dir -e '/src/evader-py[analysis]'
+
+# jupyter branding setup
+RUN pip install --no-cache-dir jupyterlab-branding-extension
+RUN touch /usr/local/etc/jupyter/migrated && chmod -R a+rX /usr/local/etc/jupyter /usr/local/share/jupyter/
+
+
+
 ENTRYPOINT []
