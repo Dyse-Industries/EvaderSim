@@ -23,11 +23,11 @@ def test_required_nodes_are_both_goal_servers() -> None:
 def test_missing_estimator_is_error_after_grace() -> None:
     """A missing required node is an error once startup grace ends."""
     present = _all_present()
-    present.remove("/ugv/ugv_estimator")
+    present.remove("/ugv/evader_estimator")
     snap = evaluate(present, _rates_ok(), grace_remaining_s=0.0)
     assert snap.level == "error"
     by_name = {c.name: c for c in snap.checks}
-    assert by_name["/ugv/ugv_estimator"].level == "error"
+    assert by_name["/ugv/evader_estimator"].level == "error"
     assert by_name["/uav/beacon_detector"].level == "ok"
 
 

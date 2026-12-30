@@ -8,7 +8,7 @@ FROM ubuntu:24.04 AS sitl
 ARG DEBIAN_FRONTEND=noninteractive
 # Copter-4.7.3 / Rover-4.7.3 (kept in sync with ardupilot.lock).
 ARG ARDUPILOT_REPO=https://github.com/ArduPilot/ardupilot.git
-ARG ARDUPILOT_REF=63841147ce29107121c126f03e541c355b178d40
+ARG ARDUPILOT_REF=d9c5097c3d8333435712ffed86bca8ce00c4bb46
 ARG FIRMWARE_TARGETS="rover copter"
 
 ENV PIP_BREAK_SYSTEM_PACKAGES=1 \
@@ -99,15 +99,15 @@ RUN git init /opt/ardupilot_gazebo \
 # Rover and quad models: Gazebo spawns the same files the companion's robot_description reads.
 COPY evader-py/src/evader_py/assets/models /opt/evader/models
 
-# The sim runs only evadersim_py.gz. Editable from /src, like the ROS image; compose mounts
-# the host tree there, so assets resolve under /src/evadersim-py.
-COPY evadersim-py /src/evadersim-py
-RUN chmod -R a+rX /src \
- && pip install --no-cache-dir -e /src/evadersim-py
+# The sim runs only evadersim_py.gz. Editable from /ws, like the ROS image; compose mounts
+# the host tree there, so assets resolve under /ws/evadersim-py.
+COPY evadersim-py /ws/evadersim-py
+RUN chmod -R a+rX /ws \
+ && pip install --no-cache-dir -e /ws/evadersim-py
 
 ENV GZ_VERSION=harmonic \
     GZ_SIM_SYSTEM_PLUGIN_PATH=/opt/ardupilot_gazebo/build \
     GZ_PARTITION=evader \
     ROVER_DESCRIPTION_MODELS=/opt/evader/models \
-    GZ_SIM_RESOURCE_PATH=/src/evadersim-py/src/evadersim_py/assets/models:/opt/evader/models:/src/evadersim-py/src/evadersim_py/assets/worlds:/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds \
+    GZ_SIM_RESOURCE_PATH=/ws/evadersim-py/src/evadersim_py/assets/models:/opt/evader/models:/ws/evadersim-py/src/evadersim_py/assets/worlds:/opt/ardupilot_gazebo/models:/opt/ardupilot_gazebo/worlds \
     PYTHONUNBUFFERED=1

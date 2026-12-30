@@ -9,9 +9,9 @@ from scipy import ndimage
 from scipy.optimize import approx_fprime, lsq_linear
 from scipy.spatial.transform import Rotation
 
-from evader_py.estimation.beacon_detector import quat_to_matrix, quat_xyzw
 from evader_py.estimation.camera_attitude import _quat_to_rpy
 from evader_py.guidance.ilqr import _solve_box_qp_2d
+from evader_py.perception.beacon_detector import quat_to_matrix, quat_xyzw
 from evader_py.perception.solvers import detect_led_centroids
 from evader_py.vehicles.rover import NX, Rover
 from evader_py.vehicles.rover_dynamics import _batch_linearize, _rk4_step, _vec_rk4_step

@@ -7,7 +7,7 @@ import json
 from rclpy.node import Node
 from std_msgs.msg import String
 
-from evader_py.json_params import JsonParams
+from evader_py.evader_model import EvaderModel
 from evader_ros.qos import LATCHED
 
 
@@ -19,7 +19,7 @@ class ModelRecord:
         self._pub = node.create_publisher(String, "~/models", LATCHED)
         self._models: dict[str, object] = {}
 
-    def record(self, name: str, params: JsonParams) -> None:
+    def record(self, name: str, params: EvaderModel) -> None:
         """Publish every model with ``name`` now set to ``params``."""
-        self._models[name] = json.loads(params.to_json())
+        self._models[name] = json.loads(params.model_dump_json())
         self._pub.publish(String(data=json.dumps(self._models)))

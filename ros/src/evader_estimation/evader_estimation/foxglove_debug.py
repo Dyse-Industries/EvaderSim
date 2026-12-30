@@ -10,7 +10,7 @@ with its ``include_hidden`` parameter on (the companion launch sets it).
 Trails (``nav_msgs/Path`` in the map, decimated by distance, republished on a timer):
 
 - ``/_debug/ugv/path_estimate`` from ``/ugv/odom`` (final fused output)
-- ``/_debug/ugv/path_companion`` from ``/ugv/ugv_estimator/odom`` (companion RoverEkf)
+- ``/_debug/ugv/path_companion`` from ``/ugv/evader_estimator/odom`` (companion estimator)
 - ``/_debug/ugv/path_rover_ekf3`` from ``/ugv/mavros/local_position/odom`` (ArduRover EKF3)
 - ``/_debug/ugv/path_actual`` from ``/sim/ugv/pose`` (sim only; nothing arrives in the field)
 - ``/_debug/uav/path`` from ``/uav/mavros/local_position/odom``, or from ``/sim/uav/pose``
@@ -32,21 +32,19 @@ is unmeasured, so that odometry carries a zero covariance and draws no ellipse.
 
 from __future__ import annotations
 
-import math
 from collections import deque
 from collections.abc import Callable
 
 import numpy as np
 import rclpy
-from evader_description.client import Ros2ModelParamClient
 from geographic_msgs.msg import GeoPointStamped
 from geometry_msgs.msg import Point, Pose, PoseArray, PoseStamped
-from mavros_msgs.msg import GlobalPositionTarget, RCOut
+from mavros_msgs.msg import GlobalPositionTarget
 from nav_msgs.msg import Odometry, Path
+from rcl_interfaces.srv import GetParameters
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from std_msgs.msg import ColorRGBA
@@ -54,12 +52,10 @@ from tf2_ros import Buffer, TransformException, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
 
 from evader_interfaces.msg import BeaconObservation
-from evader_py.estimation.beacon_detector import body_in_map, quat_to_matrix, quat_xyzw
 from evader_py.estimation.debug_views import Sample, Trail, drawable_covariance
-from evader_py.estimation.rc_mapping import RcChannel, manual_command
 from evader_py.estimation.reprojection import led_color
+from evader_py.perception.beacon_detector import body_in_map, quat_to_matrix, quat_xyzw
 from evader_py.perception.model import BeaconParams
-from evader_py.vehicles.rover import RoverParams
 from evader_ros.mavros import wgs84_to_en
 from evader_ros.models import ModelRecord
 from evader_ros.qos import LATCHED
@@ -72,10 +68,6 @@ ADV_TRAIL_NS = "adversary_trail"
 ARROW_M = (0.45, 0.03, 0.03)
 ADV_DIAMETER_M = 0.40  # adversary/model.sdf cylinder radius 0.20 m
 ADV_HEIGHT_M = 0.18  # adversary/model.sdf cylinder length 0.18 m
-COMMAND_ARROW_M = (0.025, 0.06, 0.08)  # shaft diameter, head diameter, head length
-COMMAND_MIN_M = 0.15  # length at zero throttle, so the steering still shows
-COMMAND_FULL_M = 0.50  # length at full throttle: the rover body's length
-COMMAND_Z_M = 0.08  # above base_link: over the body, under the LEDs
 UAV_SOURCES = {
     "autopilot": ("/uav/mavros/local_position/odom", Odometry),
     "sim": ("/sim/uav/pose", PoseStamped),
@@ -140,6 +132,13 @@ class FoxgloveDebug(Node):
     def __init__(self, *, tf_buffer: Buffer | None = None, **node_kwargs: object) -> None:
         """Declare parameters, subscribe to the system topics and arm the debug publishers."""
         super().__init__("foxglove_debug", **node_kwargs)
+        client = self.create_client(GetParameters, "/ugv/goal_server/get_parameters")
+        client.wait_for_service(timeout_sec=10.0)
+        reply = client.call_async(GetParameters.Request(names=["robot"]))
+        rclpy.spin_until_future_complete(self, reply, timeout_sec=10.0)
+        if not reply.done():
+            raise RuntimeError("/ugv/goal_server did not answer, so the rover name is unknown")
+        robot = reply.result().values[0].string_value
         self.declare_parameter("map_frame", "map")
         self.declare_parameter("tf_wait_s", 0.3)
         self.declare_parameter("min_step_m", 0.05)
@@ -147,7 +146,6 @@ class FoxgloveDebug(Node):
         self.declare_parameter("publish_period_s", 0.2)
         self.declare_parameter("uav_path_source", "autopilot")
         self.map = str(self.get_parameter("map_frame").value)
-        self.diameter = 0.0
         self.wait_ns = int(float(self.get_parameter("tf_wait_s").value) * 1e9)
         self.step = float(self.get_parameter("min_step_m").value)
         self.cap = int(self.get_parameter("max_points").value)
@@ -166,7 +164,7 @@ class FoxgloveDebug(Node):
         ugv_companion = self._trail("/_debug/ugv/path_companion")
         self.create_subscription(
             Odometry,
-            "/ugv/ugv_estimator/odom",
+            "/ugv/evader_estimator/odom",
             self._on_odom(ugv_companion),
             qos_profile_sensor_data,
         )
@@ -198,15 +196,14 @@ class FoxgloveDebug(Node):
             PoseArray, "/sim/adversaries/poses", self._on_adversaries, qos_profile_sensor_data
         )
 
-        self._arm_command()
         self._arm_target()
 
         # Detector pose in the map.
-        self.layout: np.ndarray | None = None
+        beacon = BeaconParams.from_robot(robot)
+        self.layout = beacon.points
+        self.diameter = 2.0 * beacon.led_radius_m
         self.record = ModelRecord(self)
-        self.models = Ros2ModelParamClient(self)
-        self.models.on_update("beacon", self.on_beacon)
-        self.models.on_update("rover", self.on_rover)
+        self.record.record("beacon", beacon)
         if tf_buffer is not None:
             self.tf = tf_buffer
             self.listener = None
@@ -326,53 +323,6 @@ class FoxgloveDebug(Node):
             path.poses.append(pose)
         return path
 
-    # --- steer and throttle ---
-
-    def _arm_command(self) -> None:
-        """Read the servo channel map and draw ``/ugv/mavros/rc/out``, in every drive mode."""
-        self.declare_parameter("steer_channel", Parameter.Type.INTEGER)
-        self.declare_parameter("throttle_channel", Parameter.Type.INTEGER)
-        self.declare_parameter("steer_rc", Parameter.Type.INTEGER_ARRAY)
-        self.declare_parameter("throttle_rc", Parameter.Type.INTEGER_ARRAY)
-        self.steer_ch = int(self.get_parameter("steer_channel").value)
-        self.throttle_ch = int(self.get_parameter("throttle_channel").value)
-        self.steer_rc = RcChannel(*self.get_parameter("steer_rc").value)
-        self.throttle_rc = RcChannel(*self.get_parameter("throttle_rc").value)
-        self.max_steer_rad: float | None = None
-        self.command_pub = self.create_publisher(Marker, "/_debug/ugv/command", 10)
-        self.create_subscription(
-            RCOut, "/ugv/mavros/rc/out", self.on_rc_out, qos_profile_sensor_data
-        )
-
-    def on_rover(self, text: str) -> None:
-        """Scale the steering with this rover's limit from now on."""
-        self.max_steer_rad = RoverParams.from_json(text).max_steer_rad
-
-    def on_rc_out(self, msg: RCOut) -> None:
-        """Draw the wheel direction and throttle the rover is outputting."""
-        if self.max_steer_rad is None or self.command_pub.get_subscription_count() == 0:
-            return
-        if len(msg.channels) < max(self.steer_ch, self.throttle_ch):
-            return
-        steer, throttle = manual_command(
-            msg.channels[self.steer_ch - 1],
-            msg.channels[self.throttle_ch - 1],
-            self.steer_rc,
-            self.throttle_rc,
-            steering_reversed_when_reversing=False,  # rc/out is already flipped
-        )
-        angle = steer * self.max_steer_rad
-        length = COMMAND_MIN_M + (COMMAND_FULL_M - COMMAND_MIN_M) * abs(throttle)
-        arrow = _marker(msg.header.stamp, "ugv/base_link", "command", 0, Marker.ARROW)
-        arrow.frame_locked = True
-        arrow.points = [
-            Point(z=COMMAND_Z_M),
-            Point(x=length * math.cos(angle), y=length * math.sin(angle), z=COMMAND_Z_M),
-        ]
-        arrow.scale.x, arrow.scale.y, arrow.scale.z = COMMAND_ARROW_M
-        arrow.color = _rgba((51, 64, 255) if throttle < 0.0 else (77, 242, 51))
-        self.command_pub.publish(arrow)
-
     # --- quad target ---
 
     def _arm_target(self) -> None:
@@ -423,23 +373,14 @@ class FoxgloveDebug(Node):
 
     # --- detector pose ---
 
-    def on_beacon(self, text: str) -> None:
-        """Draw these LEDs from now on."""
-        beacon = BeaconParams.from_json(text)
-        self.record.record("beacon", beacon)
-        self.layout = beacon.points
-        self.diameter = 2.0 * beacon.led_radius_m
-
     def on_obs(self, obs: BeaconObservation) -> None:
         """Queue the observation until its camera pose arrives in TF."""
-        if self.layout is None:
-            return
         self.pending.append((obs, self.get_clock().now().nanoseconds + self.wait_ns))
         self.tick()
 
     def tick(self) -> None:
         """Publish queued observations whose camera TF has arrived, dropping expired ones."""
-        if not self.pending or self.layout is None:
+        if not self.pending:
             return
         now_ns = self.get_clock().now().nanoseconds
         while self.pending:

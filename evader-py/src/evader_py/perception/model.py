@@ -9,11 +9,12 @@ from scipy.spatial.transform import Rotation
 
 from evader_py.estimation.description import (
     DEFAULT_ROVER_MODEL,
+    PARAMS_DIR,
     led_disk_radius,
     model_urdf_text,
     rover_geometry_from_urdf,
 )
-from evader_py.json_params import JsonParams
+from evader_py.evader_model import EvaderModel
 
 _NOMINAL_URDF = model_urdf_text(DEFAULT_ROVER_MODEL)
 _DEFAULT_LEDS_BEACON_M: tuple[tuple[float, float, float], ...] = tuple(
@@ -23,8 +24,7 @@ _DEFAULT_LEDS_BEACON_M: tuple[tuple[float, float, float], ...] = tuple(
 _DEFAULT_LED_RADIUS_M = led_disk_radius(_NOMINAL_URDF)
 
 
-@dataclass(frozen=True)
-class BeaconParams(JsonParams):
+class BeaconParams(EvaderModel):
     """Active NIR LED constellation in the rover's beacon frame (N x 3, meters).
 
     The default comes directly from the ``rover`` URDF layout (``led_0`` .. ``led_3``).
@@ -34,14 +34,24 @@ class BeaconParams(JsonParams):
     led_radius_m: float = _DEFAULT_LED_RADIUS_M
     led_intensity_dn: float = 255.0
 
+    @classmethod
+    def from_robot(cls, robot: str) -> BeaconParams:
+        """``assets/params/beacon.json`` with the LED layout and radius from ``robot``'s URDF."""
+        urdf = model_urdf_text(robot)
+        return cls.load(PARAMS_DIR / "beacon.json").model_copy(
+            update={
+                "leds_beacon_m": tuple(map(tuple, rover_geometry_from_urdf(urdf)[0].tolist())),
+                "led_radius_m": led_disk_radius(urdf),
+            }
+        )
+
     @property
     def points(self) -> np.ndarray:
         """Return LED positions as an (N, 3) float array."""
         return np.asarray(self.leds_beacon_m, dtype=float)
 
 
-@dataclass(frozen=True)
-class CameraParams(JsonParams):
+class CameraParams(EvaderModel):
     """Pinhole camera intrinsics (covers both BoreCamera and ForwardIrCamera)."""
 
     width_px: int = 640

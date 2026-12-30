@@ -1,7 +1,7 @@
 # Companion image, field file. Run from this ros/ directory.
 #   docker compose build companion
 #   docker compose run --rm companion ros2 launch evader_companion companion.launch.py config:=field
-# The sim's development loop mounts src/ over /ws/src (evadersim-py/docker/compose.yaml).
+# The sim's development loop mounts src/ over /ws/ros/src (evadersim-py/docker/compose.yaml).
 
 services:
   companion:

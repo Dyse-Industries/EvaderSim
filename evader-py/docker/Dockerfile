@@ -15,25 +15,20 @@ RUN apt-get update \
        python3-pip \
        && rm -rf /var/lib/apt/lists/*
 
-# Editable installs. /src and /ws/src hold the image's copy; compose mounts the host trees there.
-COPY evader-py /src/evader-py
-COPY evadersim-py /src/evadersim-py
-COPY ros/src/evader_description /ws/src/evader_description
-COPY ros/src/evader_guidance /ws/src/evader_guidance
-COPY ros/src/evader_estimation /ws/src/evader_estimation
-COPY ros/src/evader_perception /ws/src/evader_perception
-COPY ros/src/evader_operator /ws/src/evader_operator
-COPY ros/src/evader_ros /ws/src/evader_ros
-RUN chmod -R a+rX /src /ws/src \
+# Editable installs. /ws mirrors the repository; compose mounts the host trees there.
+COPY evader-py /ws/evader-py
+COPY evadersim-py /ws/evadersim-py
+COPY ros/src /ws/ros/src
+RUN chmod -R a+rX /ws \
        && pip install --no-cache-dir \
-        -e /src/evader-py \
-        -e /src/evadersim-py \
-        -e /ws/src/evader_description \
-        -e /ws/src/evader_guidance \
-        -e /ws/src/evader_estimation \
-        -e /ws/src/evader_perception \
-        -e /ws/src/evader_operator \
-        -e /ws/src/evader_ros
+        -e /ws/evader-py \
+        -e /ws/evadersim-py \
+        -e /ws/ros/src/evader_description \
+        -e /ws/ros/src/evader_guidance \
+        -e /ws/ros/src/evader_estimation \
+        -e /ws/ros/src/evader_perception \
+        -e /ws/ros/src/evader_operator \
+        -e /ws/ros/src/evader_ros
 
 FROM analysis AS tex
 
@@ -53,7 +48,7 @@ RUN apt-get update \
        texlive-publishers \
        && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir -e '/src/evader-py[analysis]'
+RUN pip install --no-cache-dir -e '/ws/evader-py[analysis]'
 
 # jupyter branding setup
 RUN pip install --no-cache-dir jupyterlab-branding-extension

@@ -122,14 +122,14 @@ def spawn_height(model: str) -> float:
         child = joint.find("child")
         if child is not None and child.get("link") == "base_footprint":
             origin = joint.find("origin")
-            z = float((origin.get("xyz") if origin is not None else "0 0 0").split()[2])
+            z = float((origin.get("xyz", "0 0 0") if origin is not None else "0 0 0").split()[2])
             return -z + SPAWN_CLEARANCE_M
     raise ValueError(f"{rover_urdf(model)} has no base_footprint joint")
 
 
 @dataclass(frozen=True)
 class Vehicle:
-    """How to spawn one model from compose's environment."""
+    """How to spawn one model from composes environment."""
 
     env: str
     default_model: str

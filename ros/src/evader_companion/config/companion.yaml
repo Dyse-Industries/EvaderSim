@@ -11,55 +11,43 @@
 /companion/foxglove_debug:
   ros__parameters:
     uav_path_source: autopilot
-    # Same channel map as /ugv/ugv_estimator below.
-    steer_channel: 1
-    throttle_channel: 3
-    steer_rc: [1000, 1500, 2000, 30]
-    throttle_rc: [1000, 1500, 2000, 30]
 
 # The rover estimator's RC input: the sim rover's channel map (evader_operator maps/rover.toml,
 # PWM 1000-2000) and the RCn_MIN/TRIM/MAX/DZ that SITL loads from ArduPilot's autotest
 # default_params/rover.parm (1000/1500/2000; ugv.parm does not change them). The firmware's
 # own defaults (1100/1900) do not apply in SITL.
-/ugv/ugv_estimator:
+/uav/quad_autopilot_relay:
+  ros__parameters:
+    roll_channel: 1
+    pitch_channel: 2
+    throttle_channel: 3
+    yaw_channel: 4
+    roll_rc: [1000, 1500, 2000, 30]
+    pitch_rc: [1000, 1500, 2000, 30]
+    throttle_rc: [1000, 1500, 2000, 30]
+    yaw_rc: [1000, 1500, 2000, 30]
+    max_xy_speed_mps: 10.0
+    max_z_speed_mps: 1.0
+    max_yaw_rate_rps: 1.0
+
+/ugv/rover_autopilot_relay:
   ros__parameters:
     steer_channel: 1
     throttle_channel: 3
     steer_rc: [1000, 1500, 2000, 30]
     throttle_rc: [1000, 1500, 2000, 30]
-    # Rover filter. Process step = the bore IR camera's frame period (iris_downcam/model.sdf
-    # update_rate 30), so each frame is about one predict step. A timer predicts at this
-    # rate between beacon frames so RC coasts the estimate when detections are sparse.
-    process_dt_s: 0.0333333333
-    # 8-state RoverEkf noise parameters (evader_py.estimation.rover_ekf; tuned in 08_estimator.ipynb).
-    ekf:
-      q_std_per_sqrt_s: [0.05, 0.05, 0.03, 0.03, 0.03, 0.08, 0.35, 0.08]
-      r_pose_std: [0.12, 0.12, 0.20, 0.16, 0.16, 0.09]
-      p0_std: [0.25, 0.25, 0.25, 0.10, 0.10, 0.20, 0.50, 0.10]
-      nis_gate: 16.811893829770927
-    # Keep predicting on RC through brief association gaps. 0.5 s cleared the filter during
-    # ordinary flicker and zeroed the follow command while the rover drove out of the FOV.
-    # 5 s ran out during a hover before Follow could use the coast (2026-12-08 bag); 30 s.
-    lost_after_s: 30.0
-    # Age since last association still reported as LOCKED; then COASTING until lost_after_s.
-    # Longer than the sparse beacon rate so ordinary gaps stay LOCKED, not LOCK/COAST flicker.
-    # A rejected fix (NIS gate) ends LOCKED at once; the second in a row resets the filter.
-    locked_hold_s: 1.5
-    # Time constant that fades corrections into /ugv/odom and TF. 0 is off: the value is not
-    # chosen yet. ~/ekf_debug always carries the filter itself.
-    correction_fade_s: 0.0
-    # Filter steps kept to rewind to a late frame. Bag d1601aff: obs latency p99 0.10 s, max
-    # 0.32 s, plus tf_wait_s 0.2 s.
-    history_s: 1.0
 
-# Downstream UGV odometry fusion: selects ArduRover EKF3 (/ugv/mavros/local_position/odom)
-# with companion covariance when fresh and in agreement, else passes /ugv/ugv_estimator/odom.
-# Bring-up gate defaults; not tuned on field or sweep data.
-/ugv/odom_fusion:
+/ugv/evader_estimator:
   ros__parameters:
-    rover_stale_s: 0.5
-    max_pos_diff_m: 2.0
-    max_yaw_diff_rad: 0.5
+    process_dt_s: 0.0333333333
+    q_std_per_sqrt_s: [0.05, 0.05, 0.03, 0.03, 0.03, 0.08, 0.35, 0.35, 0.15]
+    r_pose_std: [0.12, 0.12, 0.20, 0.16, 0.16, 0.09]
+    p0_std: [0.25, 0.25, 0.25, 0.10, 0.10, 0.20, 0.50, 0.50, 0.20]
+    nis_gate: 16.811893829770927
+    lost_after_s: 30.0
+    locked_hold_s: 1.5
+    correction_fade_s: 0.0
+    history_s: 1.0
 
 # Quad goal server. battery_low_fraction is a bring-up placeholder (MAVROS 0..1).
 # follow (evader_py.guidance.spectate). kff is 1, so the command at the rover is

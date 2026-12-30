@@ -320,8 +320,8 @@ def _candidate_se2_paths(
 
 def _planning_radii(params: RoverParams) -> tuple[float, float]:
     """Conservative forward and reverse turning radii derived from ``RoverParams``."""
-    g_fwd = min(params.steer_gain_fwd_left, params.steer_gain_fwd_right)
-    g_rev = min(params.steer_gain_rev_left, params.steer_gain_rev_right)
+    g_fwd = params.steer_gain_fwd
+    g_rev = params.steer_gain_rev
     d_fwd = _STEER_HEADROOM * min(MAX_TAN_STEER_RAD, max(1e-3, params.max_steer_rad * g_fwd))
     d_rev = _STEER_HEADROOM * min(MAX_TAN_STEER_RAD, max(1e-3, params.max_steer_rad * g_rev))
     return params.wheelbase_m / math.tan(d_fwd), params.wheelbase_m / math.tan(d_rev)
@@ -736,10 +736,7 @@ def _sample_gear_segment(
 
         sk = float(states[k, ISTEER])
         s_target = sk + params.steer_time_constant_s * float(states[k + 1, ISTEER] - sk) / dt
-        if gear >= 0.0:
-            g_st = params.steer_gain_fwd_left if s_target >= 0.0 else params.steer_gain_fwd_right
-        else:
-            g_st = params.steer_gain_rev_left if s_target >= 0.0 else params.steer_gain_rev_right
+        g_st = params.steer_gain_fwd if gear >= 0.0 else params.steer_gain_rev
         controls[k, 0] = max(-1.0, min(1.0, s_target / max(1e-4, params.max_steer_rad * g_st)))
         states[k, IV_LAG] = controls[k, 1]
 

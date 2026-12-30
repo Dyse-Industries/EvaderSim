@@ -11,12 +11,12 @@ Each package under `src/` has its own short guide:
 | `src/evader_interfaces/` | Messages `BeaconObservation`, `TrackStatus`, `FlightPhase`, `ModelParam`, `RoverReprojection`, `RoverDriveCommand`; actions `HoverAt`, `FollowRover`, `DriveTrajectory`. `ModelParam` is published on `/companion/run_stats` |
 | `src/evader_ros/` | Shared ROS edge: QoS, MAVROS clients, diagnostics, lifecycle management, message builders. See [`src/evader_ros/README.md`](src/evader_ros/README.md) |
 | `src/evader_companion/` | `launch/companion.launch.py`, `launch/play.launch.py`, `foxglove/evadersim.json`, `config/companion.yaml`, `config/mavros/`, `config/mavlink-router/`, `config/gz_bridge/` |
-| `src/evader_description/` | Description node and parameter client serving URDFs and JSON models from `evader-py`. See [`src/evader_description/README.md`](src/evader_description/README.md) |
+| `src/evader_description/` | Description node: the robot name and URDF. See [`src/evader_description/README.md`](src/evader_description/README.md) |
 | `src/evader_perception/` | `beacon_detector` and `bore_debug_view`. The solver is `evader_py.estimation.beacon_detector` |
-| `src/evader_estimation/` | `ugv_estimator`: the rover filter on `/ugv/odom`, and `/ugv/track_status` |
+| `src/evader_estimation/` | `evader_estimator`: the rover filter on `/ugv/odom`, and `/ugv/track_status` |
 | `src/evader_guidance/` | `uav_goal_server` and `ugv_goal_server`: one goal at a time per vehicle; they publish the setpoints |
 | `src/evader_operator/` | Operator console, control latches, and the rover RC mux. See [`src/evader_operator/README.md`](src/evader_operator/README.md) |
-| `docker/Dockerfile` | `companion` target, tagged `evader:ros`: ROS 2 Jazzy base, mavros, mavlink-router (pinned), ros_gz_bridge, the built workspace in `/opt/evader`, and `evader-py` plus `evadersim-py` installed editable from `/src` into the system Python |
+| `docker/Dockerfile` | `companion` target, tagged `evader:ros`: ROS 2 Jazzy base, mavros, mavlink-router (pinned), ros_gz_bridge, the built workspace in `/opt/evader`, and `evader-py` plus `evadersim-py` installed editable from `/ws` into the system Python |
 | `compose.yaml` | `companion` for the field; see [`../documentation/compose.md`](../documentation/compose.md) |
 
 ## Build
@@ -37,7 +37,7 @@ docker buildx build --platform linux/amd64,linux/arm64 -f docker/Dockerfile --ta
 
 ## Development loop
 
-The sim mounts `src/` at `/ws/src` over the `--symlink-install` workspace, so a node edit is what the next start of that process runs. A new file, a new entry point, or a message change needs `evadersim build`.
+The sim mounts `src/` at `/ws/ros/src` over the `--symlink-install` workspace, so a node edit is what the next start of that process runs. A new file, a new entry point, or a message change needs `evadersim build`.
 
 ## Editor
 

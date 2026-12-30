@@ -23,7 +23,7 @@ import collections
 
 import numpy as np
 import rclpy
-from evader_description.client import Ros2ModelParamClient
+from rcl_interfaces.srv import GetParameters
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -35,9 +35,9 @@ from sensor_msgs.msg import CameraInfo, Image
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from evader_interfaces.msg import BeaconObservation, RoverReprojection, TrackStatus
-from evader_py.estimation.beacon_detector import quat_to_matrix
 from evader_py.estimation.description import bore_camera
 from evader_py.estimation.reprojection import FrameReprojection, draw_bore_semantic
+from evader_py.perception.beacon_detector import quat_to_matrix
 from evader_py.perception.model import BeaconParams, CameraModel, CameraParams
 from evader_ros.models import ModelRecord
 
@@ -77,15 +77,21 @@ class BoreDebugView(Node):
     def __init__(self, *, tf_buffer: Buffer | None = None, **node_kwargs: object) -> None:
         """Declare parameters and publishers; the camera subscription starts on demand."""
         super().__init__("bore_debug_view", **node_kwargs)
+        client = self.create_client(GetParameters, "/ugv/goal_server/get_parameters")
+        client.wait_for_service(timeout_sec=10.0)
+        reply = client.call_async(GetParameters.Request(names=["robot"]))
+        rclpy.spin_until_future_complete(self, reply, timeout_sec=10.0)
+        if not reply.done():
+            raise RuntimeError("/ugv/goal_server did not answer, so the rover name is unknown")
+        robot = reply.result().values[0].string_value
         self.declare_parameter("image_topic", "/uav/bore_ir/image_raw")
         self.declare_parameter("camera_info_topic", "/uav/bore_ir/camera_info")
         self.declare_parameter("map_frame", "map")
         # How long a frame waits for the estimator's reprojection before it is drawn without it.
         self.declare_parameter("wait_s", 0.3)
-        # The beacon's LEDs (layout and disk radius) from the description node.
-        self.beacon: BeaconParams | None = None
-        self.layout: np.ndarray | None = None
-        self.led_radius_m = 0.0
+        self.beacon = BeaconParams.from_robot(robot)
+        self.layout = self.beacon.points
+        self.led_radius_m = self.beacon.led_radius_m
         p = lambda n: self.get_parameter(n).value  # noqa: E731
         self.image_topic = p("image_topic")
         self.map = p("map_frame")
@@ -103,12 +109,11 @@ class BoreDebugView(Node):
         self.create_subscription(CameraInfo, p("camera_info_topic"), self.on_info, 10)
         self.create_subscription(BeaconObservation, "/uav/beacon/observation", self.on_obs, 10)
         self.create_subscription(
-            RoverReprojection, "/ugv/ugv_estimator/reprojection", self.on_reprojection, 10
+            RoverReprojection, "/ugv/evader_estimator/reprojection", self.on_reprojection, 10
         )
         self.create_subscription(TrackStatus, "/ugv/track_status", self.on_status, 10)
         self.record = ModelRecord(self)
-        self.models = Ros2ModelParamClient(self)
-        self.models.on_update("beacon", self.on_beacon)
+        self.record.record("beacon", self.beacon)
         self.geometry = None
         self.track = "NO TRACK"
         self.image_sub: Subscription | None = None
@@ -134,13 +139,6 @@ class BoreDebugView(Node):
             self.image_sub = None
             self.images.clear()
             self.get_logger().info("semantic image not watched: stopped")
-
-    def on_beacon(self, text: str) -> None:
-        """Draw these LEDs from now on."""
-        self.beacon = BeaconParams.from_json(text)
-        self.record.record("beacon", self.beacon)
-        self.layout = self.beacon.points
-        self.led_radius_m = self.beacon.led_radius_m
 
     def on_info(self, msg: CameraInfo) -> None:
         """Intrinsics, distortion and image size for the reproduction."""

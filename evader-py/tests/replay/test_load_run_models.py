@@ -1,8 +1,7 @@
-"""Tests for loading RoverParams from RunMeta.models in evader_plotlib.load_run."""
+"""Tests for loading RoverParams from RunMeta.models in run_view.load_run."""
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -12,7 +11,7 @@ import pytest
 pytest.importorskip("matplotlib", exc_type=ImportError)
 
 from evader_py.replay import ReplayStore, RunMeta
-from evader_py.replay import evader_plotlib as eplt
+from evader_py.replay.run_view import load_run
 from evader_py.scenario import Scenario
 
 
@@ -30,51 +29,36 @@ def _write_run(tmp_path: Path, models: dict) -> Path:
     )
 
 
-def test_load_run_prefers_estimator_dict_rover_params(tmp_path: Path) -> None:
-    """Prefer structured estimator rover params over description JSON strings."""
+def test_load_run_uses_last_recorded_models(tmp_path: Path) -> None:
+    """Rover and beacon params are the last ones their nodes recorded."""
     h5 = _write_run(
         tmp_path,
         {
-            "/ugv/description": [
-                [1.0, {"rover": json.dumps({"top_speed_mps": 3.0, "wheelbase_m": 0.35})}]
+            "/ugv/goal_server": [
+                [1.0, {"rover": {"top_speed_mps": 3.0}}],
+                [2.0, {"rover": {"top_speed_mps": 4.255}}],
             ],
-            "/ugv/ugv_estimator": [
-                [
-                    2.0,
-                    {
-                        "rover": {
-                            "top_speed_mps": 4.255,
-                            "wheelbase_m": 0.328,
-                            "max_steer_rad": 0.1801,
-                        }
-                    },
-                ]
-            ],
+            "/uav/beacon_detector": [[1.0, {"beacon": {"led_radius_m": 0.02}}]],
         },
     )
-    run = eplt.load_run(tmp_path / "replay", runs_root=tmp_path / "runs", h5_path=h5)
+    run = load_run(tmp_path / "replay", runs_root=tmp_path / "runs", h5_path=h5)
     assert run.rover_params.top_speed_mps == 4.255
-    assert run.rover_params.wheelbase_m == 0.328
-    assert run.rover_params.max_steer_rad == 0.1801
+    assert run.beacon.led_radius_m == 0.02
 
 
-def test_load_run_parses_description_json_string(tmp_path: Path) -> None:
-    """Parse rover params serialized as a JSON string in description metadata."""
-    h5 = _write_run(
-        tmp_path,
-        {
-            "/ugv/description": [
-                [1.0, {"rover": json.dumps({"top_speed_mps": 3.9, "speed_time_constant_s": 0.4})}]
-            ]
-        },
-    )
-    run = eplt.load_run(tmp_path / "replay", runs_root=tmp_path / "runs", h5_path=h5)
-    assert run.rover_params.top_speed_mps == 3.9
-    assert run.rover_params.speed_time_constant_s == 0.4
+def test_camera_params_come_from_recorded_camera_info(tmp_path: Path) -> None:
+    """Recorded intrinsics win over the nominal bore camera."""
+    h5 = _write_run(tmp_path, {})
+    run = load_run(tmp_path / "replay", runs_root=tmp_path / "runs", h5_path=h5)
+    assert run.camera_params().width_px == 1280
+    run.signals["bore_ir_camera_info"] = np.array([640.0, 480.0, 500.0, 501.0, 320.0, 240.0])
+    cam = run.camera_params()
+    assert (cam.width_px, cam.height_px, cam.fx, cam.fy) == (640, 480, 500.0, 501.0)
+    assert (cam.cx, cam.cy) == (320.0, 240.0)
 
 
 def test_load_run_falls_back_when_no_rover_model_in_meta(tmp_path: Path) -> None:
     """Fall back to default rover params when run metadata omits a rover model."""
     h5 = _write_run(tmp_path, {})
-    run = eplt.load_run(tmp_path / "replay", runs_root=tmp_path / "runs", h5_path=h5)
+    run = load_run(tmp_path / "replay", runs_root=tmp_path / "runs", h5_path=h5)
     assert run.rover_params.wheelbase_m > 0.0

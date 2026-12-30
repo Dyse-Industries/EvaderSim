@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from evader_py.estimation.description import rover_drive_limits
 from evader_py.vehicles.rover import RoverParams
@@ -39,7 +39,9 @@ def _clamp(value: float, low: float, high: float) -> float:
 def playback_params(urdf: str) -> RoverParams:
     """``RoverParams`` with the top speed and steer limit of the rover that ``urdf`` describes."""
     top_speed_mps, max_steer_rad = rover_drive_limits(urdf)
-    return replace(RoverParams(), top_speed_mps=top_speed_mps, max_steer_rad=max_steer_rad)
+    return RoverParams().model_copy(
+        update={"top_speed_mps": top_speed_mps, "max_steer_rad": max_steer_rad}
+    )
 
 
 def playback_schedule(
@@ -216,19 +218,11 @@ class KTurnController:
         if self._reversing:
             throttle = -mag
             rear_err = math.remainder(err - math.pi, math.tau)
-            g_rev = (
-                self._params.steer_gain_rev_left
-                if -rear_err >= 0.0
-                else self._params.steer_gain_rev_right
-            )
+            g_rev = self._params.steer_gain_rev
             steer = _clamp(-rear_err / (self._params.max_steer_rad * g_rev), -1.0, 1.0)
         else:
             throttle = mag
-            g_fwd = (
-                self._params.steer_gain_fwd_left
-                if err >= 0.0
-                else self._params.steer_gain_fwd_right
-            )
+            g_fwd = self._params.steer_gain_fwd
             steer = _clamp(err / (self._params.max_steer_rad * g_fwd), -1.0, 1.0)
 
         return DriveCommand(

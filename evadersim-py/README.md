@@ -70,7 +70,7 @@ flowchart LR
         MU["mavros /uav"]
         MG["mavros /ugv"]
         BD["beacon_detector"]
-        UE["ugv_estimator"]
+        UE["evader_estimator"]
         GS["uav_goal_server"]
         UGS["ugv_goal_server"]
         UI["evader_operator operator console"]
@@ -198,4 +198,4 @@ The browser session is the companion operator console ([`../ros/src/evader_opera
 
 ## The mount boundary
 
-The companion mounts `ros/src` at `/ws/src` and the host `sim/` directory at `/sim`. The workspace install follows `/ws/src`, so a node edit is what the next start of that process runs. It does not import truth state. It sees camera images, MAVLink, and `evader-py` from the `/src` mount. The test container mounts the results directory and the `/src` packages, and speaks ROS. Serial 0 stays in the Gazebo container.
+The companion mounts `ros/src` at `/ws/ros/src` and the host `sim/` directory at `/sim`. The workspace install follows `/ws/ros/src`, so a node edit is what the next start of that process runs. It does not import truth state. It sees camera images, MAVLink, and `evader-py` from the `/ws` mount. The test container mounts the results directory and the `/ws` packages, and speaks ROS. Serial 0 stays in the Gazebo container.

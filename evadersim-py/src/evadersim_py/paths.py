@@ -9,8 +9,8 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-# The images install this package editable from /src/evadersim-py.
-CONTAINER_ASSETS = "/src/evadersim-py/src/evadersim_py/assets"
+# The images install this package editable from /ws/evadersim-py.
+CONTAINER_ASSETS = "/ws/evadersim-py/src/evadersim_py/assets"
 CONTAINER_RESULTS = Path("/sim")
 RESULTS_DIR_ENV = "EVADERSIM_RESULTS_DIR"
 

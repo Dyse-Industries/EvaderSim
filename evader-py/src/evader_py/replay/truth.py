@@ -14,8 +14,8 @@ def _enu_series(
     pos = np.array([[r[key]["e"], r[key]["n"], -r[key]["d"]] for r in rows], dtype=float)
     rpy = np.column_stack(
         [
-            np.array([r[key].get("roll_enu", 0.0) for r in rows], dtype=float),
-            np.array([r[key].get("pitch_enu", 0.0) for r in rows], dtype=float),
+            np.array([r[key]["roll_enu"] for r in rows], dtype=float),
+            np.array([r[key]["pitch_enu"] for r in rows], dtype=float),
             np.angle(
                 np.exp(
                     1j * (np.pi / 2.0 - np.array([r[key]["yaw_ned"] for r in rows], dtype=float))
@@ -40,9 +40,8 @@ def load_truth(path: str | Path) -> dict[str, np.ndarray]:
     tt = np.array([r["sim_time"] for r in rows], dtype=float)
     out: dict[str, np.ndarray] = {"t": tt}
     for key in [k for k in rows[0] if k != "sim_time" and isinstance(rows[0][k], dict)]:
-        if all(key in r for r in rows):
-            pos, rpy, vel = _enu_series(rows, key, tt)
-            out[f"{key}_pos"] = pos
-            out[f"{key}_rpy"] = rpy
-            out[f"{key}_vel"] = vel
+        pos, rpy, vel = _enu_series(rows, key, tt)
+        out[f"{key}_pos"] = pos
+        out[f"{key}_rpy"] = rpy
+        out[f"{key}_vel"] = vel
     return out

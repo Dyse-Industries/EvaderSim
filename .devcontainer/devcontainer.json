@@ -4,14 +4,8 @@
     "dockerfile": "Dockerfile",
     "context": "."
   },
-  "workspaceFolder": "/workspace",
-  "mounts": [
-    "source=${localWorkspaceFolder}/evader-py,target=/src/evader-py,type=bind",
-    "source=${localWorkspaceFolder}/evadersim-py,target=/src/evadersim-py,type=bind",
-    "source=${localWorkspaceFolder}/ros/src,target=/ws/src,type=bind"
-  ],
-  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
-  "updateRemoteUserUID": true,
+  "workspaceFolder": "/ws",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/ws,type=bind",
   "overrideCommand": true,
   "runArgs": ["--init"],
   "customizations": {
@@ -32,7 +26,7 @@
       "settings": {
         "python.defaultInterpreterPath": "/usr/bin/python3",
         "ruff.path": ["ruff"],
-        "ruff.configuration": "/workspace/ruff.toml"
+        "ruff.configuration": "/ws/ruff.toml"
       }
     }
   }

@@ -17,7 +17,7 @@ def pytest_configure(config: pytest.Config) -> None:
     """Add the ROS node tests when this image provides them and no paths were given."""
     if config.args_source is not pytest.Config.ArgsSource.TESTPATHS:
         return
-    if not Path("/opt/ros/jazzy").is_dir():
+    if not Path("/opt/ros").is_dir():
         return
     root = config.rootpath
     for rel in _ROS_TESTS:

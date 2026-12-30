@@ -48,8 +48,8 @@ services:
     stop_signal: SIGINT
     stop_grace_period: 90s
     volumes:
-      - "../ros/src:/ws/src:ro"
-      - "../evader-py:/src/evader-py:ro"
+      - "../ros/src:/ws/ros/src:ro"
+      - "../evader-py:/ws/evader-py:ro"
     environment:
       PYTHONUNBUFFERED: "1"
       ROS_DOMAIN_ID: "11"

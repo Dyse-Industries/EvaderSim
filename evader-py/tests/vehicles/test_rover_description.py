@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 
@@ -14,11 +13,11 @@ from evader_py.estimation.description import (
     DEFAULT_QUAD_MODEL,
     DEFAULT_ROVER_MODEL,
     HEAVY_ROVER_MODEL,
-    PARAMS_DIR,
-    load_vehicle_models,
     model_urdf_text,
     rover_geometry_from_urdf,
 )
+from evader_py.perception import BeaconParams
+from evader_py.vehicles.rover import RoverParams
 
 
 @pytest.mark.parametrize("model", (DEFAULT_ROVER_MODEL, HEAVY_ROVER_MODEL, DEFAULT_QUAD_MODEL))
@@ -38,20 +37,12 @@ def test_model_urdf_is_the_xacro_output(model: str) -> None:
     assert out == text
 
 
-@pytest.mark.parametrize(
-    ("robot", "asset"),
-    [(DEFAULT_ROVER_MODEL, "rover.json"), (HEAVY_ROVER_MODEL, "rover_heavy.json")],
-)
-def test_load_vehicle_models_merges_urdf_geometry(robot: str, asset: str) -> None:
-    """Loaded rover and beacon JSON reflect the parameter file with URDF geometry applied."""
-    urdf, _, values = load_vehicle_models(robot)
-    rover = json.loads(values["rover"])
-    expected = json.loads((PARAMS_DIR / asset).read_text(encoding="utf-8"))
-    layout, height = rover_geometry_from_urdf(urdf)
-    assert rover["chassis"].pop("beacon_height_m") == pytest.approx(height, abs=1e-12)
-    expected["chassis"].pop("beacon_height_m")
-    assert rover == expected
-    np.testing.assert_allclose(json.loads(values["beacon"])["leds_beacon_m"], layout, atol=1e-9)
+@pytest.mark.parametrize("robot", [DEFAULT_ROVER_MODEL, HEAVY_ROVER_MODEL])
+def test_params_match_the_robots_urdf(robot: str) -> None:
+    """Each robot's rover file and beacon agree with its own URDF."""
+    layout, height = rover_geometry_from_urdf(model_urdf_text(robot))
+    assert RoverParams.from_robot(robot).beacon_height_m == pytest.approx(height, abs=1e-12)
+    np.testing.assert_allclose(BeaconParams.from_robot(robot).points, layout, atol=1e-9)
 
 
 def _joint(child: str, xyz: str, *, parent: str = "base_link", kind: str = "fixed") -> str:

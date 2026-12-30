@@ -43,11 +43,11 @@ from evadersim_py.scenario_orchestrator import (
 )
 
 _WORLD_NAME_RE = re.compile(r'<world name="([^"]*)"')
-_VALIDATE_PROCEDURES = ("smoke", "launch", "latch", "track")
-_VALIDATE_CHOICES = (*_VALIDATE_PROCEDURES, "evade", "all")
+_VALIDATE_PROCEDURES = ("smoke", "launch", "latch", "track", "evade")
+_VALIDATE_CHOICES = (*_VALIDATE_PROCEDURES, "all")
 _FOXGLOVE = Path("/Applications/Foxglove.app/Contents/MacOS/Foxglove")
 _FOXGLOVE_URL = "foxglove://open?ds=foxglove-websocket&ds.url=ws://localhost:8765"
-_ROS_SOURCE = "source /opt/ros/jazzy/setup.bash && source /opt/evader/setup.bash"
+_ROS_SOURCE = "source /opt/evader/setup.bash"
 
 
 def _err(msg: str) -> None:
@@ -97,18 +97,50 @@ def _require_docker(cmd: str) -> None:
         raise SystemExit(1)
 
 
-def _open_foxglove() -> None:
-    """Open Foxglove on the live bridge. ``_close_foxglove`` finds it by the link in its arguments."""
-    if _FOXGLOVE.exists():
-        subprocess.Popen(
-            [_FOXGLOVE, _FOXGLOVE_URL],
+_foxglove_proc: subprocess.Popen[bytes] | None = None
+
+
+def _foxglove_running() -> bool:
+    return (
+        subprocess.run(
+            ["pgrep", "-x", "Foxglove"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+            check=False,
+        ).returncode
+        == 0
+    )
+
+
+def _open_foxglove() -> None:
+    """Open Foxglove on the live bridge and track its process handle."""
+    global _foxglove_proc
+    if not _FOXGLOVE.exists():
+        return
+    if _foxglove_proc is not None and _foxglove_proc.poll() is None:
+        return
+    if _foxglove_running():
+        return
+    _foxglove_proc = subprocess.Popen(
+        [_FOXGLOVE, _FOXGLOVE_URL],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
 
 
 def _close_foxglove() -> None:
+    """Close the tracked Foxglove process, or fall back to pkill for detached runs."""
+    global _foxglove_proc
+    proc = _foxglove_proc
+    _foxglove_proc = None
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        return
     if _FOXGLOVE.exists():
         subprocess.run(["pkill", "-f", "MacOS/Foxglove foxglove://"], check=False)
 
@@ -222,15 +254,19 @@ def _cmd_validate(paths: SimPaths, ns: argparse.Namespace) -> None:
         status_path.write_text(json.dumps(verdicts, indent=2) + "\n", encoding="utf-8")
 
     build_test_images(paths.compose_dir, no_cache=ns.no_cache)
-    for name in names:
-        status = run_test(
-            paths,
-            _scenario_from_args(ns, name),
-            build_images=False,
-            on_verdict=_record,
-        )
-        if status != 0:
-            raise SystemExit(status)
+    _open_foxglove()
+    try:
+        for name in names:
+            status = run_test(
+                paths,
+                _scenario_from_args(ns, name),
+                build_images=False,
+                on_verdict=_record,
+            )
+            if status != 0:
+                raise SystemExit(status)
+    finally:
+        _close_foxglove()
     raise SystemExit(0)
 
 
@@ -369,7 +405,7 @@ def _cmd_play(paths: SimPaths, ns: argparse.Namespace) -> None:
     repo = paths.repo_root
     src = repo / "ros" / "src"
     evader_py_src = repo / "evader-py"
-    mounts = [f"{src}:/ws/src:ro", f"{evader_py_src}:/src/evader-py:ro"]
+    mounts = [f"{src}:/ws/ros/src:ro", f"{evader_py_src}:/ws/evader-py:ro"]
     launch = ["bag:=/bag"]
     if ns.params:
         raw_params = Path(ns.params)
@@ -483,13 +519,14 @@ def _cmd_analysis(paths: SimPaths, ns: argparse.Namespace) -> None:
 
     nb_dir = paths.repo_root / "analysis" / "notebooks"
     targets = [
-        f"/workspace/notebooks/{Path(p).name}"
+        f"/ws/analysis/notebooks/{Path(p).name}"
         for p in (ns.notebooks or sorted(nb_dir.glob("*.ipynb")))
     ]
     if not targets:
         _err(f"no notebooks found in {nb_dir}")
         raise SystemExit(1)
-    extra = (["--execute"] if ns.execute else []) + (["--output-dir", ns.out] if ns.out else [])
+    out_dir = ns.out or "/ws/analysis/notebooks/build"
+    extra = (["--execute"] if ns.execute else []) + ["--output-dir", out_dir]
     _exec(
         [
             *base,
@@ -900,6 +937,7 @@ def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
 
     p = sub.add_parser("stop", aliases=["down"], help="Stop the stack.")
     p.set_defaults(func=_cmd_stop)
+    _add_clean_subcommand(sub)
 
     p = sub.add_parser("completion", help="Install shell tab completion.")
     completion = p.add_subparsers(dest="completion_action", required=True)
@@ -907,6 +945,39 @@ def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
     install = completion.add_parser("install", help="Install shell completion for this user.")
     install.add_argument("shell", choices=("bash", "zsh"))
     return parser
+
+
+def _add_clean_subcommand(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p = sub.add_parser("clean", help="Remove recorded bags and HDF5 replay data.")
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="List entries that would be removed without deleting them.",
+    )
+    p.set_defaults(func=_cmd_clean)
+
+
+def _cmd_clean(paths: SimPaths, args: argparse.Namespace) -> int:
+    """Remove recorded bags and HDF5 replay data under ``sim/runs`` and ``sim/replays``."""
+    results_dir = paths.results_dir
+    targets = [results_dir / "runs", results_dir / "replays"]
+    removed = 0
+    for directory in targets:
+        if not directory.is_dir():
+            continue
+        for entry in sorted(directory.iterdir()):
+            if args.dry_run:
+                sys.stdout.write(f"would remove {entry}\n")
+            elif entry.is_dir():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+            removed += 1
+    if not removed:
+        sys.stdout.write("nothing to clean\n")
+    elif not args.dry_run:
+        sys.stdout.write(f"removed {removed} item(s) from sim/runs and sim/replays\n")
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> None:

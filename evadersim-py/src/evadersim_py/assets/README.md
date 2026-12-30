@@ -27,5 +27,5 @@ Vehicle files are shared with the companion, so they live in `evader-py/src/evad
 ArduPilot parameter files used by SITL inside `evadersim_py.gz.stack`:
 
 - `ugv.parm`: rover vehicle configuration, shared with the field (system id 2, no GPS, no compass).
-- `ugv_sim.parm`: sim only (GPS disabled, arming checks off, servo mapping to the Gazebo plugin).
+- `ugv_sim.parm`: sim only (GPS disabled, EKF3 instead of sim truth, arming checks off, servo mapping to the Gazebo plugin).
 - `sitl_nolog.parm`: SITL file logging off, because this SITL build aborts in the file logger.

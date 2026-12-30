@@ -15,8 +15,9 @@ setup(
     options={"build": {"executable": "/usr/bin/env python"}},
     entry_points={
         "console_scripts": [
-            "ugv_estimator = evader_estimation.ugv_estimator:main",
-            "ugv_odom_fusion = evader_estimation.ugv_odom_fusion:main",
+            "evader_estimator = evader_estimation.evader_estimator:main",
+            "rover_autopilot_relay = evader_estimation.rover_autopilot_relay:main",
+            "quad_autopilot_relay = evader_estimation.quad_autopilot_relay:main",
             "companion_health = evader_estimation.companion_health:main",
             "foxglove_debug = evader_estimation.foxglove_debug:main",
         ]

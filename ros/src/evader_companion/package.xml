@@ -16,7 +16,6 @@
   <exec_depend>evader_perception</exec_depend>
   <exec_depend>evader_estimation</exec_depend>
   <exec_depend>evader_description</exec_depend>
-  <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>joint_state_publisher</exec_depend>
   <exec_depend>foxglove_bridge</exec_depend>
 

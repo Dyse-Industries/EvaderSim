@@ -25,7 +25,7 @@ class FollowParamsTest(unittest.TestCase):
         cls._inited = not rclpy.ok()
         if cls._inited:
             rclpy.init(args=["--ros-args", "-p", "battery_low_fraction:=0.2"])
-        cls.node = UavGoalServer()
+        cls.node = UavGoalServer(parameter_overrides=[Parameter("robot", value="quad")])
 
     @classmethod
     def tearDownClass(cls) -> None:

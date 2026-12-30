@@ -9,13 +9,13 @@ description = "Algorithms and analysis for evasive guidance."
 requires-python = ">=3.12"
 # OpenCV 4.13 or newer: older solveP3P misses the beacon points.
 dependencies = ["numpy==2.5.5", "scipy==1.16", "opencv-python-headless==5.1.0.95", "h5py==3.16.0",
-                "pyyaml==6.0.4"]
+                "pyyaml==6.0.4", "pydantic>=2.0,<3"]
 
 [project.optional-dependencies]
 analysis = ["matplotlib==3.11.2", "notebook==7.6.6", "ipykernel==7.4.0", "badness==1.0.0"]
 companion = ["pytest==9.2.0", "pytest-benchmark==5.3.1", "xacro==2.1.2"]
 property = ["hypothesis==6.177.1"]
-dev = ["ruff==0.17.6", "pre-commit==4.7.0"]
+dev = ["ruff==0.17.6", "pre-commit==4.7.0", "pytest-cov==7.1.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -7,7 +7,7 @@ Quad and rover goal servers and their ROS setpoint adapters. MAVROS clients, dia
 | `evader_guidance/goal_server_base.py` | One goal at a time: operator latch, startup, run, teardown. While its own battery is under the required `battery_low_fraction` (in [0, 1]), the server calls the other vehicle's `~/low_power`, then its own. `~/low_power` aborts the goal or runs the idle response; a held latch refuses it. |
 | `evader_guidance/uav_goal_server.py` | `HoverAt` and `FollowRover`. GUIDED, arm, takeoff, land, detector lifecycle, and quad setpoints via `SpectatorController` + `UavMavrosClient`. |
 | `evader_guidance/ugv_goal_server.py` | `DriveTrajectory` as latched `/ugv/drive_ff`, then a short-delay disarm. |
-| `evader_guidance/ugv_controller.py` | `RoverInputs`: `/ugv/odom` pose and drive limits from latched `/ugv/robot_description`. `Ros2UgvController`: latched `/ugv/drive_ff` and playback debug markers. |
+| `evader_guidance/ugv_controller.py` | `RoverInputs`: pose from the rover's EKF3 (`/ugv/mavros/local_position/odom`) and drive limits from latched `/ugv/robot_description`. `Ros2UgvController`: latched `/ugv/drive_ff` and playback debug markers. |
 | `evader_guidance/uav_controller.py` | `HoverController` and `FollowController`: action contract, parameters, setpoints, and hold pose for each quad goal. |
 | `evader_guidance/flight_phase.py` | `FlightPhaseReport`: the quad goal's phase on `/uav/flight_phase`, logged on change. |
 | `evader_guidance/track_watch.py` | `TrackWatch`: latest `/ugv/track_status` lost flag and state. |

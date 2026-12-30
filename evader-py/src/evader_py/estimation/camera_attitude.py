@@ -3,7 +3,7 @@
 Warps an image so measured camera lean matches a nadir (or smoothed)
 reference via the pinhole map ``u' ~ K R_corr K^{-1} u``. Used by the FPV
 display prestep (``evader_operator.fpv``). Never feeds ``beacon_detector``
-or ``ugv_estimator`` (the EKF handles quad tilt directly via 3D camera pose).
+or ``evader_estimator`` (the EKF handles quad tilt directly via 3D camera pose).
 """
 
 from __future__ import annotations
@@ -12,8 +12,8 @@ import math
 
 import numpy as np
 
-from evader_py.estimation.beacon_detector import quat_to_matrix, quat_xyzw
 from evader_py.geom.pinhole_frames import body_rotation, yaw_rotation
+from evader_py.perception.beacon_detector import quat_to_matrix, quat_xyzw
 
 
 def quat_to_R(x: float, y: float, z: float, w: float) -> np.ndarray:

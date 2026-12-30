@@ -2,7 +2,7 @@
 # sim (evader:gazebo) is Gazebo, both SITL binaries, truth, controls, and serial 0.
 # companion (evader:ros) shares that network and runs the companion launch.
 # test (evader:ros, profile test) runs one procedure. jupyter and latex (profile analysis) use evader:py.
-# Every service imports evader-py and evadersim-py editable from the /src mounts.
+# Every service imports evader-py and evadersim-py editable from the /ws mounts.
 
 name: sim
 
@@ -12,7 +12,7 @@ x-run: &run
   EVADER_RUN_ID: ${EVADER_RUN_ID:-}
 
 x-gz: &gz
-  EVADER_WORLD_FILE: ${EVADER_WORLD_FILE:-/src/evadersim-py/src/evadersim_py/assets/worlds/air_ground.sdf}
+  EVADER_WORLD_FILE: ${EVADER_WORLD_FILE:-/ws/evadersim-py/src/evadersim_py/assets/worlds/air_ground.sdf}
   EVADER_WORLD_NAME: ${EVADER_WORLD_NAME:-air_ground}
   EVADER_WORLD_LIGHTING: ${EVADER_WORLD_LIGHTING:-}
   EVADER_ROVER_NORTH: ${EVADER_ROVER_NORTH:-3}
@@ -51,7 +51,7 @@ services:
     ports: ["127.0.0.1:8090:8090", "127.0.0.1:8765:8765"]
     volumes:
       - "../../evader-py/src/evader_py/assets/models:/opt/evader/models:ro"
-      - "../../evadersim-py:/src/evadersim-py:ro"
+      - "../../evadersim-py:/ws/evadersim-py:ro"
       - "${EVADERSIM_RESULTS_DIR:-../../sim}:/sim"
     environment:
       <<: [*run, *gz]
@@ -78,9 +78,9 @@ services:
     stop_signal: SIGINT
     stop_grace_period: 90s
     volumes:
-      - "../../ros/src:/ws/src:ro"
-      - "../../evader-py:/src/evader-py:ro"
-      - "../../evadersim-py:/src/evadersim-py:ro"
+      - "../../ros/src:/ws/ros/src:ro"
+      - "../../evader-py:/ws/evader-py:ro"
+      - "../../evadersim-py:/ws/evadersim-py:ro"
       - "${EVADERSIM_RESULTS_DIR:-../../sim}:/sim"
     environment:
       <<: [*run, *ros-env]
@@ -107,9 +107,9 @@ services:
     depends_on:
       sim: { condition: service_healthy }
     volumes:
-      - "../../ros/src:/ws/src:ro"
-      - "../../evader-py:/src/evader-py:ro"
-      - "../../evadersim-py:/src/evadersim-py:ro"
+      - "../../ros/src:/ws/ros/src:ro"
+      - "../../evader-py:/ws/evader-py:ro"
+      - "../../evadersim-py:/ws/evadersim-py:ro"
     environment:
       <<: *run
       ROS_DOMAIN_ID: "11"
@@ -134,8 +134,8 @@ services:
       sim: { condition: service_healthy }
       companion: { condition: service_healthy }
     volumes:
-      - "../../evader-py:/src/evader-py:ro"
-      - "../../evadersim-py:/src/evadersim-py:ro"
+      - "../../evader-py:/ws/evader-py:ro"
+      - "../../evadersim-py:/ws/evadersim-py:ro"
       - "${EVADERSIM_RESULTS_DIR:-../../sim}:/sim"
     environment:
       <<: *run
@@ -153,18 +153,18 @@ services:
     user: "${USER_UID:-1000}:${USER_GID:-1000}"
     ports: ["127.0.0.1:8888:8888"]
     volumes:
-      - "../../evader-py:/src/evader-py:ro"
-      - "../../evadersim-py:/src/evadersim-py:ro"
-      - "../../ros/src:/ws/src:ro"
-      - "../../analysis/notebooks:/workspace/notebooks"
-      - "../../analysis/reports:/workspace/reports:ro"
-      - "${EVADERSIM_RESULTS_DIR:-../../sim}:/workspace/sim:ro"
-      - "${EVADERSIM_RESULTS_DIR:-../../sim}:/workspace/notebooks/sim:ro"
+      - "../../evader-py:/ws/evader-py:ro"
+      - "../../evadersim-py:/ws/evadersim-py:ro"
+      - "../../ros/src:/ws/ros/src:ro"
+      - "../../analysis/notebooks:/ws/analysis/notebooks"
+      - "../../analysis/reports:/ws/analysis/reports:ro"
+      - "${EVADERSIM_RESULTS_DIR:-../../sim}:/ws/sim:ro"
+      - "${EVADERSIM_RESULTS_DIR:-../../sim}:/ws/analysis/notebooks/sim:ro"
       - "../../evader-py/docker/evadersim.css:/usr/local/etc/jupyter/custom/custom.css"
       - "../../evader-py/src/evader_py/assets/evadersim-banner.png:/usr/local/etc/jupyter/custom/evadersim-banner.png:ro"
       - "../../evader-py/docker/jupyter_lab_config.py:/usr/local/etc/jupyter/jupyter_lab_config.py"
       - "../../evader-py/docker/overrides.json:/usr/local/share/jupyter/lab/settings/overrides.json"
-    working_dir: /workspace
+    working_dir: /ws
     read_only: true
     tmpfs: ["/tmp"]
     cap_drop: [ALL]
@@ -180,23 +180,23 @@ services:
       start_period: 1s
     command: >
       jupyter lab --no-browser --ip=0.0.0.0 --port=8888
-      --ServerApp.root_dir=/workspace/notebooks
+      --ServerApp.root_dir=/ws/analysis/notebooks
 
   latex:
     image: evader:py
     profiles: [analysis]
     user: "${USER_UID:-1000}:${USER_GID:-1000}"
     volumes:
-      - "../../analysis/reports:/workspace/analysis/reports"
-      - "../../analysis/references.bib:/workspace/analysis/references.bib:ro"
-    working_dir: /workspace/analysis/reports
+      - "../../analysis/reports:/ws/analysis/reports"
+      - "../../analysis/references.bib:/ws/analysis/references.bib:ro"
+    working_dir: /ws/analysis/reports
     read_only: true
     tmpfs: ["/tmp"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
       HOME: /tmp
-      BIBINPUTS: "/workspace/analysis:"
+      BIBINPUTS: "/ws/analysis:"
     init: true
     command:
       - sh

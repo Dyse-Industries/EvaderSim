@@ -8,10 +8,10 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
-from evader_description.client import Ros2ModelParamClient
 from geometry_msgs.msg import Point, PoseStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from std_msgs.msg import ColorRGBA
 from visualization_msgs.msg import Marker, MarkerArray
 
@@ -21,14 +21,16 @@ from evader_interfaces.msg import TrackStatus
 from evader_py.guidance.ilqr import RoverPlanner
 from evader_py.guidance.plan import IlqrConfig, resolve_cruise_speed, validate_waypoints
 from evader_py.guidance.plan_tracker import PlanStepCommand, PlanTracker
-from evader_py.vehicles.rover import IV, IX, IY, IYAW, NX, RoverParams
+from evader_py.vehicles.rover import IV, IX, IY, IYAW, NX
 from evader_ros.mavros import UgvMavrosClient
 from evader_ros.msg_io import yaw_of
 
 _DEBUG_TOPIC = "/_debug/ugv/playback"
 _MAP_FRAME = "map"
 _MARKER_Z_M = 0.2
+_ODOM_TOPIC = "/ugv/mavros/local_position/odom"  # ArduRover EKF3, fed by raw PnP
 _ODOM_STALE_S = 0.5
+_STICK_DELAY_S = 0.06  # MANUAL_CONTROL to rc/out, measured in 3 sim runs, not calibrated
 
 
 def _rgba(r: float, g: float, b: float, a: float = 0.9) -> ColorRGBA:
@@ -40,7 +42,7 @@ def _point(x: float, y: float, z: float = _MARKER_Z_M) -> Point:
 
 
 class RoverInputs:
-    """Latest rover pose/speed from ``/ugv/odom`` and ``RoverParams`` from ``/ugv/description/models``."""
+    """Latest rover pose/speed from the rover's own EKF3."""
 
     def __init__(
         self,
@@ -48,12 +50,9 @@ class RoverInputs:
         callback_group: object | None = None,
         *,
         on_odom: Callable[[Odometry], None] | None = None,
-        on_rover: Callable[[RoverParams], None] | None = None,
     ) -> None:
-        """Subscribe to the rover odometry and the ``rover`` model."""
-        self._logger = node.get_logger()
+        """Subscribe to the rover odometry and track status."""
         self._on_odom_cb = on_odom
-        self._on_rover_cb = on_rover
         self.pose: tuple[float, float, float] | None = None
         self.speed: float = 0.0
         self.odom_stamp_s: float | None = None
@@ -61,9 +60,12 @@ class RoverInputs:
         self.yaw_std_rad: float = 0.0
         self.track_state: int = int(TrackStatus.ACQUIRING)
         self.track_locked: bool = False
-        self.drive_params: RoverParams | None = None
         node.create_subscription(
-            Odometry, "/ugv/odom", self._on_odom, 10, callback_group=callback_group
+            Odometry,
+            _ODOM_TOPIC,
+            self._on_odom,
+            qos_profile_sensor_data,
+            callback_group=callback_group,
         )
         node.create_subscription(
             TrackStatus,
@@ -72,19 +74,15 @@ class RoverInputs:
             10,
             callback_group=callback_group,
         )
-        self.models = Ros2ModelParamClient(node, callback_group=callback_group)
-        self.models.on_update("rover", self._on_rover)
 
     def not_ready(self) -> str | None:
         """Why a trajectory cannot be planned yet, or None."""
-        if self.drive_params is None:
-            return "no rover drive limits: /ugv/description/models not received"
         if self.pose is None:
-            return "no rover pose: /ugv/odom not received"
+            return f"no rover pose: {_ODOM_TOPIC} not received"
         return None
 
     def initial_state(self) -> np.ndarray | None:
-        """Current 8-state ``Rover`` vector built from ``/ugv/odom``, or None before first odom."""
+        """Current 8-state ``Rover`` vector built from the EKF3 odometry, or None before first odom."""
         if self.pose is None:
             return None
         state = np.zeros(NX, dtype=float)
@@ -111,22 +109,6 @@ class RoverInputs:
             self.yaw_std_rad = math.sqrt(max(0.0, float(cov[35])))
         if self._on_odom_cb is not None:
             self._on_odom_cb(msg)
-
-    def _on_rover(self, text: str) -> None:
-        """Update active ``RoverParams`` from the ``rover`` model."""
-        try:
-            params = RoverParams.from_json(text)
-        except (KeyError, TypeError, ValueError) as exc:
-            self.drive_params = None
-            self._logger.error(f"invalid rover model: {exc}")
-            return
-        self.drive_params = params
-        if self._on_rover_cb is not None:
-            self._on_rover_cb(params)
-        self._logger.info(
-            f"drive limits top_speed_mps={params.top_speed_mps:g} "
-            f"max_steer_rad={params.max_steer_rad:g}"
-        )
 
 
 class Ros2UgvController:
@@ -331,11 +313,8 @@ class UgvManualController(Ros2UgvControllerBase):
         self._last_step_s: float | None = None
 
     def validate(self, request: UgvManual.Goal) -> str | None:
-        """Validate rover readiness and waypoint inputs without blocking on iLQR solves."""
-        why = self._inputs.not_ready()
-        if why is not None:
-            return why
-        params = self._inputs.drive_params or self._planner.params
+        """Validate waypoint inputs without blocking on iLQR solves."""
+        params = self._planner.params
         try:
             validate_waypoints(request.x, request.y)
             resolve_cruise_speed(float(request.speed_mps), params)
@@ -350,8 +329,8 @@ class UgvManualController(Ros2UgvControllerBase):
             self._tracker = None
         x0 = self._inputs.initial_state()
         if x0 is None:
-            return "no rover pose: /ugv/odom not received"
-        params = self._inputs.drive_params or self._planner.params
+            return self._inputs.not_ready()
+        params = self._planner.params
         try:
             self._tracker = PlanTracker.from_waypoints(
                 x0,
@@ -394,7 +373,7 @@ class UgvManualController(Ros2UgvControllerBase):
             and self._inputs.track_state != TrackStatus.LOST
         )
         if odom_fresh and pose is not None:
-            lead_s = min(_ODOM_STALE_S, raw_age_s)
+            lead_s = min(_ODOM_STALE_S, raw_age_s + _STICK_DELAY_S)
             cfg = self._get_config()
             allow_replan = (
                 self._inputs.track_locked

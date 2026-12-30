@@ -13,11 +13,14 @@ def test_hardware_id_is_the_mavros_uas() -> None:
     assert diagnostic_hardware_id("/ugv") == "uas:///uas2"
     assert diagnostic_hardware_id("/", "uav_goal_server") == "uas:///uas1"
     assert diagnostic_hardware_id("/", "ugv_goal_server") == "uas:///uas2"
-    assert diagnostic_hardware_id("/", "ugv_estimator") == "uas:///uas2"
+    assert diagnostic_hardware_id("/", "evader_estimator") == "uas:///uas2"
     assert diagnostic_hardware_id("/") == "none"
 
 
 def test_status_name_matches_updater_form() -> None:
     """The status name is the fully qualified node, a colon, and the task."""
     assert diagnostic_status_name("/uav/goal_server", "goal") == "/uav/goal_server: goal"
-    assert diagnostic_status_name("/ugv/ugv_estimator", "command") == "/ugv/ugv_estimator: command"
+    assert (
+        diagnostic_status_name("/ugv/evader_estimator", "command")
+        == "/ugv/evader_estimator: command"
+    )

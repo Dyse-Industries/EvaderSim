@@ -1,7 +1,7 @@
 # Rover, simulation only. Never load these on the field flight controller.
-SIM_GPS_DISABLE 1
-# Arming checks off so the sim rover arms without sensors the no-GPS setup lacks.
-ARMING_CHECK 0
+SIM_GPS1_ENABLE 0
+# The JSON physics link defaults this to 10, which reports sim truth instead of EKF3.
+AHRS_EKF_TYPE 3
 # Stick-corner disarm (full steer + idle throttle) fights the waypoint driver.
 ARMING_RUDDER 0
 # Output mapping to the Gazebo ArduPilotPlugin channels (steering on 1, throttle on 3).

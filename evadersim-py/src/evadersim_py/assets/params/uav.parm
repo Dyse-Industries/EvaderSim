@@ -10,5 +10,7 @@ FOLL_OFS_Z -20
 FOLL_YAW_BEHAVE 0
 FOLL_ACCEL_NE 0
 LOG_BACKEND_TYPE 1
+# Use EKF3. The sim physics link otherwise switches this to 10, which is simulator truth.
+AHRS_EKF_TYPE 3
 # Override gazebo-iris.parm PLND_ENABLED=1 so LAND descends without pausing for a precision-landing target.
 PLND_ENABLED 0

@@ -30,7 +30,7 @@ The trails keep a point after 5 cm of motion, at most 4000 points, and republish
 The markers are the detector pose put through the camera pose at the frame stamp, so a solve
 that matches the camera model sits on the rover trail. The beacon origin is above the rover
 model origin by the beacon height (0.13 m in sim), so the markers sit that far above the
-truth trail. The pixel reprojection stays on `/ugv/ugv_estimator/reprojection`, for the IR
+truth trail. The pixel reprojection stays on `/ugv/evader_estimator/reprojection`, for the IR
 reproduction and semantic images.
 
 The 3D panels draw `/ugv/odom` with its covariance on: Foxglove draws the x, y, z position

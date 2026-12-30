@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from evader_py.estimation.rc_mapping import RcChannel, rudder_arm_corner
+from evader_py.vehicles.rover_rc_mapping import RcChannel, rudder_arm_corner
 
 _SIM = RcChannel(1000, 1500, 2000, 30)
 

@@ -7,6 +7,7 @@
       <sourceFolder url="file://$MODULE_DIR$/ros/src/evader_description" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/ros/src/evader_ros" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/ardupilot/modules/mavlink" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/ros/src/evader_estimation" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/.agent" />
       <excludeFolder url="file://$MODULE_DIR$/.venv" />
       <excludeFolder url="file://$MODULE_DIR$/analysis/notebooks/.ipynb_checkpoints" />

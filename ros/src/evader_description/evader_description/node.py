@@ -1,107 +1,27 @@
-"""Vehicle description: a vehicle's URDF and model set as parameters and a latched topic.
-
-``VehicleDescription`` attaches to an existing node (e.g., a vehicle's goal server), loads
-the vehicle's checked-in URDF and model parameters from ``evader_py.estimation.description``,
-publishes the URDF latched on ``robot_description``, declares each model in its set as a
-string parameter (with URDF-derived fields applied via ``FROM_URDF``), and publishes all
-ready models latched on ``description/models``. Parameter updates re-publish
-``description/models``. When ``camera_info_topic`` is set, incoming ``CameraInfo`` messages
-sync the ``camera`` model parameter and re-publish on change.
-"""
+"""Names the vehicle: owns the ``robot`` parameter and publishes that robot's URDF."""
 
 from __future__ import annotations
 
-import json
-from collections.abc import Iterable
-
 import rclpy
-from rcl_interfaces.msg import SetParametersResult
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.parameter import Parameter
-from sensor_msgs.msg import CameraInfo
 from std_msgs.msg import String
 
-from evader_py.estimation.description import load_vehicle_models
-from evader_py.perception.model import CameraParams
+from evader_py.estimation.description import model_urdf_text
 from evader_ros.qos import LATCHED
 
 
-class VehicleDescription:
-    """Publishes a vehicle's URDF and model set on ``node``'s namespace."""
-
-    def __init__(
-        self,
-        node: Node,
-        robot: str,
-        models: Iterable[str] | None = None,
-        *,
-        camera_info_topic: str | None = None,
-    ) -> None:
-        """Load the URDF, declare the requested models on ``node``, and publish them latched."""
-        self._node = node
-        urdf, model_names, values = load_vehicle_models(robot, models)
-        self.urdf_pub = node.create_publisher(String, "robot_description", LATCHED)
-        self.urdf_pub.publish(String(data=urdf))
-
-        self._model_names: frozenset[str] = frozenset(model_names)
-        self._values: dict[str, str] = dict(values)
-
-        for name in model_names:
-            node.declare_parameter(name, self._values.get(name, ""))
-
-        self._models_pub = node.create_publisher(String, "description/models", LATCHED)
-        self._publish_models()
-        node.add_on_set_parameters_callback(self._on_set_parameters)
-        self._last_cam_key: tuple[int, int, float, float, float, float] | None = None
-
-        if camera_info_topic:
-            node.create_subscription(CameraInfo, camera_info_topic, self._on_camera_info, 10)
-
-    def _publish_models(self) -> None:
-        if self._values:
-            self._models_pub.publish(String(data=json.dumps(self._values)))
-
-    def _on_set_parameters(self, params: list[Parameter]) -> SetParametersResult:
-        changed = False
-        for param in params:
-            if param.name in self._model_names and param.type_ == Parameter.Type.STRING:
-                text = str(param.value)
-                if text and self._values.get(param.name) != text:
-                    self._values[param.name] = text
-                    changed = True
-        if changed:
-            self._publish_models()
-        return SetParametersResult(successful=True)
-
-    def _on_camera_info(self, msg: CameraInfo) -> None:
-        """Sync the ``camera`` model with incoming ``CameraInfo`` intrinsics."""
-        k = msg.k
-        key = (int(msg.width), int(msg.height), float(k[0]), float(k[4]), float(k[2]), float(k[5]))
-        if key == self._last_cam_key:
-            return
-        self._last_cam_key = key
-        text = CameraParams(
-            width_px=key[0],
-            height_px=key[1],
-            fx=key[2],
-            fy=key[3],
-            cx=key[4],
-            cy=key[5],
-        ).to_json()
-        if self._values.get("camera") == text:
-            return
-        self._node.set_parameters([Parameter("camera", Parameter.Type.STRING, text)])
-
-
 class DescriptionNode(Node):
-    """Standalone node wrapper around ``VehicleDescription`` (used by bag replay)."""
+    """Replay's stand-in for a goal server: other nodes read its ``robot`` once at startup."""
 
-    def __init__(self) -> None:
-        """Declare ``robot`` and attach ``VehicleDescription``."""
-        super().__init__("description")
-        robot = self.declare_parameter("robot", Parameter.Type.STRING).value
-        self.description = VehicleDescription(self, robot)
+    def __init__(self, **node_kwargs: object) -> None:
+        """Declare ``robot`` and publish its URDF latched on ``robot_description``."""
+        super().__init__("description", **node_kwargs)
+        self.declare_parameter("robot", Parameter.Type.STRING)
+        robot = self.get_parameter("robot").value
+        self._urdf_pub = self.create_publisher(String, "robot_description", LATCHED)
+        self._urdf_pub.publish(String(data=model_urdf_text(robot)))
 
 
 def main(args: list[str] | None = None) -> None:

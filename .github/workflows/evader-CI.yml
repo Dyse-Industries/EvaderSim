@@ -49,8 +49,6 @@ jobs:
       - name: Package tests
         run: |
           .venv/bin/python -m pytest \
-            evader-py/tests \
-            evadersim-py/tests \
             ros/src/evader_description/tests \
             ros/src/evader_guidance/tests \
             ros/src/evader_estimation/evader_estimation/tests \

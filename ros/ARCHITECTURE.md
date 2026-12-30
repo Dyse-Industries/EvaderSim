@@ -10,8 +10,8 @@ The companion is the software that runs on the quad's Raspberry Pi 5. In the sim
 
 - ROS 2 Jazzy base (pinned digest), mavros, mavlink-router (pinned v4 commit), cv_bridge, tf2, foxglove bridge, rosbag2 MCAP.
 - The `ros/src` workspace built into `/opt/evader` by `colcon --symlink-install` with the system python3.
-- `evader-py` and `evadersim-py` installed editable (`pip install -e`) from `/src` into the system Python, with `evader-py`'s pinned NumPy (2.5.5) and `opencv-python-headless` (5.1.0.95) ahead of apt's. OpenCV comes from pip because Ubuntu's 4.6 `solveP3P` misses the beacon points; 4.13 or newer is needed.
-- The entrypoint sources ROS and `/opt/evader`. The workspace install symlinks that prefix at `/ws/src` and `/ws/build`, and both stay in the image. Compose mounts `ros/src` at `/ws/src`, `evader-py` and `evadersim-py` at `/src` (all read-only), and the run directory. A node or `evader-py` edit is what the next start of that process imports. Generated interfaces stay in `/ws/build` until the next image build.
+- `evader-py` and `evadersim-py` installed editable (`pip install -e`) from `/ws` into the system Python, with `evader-py`'s pinned NumPy (2.5.5) and `opencv-python-headless` (5.1.0.95) ahead of apt's. OpenCV comes from pip because Ubuntu's 4.6 `solveP3P` misses the beacon points; 4.13 or newer is needed.
+- The entrypoint sources ROS and `/opt/evader`. The workspace install symlinks that prefix at `/ws/ros/src` and `/opt/evader/build`, and both stay in the image. Compose mounts `ros/src` at `/ws/ros/src`, `evader-py` and `evadersim-py` at `/ws` (all read-only), and the run directory. A node or `evader-py` edit is what the next start of that process imports. Generated interfaces stay in `/opt/evader/build` until the next image build.
 
 ## Launch
 
@@ -25,7 +25,8 @@ The companion is the software that runs on the quad's Raspberry Pi 5. In the sim
 | robot_state_publisher | `/uav/robot_state_publisher` (camera mounts) | robot_state_publisher |
 | robot_state_publisher | `/ugv/robot_state_publisher` | robot_state_publisher |
 | `beacon_detector` | `/uav/beacon_detector` | `evader_perception` |
-| `ugv_estimator` | `/ugv/ugv_estimator` | `evader_estimation` |
+| `rover_autopilot_relay` | `/ugv/rover_autopilot_relay` | `evader_estimation` |
+| `evader_estimator` | `/ugv/evader_estimator` | `evader_estimation` |
 | `uav_goal_server` | `/uav/goal_server` | `evader_guidance` |
 | `ugv_goal_server` | `/ugv/goal_server` | `evader_guidance` |
 | `operator_bridge` | process | `evader_operator` (HTTP :8090) |
@@ -57,23 +58,16 @@ The quad's local position goes on TF as `map` → `uav/base_link`. The operator 
 
 One bore IR frame in, one `BeaconObservation` out, stateless. It publishes only while the goal server has activated it. Thresholds the mono8 image, takes intensity-weighted blob centroids, solves P3P on one LED triangle, projects every LED and matches it to a blob, and keeps the pose the most LEDs agree on. The observation is in the camera optical frame (`uav/bore_ir_optical`), stamped with the frame's capture time. The solver is `evader_py.estimation.beacon_detector` (pure, no ROS). The projection and the display homography are in [`../analysis/notebooks/perception.ipynb`](../analysis/notebooks/perception.ipynb).
 
-- Layout: 4-LED shared-edge layout (a right triangle and an equilateral triangle on a 0.20 m shared edge) from `/ugv/description` (`evader_py/assets/models/`).
+- Layout: 4-LED shared-edge layout (a right triangle and an equilateral triangle on a 0.20 m shared edge) from the rover's URDF (`evader_py/assets/models/`).
 - `min_matched` is 4: all four LEDs must match. Match gate 3 px, pose RMS limit 1 px. All bring-up values, not tuned on sim or field frames.
 - Pose covariance is not estimated (`-1`).
 
 In: `/uav/bore_ir/image_raw`, `/uav/bore_ir/camera_info`. Out: `/uav/beacon/observation`, `/uav/beacon/crop`.
 
-## ugv_estimator
+## evader_estimator & rover_autopilot_relay
 
-- Each observation waits until the camera pose and the quad pose at its capture stamp are in TF. It is dropped if they have not arrived within `tf_wait_s` (0.2 s). Until the first successful `map` → `uav/base_link` lookup it drops unpaired frames quietly (one INFO); after that, missing stamps WARN as before.
-- Builds the rover filter (`evader_py.estimation.rover_ekf.RoverEkf` on `evader_py.vehicles.rover.Rover`) from the `rover` and `beacon` parameters of `/ugv/description` (`Ros2ModelParamClient`), and starts its subscriptions and timers once both have arrived. A later value replaces the LED layout or the filter's rover. `process_dt_s` has no default; sim sets the bore IR frame period, 1/30 s.
-- Starts from the detector 6DoF pose placed in the map, and resets after `lost_after_s` without an accepted fix or on repeated NIS-rejected fixes. Later frames rewind/predict to the frame stamp and apply `update_pose` gated by `ekf.nis_gate`.
-- A timer predicts at `process_dt_s` between beacon frames on the held RC command and publishes `~/odom` (and optionally TF `map` → `ugv/base_link`).
-- Publishes `/ugv/track_status` at 10 Hz: ACQUIRING before the first fix; LOCKED while an accepted fix is newer than `locked_hold_s` (1.5 s in sim) with no fix rejected since; COASTING while the estimate is held on RC predict otherwise; LOST after `lost_after_s`.
-- Height above the beacon on that status is from the PnP range alone, and only when the frame has a valid pose. Baro fusion is not in the node. Height variance is `-1`.
-- Reads the rover's RC servo output from `/ugv/mavros/rc/out`, gets RC_CHANNELS at 20 Hz from the rover's `SR1_RC_CHAN` (`evadersim_py` `assets/params/ugv.parm`), and converts steering and throttle as ArduRover Manual does (`evader_py.estimation.rc_mapping`). Until the first message the command is `(0, 0)`. The channel numbers and RC calibration are parameters with no default; `companion.yaml` carries the SITL rover's, and a field launch loads that same map.
-- Does not publish `/ugv/model_param`. The process and the pose update are in [`../analysis/notebooks/08_estimator.ipynb`](../analysis/notebooks/08_estimator.ipynb).
-- Publishes `/diagnostics` once a second as one array. Status names are `/ugv/ugv_estimator: command`, `obs`, `tf`, and `track`. The hardware id is the rover's MAVROS UAS id, `uas:///uas2`.
+- `rover_autopilot_relay` subscribes to `/ugv/mavros/rc/out`, maps manual RC sticks via `evader_py.vehicles.rover_rc_mapping` to body-frame `[vx, 0, wz]`, and publishes `geometry_msgs/TwistStamped` on `/ugv/cmd_vel` with `rc_out.header.stamp` preserved verbatim.
+- `evader_estimator` wraps `evader_py.estimation.evader_tracker.EvaderTracker` over `EvaderEstimator(VelocityBody)`. It buffers `TwistStamped` commands ordered by source stamp, pairs `BeaconObservation` with TF into `Pose6Measurement`, and publishes `~/odom` and `/ugv/track_status`.
 
 ## run_stats
 

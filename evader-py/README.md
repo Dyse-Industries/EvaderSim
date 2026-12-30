@@ -1,6 +1,6 @@
 # evader-py
 
-Import name: `evader_py`. **Flight and analysis algorithms** for the companion: beacon detection math, rover EKF, follow guidance, and host bag tools. No module here imports ROS or Gazebo. The ROS nodes import this package, so the sim and the field run the same code. The images install this package editable from the `/src` mount, so an edit here, like a node edit under `ros/src`, is picked up when that process starts again.
+Import name: `evader_py`. **Flight and analysis algorithms** for the companion: beacon detection math, rover EKF, follow guidance, and host bag tools. No module here imports ROS or Gazebo. The ROS nodes import this package, so the sim and the field run the same code. The images install this package editable from the `/ws` mount, so an edit here, like a node edit under `ros/src`, is picked up when that process starts again.
 
 The other Python package, [`evadersim-py`](../evadersim-py/README.md) (`evadersim_py`), is **sim-only harness** (SITL procedures, truth/estimate recorders, Gazebo helpers). It drives and records a run; it does not implement the filter or guidance the vehicle flies. Prefer this package for anything that should ship on the Pi.
 
@@ -13,8 +13,9 @@ Nodes import `estimation` and `guidance`. Everything under `host` stays off the 
 | Module | Called by | Does | Notebook |
 | :--- | :--- | :--- | :--- |
 | `estimation.description` | `evader_description`, `companion.launch.py`, `bore_debug_view`, replay | URDF geometry/sensor parser and vehicle JSON model loader (`assets/{models,urdf,params}`) | |
-| `estimation.rover_ekf` | `ugv_estimator` | EKF over `vehicles.rover` with 6DoF beacon pose updates | [`08_estimator.ipynb`](../analysis/notebooks/08_estimator.ipynb) |
-| `estimation.rc_mapping` | `ugv_estimator` | Manual command from RC channels (ArduRover Manual) | |
+| `estimation.evader_estimator` | `evader_estimator` | Vehicle-, measurement-, and terrain-independent Joseph EKF and 9-DoF `VelocityBody` | |
+| `estimation.evader_tracker` | `evader_estimator` | Rewind/re-predict history, `CorrectionFade`, and track state machine | |
+| `vehicles.rover_rc_mapping` | `rover_autopilot_relay` | Manual command from RC channels (ArduRover Manual) | |
 | `estimation.beacon_detector` | `beacon_detector` | LED blobs → P3P pose in the optical frame | [`perception.ipynb`](../analysis/notebooks/perception.ipynb) |
 | `estimation.camera_attitude` | FPV | Nadir derotation of bore images for display | [`perception.ipynb`](../analysis/notebooks/perception.ipynb) |
 | `estimation.run_stats` | `run_stats` | Within-run estimand accumulator (companion publishes; host pools) | |
@@ -30,6 +31,8 @@ Analytical vehicle models stepped by the companion filter, planner, and notebook
 
 | Module | Does | Notebook |
 | :--- | :--- | :--- |
+| `terrain` | Pluggable `TerramechanicSurface` interface and `FLAT_SURFACE` / `HILLS_SURFACE` presets | [`01_rover.ipynb`](../analysis/notebooks/01_rover.ipynb) |
+| `vehicles.terrain_rover` | 35-DOF rigid-body, suspension, and contact-patch rover with injected surface | [`01_rover.ipynb`](../analysis/notebooks/01_rover.ipynb) |
 | `vehicles.rover` | 3D bicycle: lagged steer and speed, pitch along the terrain | [`01_rover.ipynb`](../analysis/notebooks/01_rover.ipynb) |
 | `vehicles.quad` | Velocity lag, drag, and a tilt cap | [`quad.ipynb`](../analysis/notebooks/quad.ipynb) |
 

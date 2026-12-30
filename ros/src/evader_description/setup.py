@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Vehicle description node and parameter client."""
+"""Vehicle description node."""
 
 from setuptools import setup
 

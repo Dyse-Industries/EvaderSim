@@ -128,7 +128,7 @@ class ReplayStore:
                 runs = tag_runs if runs is None else runs & tag_runs
                 if not runs:
                     return []
-            return sorted(runs or ())
+            return sorted(runs)
         return sorted(p.resolve() for p in self.root.glob("runs/*.h5") if not p.is_symlink())
 
     def reindex(self) -> list[Path]:

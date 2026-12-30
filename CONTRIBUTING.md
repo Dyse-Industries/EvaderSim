@@ -8,12 +8,12 @@ flowchart LR
   ide["editor image"]
   ros["evader:ros"]
   sim[sim compose]
-  repo -->|bind mount at /workspace| ide
+  repo -->|bind mount at /ws| ide
   ros -->|base image| ide
   sim -->|runs| ros
 ```
 
-The editor image is `evader:ros` plus git, pymavlink, and Ruff. The ROS image supplies the Gazebo Python bindings. Cursor's language server runs in that container. The repository is bind-mounted at `/workspace`. [`evadersim-py/docker/compose.yaml`](evadersim-py/docker/compose.yaml) and [`ros/compose.yaml`](ros/compose.yaml) use `evader:ros`. `evadersim sim` does not start the editor container.
+The editor image is `evader:ros` plus git, pymavlink, and Ruff. The ROS image supplies the Gazebo Python bindings. Cursor's language server runs in that container. The repository is bind-mounted at `/ws`. [`evadersim-py/docker/compose.yaml`](evadersim-py/docker/compose.yaml) and [`ros/compose.yaml`](ros/compose.yaml) use `evader:ros`. `evadersim sim` does not start the editor container.
 
 The host `.venv` is for host tools and pytest. Pip installs the packages editable and reads dependencies from each package:
 
@@ -56,8 +56,6 @@ The container does not set `ROS_DOMAIN_ID` and it is not on the sim network. The
 ## Why the environment is on the image
 
 [`ros/docker/entrypoint.sh`](ros/docker/entrypoint.sh) sources the ROS setup files. The editor image clears that entrypoint. Cursor starts the language server and the terminals with `docker exec`, and `docker exec` inherits `ENV` from the image. It does not inherit variables a shell sourced and then `exec`'d.
-
-The dev container's `postCreateCommand` installs the Python packages editable from the mount, so an edit of those trees is what the editor imports. Its `PYTHONPATH` includes the generated message install and ROS/Gazebo vendor packages, but excludes `/ws/build` so it does not shadow editable sources. `evader_interfaces` messages are generated into the image install, so a message change shows up after the ROS image is rebuilt and the dev container is rebuilt from it.
 
 The editor image copies the sourced ROS paths into `ENV` because language-server processes use `docker exec`. Refresh the ROS, Python, and library paths in [`.devcontainer/Dockerfile`](.devcontainer/Dockerfile) when the companion environment changes.
 

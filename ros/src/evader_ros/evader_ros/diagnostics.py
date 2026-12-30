@@ -26,6 +26,8 @@ def diagnostic_hardware_id(namespace: str, node_name: str = "") -> str:
     for key, hwid in _UAS_HARDWARE_ID.items():
         if node_name == key or node_name.startswith(f"{key}_"):
             return hwid
+    if node_name == "evader_estimator":
+        return _UAS_HARDWARE_ID["ugv"]
     return "none"
 
 

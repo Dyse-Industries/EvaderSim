@@ -1,33 +1,32 @@
-"""Minimal consistent 2D/3D ENU views, painted vehicles, and mission overlays for notebooks."""
+"""Minimal consistent 2D/3D ENU views, painted vehicles, and diagnostic plots for notebooks."""
 
 from __future__ import annotations
 
 import io
-import json
+import itertools
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.axes import Axes
+from matplotlib.collections import LineCollection
 from matplotlib.patches import Ellipse, Patch
 from PIL import Image
 from scipy.spatial.transform import Rotation
 
-from evader_py.estimation.beacon_detector import body_in_map, quat_to_matrix
 from evader_py.estimation.debug_views import Sample, Trail
-from evader_py.estimation.description import DEFAULT_ROVER_MODEL, bore_camera, load_vehicle_models
 from evader_py.estimation.reprojection import led_color
-from evader_py.goals import enu_drive
-from evader_py.perception import BeaconParams, CameraParams
-from evader_py.replay.store import FLIGHT_PHASES, ReplayStore, RunMeta
-from evader_py.replay.truth import load_truth
+from evader_py.perception.beacon_detector import body_in_map, quat_to_matrix
 from evader_py.vehicles.rover import RoverParams
 
-_BORE = bore_camera()
+if TYPE_CHECKING:
+    from evader_py.replay.run_view import RunView
+
+WHEEL_NAMES: tuple[str, str, str, str] = ("FL", "FR", "RR", "RL")
+
 PALETTE: dict[str, str] = {
     "ugv_truth": "#ff8000",
     "ugv_est": "#2ca02c",
@@ -46,18 +45,64 @@ TRACK_COLORS: dict[int, tuple[str, str]] = {
     2: ("COAST", "#29b6f6"),
     3: ("LOST", "#ef5350"),
 }
-_PHASE_HEX = (
-    "#9e9e9e",
-    "#bdbdbd",
-    "#ffb74d",
-    "#ffd54f",
-    "#4fc3f7",
-    "#81c784",
-    "#4caf50",
-    "#ba68c8",
-    "#ff8a65",
-)
-PHASE_COLORS: dict[str, str] = dict(zip(FLIGHT_PHASES, _PHASE_HEX, strict=False))
+
+
+@dataclass(frozen=True)
+class MissionSpan:
+    """Time-stamped integer state codes and label/color mapping for ``overlay_mission``."""
+
+    t: np.ndarray
+    codes: np.ndarray
+    cmap: Mapping[int, tuple[str, str]]
+    kind: str = "state"
+
+
+@dataclass(frozen=True)
+class RoverTrace:
+    """Lightweight container of rover time-series arrays (no replay dependency)."""
+
+    t: np.ndarray
+    x: np.ndarray
+    y: np.ndarray
+    vx: np.ndarray | None = None
+    vy: np.ndarray | None = None
+    yaw: np.ndarray | None = None
+    speed: np.ndarray | None = None
+    roll_deg: np.ndarray | None = None
+    pitch_deg: np.ndarray | None = None
+    lat_g: np.ndarray | None = None
+    long_g: np.ndarray | None = None
+    throttle_stick: np.ndarray | None = None
+    steer_stick: np.ndarray | None = None
+    steer_rad: np.ndarray | None = None
+    fz: np.ndarray | None = None
+    alpha_deg: np.ndarray | None = None
+    kappa_hat: np.ndarray | None = None
+    params: RoverParams | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        """Convert populated fields into a plain dict matching dashboard keys."""
+        out: dict[str, Any] = {"t": self.t, "x": self.x, "y": self.y}
+        for name in (
+            "vx",
+            "vy",
+            "yaw",
+            "speed",
+            "roll_deg",
+            "pitch_deg",
+            "lat_g",
+            "long_g",
+            "throttle_stick",
+            "steer_stick",
+            "steer_rad",
+            "fz",
+            "alpha_deg",
+            "kappa_hat",
+        ):
+            val = getattr(self, name)
+            if val is not None:
+                out[name] = val
+        return out
 
 
 def led_rgb(led_id: int) -> tuple[float, float, float]:
@@ -74,103 +119,56 @@ def apply_style() -> None:
     mpl.rcParams["figure.dpi"] = 110
 
 
-@dataclass(frozen=True)
-class RunView:
-    """Loaded HDF5 signals, optional Gazebo truth, and resolved vehicle/beacon parameters."""
-
-    run_id: str
-    h5_path: Path
-    meta: RunMeta
-    signals: dict[str, np.ndarray]
-    truth: dict[str, np.ndarray]
-    rover_params: RoverParams
-    beacon: BeaconParams
-
-    @property
-    def title(self) -> str:
-        """Short run title with scenario case and 8-char ID."""
-        case = self.meta.tags.case_name() or self.meta.name or self.run_id[:8]
-        return f"{case} ({self.run_id[:8]})"
-
-    @property
-    def has_truth(self) -> bool:
-        """True when Gazebo ``truth.jsonl`` samples are loaded."""
-        return len(self.truth.get("t", ())) > 0
-
-    def camera_params(self) -> CameraParams:
-        """Return ``CameraParams`` from ``bore_ir_camera_info`` or nominal bore defaults."""
-        info = self.signals.get("bore_ir_camera_info")
-        if info is not None and len(info) >= 6:
-            return CameraParams(int(info[0]), int(info[1]), *map(float, info[2:6]))
-        return CameraParams(_BORE.width, _BORE.height, _BORE.f_px, _BORE.f_px, _BORE.cx, _BORE.cy)
-
-    def camera_pose(self, q_pos: np.ndarray, q_rpy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Return ``(R_wc, t_wc)`` of the bore optical frame in ENU map."""
-        r_wb = Rotation.from_euler("xyz", q_rpy).as_matrix()
-        t_wc = np.asarray(q_pos, dtype=float) + r_wb @ _BORE.position_body_m
-        return r_wb @ _BORE.rotation_body_from_optical, t_wc
-
-    def waypoints_enu(self) -> np.ndarray | None:
-        """Extract ``(N, 2)`` ENU waypoints from scenario ``drive_path`` goal when present."""
-        for g in self.meta.tags.goals:
-            traj = (
-                (g.get("content") or {}).get("trajectory")
-                if g.get("name") == "drive_path"
-                else None
-            )
-            if traj:
-                east, north, _, _ = enu_drive(self.meta.tags.pose, traj, float(traj[0][2]))
-                return np.column_stack([east, north])
-        return None
-
-
-def _recorded_model(meta: RunMeta, name: str) -> dict[str, Any] | None:
-    """Last ``name`` model in ``meta.models`` (preferring ``/ugv/ugv_estimator``, then ``/ugv/description``)."""
-    models = meta.models or {}
-    for node in ("/ugv/ugv_estimator", "/ugv/description", *models.keys()):
-        entries = models.get(node)
-        if not entries:
-            continue
-        for _stamp, payload in reversed(entries):
-            if not isinstance(payload, Mapping) or name not in payload:
-                continue
-            raw = payload[name]
-            if isinstance(raw, str):
-                raw = json.loads(raw)
-            if isinstance(raw, Mapping):
-                return dict(raw)
-    return None
-
-
-def load_run(
-    replay_root: str | Path = "sim/replays",
+def gg_axes(
+    ax: Axes | None = None,
     *,
-    runs_root: str | Path = "sim/runs",
-    tag: str | None = None,
-    index: int = -1,
-    h5_path: str | Path | None = None,
-) -> RunView:
-    """Load one HDF5 replay run, its Gazebo truth (when present), and platform geometry."""
-    if h5_path is None:
-        runs = ReplayStore(replay_root).list_runs(tag=tag)
-        if not runs:
-            raise FileNotFoundError(f"No .h5 runs under {replay_root} (tag={tag!r})")
-        resolved = runs[index]
-    else:
-        resolved = Path(h5_path)
-    run_id = resolved.resolve().stem
-    signals, meta = ReplayStore.load(resolved)
-    tp = Path(runs_root) / run_id / "truth.jsonl"
-    truth = load_truth(tp) if tp.is_file() else {"t": np.empty(0, dtype=float)}
-    rover, beacon = _recorded_model(meta, "rover"), _recorded_model(meta, "beacon")
-    if rover is None or beacon is None:
-        _, _, assets = load_vehicle_models(
-            meta.tags.rover or DEFAULT_ROVER_MODEL, ("rover", "beacon")
+    title: str = "g-g diagram",
+    radii: Sequence[float] = (0.5, 1.0),
+    show_regions: bool = True,
+) -> Axes:
+    """Configure an equal-aspect g-g acceleration diagram ``Axes``."""
+    if ax is None:
+        _, ax = plt.subplots(figsize=(5.5, 5.5))
+    for r in radii:
+        ax.add_patch(plt.Circle((0, 0), r, fill=False, ls=":", color="k", lw=0.8, alpha=0.45))
+        if show_regions:
+            ax.text(
+                r * 0.707,
+                r * 0.707,
+                f"{r:g}g",
+                fontsize=7,
+                color="k",
+                alpha=0.5,
+                ha="left",
+                va="bottom",
+            )
+    ax.axhline(0, color="k", lw=0.5, alpha=0.3)
+    ax.axvline(0, color="k", lw=0.5, alpha=0.3)
+    if show_regions and radii:
+        rmax = max(radii)
+        ax.text(
+            0, rmax * 1.05, "accel", fontsize=7, color="k", alpha=0.45, ha="center", va="bottom"
         )
-        rover = rover or json.loads(assets["rover"])
-        beacon = beacon or json.loads(assets["beacon"])
-    rp, bp = RoverParams.from_dict(rover), BeaconParams.from_json(json.dumps(beacon))
-    return RunView(run_id, resolved, meta, signals, truth, rp, bp)
+        ax.text(0, -rmax * 1.05, "brake", fontsize=7, color="k", alpha=0.45, ha="center", va="top")
+        ax.text(rmax * 1.05, 0, "left", fontsize=7, color="k", alpha=0.45, ha="left", va="center")
+        ax.text(
+            -rmax * 1.05, 0, "right", fontsize=7, color="k", alpha=0.45, ha="right", va="center"
+        )
+    ax.set(title=title, xlabel="lateral (g), left +", ylabel="longitudinal (g)")
+    ax.set_aspect("equal", adjustable="box")
+    ax.grid(True, alpha=0.3)
+    return ax
+
+
+def twin_legend(ax: Axes, ax2: Axes, *, fontsize: int = 8, loc: str = "best") -> None:
+    """Combine legends from a primary axis and its ``twinx()`` twin."""
+    (h1, l1), (h2, l2) = ax.get_legend_handles_labels(), ax2.get_legend_handles_labels()
+    ax2.legend(h1 + h2, l1 + l2, fontsize=fontsize, loc=loc)
+    ax2.grid(False)
+
+
+def _as_dict(out: RoverTrace | Mapping[str, Any]) -> Mapping[str, Any]:
+    return out.as_dict() if isinstance(out, RoverTrace) else out
 
 
 def enu_axes(
@@ -185,8 +183,8 @@ def enu_axes(
     if ax is None:
         _, ax = plt.subplots(figsize=(6.5, 6.0))
     if terrain_xyz is not None and float(np.ptp(terrain_xyz[2])) > 1e-6:
-        cs = ax.contourf(*terrain_xyz, levels=20, cmap="terrain", alpha=0.82)
-        plt.colorbar(cs, ax=ax, label="ground z (m)")
+        cs = ax.contourf(*terrain_xyz, levels=20, cmap="YlOrBr_r", alpha=0.55)
+        ax.figure.colorbar(cs, ax=ax, label="ground z (m)")
     elif flat_pad:
         ax.set_facecolor("#e6e6e6")
         ax.grid(True, color="white", lw=0.8)
@@ -339,22 +337,28 @@ def plot_cov_ellipses(
 
 def overlay_mission(
     ax: Axes,
-    source: RunView | Mapping[str, np.ndarray],
+    source: MissionSpan | tuple[np.ndarray, np.ndarray, Mapping[int, tuple[str, str]]] | Any,
     *,
     kind: str = "track",
     alpha: float = 0.11,
 ) -> list[Patch]:
-    """Shade mission-state intervals (``'track'``, ``'phase'``, or ``'drive'``), keeping ``twinx()`` free."""
-    sigs = source.signals if isinstance(source, RunView) else source
-    if kind == "track" and (arr := sigs.get("ugv_track")) is not None and len(arr):
-        t, codes, cmap = arr[:, 0], arr[:, 1], TRACK_COLORS
-    elif kind == "phase" and (arr := sigs.get("uav_flight_phase")) is not None and len(arr):
-        t, codes = arr[:, 0], arr[:, 2]
-        cmap = {i: (n, PHASE_COLORS.get(n, "#90a4ae")) for i, n in enumerate(FLIGHT_PHASES)}
-    elif kind == "drive" and (arr := sigs.get("ugv_drive")) is not None and len(arr):
-        t, codes = arr[:, 0], (arr[:, 1] > 0.5).astype(float)
-        cmap = {0: ("IDLE", "#cfd8dc"), 1: ("DRIVE", "#66bb6a")}
+    """Shade mission-state intervals from a ``MissionSpan``, ``(t, codes, cmap)``, or run view."""
+    if isinstance(source, MissionSpan):
+        t, codes, cmap, kind = source.t, source.codes, source.cmap, source.kind
+    elif isinstance(source, tuple) and len(source) == 3:
+        t, codes, cmap = source
+    elif hasattr(source, "mission_spans"):
+        span = source.mission_spans(kind)
+        if span is None:
+            return []
+        t, codes, cmap = span
     else:
+        sigs = source.signals if hasattr(source, "signals") else source
+        if kind == "track" and (arr := sigs.get("ugv_track")) is not None and len(arr):
+            t, codes, cmap = arr[:, 0], arr[:, 1], TRACK_COLORS
+        else:
+            return []
+    if len(t) == 0:
         return []
     xlo, xhi = ax.get_xlim()
     bounded = ax.has_data() and xhi > xlo
@@ -559,3 +563,317 @@ def scene_3d_gif(
         loop=0,
     )
     return buf.getvalue()
+
+
+def _overlay_spans(ax: Axes, spans: Any) -> None:
+    if spans is not None:
+        overlay_mission(ax, spans)
+
+
+def plot_rover_dashboard(  # noqa: C901, PLR0912, PLR0915
+    out: RoverTrace | Mapping[str, Any],
+    *,
+    title: str = "rover dashboard",
+    spans: Any = None,
+    terrain_xyz: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
+    params: RoverParams | None = None,
+) -> mpl.figure.Figure:
+    """Render a 3x2 diagnostic dashboard for a single rover simulation or replay trace."""
+    d = _as_dict(out)
+    rp = params or (out.params if isinstance(out, RoverTrace) else None)
+    t = np.asarray(d["t"], dtype=float)
+    x, y = np.asarray(d["x"], dtype=float), np.asarray(d["y"], dtype=float)
+    fig, axs = plt.subplots(3, 2, figsize=(13, 11), layout="constrained")
+    fig.suptitle(title, fontweight="bold")
+
+    # 1. ENU path
+    ax = enu_axes(axs[0, 0], title="ENU path", terrain_xyz=terrain_xyz)
+    if "speed" in d and len(x) > 1:
+        pts = np.column_stack([x, y]).reshape(-1, 1, 2)
+        segs = np.concatenate([pts[:-1], pts[1:]], axis=1)
+        speed = np.asarray(d["speed"], dtype=float)
+        lc = LineCollection(segs, cmap="RdYlGn", linewidths=2.0, zorder=4)
+        lc.set_array(0.5 * (speed[:-1] + speed[1:]))
+        ax.add_collection(lc)
+        ax.autoscale_view()
+        fig.colorbar(lc, ax=ax, label="speed (m/s)")
+    path = [x, y, d["yaw"]] if "yaw" in d else [x, y]
+    paint_rovers(
+        ax,
+        path,
+        t=t,
+        steer=d.get("steer_rad"),
+        params=rp,
+        color=PALETTE["ugv_model"],
+    )
+    if len(x):
+        ax.plot(x[0], y[0], "go", ms=7, zorder=5, label="start")
+
+    # 2. Velocity & inputs
+    ax = axs[0, 1]
+    if "vx" in d:
+        ax.plot(t, d["vx"], "k", lw=1.8, label="$v_x$")
+    if "vy" in d:
+        ax.plot(t, d["vy"], "k--", lw=1.2, alpha=0.7, label="$v_y$")
+    ax.set(title="body velocity & inputs", xlabel="time (s)", ylabel="velocity (m/s)")
+    _overlay_spans(ax, spans)
+    if any(k in d for k in ("throttle_stick", "steer_stick", "steer_rad")):
+        ax2 = ax.twinx()
+        if "throttle_stick" in d:
+            ax2.plot(t, d["throttle_stick"], ":", color="C2", label="throttle cmd")
+        if "steer_stick" in d:
+            ax2.plot(t, d["steer_stick"], "--", color="C0", alpha=0.5, label="steer cmd")
+        if "steer_rad" in d:
+            ax2.plot(t, d["steer_rad"], color="C1", lw=1.5, label="steer $\\delta$ (rad)")
+        ax2.set(ylabel="stick / steer (rad)", ylim=(-1.1, 1.1))
+        twin_legend(ax, ax2)
+    else:
+        ax.legend(fontsize=8)
+
+    # 3. Attitude
+    ax = axs[1, 0]
+    if "roll_deg" in d:
+        ax.plot(t, d["roll_deg"], label="roll")
+    if "pitch_deg" in d:
+        ax.plot(t, d["pitch_deg"], label="pitch")
+    vals = [d[k] for k in ("roll_deg", "pitch_deg") if k in d]
+    lim = max(3.0, 1.15 * float(np.abs(vals).max())) if vals else 3.0
+    ax.set(title="body attitude", xlabel="time (s)", ylabel="angle (deg)", ylim=(-lim, lim))
+    _overlay_spans(ax, spans)
+    if vals:
+        ax.legend(fontsize=8)
+
+    # 4. g-g diagram
+    ax = gg_axes(axs[1, 1], title="g-g diagram")
+    if "lat_g" in d and "long_g" in d:
+        sc = ax.scatter(d["lat_g"], d["long_g"], c=t, cmap="plasma", s=8)
+        fig.colorbar(sc, ax=ax, label="time (s)")
+
+    # 5. Corner normal loads
+    ax = axs[2, 0]
+    if "fz" in d:
+        fz = np.asarray(d["fz"], dtype=float)
+        for i, w in enumerate(WHEEL_NAMES):
+            ax.plot(t, fz[:, i], color=f"C{i}", lw=1.4, label=f"$F_z$ {w}")
+        ax.legend(fontsize=8, ncol=2)
+    ax.set(title="corner normal loads $F_z$", xlabel="time (s)", ylabel="normal force (N)")
+    _overlay_spans(ax, spans)
+
+    # 6. Tire slip
+    ax = axs[2, 1]
+    if "alpha_deg" in d:
+        alpha = np.asarray(d["alpha_deg"], dtype=float)
+        for i, w in enumerate(WHEEL_NAMES):
+            ax.plot(t, alpha[:, i], color=f"C{i}", lw=1.3, label=f"$\\hat\\alpha$ {w} (deg)")
+    ax.set(title="relaxed tire slip", xlabel="time (s)", ylabel="slip angle $\\hat\\alpha$ (deg)")
+    _overlay_spans(ax, spans)
+    if "kappa_hat" in d:
+        ax2 = ax.twinx()
+        kappa = np.asarray(d["kappa_hat"], dtype=float)
+        ax2.plot(t, kappa.mean(axis=1), "k--", lw=1.3, label="mean $\\hat\\kappa$")
+        ax2.set_ylabel("longitudinal slip $\\hat\\kappa$ (-)")
+        twin_legend(ax, ax2)
+    elif "alpha_deg" in d:
+        ax.legend(fontsize=8, ncol=2)
+
+    return fig
+
+
+def plot_model_comparison(
+    results: Mapping[str, RoverTrace | Mapping[str, Any]],
+    *,
+    title: str = "model comparison",
+    terrain_xyz: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
+) -> mpl.figure.Figure:
+    """Compare multiple rover runs in a 2x2 summary (paths, g-g envelope, peak bars)."""
+    names = list(results)
+    outs = [_as_dict(v) for v in results.values()]
+    colors = [PALETTE["ugv_model"], PALETTE["ugv_est"], PALETTE["ugv_truth"], PALETTE["ugv_alt"]]
+    fig, axs = plt.subplots(2, 2, figsize=(13, 9), layout="constrained")
+    fig.suptitle(title, fontweight="bold")
+
+    ax_map = enu_axes(axs[0, 0], title="paths", terrain_xyz=terrain_xyz)
+    ax_gg = gg_axes(axs[0, 1], title="g-g envelope")
+    for i, (name, out) in enumerate(zip(names, outs, strict=True)):
+        c = colors[i] if i < len(colors) else f"C{i}"
+        path = [out["x"], out["y"], out["yaw"]] if "yaw" in out else [out["x"], out["y"]]
+        paint_rovers(
+            ax_map,
+            path,
+            t=out.get("t"),
+            steer=out.get("steer_rad"),
+            color=c,
+            label=name,
+        )
+        if "lat_g" in out and "long_g" in out:
+            ax_gg.scatter(out["lat_g"], out["long_g"], color=c, s=6, alpha=0.5)
+    ax_map.legend(fontsize=8)
+
+    def _peak_bars(ax: Axes, values: Sequence[float], label: str, side: int, color: str) -> None:
+        ax.bar(np.arange(len(names)) + 0.175 * side, values, 0.35, color=color, label=label)
+        ax.set_xticks(range(len(names)), names, rotation=25, ha="right", fontsize=8)
+
+    ax = axs[1, 0]
+    rolls = [float(np.abs(o["roll_deg"]).max()) if "roll_deg" in o else 0.0 for o in outs]
+    pitches = [float(np.abs(o["pitch_deg"]).max()) if "pitch_deg" in o else 0.0 for o in outs]
+    _peak_bars(ax, rolls, "roll", -1, "C0")
+    _peak_bars(ax, pitches, "pitch", 1, "C1")
+    ax.set(title="peak body angles", ylabel="angle (deg)", ylim=(0, max(3.0, ax.get_ylim()[1])))
+    ax.grid(True, axis="y", alpha=0.3)
+    ax.legend(fontsize=8)
+
+    ax, ax2 = axs[1, 1], axs[1, 1].twinx()
+    speeds = [float(np.abs(o["speed"]).max()) if "speed" in o else 0.0 for o in outs]
+    lats = [float(np.abs(o["lat_g"]).max()) if "lat_g" in o else 0.0 for o in outs]
+    _peak_bars(ax, speeds, "peak speed (left)", -1, "C0")
+    _peak_bars(ax2, lats, "peak |lat g| (right)", 1, "C3")
+    ax.set(title="peak speed & lateral acceleration", ylabel="speed (m/s)")
+    ax.grid(True, axis="y", alpha=0.3)
+    ax2.set_ylabel("lateral (g)")
+    twin_legend(ax, ax2)
+    return fig
+
+
+def plot_state_overlay(
+    runs: Mapping[str, RoverTrace | Mapping[str, Any]],
+    keys: Sequence[str],
+    *,
+    sharex: bool = True,
+    spans: Any = None,
+    title: str = "",
+) -> mpl.figure.Figure:
+    """Stacked time-series overlay of selected state keys across multiple runs."""
+    n = max(1, len(keys))
+    fig, axs = plt.subplots(n, 1, figsize=(11, 2.6 * n), sharex=sharex, layout="constrained")
+    ax_list = np.atleast_1d(axs)
+    colors = [PALETTE["ugv_model"], PALETTE["ugv_est"], PALETTE["ugv_truth"], PALETTE["ugv_alt"]]
+    if title:
+        fig.suptitle(title, fontweight="bold")
+    for ax, key in zip(ax_list, keys, strict=True):
+        for i, (name, raw) in enumerate(runs.items()):
+            d = _as_dict(raw)
+            if key not in d:
+                continue
+            c = colors[i] if i < len(colors) else f"C{i}"
+            ax.plot(d["t"], d[key], color=c, lw=1.4, label=name)
+        ax.set_ylabel(key)
+        _overlay_spans(ax, spans)
+        ax.legend(fontsize=8, loc="best")
+    ax_list[-1].set_xlabel("time (s)")
+    return fig
+
+
+def plot_fit_residuals(
+    t: np.ndarray,
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    *,
+    labels: Sequence[str] | None = None,
+    title: str = "fit residuals",
+) -> mpl.figure.Figure:
+    """Plot measured vs predicted traces (left) and residuals with summary stats (right)."""
+    yt = np.atleast_2d(np.asarray(y_true, dtype=float).T).T
+    yp = np.atleast_2d(np.asarray(y_pred, dtype=float).T).T
+    if yt.ndim == 1:
+        yt, yp = yt[:, None], yp[:, None]
+    n_sig = yt.shape[1]
+    names = list(labels) if labels is not None else [f"y[{i}]" for i in range(n_sig)]
+    fig, axs = plt.subplots(n_sig, 2, figsize=(12, 2.8 * n_sig), sharex=True, layout="constrained")
+    axs_2d = np.atleast_2d(axs)
+    fig.suptitle(title, fontweight="bold")
+    for i in range(n_sig):
+        err = yp[:, i] - yt[:, i]
+        rmse = float(np.sqrt(np.mean(err**2)))
+        bias = float(np.mean(err))
+        max_abs = float(np.max(np.abs(err)))
+        ax_l, ax_r = axs_2d[i, 0], axs_2d[i, 1]
+        ax_l.plot(t, yt[:, i], color=PALETTE["ugv_truth"], lw=1.5, label="measured")
+        ax_l.plot(t, yp[:, i], color=PALETTE["ugv_model"], lw=1.3, ls="--", label="predicted")
+        ax_l.set_ylabel(names[i])
+        if i == 0:
+            ax_l.set_title("measured vs predicted")
+            ax_l.legend(fontsize=8)
+        ax_r.axhline(0.0, color="k", lw=0.7, alpha=0.5)
+        ax_r.plot(t, err, color=PALETTE["reverse"], lw=1.1)
+        ax_r.set_ylabel(f"err {names[i]}")
+        ax_r.text(
+            0.02,
+            0.92,
+            f"RMSE={rmse:.3g}  bias={bias:.3g}  max|e|={max_abs:.3g}",
+            transform=ax_r.transAxes,
+            fontsize=8,
+            va="top",
+        )
+        if i == 0:
+            ax_r.set_title("residual (pred - meas)")
+    axs_2d[-1, 0].set_xlabel("time (s)")
+    axs_2d[-1, 1].set_xlabel("time (s)")
+    return fig
+
+
+def plot_parity(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    *,
+    labels: Sequence[str] | None = None,
+    color_by: np.ndarray | None = None,
+    title: str = "parity plot",
+) -> mpl.figure.Figure:
+    """Predicted-vs-actual scatter with 1:1 reference line."""
+    yt = np.asarray(y_true, dtype=float)
+    yp = np.asarray(y_pred, dtype=float)
+    if yt.ndim == 1:
+        yt, yp = yt[:, None], yp[:, None]
+    n_sig = yt.shape[1]
+    names = list(labels) if labels is not None else [f"y[{i}]" for i in range(n_sig)]
+    fig, axs = plt.subplots(1, n_sig, figsize=(4.5 * n_sig, 4.2), layout="constrained")
+    ax_list = np.atleast_1d(axs)
+    fig.suptitle(title, fontweight="bold")
+    for i, ax in enumerate(ax_list):
+        lo = float(min(np.min(yt[:, i]), np.min(yp[:, i])))
+        hi = float(max(np.max(yt[:, i]), np.max(yp[:, i])))
+        ax.plot([lo, hi], [lo, hi], "k--", lw=0.9, alpha=0.6)
+        if color_by is not None:
+            sc = ax.scatter(yt[:, i], yp[:, i], c=color_by, cmap="viridis", s=10, alpha=0.7)
+            fig.colorbar(sc, ax=ax)
+        else:
+            ax.scatter(yt[:, i], yp[:, i], color=PALETTE["ugv_model"], s=10, alpha=0.6)
+        ax.set(title=names[i], xlabel="measured", ylabel="predicted")
+        ax.set_aspect("equal", adjustable="box")
+    return fig
+
+
+def plot_error_by_regime(
+    err: np.ndarray,
+    x_vals: np.ndarray,
+    *,
+    xlabel: str = "operating point",
+    bins: int = 10,
+    title: str = "residual vs regime",
+) -> mpl.figure.Figure:
+    """Scatter residual against an operating variable with binned median and IQR."""
+    e = np.asarray(err, dtype=float).ravel()
+    xv = np.asarray(x_vals, dtype=float).ravel()
+    fig, ax = plt.subplots(figsize=(7.5, 4.2), layout="constrained")
+    ax.axhline(0.0, color="k", lw=0.7, alpha=0.5)
+    ax.scatter(xv, e, s=8, alpha=0.25, color=PALETTE["ugv_model"])
+    edges = np.linspace(float(np.min(xv)), float(np.max(xv)), max(2, bins) + 1)
+    centers, med, q25, q75 = [], [], [], []
+    for lo, hi in itertools.pairwise(edges):
+        mask = (xv >= lo) & (xv <= hi if hi == edges[-1] else xv < hi)
+        if np.any(mask):
+            centers.append(0.5 * (lo + hi))
+            med.append(float(np.median(e[mask])))
+            q25.append(float(np.percentile(e[mask], 25)))
+            q75.append(float(np.percentile(e[mask], 75)))
+    if centers:
+        ax.plot(centers, med, "o-", color=PALETTE["reverse"], lw=1.6, label="median")
+        ax.fill_between(centers, q25, q75, color=PALETTE["reverse"], alpha=0.18, label="IQR")
+        ax.legend(fontsize=8)
+    ax.set(title=title, xlabel=xlabel, ylabel="residual (pred - meas)")
+    return fig
+
+
+def show() -> None:
+    """Display the current matplotlib figure."""
+    plt.plot()

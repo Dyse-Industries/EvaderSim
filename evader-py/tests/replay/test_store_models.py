@@ -12,7 +12,7 @@ from evader_py.replay.store import RunMeta
 
 def test_models_round_trip(tmp_path: Path) -> None:
     """RunMeta.models survives write/read; a file without models reads as empty."""
-    models = {"/ugv/ugv_estimator": [[1.0, {"rover": {"a": 1}}], [2.0, {"rover": {"a": 2}}]]}
+    models = {"/ugv/evader_estimator": [[1.0, {"rover": {"a": 1}}], [2.0, {"rover": {"a": 2}}]]}
     meta = RunMeta(name="r", recorded_at=datetime.now(UTC), time_source="sim", models=models)
     with h5py.File(tmp_path / "r.h5", "w") as f:
         meta.write(f.attrs)

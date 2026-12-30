@@ -22,10 +22,18 @@ def play(context: LaunchContext) -> list:
         Node(
             package="evader_description",
             executable="description_node",
-            name="description",
+            name="goal_server",  # the live nodes read ``robot`` from /ugv/goal_server
             namespace="ugv",
             output="screen",
             parameters=[*params, {"robot": cfg["rover_model"]}],
+        ),
+        Node(
+            package="evader_description",
+            executable="description_node",
+            name="goal_server",
+            namespace="uav",
+            output="screen",
+            parameters=[*params, {"robot": "quad"}],
         ),
         Node(
             package="evader_perception",
@@ -52,7 +60,7 @@ def play(context: LaunchContext) -> list:
         ),
     ]
     # Recorded copies of what the live nodes publish stay out of playback.
-    exclude = ["/parameter_events", "/ugv/robot_description", "/ugv/description/models"]
+    exclude = ["/parameter_events", "/ugv/robot_description"]
 
     if "beacon_detector" in cfg["nodes"]:
         actions.append(
@@ -73,28 +81,33 @@ def play(context: LaunchContext) -> list:
         )
         exclude += ["/uav/beacon/observation", "/uav/beacon/crop"]
 
-    if "ugv_estimator" in cfg["nodes"]:
+    if "evader_estimator" in cfg["nodes"]:
         actions.extend(
             [
                 Node(
                     package="evader_estimation",
-                    executable="ugv_estimator",
-                    name="ugv_estimator",
+                    executable="rover_autopilot_relay",
+                    name="rover_autopilot_relay",
                     namespace="ugv",
                     output="screen",
                     parameters=params,
                 ),
                 Node(
                     package="evader_estimation",
-                    executable="ugv_odom_fusion",
-                    name="odom_fusion",
+                    executable="evader_estimator",
+                    name="evader_estimator",
                     namespace="ugv",
                     output="screen",
                     parameters=params,
                 ),
             ]
         )
-        exclude += ["/ugv/odom", "/ugv/ugv_estimator/odom", "/ugv/track_status"]
+        exclude += [
+            "/ugv/odom",
+            "/ugv/evader_estimator/odom",
+            "/ugv/ugv_estimator/odom",
+            "/ugv/track_status",
+        ]
         exclude += ["/ugv/ugv_estimator/reprojection", "/ugv/ugv_estimator/ekf_debug"]
 
     player = ["ros2", "bag", "play", cfg["bag"], "--clock", "--delay", "5"]
@@ -107,12 +120,12 @@ def play(context: LaunchContext) -> list:
 
 def generate_launch_description() -> LaunchDescription:
     """``nodes`` picks what runs live; ``params`` is a YAML overlay on every live node."""
-    both = "beacon_detector,ugv_estimator"
+    both = "beacon_detector,evader_estimator"
     return LaunchDescription(
         [
             DeclareLaunchArgument("bag"),
             DeclareLaunchArgument(
-                "nodes", default_value=both, choices=[both, "beacon_detector", "ugv_estimator"]
+                "nodes", default_value=both, choices=[both, "beacon_detector", "evader_estimator"]
             ),
             DeclareLaunchArgument("params", default_value=""),
             DeclareLaunchArgument("rover_model", default_value="rover"),

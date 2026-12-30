@@ -14,10 +14,11 @@ import contextlib
 from typing import Any
 
 import rclpy
-from evader_description.node import VehicleDescription
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
+from rclpy.parameter import Parameter
+from std_msgs.msg import String
 
 from evader_guidance.goal_server_base import (
     GoalOutcome,
@@ -33,6 +34,7 @@ from evader_guidance.ugv_controller import (
     UgvGuidedController,
     UgvManualController,
 )
+from evader_py.estimation.description import model_urdf_text
 from evader_py.guidance.goal_core import (
     CancelDisarm,
     ClearDriveDebug,
@@ -49,7 +51,10 @@ from evader_py.guidance.goal_core import (
 )
 from evader_py.guidance.ilqr import RoverPlanner
 from evader_py.guidance.plan import IlqrConfig
+from evader_py.vehicles.rover import RoverParams
 from evader_ros.mavros import DelayedDisarm, UgvMavrosClient
+from evader_ros.models import ModelRecord
+from evader_ros.qos import LATCHED
 
 
 class UgvGoalServer(_Base):
@@ -72,10 +77,13 @@ class UgvGoalServer(_Base):
         for name, value in self._ilqr_defaults.items():
             self.declare_parameter(f"ilqr.{name}", value)
         self._ilqr_config = self._build_ilqr_config()
-        robot = str(self.declare_parameter("robot", "").value)
-        self.description = (
-            VehicleDescription(self, robot, models=("rover", "beacon")) if robot else None
-        )
+        self.declare_parameter("robot", Parameter.Type.STRING)
+        robot = self.get_parameter("robot").value
+        self._urdf_pub = self.create_publisher(String, "robot_description", LATCHED)
+        self._urdf_pub.publish(String(data=model_urdf_text(robot)))
+        rover = RoverParams.from_robot(robot)
+        self.record = ModelRecord(self)
+        self.record.record("rover", rover)
         cb = self.callback_group
         self.ugv = UgvMavrosClient(
             self,
@@ -85,12 +93,8 @@ class UgvGoalServer(_Base):
             callback_group=cb,
         )
         self.battery = self.ugv.battery
-        self.planner = RoverPlanner(config=self._ilqr_config)
-        self.inputs = RoverInputs(
-            self,
-            cb,
-            on_rover=self.planner.update_params,
-        )
+        self.planner = RoverPlanner(rover, config=self._ilqr_config)
+        self.inputs = RoverInputs(self, cb)
         self.controller = Ros2UgvController(self)
         self.disarm = DelayedDisarm(
             self,
@@ -232,6 +236,13 @@ class UgvGoalServer(_Base):
             return finish_action(
                 goal, ctrl.action_type.Result(), GoalOutcome.ABORT, "preemption handoff timeout"
             )
+        if ctrl is self.manual:
+            # EKF3 reports a pose only after its first PnP poses, just after the track locks.
+            deadline = self.now_s() + self.ugv.arm_timeout_s
+            while (
+                self.inputs.not_ready() and self.now_s() < deadline and not goal.is_cancel_requested
+            ):
+                self.sleep(self.step_period_s())
         err = ctrl.prepare(goal.request)
         if err is not None:
             self.release()

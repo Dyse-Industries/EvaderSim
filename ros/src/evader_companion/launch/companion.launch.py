@@ -11,8 +11,6 @@ from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
 from launch_ros.actions import Node
 from launch_ros.substitutions import ExecutableInPackage
 
-from evader_py.estimation.description import model_urdf_text
-
 CONFIG = Path(get_package_share_directory("evader_companion")) / "config"
 
 
@@ -43,7 +41,7 @@ def companion(context: LaunchContext) -> list:
             )
         )
 
-    for vehicle, model in (("uav", quad), ("ugv", rover)):
+    for vehicle in ("uav", "ugv"):
         actions += [
             Node(
                 package="mavros",
@@ -54,24 +52,6 @@ def companion(context: LaunchContext) -> list:
                 respawn=True,
                 respawn_delay=0.5,
                 parameters=[params, str(CONFIG / "mavros" / f"{vehicle}.yaml"), clock],
-            ),
-            # TF of the fixed links. The goal server publishes /<vehicle>/robot_description.
-            Node(
-                package="robot_state_publisher",
-                executable="robot_state_publisher",
-                name="robot_state_publisher",
-                namespace=vehicle,
-                output="screen",
-                respawn=True,
-                respawn_delay=0.5,
-                parameters=[
-                    {
-                        "robot_description": model_urdf_text(model),
-                        "frame_prefix": f"{vehicle}/",
-                    },
-                    clock,
-                ],
-                remappings=[("robot_description", "robot_state_publisher/robot_description")],
             ),
         ]
 
@@ -118,7 +98,7 @@ def companion(context: LaunchContext) -> list:
         record += ["--all-topics", "--exclude-topics"]
         record += ["/uav/bore_rgb/image_raw", "/uav/fwd_rgb/image_raw", "/sim/overview/image_raw"]
         record += ["/uav/fpv/bore_rgb", "/uav/fpv/mux_rgb", "/sim/ugv/pose", "/sim/uav/pose"]
-        record += ["/sim/adversaries/poses"]
+        record += ["/sim/adversaries/poses", "/ugv/robot_description", "/uav/robot_description"]
         record += ["/uav/bore_ir/reproduction", "/uav/bore_ir/semantic_image"]
         # Outlives the goal servers' 50 s window so the bag closes with its footer.
         actions.append(ExecuteProcess(cmd=record, output="screen", sigterm_timeout="60"))

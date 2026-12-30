@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 # Launch ``name`` / ``namespace`` (``__node`` remaps), not the class ``__init__`` string.
 REQUIRED_NODES: tuple[tuple[str, str], ...] = (
     ("beacon_detector", "/uav"),
-    ("ugv_estimator", "/ugv"),
+    ("evader_estimator", "/ugv"),
     ("goal_server", "/uav"),
     ("goal_server", "/ugv"),
     ("mavros", "/uav/mavros"),

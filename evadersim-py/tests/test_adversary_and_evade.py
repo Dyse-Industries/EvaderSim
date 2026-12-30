@@ -36,9 +36,26 @@ def _write_truth(
     recs = [
         {
             "sim_time": t,
-            "rover": {"n": rn, "e": re, "d": -0.13, "yaw_ned": 0.0},
-            "quad": {"n": rn, "e": re, "d": -20.0, "yaw_ned": 0.0},
-            **{k: {"n": an, "e": ae, "d": 0.0, "yaw_ned": 0.0} for k, (an, ae) in advs.items()},
+            "rover": {
+                "n": rn,
+                "e": re,
+                "d": -0.13,
+                "yaw_ned": 0.0,
+                "roll_enu": 0.0,
+                "pitch_enu": 0.0,
+            },
+            "quad": {
+                "n": rn,
+                "e": re,
+                "d": -20.0,
+                "yaw_ned": 0.0,
+                "roll_enu": 0.0,
+                "pitch_enu": 0.0,
+            },
+            **{
+                k: {"n": an, "e": ae, "d": 0.0, "yaw_ned": 0.0, "roll_enu": 0.0, "pitch_enu": 0.0}
+                for k, (an, ae) in advs.items()
+            },
         }
         for t, (rn, re), advs in rows
     ]
@@ -128,7 +145,7 @@ def test_cli_post_eval_truth_loader_and_companion_boundary(
     results_dir = tmp_path / "results"
     compose_dir = tmp_path / "compose"
     parser = cli.build_parser()
-    assert cli._VALIDATE_PROCEDURES == ("smoke", "launch", "latch", "track")
+    assert cli._VALIDATE_PROCEDURES == ("smoke", "launch", "latch", "track", "evade")
     evade_sc = cli._scenario_from_args(parser.parse_args(["validate", "evade"]), "evade")
     assert evade_sc.name == "evade" and len(evade_sc.adversaries) == 2
     hdr = build_run_header(results_dir, evade_sc, prepare_scenario(results_dir, evade_sc))

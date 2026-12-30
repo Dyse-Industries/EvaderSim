@@ -348,7 +348,7 @@ class RoverPlanner:
         return self._rover.params
 
     def update_params(self, params: RoverParams) -> None:
-        """Swap rover model parameters (e.g. from ``/ugv/description/models``)."""
+        """Swap rover model parameters."""
         self._rover = Rover(params)
 
     def update_config(self, config: IlqrConfig) -> None:

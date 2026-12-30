@@ -20,12 +20,12 @@ ros2 launch evader_companion companion.launch.py config:=sim
 `play.launch.py` starts no mavlink router, no mavros, and no operator bridge. Every node uses the bag's clock.
 
     ros2 launch evader_companion play.launch.py bag:=<mcap> \
-      nodes:=beacon_detector,ugv_estimator \
+      nodes:=beacon_detector,evader_estimator \
       params:=overlay.yaml
 
-The default `nodes` are `beacon_detector` and `ugv_estimator`. A node left out is supplied by the bag. Playback omits the topics that the live nodes publish. `params` is a YAML overlay on each live node. `rover_model` selects the `/ugv/description` robot; the bag's `/parameter_events`, `/ugv/robot_description` and `/ugv/description/models` stay out.
+The default `nodes` are `beacon_detector` and `evader_estimator`. A node left out is supplied by the bag. Playback omits the topics that the live nodes publish. `params` is a YAML overlay on each live node. `rover_model` names the robot; the bag's `/parameter_events` and `/ugv/robot_description` stay out.
 
-`beacon_detector` starts unconfigured. The goal servers call MAVROS services a bag does not carry, so they stay out of the default `play.launch.py` set; recorded UAV and UGV commands play back from the bag. The launch sets `autostart`, so `beacon_detector` activates itself when the LED layout arrives from `/ugv/description`.
+`beacon_detector` starts unconfigured. The goal servers call MAVROS services a bag does not carry, so they stay out of the default `play.launch.py` set; recorded UAV and UGV commands play back from the bag. The launch sets `autostart`, so `beacon_detector` activates itself at startup.
 
 The launch plays the bag and does not record. Nodes do not see truth.
 

@@ -10,7 +10,7 @@
     component_id: 192
     # No param plugin: same SITL bring-up race as the UAV allowlist (see uav.yaml).
     # local_position takes its attitude from the imu plugin; tf.send stays false so
-    # /ugv/odom_fusion remains the single broadcaster of map -> ugv/base_link.
+    # /ugv/evader_estimator remains the single broadcaster of map -> ugv/base_link.
     plugin_allowlist: [sys_status, sys_time, command, manual_control, rc_io, vision_pose, setpoint_position, waypoint, local_position, imu, global_position]
 /**/local_position:
   ros__parameters:

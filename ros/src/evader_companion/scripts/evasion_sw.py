@@ -17,6 +17,7 @@ from collections.abc import Sequence
 import rclpy
 from rclpy.duration import Duration
 from rclpy.executors import (
+    Executor,
     ExternalShutdownException,
     MultiThreadedExecutor,
     SingleThreadedExecutor,
@@ -27,8 +28,9 @@ from rclpy.signals import SignalHandlerOptions
 from tf2_ros import Buffer, TransformListener
 
 from evader_estimation.companion_health import CompanionHealth
-from evader_estimation.ugv_estimator import UgvEstimator
-from evader_estimation.ugv_odom_fusion import UgvOdomFusion
+from evader_estimation.evader_estimator import EvaderEstimatorNode
+from evader_estimation.quad_autopilot_relay import QuadCmdAdapter
+from evader_estimation.rover_autopilot_relay import RoverCmdAdapter
 from evader_guidance.uav_goal_server import UavGoalServer
 from evader_guidance.ugv_goal_server import UgvGoalServer
 from evader_perception.beacon_detector import BeaconDetector
@@ -99,23 +101,6 @@ def main(argv: Sequence[str] | None = None) -> None:
     health = CompanionHealth(
         **_node_kwargs(params, namespace="/companion", node_name="health", use_sim_time=sim_time)
     )
-    detector = BeaconDetector(
-        **_node_kwargs(
-            params,
-            namespace="/uav",
-            node_name="beacon_detector",
-            use_sim_time=sim_time,
-            remappings=_BEACON_REMAPS,
-        )
-    )
-    estimator = UgvEstimator(
-        tf_buffer=tf_buffer,
-        **_node_kwargs(params, namespace="/ugv", node_name="ugv_estimator", use_sim_time=sim_time),
-    )
-    odom_fusion = UgvOdomFusion(
-        **_node_kwargs(params, namespace="/ugv", node_name="odom_fusion", use_sim_time=sim_time),
-    )
-    _tf_listener = TransformListener(tf_buffer, estimator, spin_thread=False)
     uav_goal = UavGoalServer(
         **_node_kwargs(
             params,
@@ -135,7 +120,45 @@ def main(argv: Sequence[str] | None = None) -> None:
         )
     )
 
-    fast_nodes: list[Node] = [detector, estimator, odom_fusion]
+    def _spin(executor: Executor) -> None:
+        with contextlib.suppress(KeyboardInterrupt, ExternalShutdownException):
+            executor.spin()
+
+    # The nodes below read ``robot`` from /ugv/goal_server, so it spins before they start.
+    goal_ex = MultiThreadedExecutor(num_threads=max(3, ns.threads))
+    goal_ex.add_node(uav_goal)
+    goal_ex.add_node(ugv_goal)
+    goal_thread = threading.Thread(target=_spin, args=(goal_ex,), name="goal_servers", daemon=True)
+    goal_thread.start()
+
+    detector = BeaconDetector(
+        **_node_kwargs(
+            params,
+            namespace="/uav",
+            node_name="beacon_detector",
+            use_sim_time=sim_time,
+            remappings=_BEACON_REMAPS,
+        )
+    )
+    quad_cmd_adapter = QuadCmdAdapter(
+        **_node_kwargs(
+            params, namespace="/uav", node_name="quad_autopilot_relay", use_sim_time=sim_time
+        ),
+    )
+    cmd_adapter = RoverCmdAdapter(
+        **_node_kwargs(
+            params, namespace="/ugv", node_name="rover_autopilot_relay", use_sim_time=sim_time
+        ),
+    )
+    estimator = EvaderEstimatorNode(
+        tf_buffer=tf_buffer,
+        **_node_kwargs(
+            params, namespace="/ugv", node_name="evader_estimator", use_sim_time=sim_time
+        ),
+    )
+    _tf_listener = TransformListener(tf_buffer, estimator, spin_thread=False)
+
+    fast_nodes: list[Node] = [detector, quad_cmd_adapter, cmd_adapter, estimator]
     goal_nodes: list[Node] = [uav_goal, ugv_goal]
     if ns.debug:
         from evader_estimation.foxglove_debug import FoxgloveDebug
@@ -169,13 +192,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     fast_ex = SingleThreadedExecutor()
     for node in fast_nodes:
         fast_ex.add_node(node)
-    goal_ex = MultiThreadedExecutor(num_threads=max(3, ns.threads))
-    for node in goal_nodes:
+    for node in goal_nodes[2:]:
         goal_ex.add_node(node)
-
-    def _spin(executor: SingleThreadedExecutor) -> None:
-        with contextlib.suppress(KeyboardInterrupt, ExternalShutdownException):
-            executor.spin()
 
     health_thread = threading.Thread(
         target=_spin, args=(health_ex,), name="companion_health", daemon=True
@@ -201,9 +219,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     signal.signal(signal.SIGTERM, _on_signal)
 
     try:
-        goal_ex.spin()
-    except (KeyboardInterrupt, ExternalShutdownException):
-        pass
+        goal_thread.join()
     finally:
         uav_goal.shutdown_land()
         goal_ex.shutdown()

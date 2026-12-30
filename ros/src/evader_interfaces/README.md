@@ -10,7 +10,7 @@ publishers are `evader_ros.msg_io` in [`evader_ros`](../evader_ros/README.md).
 | `msg/TrackStatus` | Estimator → goal server |
 | `msg/FlightPhase` | Goal server → operator console (status). `phase` is the goal's own name |
 | `msg/ModelParam` | `/companion/run_stats`. Also defined for `/ugv/model_param` (not published yet) |
-| `msg/RoverReprojection` | Estimator → bore debug view, on `/ugv/ugv_estimator/reprojection` |
+| `msg/RoverReprojection` | Estimator → bore debug view, on `/ugv/evader_estimator/reprojection` |
 | `msg/RoverDriveCommand` | `ugv_goal_server` → operator rover RC mux, on `/ugv/drive_ff` |
 | `action/HoverAt` | Quad goal server |
 | `action/FollowRover` | Quad goal server |

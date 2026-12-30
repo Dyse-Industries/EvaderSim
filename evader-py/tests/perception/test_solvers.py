@@ -29,9 +29,14 @@ def test_detect_led_centroids_blank_and_weighted() -> None:
 def test_solve_beacon_pnp_camera_cyclic_order_recovery() -> None:
     """Cyclic-order SQPnP recovers pose and LED IDs across random poses and shuffled blobs."""
     beacon = BeaconParams(
-        np.array([[0.02, -0.1, 0.12], [0.02, 0.1, 0.12], [0.1932, 0.0, 0.12], [-0.18, -0.1, 0.12]])
+        leds_beacon_m=(
+            (0.02, -0.1, 0.12),
+            (0.02, 0.1, 0.12),
+            (0.1932, 0.0, 0.12),
+            (-0.18, -0.1, 0.12),
+        )
     )
-    cam = CameraParams(1280, 800, 600.0, 600.0, 640.0, 400.0)
+    cam = CameraParams(width_px=1280, height_px=800, fx=600.0, fy=600.0, cx=640.0, cy=400.0)
     K = np.array([[600.0, 0.0, 640.0], [0.0, 600.0, 400.0], [0.0, 0.0, 1.0]])
     rng = np.random.default_rng(42)
 

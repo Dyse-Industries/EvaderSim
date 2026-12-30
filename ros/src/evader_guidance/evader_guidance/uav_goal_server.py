@@ -16,16 +16,20 @@ import math
 import signal
 import threading
 import time
+import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from typing import Any
 
 import rclpy
-from evader_description.node import VehicleDescription
+from geometry_msgs.msg import TransformStamped
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.parameter import Parameter
+from scipy.spatial.transform import Rotation
+from std_msgs.msg import String
 from std_srvs.srv import Trigger
+from tf2_ros import StaticTransformBroadcaster
 
 from evader_guidance.flight_phase import FlightPhaseReport
 from evader_guidance.goal_server_base import (
@@ -45,6 +49,7 @@ from evader_guidance.uav_controller import (
 )
 from evader_interfaces.action import UavFollow
 from evader_interfaces.msg import FlightPhase
+from evader_py.estimation.description import model_urdf_text
 from evader_py.guidance.goal_core import (
     BeginControllerRun,
     CommandArm,
@@ -69,6 +74,7 @@ from evader_py.guidance.goal_core import (
 )
 from evader_ros.lifecycle import ManagedNodes
 from evader_ros.mavros import UavMavrosClient
+from evader_ros.qos import LATCHED
 
 MANAGED = ("/uav/beacon_detector",)
 SHUTDOWN_LAND_S = 45.0
@@ -92,6 +98,22 @@ def _wall_wait(busy: Callable[[], bool], end: float) -> None:
         time.sleep(0.2)
 
 
+def _fixed_transforms(urdf: str) -> list[TransformStamped]:
+    """The quad URDF's fixed joints, which hold the camera mounts."""
+    out = []
+    for joint in ET.fromstring(urdf).findall("joint[@type='fixed']"):
+        origin = joint.find("origin")
+        tf = TransformStamped()
+        tf.header.frame_id = "uav/" + joint.find("parent").get("link")
+        tf.child_frame_id = "uav/" + joint.find("child").get("link")
+        t, q = tf.transform.translation, tf.transform.rotation
+        t.x, t.y, t.z = map(float, origin.get("xyz").split())
+        rpy = [float(v) for v in origin.get("rpy").split()]
+        q.x, q.y, q.z, q.w = Rotation.from_euler("xyz", rpy).as_quat().tolist()
+        out.append(tf)
+    return out
+
+
 class UavGoalServer(_Base):
     """MAVROS server for one ``Ros2UavControllerBase`` goal at a time."""
 
@@ -104,20 +126,13 @@ class UavGoalServer(_Base):
             **node_kwargs,
         )
         self._declare()
-        robot = str(self.declare_parameter("robot", "").value)
-        camera_info_topic = str(
-            self.declare_parameter("camera_info_topic", "/uav/bore_ir/camera_info").value
-        )
-        self.description = (
-            VehicleDescription(
-                self,
-                robot,
-                models=("camera",),
-                camera_info_topic=camera_info_topic,
-            )
-            if robot
-            else None
-        )
+        self.declare_parameter("robot", Parameter.Type.STRING)
+        robot = self.get_parameter("robot").value
+        self._urdf_pub = self.create_publisher(String, "robot_description", LATCHED)
+        urdf = model_urdf_text(robot)
+        self._urdf_pub.publish(String(data=urdf))
+        self._static_tf = StaticTransformBroadcaster(self)
+        self._static_tf.sendTransform(_fixed_transforms(urdf))
         cb = self.callback_group
         ns = str(self.get_parameter("mavros_ns").value)
         self.uav = UavMavrosClient(

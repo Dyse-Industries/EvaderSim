@@ -232,16 +232,14 @@ def test_speed_delay_accel_saturation_and_steer_limits() -> None:
         (-0.04, -0.02),
     ],
 )
-def test_quadrant_steer_gain_jacobians_and_ilqr_consistency(v: float, u_steer: float) -> None:
-    """4-quadrant steer gain blend matches central differences and iLQR vectorized helpers."""
+def test_fwd_rev_steer_gain_jacobians_and_ilqr_consistency(v: float, u_steer: float) -> None:
+    """Forward/reverse steer gain blend matches central differences and iLQR vectorized helpers."""
     from evader_py.vehicles.rover_dynamics import _batch_linearize, _rk4_step
 
     params = RoverParams(
         max_steer_rad=0.52,
-        steer_gain_fwd_left=1.10,
-        steer_gain_fwd_right=0.65,
-        steer_gain_rev_left=0.80,
-        steer_gain_rev_right=0.45,
+        steer_gain_fwd=0.90,
+        steer_gain_rev=0.60,
         steer_time_constant_s=0.08,
     )
     rover = Rover(params)
