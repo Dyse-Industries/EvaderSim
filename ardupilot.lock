@@ -1,3 +1,0 @@
-# Pinned upstream ArduPilot release (Copter-4.7.3 / Rover-4.7.3).
-ARDUPILOT_REPO=https://github.com/ArduPilot/ardupilot.git
-ARDUPILOT_REF=d9c5097c3d8333435712ffed86bca8ce00c4bb46

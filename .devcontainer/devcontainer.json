@@ -1,9 +1,16 @@
 {
   "name": "EvaderSim-devbox",
   "build": {
-    "dockerfile": "Dockerfile",
-    "context": "."
+    "context": "..",
+    "dockerfile": "../evadersim-py/docker/Dockerfile",
+    "target": "dev",
+    "args": {
+      "USERNAME": "${localEnv:USER:dev}",
+      "USER_UID": "${localEnv:UID:1000}",
+      "USER_GID": "${localEnv:GID:1000}"
+    }
   },
+  "remoteUser": "${localEnv:USER:evader}",
   "workspaceFolder": "/ws",
   "workspaceMount": "source=${localWorkspaceFolder},target=/ws,type=bind",
   "overrideCommand": true,

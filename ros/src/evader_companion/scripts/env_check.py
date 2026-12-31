@@ -64,7 +64,7 @@ def check_evader_pinned_version(dist: str, mod_name: str, reqs: dict[str, str]) 
 
 def main() -> int:
     """Return 0 when the evader packages and the pinned NumPy and OpenCV are in place."""
-    if not try_dists(["evader-py", "evadersim-py"]):
+    if not try_dists(["evader-py"]):
         return 1
 
     if not try_imports(["cv2", "numpy", "evader_py"]):

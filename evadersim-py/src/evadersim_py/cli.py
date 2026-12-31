@@ -58,7 +58,7 @@ def _compose_lines(compose_dir: Path, *args: str) -> tuple[str, ...]:
     compose = compose_dir / "compose.yaml"
     try:
         res = subprocess.run(
-            ["docker", "compose", "-f", str(compose), "-p", "sim", *args],
+            ["docker", "compose", "-f", str(compose), *args],
             capture_output=True,
             text=True,
             check=False,
@@ -196,37 +196,30 @@ def _scenario_from_args(ns: argparse.Namespace, name: str) -> Scenario:
 
 def _cmd_build(paths: SimPaths, ns: argparse.Namespace) -> None:
     services = [] if list(ns.services) == ["all"] else list(ns.services)
-    if services:
-        services.insert(0, "--no-cache")
     profiles = _compose_profile_args(paths.compose_dir)
-    _exec(["docker", "compose", "-p", "sim", *profiles, "build", *services])
+    _exec(["docker", "compose", *profiles, "build", *services])
 
 
 def _cmd_sim(paths: SimPaths, ns: argparse.Namespace) -> None:
     os.environ[DEBUG] = "true" if ns.debug else "false"
     prepare_scenario(paths.results_dir, _scenario_from_args(ns, "sim"))
-    compose = ["docker", "compose", "-p", "sim"]
-    if ns.hitl:
-        compose += ["-f", "compose.yaml", "-f", "compose.companion_hitl.yaml"]
-        profile = "companion_hitl"
-    else:
-        profile = "operator"
+    compose = ["docker", "compose"]
 
-    if ns.debug or ns.hitl:
+    if ns.debug:
         _open_foxglove()
 
-    subprocess.run([*compose, "--profile", profile, "up", "-d", *ns.compose_args], check=True)
+    subprocess.run([*compose, "up", "-d", *ns.compose_args], check=True)
     if ns.detach:
-        wait = [*compose, "--profile", profile, "up", "-d", "--wait"]
+        wait = [*compose, "up", "-d", "--wait"]
         raise SystemExit(subprocess.run(wait, check=False).returncode)
-    ready = subprocess.run([*compose, "--profile", profile, "up", "-d", "--wait", "operator"])
+    ready = subprocess.run([*compose, "up", "-d", "--wait", "companion"])
     if ready.returncode == 0:
         webbrowser.open("http://localhost:8090/")
     _exec([*compose, "logs", "-f"])
 
 
 def _cmd_log(_paths: SimPaths, ns: argparse.Namespace) -> None:
-    _exec(["docker", "compose", "-p", "sim", "logs", "-f", *ns.services])
+    _exec(["docker", "compose", "logs", "-f", *ns.services])
 
 
 def _cmd_status(paths: SimPaths, ns: argparse.Namespace) -> None:
@@ -334,12 +327,15 @@ def _cmd_sweep(paths: SimPaths, ns: argparse.Namespace) -> None:
 _PLAY_DOMAIN = "12"
 # Host 8765 is the live sim's foxglove_bridge, so the replay's bridge goes on 8766.
 _PLAY_PORT = "127.0.0.1:8766:8765"
+_COMPANION_IMAGE = (
+    f"ghcr.io/dyse-industries/evadersim/companion:{os.environ.get('IMAGE_TAG') or 'latest'}"
+)
 
 
 def _require_companion_image() -> None:
-    inspect = ["docker", "image", "inspect", "evader:ros"]
+    inspect = ["docker", "image", "inspect", _COMPANION_IMAGE]
     if subprocess.run(inspect, capture_output=True, check=False).returncode != 0:
-        _err("image evader:ros is missing. Build it with: evadersim build companion")
+        _err(f"image {_COMPANION_IMAGE} is missing. Build it with: evadersim build companion")
         raise SystemExit(1)
 
 
@@ -430,7 +426,7 @@ def _cmd_play(paths: SimPaths, ns: argparse.Namespace) -> None:
         argv += ["-e", f"ROS_DOMAIN_ID={_PLAY_DOMAIN}", "-e", "FASTDDS_BUILTIN_TRANSPORTS=UDPv4"]
         for mount in [*mounts, f"{bag_copy}:/bag"]:
             argv += ["-v", mount]
-        argv += ["evader:ros", "ros2", "launch", "evader_companion", "play.launch.py"]
+        argv += [_COMPANION_IMAGE, "ros2", "launch", "evader_companion", "play.launch.py"]
         sys.stdout.write(f"play: {bag}\n")
         status = subprocess.run([*argv, *launch], check=False).returncode
     finally:
@@ -441,7 +437,7 @@ def _cmd_play(paths: SimPaths, ns: argparse.Namespace) -> None:
 def _cmd_attach(_paths: SimPaths, ns: argparse.Namespace) -> None:
     entries = _docker_ps(
         "label=com.docker.compose.service=companion",
-        "label=com.docker.compose.project=sim",
+        "label=com.docker.compose.project=evadersim",
         "label=com.docker.compose.oneoff=False",
     )
     rest = list(ns.rest)
@@ -492,7 +488,7 @@ def _run_quiet(argv: Sequence[str]) -> str:
 
 
 def _cmd_analysis(paths: SimPaths, ns: argparse.Namespace) -> None:
-    base = ["docker", "compose", "-p", "sim-analysis", "--profile", "analysis"]
+    base = ["docker", "compose", "-p", "evadersim-analysis", "--profile", "analysis"]
     if ns.action == "start":
         import webbrowser
         from urllib.parse import urlsplit, urlunsplit
@@ -544,82 +540,50 @@ def _cmd_analysis(paths: SimPaths, ns: argparse.Namespace) -> None:
     )
 
 
-def _cmd_stop(paths: SimPaths, _ns: argparse.Namespace) -> None:
+def _cmd_stop(paths: SimPaths, ns: argparse.Namespace) -> None:
+    """Remove the sim stack. ``down`` also removes the analysis stack and a running replay."""
     _close_foxglove()
     subprocess.run(
-        ["docker", "compose", "-p", "sim", "stop", "companion"],
+        ["docker", "compose", "stop", "companion"],
         cwd=paths.compose_dir,
         check=False,
     )
-    subprocess.run(
-        [
-            "docker",
-            "compose",
-            "-p",
-            "sim",
-            *_compose_profile_args(paths.compose_dir),
-            "down",
-            "--remove-orphans",
-        ],
-        cwd=paths.compose_dir,
-        check=True,
-    )
+    projects = ["evadersim"]
+    if ns.command == "down":
+        projects.append("evadersim-analysis")
+        # The replay container was started with --rm, so stopping it removes it.
+        subprocess.run(["docker", "stop", "evadersim-play"], capture_output=True, check=False)
     profiles = _compose_profile_args(paths.compose_dir)
-    left = _compose_lines(paths.compose_dir, *profiles, "ps", "-a", "--format", "{{.Name}}")
-    label = "label=com.docker.compose.project=sim"
-    nets = ["docker", "network", "ls", "--filter", label, "--format", "{{.Name}}"]
-    left += tuple(subprocess.run(nets, capture_output=True, text=True, check=True).stdout.split())
+    left: list[str] = []
+    for project in projects:
+        compose = ["-p", project, *profiles]
+        subprocess.run(
+            ["docker", "compose", *compose, "down", "--remove-orphans"],
+            cwd=paths.compose_dir,
+            check=True,
+        )
+        left += _compose_lines(paths.compose_dir, *compose, "ps", "-a", "--format", "{{.Name}}")
+        label = f"label=com.docker.compose.project={project}"
+        nets = ["docker", "network", "ls", "--filter", label, "--format", "{{.Name}}"]
+        left += subprocess.run(nets, capture_output=True, text=True, check=True).stdout.split()
     if left:
-        _err(f"stop: left behind: {', '.join(left)}")
+        _err(f"{ns.command}: left behind: {', '.join(left)}")
         raise SystemExit(1)
 
 
-def _cmd_ardupilot(paths: SimPaths, ns: argparse.Namespace) -> None:
-    from evadersim_py.ardupilot import build_docker_args, test_docker_args, update_fork_base
+def _cmd_ardupilot(_paths: SimPaths, ns: argparse.Namespace) -> None:
+    from evadersim_py.ardupilot import update_fork_base
 
-    repo = paths.repo_root
-    if ns.action == "build":
-        _exec(build_docker_args(repo, ns.target, no_cache=ns.no_cache))
-    elif ns.action == "test":
-        _exec(test_docker_args(ns.test_args))
-    elif ns.action == "update":
-        patch_dir = update_fork_base(
-            Path(ns.repo),
-            ns.base,
-            ns.new_ref,
-            upstream_url=ns.upstream,
-        )
-        sys.stdout.write(
-            f"Updated {ns.repo} onto {ns.new_ref} (patches saved in {patch_dir}).\n"
-            "Push your branch and update ARDUPILOT_REF in ardupilot.lock.\n"
-        )
-
-
-def _cmd_unoq(paths: SimPaths, ns: argparse.Namespace) -> None:
-    from evadersim_py import unoq
-
-    if ns.action == "deploy":
-        unoq.deploy(
-            paths.repo_root,
-            host=ns.host,
-            remote_dir=ns.remote_dir,
-            code_only=ns.code_only,
-            no_cache=ns.no_cache,
-        )
-    elif ns.action == "start":
-        unoq.start(
-            paths.repo_root,
-            host=ns.host,
-            remote_dir=ns.remote_dir,
-            sim_host=ns.sim_host,
-            debug=ns.debug,
-        )
-    elif ns.action == "stop":
-        unoq.stop(host=ns.host, remote_dir=ns.remote_dir)
-    elif ns.action == "log":
-        _exec(unoq.log_argv(ns.host, ns.remote_dir, list(ns.services)))
-    elif ns.action == "status":
-        _exec(unoq.status_argv(ns.host))
+    patch_dir = update_fork_base(
+        Path(ns.repo),
+        ns.base,
+        ns.new_ref,
+        upstream_url=ns.upstream,
+    )
+    sys.stdout.write(
+        f"Updated {ns.repo} onto {ns.new_ref} (patches saved in {patch_dir}).\n"
+        "Push your branch and update ARDUPILOT_REF in evadersim-py/docker/Dockerfile.\n"
+    )
 
 
 def _add_validate_flags(p: argparse.ArgumentParser) -> None:
@@ -712,32 +676,9 @@ def _add_analysis_subcommands(nb: argparse.ArgumentParser) -> None:
 
 
 def _add_ardupilot_subcommands(ap: argparse.ArgumentParser) -> None:
-    from evadersim_py.ardupilot import FIRMWARE_TARGETS, UPSTREAM_ARDUPILOT_REPO
+    from evadersim_py.ardupilot import UPSTREAM_ARDUPILOT_REPO
 
     ap_sub = ap.add_subparsers(dest="action", required=True)
-    ap_build = ap_sub.add_parser(
-        "build",
-        help="Compile copter, rover, or both SITL targets into evader:sitl.",
-    )
-    ap_build.add_argument(
-        "target",
-        nargs="?",
-        default="all",
-        choices=FIRMWARE_TARGETS,
-        help="Vehicle target to compile via waf (default: all).",
-    )
-    ap_build.add_argument("--no-cache", action="store_true", help="Build without Docker cache.")
-
-    ap_test = ap_sub.add_parser(
-        "test",
-        help="Run ArduPilot autotest inside evader:sitl.",
-    )
-    ap_test.add_argument(
-        "test_args",
-        nargs=argparse.REMAINDER,
-        help="Arguments forwarded to Tools/autotest/autotest.py.",
-    )
-
     ap_update = ap_sub.add_parser(
         "update",
         help="Update a local ArduPilot fork onto a new upstream ref via patches.",
@@ -759,54 +700,6 @@ def _add_ardupilot_subcommands(ap: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_unoq_subcommands(uq: argparse.ArgumentParser) -> None:
-    from evadersim_py.unoq import default_host, default_remote_dir
-
-    uq.add_argument(
-        "--host",
-        default=default_host(),
-        metavar="USER@HOST",
-        help="SSH destination for the UNO Q (default: EVADER_UNOQ_HOST or arduino@Dyson-UnoQ-0.local).",
-    )
-    uq.add_argument(
-        "--remote-dir",
-        default=default_remote_dir(),
-        metavar="DIR",
-        help="Workspace directory on the UNO Q (default: EVADER_UNOQ_DIR or ~/evader).",
-    )
-    uq_sub = uq.add_subparsers(dest="action", required=True)
-
-    uq_deploy = uq_sub.add_parser(
-        "deploy", help="Build + stream evader:ros-headless and rsync code to the UNO Q."
-    )
-    uq_deploy.add_argument(
-        "--code-only",
-        action="store_true",
-        help="Skip image build/stream and only rsync ros/src, HITL config, and evader-py.",
-    )
-    uq_deploy.add_argument("--no-cache", action="store_true", help="Build without Docker cache.")
-
-    uq_start = uq_sub.add_parser("start", help="Start the UNO Q companion stack.")
-    uq_start.add_argument(
-        "--sim-host",
-        default=None,
-        metavar="IP",
-        help="Sim host LAN IP for UNO Q to connect to (default: auto-detected).",
-    )
-    uq_start.add_argument(
-        "--debug",
-        action="store_true",
-        help="Set EVADER_DEBUG=true on the UNO Q.",
-    )
-
-    uq_sub.add_parser("stop", help="Stop the UNO Q companion stack.")
-
-    uq_log = uq_sub.add_parser("log", help="Follow companion_hitl logs on the UNO Q.")
-    uq_log.add_argument("services", nargs="*", help="companion, zenoh (default: both).")
-
-    uq_sub.add_parser("status", help="Show memory and Docker container stats on the UNO Q.")
-
-
 def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
     """Build the ``evadersim`` argument parser."""
     parser = argparse.ArgumentParser(
@@ -814,7 +707,7 @@ def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p = sub.add_parser("build", help="Build compose images; naming a service skips the cache.")
+    p = sub.add_parser("build", help="Build compose images.")
     if build_services:
         p.add_argument(
             "services",
@@ -844,11 +737,6 @@ def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
         "--detach",
         action="store_true",
         help="Return once the stack is healthy: no browser, no logs. Fails if it is not.",
-    )
-    p.add_argument(
-        "--hitl",
-        action="store_true",
-        help="Run the companion_hitl host profile (exposes SITL/Zenoh/Foxglove for a remote companion).",
     )
     p.add_argument(
         "compose_args", nargs="*", help="Extra arguments passed to docker compose up (after --)."
@@ -923,19 +811,13 @@ def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
     _add_analysis_subcommands(nb)
     nb.set_defaults(func=_cmd_analysis)
 
-    ap = sub.add_parser("ardupilot", help="Build, test, or update ArduPilot SITL firmware.")
+    ap = sub.add_parser("ardupilot", help="Update a local ArduPilot fork.")
     _add_ardupilot_subcommands(ap)
     ap.set_defaults(func=_cmd_ardupilot)
 
-    uq = sub.add_parser(
-        "unoQ",
-        aliases=["unoq"],
-        help="Deploy, start, stop, or inspect the companion_hitl stack on an Arduino UNO Q.",
+    p = sub.add_parser(
+        "stop", aliases=["down"], help="Stop the sim stack; down also stops analysis and play."
     )
-    _add_unoq_subcommands(uq)
-    uq.set_defaults(func=_cmd_unoq)
-
-    p = sub.add_parser("stop", aliases=["down"], help="Stop the stack.")
     p.set_defaults(func=_cmd_stop)
     _add_clean_subcommand(sub)
 

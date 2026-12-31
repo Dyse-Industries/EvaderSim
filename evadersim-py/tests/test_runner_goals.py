@@ -161,3 +161,17 @@ def test_drive_without_tracking_ignores_prior_uav_done(monkeypatch: Any) -> None
     assert ok
     assert "stopped_at" not in run
     assert run["drive_start_sim"] == 10.0 and run["drive_end_sim"] == 15.0
+
+
+def test_hover_passes_only_when_the_goal_succeeded(monkeypatch: Any) -> None:
+    """An aborted hover is done but fails the step."""
+    monkeypatch.setattr(scenario_runner, "wait_clock", lambda _node, pred, _limit: bool(pred()))
+    for succeeded in (True, False):
+        flight: Any = _FakeFlight(done=True)
+        flight.connected = True
+        flight.uav_pose = object()
+        flight.start_hover_at = lambda **_kw: True
+        flight.uav_succeeded = lambda ok=succeeded: ok
+        run: dict[str, Any] = {}
+        assert scenario_runner._hover(None, flight, {"z": 2.0}, run) is succeeded
+        assert run.get("stopped_at") == (None if succeeded else "hover_at")

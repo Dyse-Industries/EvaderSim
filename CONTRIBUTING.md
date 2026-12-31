@@ -9,11 +9,11 @@ flowchart LR
   ros["evader:ros"]
   sim[sim compose]
   repo -->|bind mount at /ws| ide
-  ros -->|base image| ide
+  ros -->|installed workspace| ide
   sim -->|runs| ros
 ```
 
-The editor image is `evader:ros` plus git, pymavlink, and Ruff. The ROS image supplies the Gazebo Python bindings. Cursor's language server runs in that container. The repository is bind-mounted at `/ws`. [`evadersim-py/docker/compose.yaml`](evadersim-py/docker/compose.yaml) and [`ros/compose.yaml`](ros/compose.yaml) use `evader:ros`. `evadersim sim` does not start the editor container.
+The editor image is `evader:dev`: the `evader:ros` workspace plus git, Ruff, Jupyter, and LaTeX. PyCharm runs in that container. The repository is bind-mounted at `/ws`. [`evadersim-py/docker/compose.yaml`](evadersim-py/docker/compose.yaml) and [`ros/compose.yaml`](ros/compose.yaml) use `evader:ros`. `evadersim sim` does not start the editor container.
 
 The host `.venv` is for host tools and pytest. Pip installs the packages editable and reads dependencies from each package:
 
@@ -43,21 +43,21 @@ The container interpreter is `/usr/bin/python3`; the editable packages are insta
 
 ## Open it
 
-Build the ROS image first:
+Build the editor image first:
 
 ```bash
-evadersim build companion
+evadersim build
 ```
 
-In Cursor, **Dev Containers: Reopen in Container**. After an image rebuild, **Dev Containers: Rebuild Container**. The editor image does not follow `evader:ros` until that rebuild.
+In Cursor, **Dev Containers: Reopen in Container**. After an image rebuild, **Dev Containers: Rebuild Container**. The container does not follow `evader:dev` until that rebuild.
 
 The container does not set `ROS_DOMAIN_ID` and it is not on the sim network. The sim uses domain 11.
 
 ## Why the environment is on the image
 
-[`ros/docker/entrypoint.sh`](ros/docker/entrypoint.sh) sources the ROS setup files. The editor image clears that entrypoint. Cursor starts the language server and the terminals with `docker exec`, and `docker exec` inherits `ENV` from the image. It does not inherit variables a shell sourced and then `exec`'d.
+[`ros/docker/entrypoint.sh`](ros/docker/entrypoint.sh) sources the ROS setup files. PyCharm starts the language server and the terminals with `docker exec`, and `docker exec` inherits `ENV` from the image. It does not inherit variables a shell sourced and then `exec`'d.
 
-The editor image copies the sourced ROS paths into `ENV` because language-server processes use `docker exec`. Refresh the ROS, Python, and library paths in [`.devcontainer/Dockerfile`](.devcontainer/Dockerfile) when the companion environment changes.
+The editor image copies the sourced ROS paths into `ENV` because language-server processes use `docker exec`. Refresh the ROS, Python, and library paths in the `dev` stage of [`ros/docker/Dockerfile`](ros/docker/Dockerfile) when the companion environment changes.
 
 `evadersim` builds `evader:ros` as the host user. The editor image keeps that user. There is no `pyrightconfig.json` at the repository root: those Linux paths would be wrong in a window that is not the dev container.
 

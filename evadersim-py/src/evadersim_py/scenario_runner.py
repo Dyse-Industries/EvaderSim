@@ -291,6 +291,9 @@ def _hover(node: Any, flight: MissionClient, content: dict[str, Any], run: dict[
         flight.cancel_uav()
         run["stopped_at"] = "hover_at"
         return False
+    if not flight.uav_succeeded():
+        run["stopped_at"] = "hover_at"
+        return False
     return True
 
 

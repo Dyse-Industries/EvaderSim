@@ -4,6 +4,11 @@
     <mapping directory="" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/ardupilot" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/ardupilot/modules/ChibiOS" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/ardupilot/modules/CrashDebug" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/ardupilot/modules/CrashDebug/CrashCatcher" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/ardupilot/modules/CrashDebug/CrashCatcher/CppUTest" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/ardupilot/modules/CrashDebug/mri" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/ardupilot/modules/CrashDebug/mri/CppUTest" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/ardupilot/modules/DroneCAN/DSDL" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/ardupilot/modules/DroneCAN/dronecan_dsdlc" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/ardupilot/modules/DroneCAN/libcanard" vcs="Git" />
@@ -18,7 +23,6 @@
     <mapping directory="$PROJECT_DIR$/ardupilot/modules/lwip" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/ardupilot/modules/mavlink" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/ardupilot/modules/mavlink/pymavlink" vcs="Git" />
-    <mapping directory="$PROJECT_DIR$/ardupilot/modules/picolibc" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/ardupilot/modules/waf" vcs="Git" />
   </component>
 </project>

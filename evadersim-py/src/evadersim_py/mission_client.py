@@ -35,21 +35,6 @@ def json_dumps(data: Any) -> str:
     return json.dumps(data, indent=2) + "\n"
 
 
-def stamp_s(stamp: Any) -> float:
-    """ROS ``Time`` msg to seconds."""
-    return stamp.sec + stamp.nsec * 1e-9
-
-
-def wait_flag(pred: Callable[[], bool], limit_s: float) -> bool:
-    """Poll ``pred`` at 10 Hz until True or ``limit_s`` of wall time elapses."""
-    end = time.monotonic() + limit_s
-    while time.monotonic() < end:
-        if pred():
-            return True
-        time.sleep(0.1)
-    return False
-
-
 def clock_s(node: Any) -> float:
     """Node clock in seconds. Sim time when ``use_sim_time`` is set."""
     return float(node.get_clock().now().nanoseconds) * 1e-9
@@ -145,8 +130,6 @@ class LockHold:
             elif state == 3 and self._last in (1, 2):
                 self.losses += 1
             self._last = state
-
-    on_state = observe
 
     @property
     def ok(self) -> bool:
@@ -386,6 +369,10 @@ class MissionClient:
     def drive_succeeded(self) -> bool:
         """True when the drive result is ``STATUS_SUCCEEDED``."""
         return self.drive_status == int(self._GoalStatus.STATUS_SUCCEEDED)
+
+    def uav_succeeded(self) -> bool:
+        """True when the quad goal result is ``STATUS_SUCCEEDED``."""
+        return self.goal_status == int(self._GoalStatus.STATUS_SUCCEEDED)
 
     @property
     def has_drive(self) -> bool:

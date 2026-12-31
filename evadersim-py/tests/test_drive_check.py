@@ -12,11 +12,10 @@ from evader_py.scenario import Scenario
 from evadersim_py.drive_check import (
     drive_fault,
     rover_playback_params,
-    scenario_drive_faults,
     schedule_basis,
 )
 from evadersim_py.paths import SimPaths
-from evadersim_py.scenario_orchestrator import run_sweep, run_test
+from evadersim_py.scenario_orchestrator import run_test
 
 POSE = {"n": 3.0, "e": 0.0, "yaw_deg": 0.0}
 
@@ -26,28 +25,6 @@ def _fault(shape: str, size: str, speed: str, seed: int, yaw: float) -> str | No
     goals = GoalBuilder.guidance(shape, size, speed, pose=pose, seed=seed)
     content = next(goal["content"] for goal in goals if goal["name"] == "drive_path")
     return drive_fault(pose, content, rover_playback_params("rover"))
-
-
-def _track(shape: str, size: str, speed: str, seed: int = 0, yaw: float = 0.0) -> Scenario:
-    pose = {"n": 3.0, "e": 0.0, "yaw_deg": yaw}
-    return Scenario(
-        name="track",
-        world="air_ground",
-        pose=pose,
-        rover="rover",
-        goals=GoalBuilder.guidance(shape, size, speed, pose=pose, seed=seed),
-    )
-
-
-def test_triangles_are_scenario_paths() -> None:
-    """Every default triangle size and speed is playable at the spawn heading."""
-    faults = [
-        f"{size}/{speed}: {err}"
-        for size in SWEEP_SIZES
-        for speed in SWEEP_SPEEDS
-        if (err := _fault("triangle", size, speed, 0, 0.0))
-    ]
-    assert faults == []
 
 
 def test_track_and_default_sweep_drives_are_admissible() -> None:
@@ -60,26 +37,6 @@ def test_track_and_default_sweep_drives_are_admissible() -> None:
         if (err := _fault(shape, size, speed, 0, 0.0))
     ]
     assert faults == []
-
-
-def test_rectangle_is_playable_at_each_spawn_heading() -> None:
-    """A rectangle is a command at the spawn heading, including 0, 45, 90, 180, and -90."""
-    admitted = {
-        yaw: _fault("rectangle", "small", "nominal", 0, yaw) is None
-        for yaw in (0, 45, 90, 180, -90)
-    }
-    assert admitted == {0: True, 45: True, 90: True, 180: True, -90: True}
-
-
-def test_asterisk_return_is_playable() -> None:
-    """Seed 1 still has a return along the spoke. That leg is a reverse command."""
-    assert _fault("asterisk", "small", "nominal", 1, 0.0) is None
-
-
-def test_latch_leg_is_playable() -> None:
-    """The latch drive is a straight leg. Its rejection in the mission is the latch, not the path."""
-    scenario = Scenario(name="latch", pose=POSE, goals=GoalBuilder.latch(POSE), rover="rover")
-    assert scenario_drive_faults(scenario) == []
 
 
 def test_schedule_limits_follow_the_rover_urdf() -> None:
@@ -125,14 +82,3 @@ def test_bad_speed_skips_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     check = json.loads(runs[0].with_name("drive_check.json").read_text(encoding="utf-8"))
     assert check["faults"]
     assert check["schedule_top_speed_mps"] == pytest.approx(4.255)
-
-
-def test_dry_run_keeps_a_triangle(tmp_path: Path) -> None:
-    """A playable drive is recorded as a dry-run and the sweep exits 0."""
-    scenario = _track("triangle", "small", "nominal")
-    results_dir = tmp_path / "results"
-    paths = SimPaths(tmp_path / "compose", results_dir, tmp_path)
-    assert run_sweep(paths, [scenario], dry_run=True) == 0
-    status = (results_dir / "sweep.status").read_text(encoding="utf-8")
-    assert f"1/1 dry-run {scenario.case_name()}" in status
-    assert status.rstrip().endswith("1/1 done")

@@ -1,0 +1,106 @@
+# Validate Docker Compose config, stage builds, and runtime smoke checks.
+name: docker-validate
+
+on:
+  pull_request:
+    paths:
+      - ".dockerignore"
+      - "evadersim-py/docker/**"
+      - "evader-py/pyproject.toml"
+      - ".github/workflows/docker-validate.yml"
+      - ".github/workflows/publish-images.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: docker-validate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Validate compose config
+        run: docker compose -f evadersim-py/docker/compose.yaml config --quiet
+
+      - name: Build gazebo
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: evadersim-py/docker/Dockerfile
+          target: gazebo
+          load: true
+          tags: evadersim-test:gazebo
+          cache-from: type=gha,scope=validate-gazebo
+          cache-to: type=gha,mode=max,scope=validate-gazebo
+
+      - name: Build companion
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: evadersim-py/docker/Dockerfile
+          target: companion
+          load: true
+          tags: evadersim-test:companion
+          cache-from: type=gha,scope=validate-companion
+          cache-to: type=gha,mode=max,scope=validate-companion
+
+      - name: Build analysis
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: evadersim-py/docker/Dockerfile
+          target: analysis
+          load: true
+          tags: evadersim-test:analysis
+          build-args: |
+            USERNAME=dev
+            USER_UID=1000
+            USER_GID=1000
+          cache-from: type=gha,scope=validate-analysis
+          cache-to: type=gha,mode=max,scope=validate-analysis
+
+      - name: Build dev
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: evadersim-py/docker/Dockerfile
+          target: dev
+          load: true
+          tags: evadersim-test:dev
+          build-args: |
+            USERNAME=dev
+            USER_UID=1000
+            USER_GID=1000
+          cache-from: type=gha,scope=validate-dev
+          cache-to: type=gha,mode=max,scope=validate-dev
+
+      - name: Report image sizes
+        run: docker images 'evadersim-test:*' --format 'table {{.Repository}}:{{.Tag}}\t{{.Size}}'
+
+      - name: Smoke test gazebo
+        run: |
+          docker run --rm evadersim-test:gazebo bash -c \
+            "ls /ardupilot/build/sitl/bin /ardupilot/Tools/autotest/default_params && python3 -c 'import evadersim_py, pymavlink'"
+
+      - name: Smoke test companion
+        run: |
+          docker run --rm evadersim-test:companion bash -c \
+            "which mavlink-routerd && python3 -c 'import evader_py, evadersim_py, evader_ros' && cat /usr/lib/python3/dist-packages/ros.pth"
+          docker run --rm -u 1000:1000 evadersim-test:companion python3 -c "import evadersim_py.scenario_runner"
+
+      - name: Smoke test analysis
+        run: |
+          docker run --rm evadersim-test:analysis bash -c \
+            "! command -v sudo && command -v jupyter && command -v latexmk"
+
+      - name: Smoke test dev
+        run: |
+          docker run --rm evadersim-test:dev bash -c \
+            "sudo -n true && echo AMENT_PREFIX_PATH=\$AMENT_PREFIX_PATH && echo LD_LIBRARY_PATH=\$LD_LIBRARY_PATH"

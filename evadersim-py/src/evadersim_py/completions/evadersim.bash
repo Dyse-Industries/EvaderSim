@@ -2,7 +2,7 @@
 _evadersim() {
   local cur=${COMP_WORDS[COMP_CWORD]} words=""
   if [[ $COMP_CWORD == 1 ]]; then
-    words="build sim log status validate evaluate extract sweep attach play analysis ardupilot unoQ unoq stop down completion"
+    words="build sim log status validate evaluate extract sweep attach play analysis ardupilot stop down completion"
   elif [[ ${COMP_WORDS[1]} == completion && $COMP_CWORD == 2 ]]; then
     words="install"
   elif [[ ${COMP_WORDS[1]} == completion && ${COMP_WORDS[2]} == install && $COMP_CWORD == 3 ]]; then

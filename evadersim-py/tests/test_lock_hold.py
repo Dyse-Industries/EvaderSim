@@ -15,8 +15,8 @@ class LockHoldTests(unittest.TestCase):
     def test_never_locked(self) -> None:
         """No LOCKED sample leaves lock not acquired."""
         lock = LockHold()
-        lock.on_state(0)
-        lock.on_state(TRACK_LOST)
+        lock.observe(0)
+        lock.observe(TRACK_LOST)
         self.assertFalse(lock.acquired)
         self.assertEqual(lock.losses, 0)
         self.assertFalse(lock.ok)
@@ -29,7 +29,7 @@ class LockHoldTests(unittest.TestCase):
         """Continuous LOCKED reports ok with locked_frac 1."""
         lock = LockHold()
         for _ in range(5):
-            lock.on_state(TRACK_LOCKED)
+            lock.observe(TRACK_LOCKED)
         self.assertTrue(lock.acquired)
         self.assertEqual(lock.losses, 0)
         self.assertTrue(lock.ok)
@@ -38,11 +38,11 @@ class LockHoldTests(unittest.TestCase):
     def test_counts_locked_to_lost(self) -> None:
         """Each entry into LOST after first lock increments losses."""
         lock = LockHold()
-        lock.on_state(TRACK_LOCKED)
-        lock.on_state(TRACK_LOCKED)
-        lock.on_state(TRACK_LOST)
-        lock.on_state(TRACK_LOCKED)
-        lock.on_state(TRACK_LOST)
+        lock.observe(TRACK_LOCKED)
+        lock.observe(TRACK_LOCKED)
+        lock.observe(TRACK_LOST)
+        lock.observe(TRACK_LOCKED)
+        lock.observe(TRACK_LOST)
         self.assertTrue(lock.acquired)
         self.assertEqual(lock.losses, 2)
         self.assertFalse(lock.ok)
@@ -50,32 +50,32 @@ class LockHoldTests(unittest.TestCase):
     def test_coasting_then_lost_counts(self) -> None:
         """COASTING is not a loss; COASTING→LOST is."""
         lock = LockHold()
-        lock.on_state(TRACK_LOCKED)
-        lock.on_state(TRACK_COASTING)
-        lock.on_state(TRACK_COASTING)
+        lock.observe(TRACK_LOCKED)
+        lock.observe(TRACK_COASTING)
+        lock.observe(TRACK_COASTING)
         self.assertEqual(lock.losses, 0)
         self.assertTrue(lock.ok)
-        lock.on_state(TRACK_LOST)
+        lock.observe(TRACK_LOST)
         self.assertEqual(lock.losses, 1)
         self.assertFalse(lock.ok)
 
     def test_acquiring_to_lost_before_lock_ignored(self) -> None:
         """LOST before the first LOCKED does not count as a loss."""
         lock = LockHold()
-        lock.on_state(0)
-        lock.on_state(TRACK_LOST)
-        lock.on_state(TRACK_LOCKED)
+        lock.observe(0)
+        lock.observe(TRACK_LOST)
+        lock.observe(TRACK_LOCKED)
         self.assertEqual(lock.losses, 0)
         self.assertTrue(lock.ok)
 
     def test_freeze_ignores_landing_lost(self) -> None:
         """LOST after freeze (landing) does not fail the hold check."""
         lock = LockHold()
-        lock.on_state(TRACK_LOCKED)
-        lock.on_state(TRACK_LOCKED)
+        lock.observe(TRACK_LOCKED)
+        lock.observe(TRACK_LOCKED)
         lock.freeze()
-        lock.on_state(TRACK_COASTING)
-        lock.on_state(TRACK_LOST)
+        lock.observe(TRACK_COASTING)
+        lock.observe(TRACK_LOST)
         self.assertEqual(lock.losses, 0)
         self.assertTrue(lock.ok)
         self.assertEqual(lock.snapshot()["locked_frac"], 1.0)

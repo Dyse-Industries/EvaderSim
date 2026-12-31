@@ -101,11 +101,13 @@ class Scenario:
             name = g.get("name", "")
             content = g.get("content") or {}
             if "shape" in content:
-                parts.append(
-                    f"{content['shape']}_{content.get('size_label', '')}_{content.get('speed_label', '')}".strip(
-                        "_"
-                    )
+                label = f"{content['shape']}_{content.get('size_label', '')}_{content.get('speed_label', '')}".strip(
+                    "_"
                 )
+                seed = int(content.get("seed") or 0)
+                if seed:
+                    label = f"{label}_s{seed}"
+                parts.append(label)
             elif name:
                 parts.append(name)
         if self.adversaries:

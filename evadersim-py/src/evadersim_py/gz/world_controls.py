@@ -111,8 +111,8 @@ def main(argv: list[str] | None = None) -> None:
     from gz.transport13 import Node
 
     node = Node()
-    if args.lighting:
-        apply_lighting(node, args.world, args.lighting)
+    if args.lighting and not apply_lighting(node, args.world, args.lighting):
+        sys.exit(1)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind((args.host, args.port))
     log.info("listening on udp %s:%d for world %s", args.host, args.port, args.world)

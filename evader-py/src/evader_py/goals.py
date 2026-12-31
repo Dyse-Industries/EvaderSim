@@ -5,44 +5,52 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
+import numpy as np
+
 SWEEP_SHAPES = ("rectangle", "triangle", "asterisk", "figure8")
 SWEEP_SIZES = {"small": 4.0, "medium": 8.0, "large": 12.0}
 SWEEP_SPEEDS = {"slow": 0.8, "nominal": 1.5, "fast": 2.4}
 
 
 def make_shape(shape: str, size_m: float, seed: int) -> list[tuple[float, float]]:
-    """Generates a shape centered at the origin."""
+    """Generates a shape centered at the origin, rotated deterministically for non-zero seeds."""
     if shape == "rectangle":
-        return [
+        pts = [
             (size_m / 2.0, -size_m / 2.0),
             (size_m / 2.0, size_m / 2.0),
             (-size_m / 2.0, size_m / 2.0),
             (-size_m / 2.0, -size_m / 2.0),
         ]
-    if shape == "triangle":
-        return [
+    elif shape == "triangle":
+        pts = [
             (size_m / 2.0, 0.0),
             (-size_m / 2.0, size_m / 2.0),
             (-size_m / 2.0, -size_m / 2.0),
         ]
-    if shape == "asterisk":
-        pts: list[tuple[float, float]] = []
+    elif shape == "asterisk":
+        pts = []
         for k in range(6):
-            angle = k * math.pi / 3.0 + (seed % 7) * 0.05
+            angle = k * math.pi / 3.0
             pts.append((size_m / 2.0 * math.cos(angle), size_m / 2.0 * math.sin(angle)))
             pts.append((0.0, 0.0))
-        return pts
-    if shape == "figure8":
+    elif shape == "figure8":
         half = size_m / 2.0
         n = 16
-        return [
+        pts = [
             (
                 half * math.sin(2.0 * math.pi * k / n),
                 half * math.sin(2.0 * math.pi * k / n) * math.cos(2.0 * math.pi * k / n),
             )
             for k in range(1, n + 1)
         ]
-    raise ValueError(f"unknown shape: {shape!r}")
+    else:
+        raise ValueError(f"unknown shape: {shape!r}")
+    if not seed:
+        return pts
+    theta = 2.0 * math.pi * ((seed * 0.6180339887498949) % 1.0)
+    c, s = math.cos(theta), math.sin(theta)
+    rot = np.asarray(pts, dtype=float) @ np.array([[c, s], [-s, c]])
+    return [(float(dn), float(de)) for dn, de in rot]
 
 
 def shape_enu_waypoints(

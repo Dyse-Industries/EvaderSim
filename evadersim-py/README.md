@@ -1,6 +1,6 @@
 # evadersim-py
 
-Import name: `evadersim_py`. **Sim package**: Docker Compose orchestration, the scenario runner, and the Gazebo/SITL stack. It is installed in `evader:gazebo`, `evader:ros`, and `evader:py`. Nothing here flies on the Pi.
+Import name: `evadersim_py`. **Sim package**: Docker Compose orchestration, the scenario runner, and the Gazebo/SITL stack. It is installed in `evader:gazebo`, `evader:ros`, and `evader:dev`. Nothing here flies on the Pi.
 
 The other Python package, [`evader-py`](../evader-py/README.md) (`evader_py`), holds the **algorithms and vehicle assets (`urdf`, `models`, `params`) the companion imports**, plus the `Scenario` type, sweep axes, and goal tuples (missions) the orchestrator uses. Images, services, profiles, ports, and raw compose commands: [`../documentation/compose.md`](../documentation/compose.md).
 
@@ -14,13 +14,14 @@ Run `evadersim` commands from any directory. Runs go to `sim/runs/` and their re
 | `evadersim log` | Follow compose logs for the running session |
 | `evadersim validate smoke` | One smoke run on a fresh stack |
 | `evadersim validate track` | One track run on a fresh stack |
-| `evadersim validate all` | `smoke`, then `launch`, then `latch`, then `track`, each on a fresh stack |
+| `evadersim validate all` | `smoke`, `launch`, `latch`, `track`, then `evade`, each on a fresh stack |
 | `evadersim validate --no-cache …` | Rebuild the images without the build cache before each procedure |
 | `evadersim attach [name]` | Shell in the running companion (`name` if more than one) |
 | `evadersim play [RUN]` | Replay a run in a one-off companion container (ROS domain 12). `RUN` is the start of a run id or a path; the default is the newest finished run. |
 | `evadersim sweep` | Closed-path track grid. Each run is a new `sim/runs/<id>/`. The scan writes `sim/replays/runs/<id>.h5` for each closed bag (`--overnight` runs every rover model and world) |
 | `evadersim extract` | Scan `sim/runs` again and write a replay file for each closed bag that does not have one yet |
-| `evadersim stop` / `down` | Stop the containers |
+| `evadersim stop` | Stop the sim containers |
+| `evadersim down` | Stop the sim, analysis, and replay containers |
 | `evadersim build && evadersim sim && evadersim log` | Chain commands with `&&`; the shell stops at the first failure |
 | `evadersim analysis {start,stop,log,export}` | Start/stop Jupyter and the live LaTeX build of `analysis/reports`, or export notebooks via `nbconvert` (default HTML). `start` opens Jupyter in the browser unless `--no-browser` |
 
@@ -29,7 +30,7 @@ Tab completion for subcommands and run ids: `evadersim completion install zsh` o
 ```mermaid
 flowchart LR
     sim["evadersim sim\n(interactive)"] --> stack["sim + companion"]
-    val["evadersim validate\n(smoke | launch | latch | track | all)"] --> orch["orchestrator\nscenario_orchestrator"]
+    val["evadersim validate\n(smoke | launch | latch | track | evade | all)"] --> orch["orchestrator\nscenario_orchestrator"]
     sweep["evadersim sweep\n(evader_py.scenario sweep)"] --> orch
     orch -- "scenario.json" --> runner["runner\nscenario_runner"]
     runner -- "goals" --> stack
@@ -41,13 +42,12 @@ flowchart LR
 | Path | Role |
 | :--- | :--- |
 | `docker/compose.yaml` | Compose services (`sim`, `companion`, `operator`, `test`, `jupyter`, `latex`) |
-| `docker/compose.companion_hitl.yaml` | Host override for remote companion HITL (`evadersim sim --hitl`) alongside `docker/zenoh_hitl.json5` |
 | `docker/Dockerfile` | `Dockerfile` for `evader:sitl` and `evader:gazebo` ([`../documentation/compose.md`](../documentation/compose.md)) |
 | `src/evadersim_py/cli.py` | `evadersim` command |
 | `src/evadersim_py/scenario_orchestrator.py` | Host: build the sweep, prepare run directories, start and stop compose, hand one scenario to the runner, extract |
 | `src/evadersim_py/scenario_runner.py` | Container: one `scenario.json` in, goals out in timestamp order, `run.json` out |
 | `src/evadersim_py/mission_client.py` | Runner's goal client and vehicle-state monitor |
-| `src/evadersim_py/mock_operator.py` | `path_length_m` and `rover_state` from `truth.jsonl`. The runner does not send rover RC |
+| `src/evadersim_py/mock_operator.py` | `path_length_m`, the waypoint path length. The runner does not send rover RC |
 | `src/evadersim_py/extract.py` | Bag to HDF5 replay store (`evader_py.replay`) |
 | `src/evadersim_py/status.py` | Run status report |
 | `src/evadersim_py/gz/stack.py` | Gazebo, both SITL binaries, truth, controls, spectator camera, serial 0 |
@@ -81,7 +81,7 @@ flowchart LR
     MR <--> MG
     MG -- "RC channels" --> UE
     UE -- "/ugv/odom, /ugv/track_status" --> GS
-    RUNS["test: scenario_runner"] -- "HoverAt, FollowRover, land" --> GS
+    RUNS["scenario: scenario_runner"] -- "HoverAt, FollowRover, land" --> GS
     RUNS -- "DriveTrajectory" --> UGS
     UI -- "HoverAt, FollowRover, land" --> GS
     UGS -- "/ugv/drive_ff" --> UI
@@ -138,12 +138,13 @@ Node behavior is [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md). A run passe
 | `launch` | Send one `HoverAt`. The quad server launches and the goal ends in a hold | `sim/runs/<id>/run.json` |
 | `latch` | Hold each vehicle's operator latch and check that it blocks only that vehicle | `sim/runs/<id>/run.json` |
 | `track` | Send `FollowRover` and `DriveTrajectory`, drive the path, then cancel the follow | `sim/runs/<id>/run.json` |
+| `evade` | Same `FollowRover` and fixed-rectangle `DriveTrajectory` as `track` with spawned adversaries; validates adversary spawning and capture/stuck evaluation | `sim/runs/<id>/run.json` |
 
 The test container always exits `0`. The host reads `run.json` and prints the verdict. Stops and the cases each procedure is there to catch are below.
 
 ## Validation edge cases
 
-`evadersim validate` runs one of `smoke`, `launch`, `latch`, `track`, or `evade`. `all` runs `smoke`, `launch`, `latch`, and `track` in that order, each on a fresh stack, and stops at the first failure. Bags stay in the run directory. Validate does not scan. A sweep scans `sim/runs` once after the grid.
+`evadersim validate` runs one of `smoke`, `launch`, `latch`, `track`, or `evade`. `all` runs `smoke`, `launch`, `latch`, `track`, and `evade` in that order, each on a fresh stack, and stops at the first failure. Bags stay in the run directory. Validate does not scan. A sweep scans `sim/runs` once after the grid.
 
 Goals run in timestamp order. Equal timestamps keep the order in `scenario.json`, which is why latch and track are unambiguous at timestamp 0. A missing or negative timestamp is 0. A `link` goal waits up to 30 s for the quad FCU link and both goal servers' actions, and stops at `link` otherwise.
 

@@ -2,12 +2,21 @@
 """Live companion, in sim and in the field. ``config`` is ``sim`` or ``field``."""
 
 import os
+import socket
 import time
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchContext, LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
+from launch.actions import (
+    DeclareLaunchArgument,
+    ExecuteProcess,
+    IncludeLaunchDescription,
+    OpaqueFunction,
+)
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import AndSubstitution, LaunchConfiguration, NotSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import ExecutableInPackage
 
@@ -28,7 +37,8 @@ def companion(context: LaunchContext) -> list:
     # sim.conf has no autopilot link; the two SITL ports are added here because the host varies.
     router = ["mavlink-routerd", "-c", str(CONFIG / "mavlink-router" / f"{cfg['config']}.conf")]
     if sim:
-        router += ["-p", f"{cfg['mavlink_host']}:5762", "-p", f"{cfg['mavlink_host']}:5772"]
+        host = socket.gethostbyname(cfg["mavlink_host"])
+        router += ["-p", f"{host}:5762", "-p", f"{host}:5772"]
     actions: list = [ExecuteProcess(cmd=router, output="screen")]
 
     if sim and cfg["gz_bridge"] == "true":
@@ -55,38 +65,31 @@ def companion(context: LaunchContext) -> list:
             ),
         ]
 
-    # Detector, estimator, goal servers, health and debug views, in one process.
+    # Detector, estimator, goal servers and health, in one process.
     evasion_sw = [ExecutableInPackage("evasion_sw", "evader_companion"), "--params-file", params]
     evasion_sw += ["--quad-model", quad, "--rover-model", rover]
     if sim:
         evasion_sw.append("--use-sim-time")
-    if cfg["debug"] == "true":
-        evasion_sw.append("--debug")
     actions.append(
         ExecuteProcess(
             cmd=evasion_sw, name="evasion_sw", output="screen", respawn=True, respawn_delay=0.5
         )
     )
 
-    if cfg["debug"] == "true":
-        actions.append(
-            Node(
-                package="foxglove_bridge",
-                executable="foxglove_bridge",
-                name="foxglove_bridge",
-                output="screen",
-                respawn=True,
-                respawn_delay=0.5,
-                parameters=[
-                    {
-                        "port": 8765,
-                        "include_hidden": True,  # the debug views are on hidden /_debug/ topics
-                        "capabilities": ["clientPublish", "services", "connectionGraph", "assets"],
-                    },
-                    clock,
-                ],
-            )
+    foxglove_launch = (
+        Path(get_package_share_directory("evader_companion")) / "launch" / "foxglove.launch.py"
+    )
+    actions.append(
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(foxglove_launch)),
+            condition=IfCondition(
+                AndSubstitution(
+                    LaunchConfiguration("debug"),
+                    NotSubstitution(LaunchConfiguration("headless")),
+                )
+            ),
         )
+    )
 
     if cfg["record"] == "true":
         record = ["ros2", "bag", "record", "--storage", "mcap"]
@@ -102,6 +105,21 @@ def companion(context: LaunchContext) -> list:
         record += ["/uav/bore_ir/reproduction", "/uav/bore_ir/semantic_image"]
         # Outlives the goal servers' 50 s window so the bag closes with its footer.
         actions.append(ExecuteProcess(cmd=record, output="screen", sigterm_timeout="60"))
+
+    operator_launch = (
+        Path(get_package_share_directory("evader_operator")) / "launch" / "operator.launch.py"
+    )
+    actions.append(
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(operator_launch)),
+            condition=IfCondition(
+                AndSubstitution(
+                    LaunchConfiguration("operator"),
+                    NotSubstitution(LaunchConfiguration("headless")),
+                )
+            ),
+        )
+    )
 
     return actions
 
@@ -122,6 +140,12 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument(
                 "record", default_value=env("EVADER_RECORD") or "true", choices=flag
+            ),
+            DeclareLaunchArgument(
+                "operator", default_value=env("EVADER_OPERATOR") or "true", choices=flag
+            ),
+            DeclareLaunchArgument(
+                "headless", default_value=env("EVADER_HEADLESS") or "false", choices=flag
             ),
             DeclareLaunchArgument("bag_dir", default_value=env("EVADER_BAG_DIR") or "/log"),
             DeclareLaunchArgument(

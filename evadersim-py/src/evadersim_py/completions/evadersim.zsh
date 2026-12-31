@@ -2,7 +2,7 @@
 # Tab completion for evadersim commands and finished run ids.
 _evadersim() {
   if (( CURRENT == 2 )); then
-    compadd -- build sim log status validate evaluate extract sweep attach play analysis ardupilot unoQ unoq stop down completion
+    compadd -- build sim log status validate evaluate extract sweep attach play analysis ardupilot stop down completion
   elif [[ $words[2] == completion ]] && (( CURRENT == 3 )); then
     compadd -- install
   elif [[ $words[2] == completion && $words[3] == install ]] && (( CURRENT == 4 )); then

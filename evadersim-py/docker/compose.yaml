@@ -1,60 +1,64 @@
-# evadersim is the runner: evadersim sim, evadersim validate, evadersim stop.
-# sim (evader:gazebo) is Gazebo, both SITL binaries, truth, controls, and serial 0.
-# companion (evader:ros) shares that network and runs the companion launch.
-# test (evader:ros, profile test) runs one procedure. jupyter and latex (profile analysis) use evader:py.
-# Every service imports evader-py and evadersim-py editable from the /ws mounts.
+name: evadersim
 
-name: sim
-
-x-run: &run
-  PYTHONUNBUFFERED: "1"
-  EVADER_PROC_ID: ${EVADER_PROC_ID:-sim}
-  EVADER_RUN_ID: ${EVADER_RUN_ID:-}
-
-x-gz: &gz
-  EVADER_WORLD_FILE: ${EVADER_WORLD_FILE:-/ws/evadersim-py/src/evadersim_py/assets/worlds/air_ground.sdf}
-  EVADER_WORLD_NAME: ${EVADER_WORLD_NAME:-air_ground}
-  EVADER_WORLD_LIGHTING: ${EVADER_WORLD_LIGHTING:-}
-  EVADER_ROVER_NORTH: ${EVADER_ROVER_NORTH:-3}
-  EVADER_ROVER_EAST: ${EVADER_ROVER_EAST:-0}
-  EVADER_ROVER_HEADING: ${EVADER_ROVER_HEADING:-0}
-  EVADER_ROVER_MODEL: ${EVADER_ROVER_MODEL:-rover}
-  EVADER_QUAD_MODEL: ${EVADER_QUAD_MODEL:-quad}
+x-gz-env: &gz-env
   GZ_PARTITION: evader
 
-x-ros-env: &ros-env
-  EVADER_BAG_DIR: ${EVADER_BAG_DIR:-}
-  EVADER_RECORD: ${EVADER_RECORD:-true}
-  EVADER_DEBUG: ${EVADER_DEBUG:-false}
-  EVADER_ROVER_MODEL: ${EVADER_ROVER_MODEL:-}
-  EVADER_QUAD_MODEL: ${EVADER_QUAD_MODEL:-}
+x-models-env: &models-env
+  EVADER_ROVER_MODEL: ${EVADER_ROVER_MODEL:-rover}
+  EVADER_QUAD_MODEL: ${EVADER_QUAD_MODEL:-quad}
 
-x-ros-build: &ros-build
+x-ros-env: &ros-env
+  PYTHONUNBUFFERED: "1"
+  EVADER_RUN_ID: ${EVADER_RUN_ID:-}
+  ROS_DOMAIN_ID: "11"
+  FASTDDS_BUILTIN_TRANSPORTS: "UDPv4?sockets_size=4MB"
+
+x-analysis-env: &analysis-env
+  HOME: /tmp
+
+x-companion-build: &companion-build
   context: ../..
-  dockerfile: ros/docker/Dockerfile
+  dockerfile: evadersim-py/docker/Dockerfile
   target: companion
+
+x-analysis-build: &analysis-build
+  context: ../..
+  dockerfile: evadersim-py/docker/Dockerfile
+  target: analysis
   args:
-    USERNAME: ${USERNAME:-root}
-    USER_UID: ${USER_UID:-0}
-    USER_GID: ${USER_GID:-0}
+    USERNAME: ${USERNAME:-dev}
+    USER_UID: ${USER_UID:-1000}
+    USER_GID: ${USER_GID:-1000}
 
 services:
+  # ---------------------------------------------------------------------------
+  # Core simulation stack
+  # ---------------------------------------------------------------------------
+
   sim:
-    image: evader:gazebo
-    container_name: sim
+    image: ghcr.io/dyse-industries/evadersim/gazebo:${IMAGE_TAG:-latest}
     build:
       context: ../..
       dockerfile: evadersim-py/docker/Dockerfile
       target: gazebo
-    ipc: shareable
     init: true
-    ports: ["127.0.0.1:8090:8090", "127.0.0.1:8765:8765"]
+    ipc: shareable
+    networks: [sim]
     volumes:
-      - "../../evader-py/src/evader_py/assets/models:/opt/evader/models:ro"
-      - "../../evadersim-py:/ws/evadersim-py:ro"
-      - "${EVADERSIM_RESULTS_DIR:-../../sim}:/sim"
+      - ../../evader-py/src/evader_py/assets/models:/opt/evader/models:ro
+      - ../../evadersim-py:/ws/evadersim-py:ro
+      - ${EVADERSIM_RESULTS_DIR:-../../sim}:/sim
     environment:
-      <<: [*run, *gz]
+      <<: [*gz-env, *models-env]
+      PYTHONUNBUFFERED: "1"
+      EVADER_PROC_ID: ${EVADER_PROC_ID:-sim}
+      EVADER_RUN_ID: ${EVADER_RUN_ID:-}
+      EVADER_WORLD_FILE: ${EVADER_WORLD_FILE:-/ws/evadersim-py/src/evadersim_py/assets/worlds/air_ground.sdf}
+      EVADER_WORLD_NAME: ${EVADER_WORLD_NAME:-air_ground}
+      EVADER_WORLD_LIGHTING: ${EVADER_WORLD_LIGHTING:-}
+      EVADER_ROVER_NORTH: ${EVADER_ROVER_NORTH:-3}
+      EVADER_ROVER_EAST: ${EVADER_ROVER_EAST:-0}
+      EVADER_ROVER_HEADING: ${EVADER_ROVER_HEADING:-0}
     command: ["python3", "-m", "evadersim_py.gz.stack"]
     healthcheck:
       test: ["CMD", "python3", "-m", "evadersim_py.gz.startup", "wait", "stack", "--timeout", "5"]
@@ -64,140 +68,133 @@ services:
       start_period: 15s
 
   companion:
-    image: evader:ros
-    container_name: companion
-    build: *ros-build
+    image: ghcr.io/dyse-industries/evadersim/companion:${IMAGE_TAG:-latest}
+    build: *companion-build
     user: "0:0"
     init: true
-    network_mode: service:sim
     ipc: service:sim
+    networks: [sim]
+    ports:
+      - "127.0.0.1:8090:8090" # Operator UI
+      - "127.0.0.1:8765:8765" # Foxglove bridge
     depends_on:
-      sim: { condition: service_healthy }
-    # ros2 launch exits at once on SIGTERM; SIGINT runs its shutdown, which closes the bag.
-    # The grace period outlasts the launch's 60 s recorder window.
+      sim:
+        condition: service_healthy
+    # ros2 launch exits immediately on SIGTERM; SIGINT closes the bag cleanly.
+    # Grace period exceeds the launch's 60 s recorder window.
     stop_signal: SIGINT
     stop_grace_period: 90s
     volumes:
-      - "../../ros/src:/ws/ros/src:ro"
-      - "../../evader-py:/ws/evader-py:ro"
-      - "../../evadersim-py:/ws/evadersim-py:ro"
-      - "${EVADERSIM_RESULTS_DIR:-../../sim}:/sim"
+      - ../../ros/src:/ws/ros/src:ro
+      - ../../evader-py:/ws/evader-py:ro
+      - ${EVADERSIM_RESULTS_DIR:-../../sim}:/sim
     environment:
-      <<: [*run, *ros-env]
-      ROS_DOMAIN_ID: "11"
-      FASTDDS_BUILTIN_TRANSPORTS: "UDPv4?sockets_size=4MB"
-      GZ_PARTITION: evader
+      <<: [*ros-env, *gz-env, *models-env]
+      EVADER_PROC_ID: ${EVADER_PROC_ID:-companion}
+      EVADER_BAG_DIR: ${EVADER_BAG_DIR:-}
+      EVADER_RECORD: ${EVADER_RECORD:-true}
+      EVADER_DEBUG: ${EVADER_DEBUG:-false}
+      EVADER_MAVLINK_HOST: sim
     command: ["ros2", "launch", "evader_companion", "companion.launch.py", "config:=sim"]
     healthcheck:
-      test: ["CMD", "companion-healthy"]
+      test: ["CMD-SHELL", "pgrep -f [e]vasion_sw >/dev/null && ( [ \"${EVADER_HEADLESS:-false}\" = \"true\" ] || python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/')\" )"]
       interval: 5s
       timeout: 20s
       retries: 30
       start_period: 20s
 
-  operator:
-    image: evader:ros
-    container_name: operator
-    build: *ros-build
-    profiles: [operator]
-    user: "0:0"
-    init: true
-    network_mode: service:sim
-    ipc: service:sim
-    depends_on:
-      sim: { condition: service_healthy }
-    volumes:
-      - "../../ros/src:/ws/ros/src:ro"
-      - "../../evader-py:/ws/evader-py:ro"
-      - "../../evadersim-py:/ws/evadersim-py:ro"
-    environment:
-      <<: *run
-      ROS_DOMAIN_ID: "11"
-      FASTDDS_BUILTIN_TRANSPORTS: UDPv4
-      GZ_PARTITION: evader
-    command: [ "ros2", "launch", "evader_operator", "operator.launch.py" ]
-    healthcheck:
-      test: [ "CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/')" ]
-      interval: 2s
-      timeout: 5s
-      retries: 30
+  # ---------------------------------------------------------------------------
+  # Scenario runner (profile: scenario)
+  # ---------------------------------------------------------------------------
 
-  test:
-    image: evader:ros
-    container_name: test
-    build: *ros-build
-    profiles: [test]
+  scenario:
+    image: ghcr.io/dyse-industries/evadersim/companion:${IMAGE_TAG:-latest}
+    profiles: [scenario]
+    build: *companion-build
+    user: "${USER_UID:-1000}:${USER_GID:-1000}"
     init: true
-    network_mode: service:sim
     ipc: service:sim
+    networks: [sim]
     depends_on:
-      sim: { condition: service_healthy }
-      companion: { condition: service_healthy }
+      sim:
+        condition: service_healthy
+      companion:
+        condition: service_healthy
     volumes:
-      - "../../evader-py:/ws/evader-py:ro"
-      - "../../evadersim-py:/ws/evadersim-py:ro"
-      - "${EVADERSIM_RESULTS_DIR:-../../sim}:/sim"
+      - ../../evader-py:/ws/evader-py:ro
+      - ../../evadersim-py:/ws/evadersim-py:ro
+      - ${EVADERSIM_RESULTS_DIR:-../../sim}:/sim
     environment:
-      <<: *run
-      ROS_DOMAIN_ID: "11"
-      FASTDDS_BUILTIN_TRANSPORTS: UDPv4
+      <<: *ros-env
+      HOME: /tmp
+      EVADER_PROC_ID: ${EVADER_PROC_ID:-scenario}
+      MIN_EXPECTED_RTF: ${MIN_EXPECTED_RTF:-}
     command: ["python3", "-m", "evadersim_py.scenario_runner"]
 
+  # ---------------------------------------------------------------------------
+  # Analysis environment (profile: analysis)
+  # ---------------------------------------------------------------------------
+
   jupyter:
-    image: evader:py
+    image: ghcr.io/dyse-industries/evadersim/analysis:${IMAGE_TAG:-latest}
     profiles: [analysis]
-    build:
-      context: ../..
-      dockerfile: evader-py/docker/Dockerfile
-      target: tex
+    build: *analysis-build
     user: "${USER_UID:-1000}:${USER_GID:-1000}"
-    ports: ["127.0.0.1:8888:8888"]
-    volumes:
-      - "../../evader-py:/ws/evader-py:ro"
-      - "../../evadersim-py:/ws/evadersim-py:ro"
-      - "../../ros/src:/ws/ros/src:ro"
-      - "../../analysis/notebooks:/ws/analysis/notebooks"
-      - "../../analysis/reports:/ws/analysis/reports:ro"
-      - "${EVADERSIM_RESULTS_DIR:-../../sim}:/ws/sim:ro"
-      - "${EVADERSIM_RESULTS_DIR:-../../sim}:/ws/analysis/notebooks/sim:ro"
-      - "../../evader-py/docker/evadersim.css:/usr/local/etc/jupyter/custom/custom.css"
-      - "../../evader-py/src/evader_py/assets/evadersim-banner.png:/usr/local/etc/jupyter/custom/evadersim-banner.png:ro"
-      - "../../evader-py/docker/jupyter_lab_config.py:/usr/local/etc/jupyter/jupyter_lab_config.py"
-      - "../../evader-py/docker/overrides.json:/usr/local/share/jupyter/lab/settings/overrides.json"
-    working_dir: /ws
+    init: true
+    ports:
+      - "127.0.0.1:8888:8888" # JupyterLab
     read_only: true
     tmpfs: ["/tmp"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    working_dir: /ws
+    volumes:
+      - ../../evader-py:/ws/evader-py:ro
+      - ../../evadersim-py:/ws/evadersim-py:ro
+      - ../../ros/src:/ws/ros/src:ro
+      - ../../analysis/notebooks:/ws/analysis/notebooks
+      - ../../analysis/reports:/ws/analysis/reports:ro
+      - ${EVADERSIM_RESULTS_DIR:-../../sim}:/ws/sim:ro
+      - ../../evader-py/docker/evadersim.css:/usr/local/etc/jupyter/custom/custom.css:ro
+      - ../../evader-py/src/evader_py/assets/evadersim-banner.png:/usr/local/etc/jupyter/custom/evadersim-banner.png:ro
+      - ../../evader-py/docker/jupyter_lab_config.py:/usr/local/etc/jupyter/jupyter_lab_config.py:ro
+      - ../../evader-py/docker/overrides.json:/usr/local/share/jupyter/lab/settings/overrides.json:ro
     environment:
-      HOME: /tmp
+      <<: *analysis-env
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUNBUFFERED: "1"
-    init: true
+    command:
+      - jupyter
+      - lab
+      - --no-browser
+      - --ip=0.0.0.0
+      - --port=8888
+      - --ServerApp.root_dir=/ws/analysis/notebooks
     healthcheck:
       test: ["CMD", "python3", "-c", "import evader_py, urllib.request; urllib.request.urlopen('http://127.0.0.1:8888/api')"]
       interval: 5s
+      timeout: 5s
+      retries: 10
       start_period: 1s
-    command: >
-      jupyter lab --no-browser --ip=0.0.0.0 --port=8888
-      --ServerApp.root_dir=/ws/analysis/notebooks
 
   latex:
-    image: evader:py
+    image: ghcr.io/dyse-industries/evadersim/analysis:${IMAGE_TAG:-latest}
     profiles: [analysis]
+    build: *analysis-build
     user: "${USER_UID:-1000}:${USER_GID:-1000}"
-    volumes:
-      - "../../analysis/reports:/ws/analysis/reports"
-      - "../../analysis/references.bib:/ws/analysis/references.bib:ro"
-    working_dir: /ws/analysis/reports
+    init: true
     read_only: true
     tmpfs: ["/tmp"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    working_dir: /ws/analysis/reports
+    volumes:
+      - ../../analysis/reports:/ws/analysis/reports
+      - ../../analysis/references.bib:/ws/analysis/references.bib:ro
     environment:
-      HOME: /tmp
+      <<: *analysis-env
       BIBINPUTS: "/ws/analysis:"
-    init: true
+    # Continuously rebuild light and dark PDFs under analysis/reports.
     command:
       - sh
       - -c
@@ -207,3 +204,14 @@ services:
         latexmk -pdf -pvc -view=none -interaction=nonstopmode -emulate-aux-dir -auxdir=build -outdir=. \
           -jobname=%A-dark -usepretex='\AtBeginDocument{\pagecolor[HTML]{1E1E1E}\color[HTML]{E6E6E6}}' &
         wait
+    healthcheck:
+      test: ["CMD-SHELL", "test -d /ws/analysis/reports"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+networks:
+  sim:
+    name: evadersim-network
+  default:
+    name: evadersim-analysis-network

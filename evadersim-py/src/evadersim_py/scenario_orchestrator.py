@@ -298,8 +298,8 @@ def refuse_inadmissible_drive(
 
 
 def build_test_images(compose_dir: Path, *, no_cache: bool = False) -> None:
-    """Build the distinct images needed by the test profile (``sim`` and ``companion``)."""
-    build = ["docker", "compose", "-p", "sim", "--profile", "test", "build"]
+    """Build the distinct images needed by the scenario profile (``sim`` and ``companion``)."""
+    build = ["docker", "compose", "--profile", "scenario", "build"]
     if no_cache:
         build.append("--no-cache")
     for svc in _TEST_BUILD_SERVICES:
@@ -376,16 +376,14 @@ def run_test(
         [
             "docker",
             "compose",
-            "-p",
-            "sim",
             "--profile",
-            "test",
+            "scenario",
             "up",
             "--abort-on-container-exit",
             "--exit-code-from",
-            "test",
+            "scenario",
             "--attach",
-            "test",
+            "scenario",
             "--quiet-pull",
         ],
         cwd=paths.compose_dir,
@@ -402,7 +400,7 @@ def run_test(
         up.wait()
     finally:
         subprocess.run(
-            ["docker", "compose", "-p", "sim", "--profile", "test", "down"],
+            ["docker", "compose", "--profile", "scenario", "down"],
             cwd=paths.compose_dir,
             env=_compose_env(results_dir),
             check=False,

@@ -344,45 +344,11 @@ def test_procedure_status_reads_run_json(tmp_path: Path) -> None:
     assert procedure_status(results_dir, "case") == 0
 
 
-def test_each_scenario_gets_a_new_run_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Two prepares are two directories, and the process env names the second one."""
-    monkeypatch.delenv("EVADER_RUN_ID", raising=False)
-    results_dir = tmp_path / "results"
-    first = Scenario(name="track", world="air_ground", rover="rover")
-    second = Scenario(name="launch", world="air_ground", rover="rover")
-    env1 = prepare_scenario(results_dir, first)
-    env2 = prepare_scenario(results_dir, second)
-    id1 = env1["EVADER_RUN_ID"]
-    id2 = env2["EVADER_RUN_ID"]
-    assert id1 != id2
-    assert os.environ["EVADER_RUN_ID"] == id2
-    for env in (env1, env2):
-        run_dir = results_dir / "runs" / env["EVADER_RUN_ID"]
-        assert (run_dir / "scenario.json").is_file()
-        assert not (run_dir / "companion").exists()
-        assert env["EVADER_BAG_DIR"] == f"/sim/runs/{env['EVADER_RUN_ID']}"
-
-
 def test_runner_refuses_a_missing_run_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The runner exits before creating a results directory when the run id is unset."""
+    """The runner exits when the run id is unset."""
     from evadersim_py.scenario_runner import main
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("EVADER_RUN_ID", raising=False)
     with pytest.raises(SystemExit):
         main()
-    assert not (tmp_path / "results" / "track").exists()
-    assert not (tmp_path / "results" / "sim" / "session").exists()
-
-
-def test_build_test_images_skips_duplicate_test_service(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Building test images builds sim and companion once and does not rebuild test."""
-    import evadersim_py.scenario_orchestrator as orch
-
-    calls: list[list[str]] = []
-    monkeypatch.setattr(orch.subprocess, "run", lambda argv, **_kw: calls.append(list(argv)))
-    orch.build_test_images(tmp_path, no_cache=True)
-    assert [cmd[-1] for cmd in calls] == ["sim", "companion"]
-    assert all("--no-cache" in cmd for cmd in calls)

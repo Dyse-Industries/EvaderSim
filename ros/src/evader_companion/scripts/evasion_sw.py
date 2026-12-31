@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Single-process companion runtime hosting all Evader Python ROS 2 nodes.
 
-Runs perception, estimation, guidance, and optional debug views on one shared
+Runs perception, estimation, and guidance on one shared
 ``MultiThreadedExecutor`` and isolates ``CompanionHealth`` on its own dedicated
 executor thread so health monitoring cannot be blocked by algorithm callbacks.
 """
@@ -74,11 +74,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--rover-model", default="", help="Rover description name for /ugv/goal_server."
-    )
-    parser.add_argument(
-        "--debug",
-        action="store_true",
-        help="Also host bore_debug_view and foxglove_debug in this process.",
     )
     parser.add_argument(
         "--threads", type=int, default=4, help="Worker threads for goal-server executor."
@@ -160,40 +155,12 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     fast_nodes: list[Node] = [detector, quad_cmd_adapter, cmd_adapter, estimator]
     goal_nodes: list[Node] = [uav_goal, ugv_goal]
-    if ns.debug:
-        from evader_estimation.foxglove_debug import FoxgloveDebug
-        from evader_perception.bore_debug_view import BoreDebugView
-
-        goal_nodes.extend(
-            [
-                BoreDebugView(
-                    tf_buffer=tf_buffer,
-                    **_node_kwargs(
-                        params,
-                        namespace="/uav",
-                        node_name="bore_debug_view",
-                        use_sim_time=sim_time,
-                    ),
-                ),
-                FoxgloveDebug(
-                    tf_buffer=tf_buffer,
-                    **_node_kwargs(
-                        params,
-                        namespace="/companion",
-                        node_name="foxglove_debug",
-                        use_sim_time=sim_time,
-                    ),
-                ),
-            ]
-        )
 
     health_ex = SingleThreadedExecutor()
     health_ex.add_node(health)
     fast_ex = SingleThreadedExecutor()
     for node in fast_nodes:
         fast_ex.add_node(node)
-    for node in goal_nodes[2:]:
-        goal_ex.add_node(node)
 
     health_thread = threading.Thread(
         target=_spin, args=(health_ex,), name="companion_health", daemon=True

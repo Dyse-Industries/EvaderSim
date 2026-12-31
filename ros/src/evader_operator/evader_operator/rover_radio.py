@@ -1,7 +1,7 @@
 """Rover radio: the pulse-width frame, and the backend that sends it.
 
 The quad carries the radio that the rover's receiver hears. In sim, launch remaps
-that radio to UDP ``127.0.0.1:5511`` (ArduRover SITL instance 1). Operator sticks
+that radio to UDP ``sim:5511`` (ArduRover SITL instance 1). Operator sticks
 win while the rover session is held; otherwise steering and throttle are centered.
 """
 
@@ -25,7 +25,7 @@ class RoverRcRadio(Protocol):
 class UdpRoverRcRadio:
     """Sim backend: SITL RC receiver UDP packets."""
 
-    def __init__(self, host: str = "127.0.0.1", port: int = 5511) -> None:
+    def __init__(self, host: str = "sim", port: int = 5511) -> None:
         """Open a datagram socket toward the SITL RC port."""
         self.host = host
         self.port = port

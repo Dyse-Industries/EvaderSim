@@ -24,11 +24,7 @@ jobs:
         arch:
           - { slug: amd64, platform: linux/amd64, runner: ubuntu-24.04 }
           - { slug: arm64, platform: linux/arm64, runner: ubuntu-24.04-arm }
-        image:
-          - { name: evader-ros, file: ros/docker/Dockerfile, target: companion }
-          - { name: evader-ros-headless, file: ros/docker/Dockerfile, target: companion-headless }
-          - { name: evader-gazebo, file: evadersim-py/docker/Dockerfile, target: gazebo }
-          - { name: evader-py, file: evader-py/docker/Dockerfile, target: tex }
+        image: [companion, gazebo, analysis]
     steps:
       - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
       - uses: actions/checkout@v4
@@ -37,17 +33,17 @@ jobs:
         uses: docker/login-action@v3
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       - id: ref
-        run: echo "repo=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image.name }}" >> "$GITHUB_OUTPUT"
+        run: echo "repo=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/evadersim/${{ matrix.image }}" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
           context: .
-          file: ${{ matrix.image.file }}
-          target: ${{ matrix.image.target }}
+          file: evadersim-py/docker/Dockerfile
+          target: ${{ matrix.image }}
           platforms: ${{ matrix.arch.platform }}
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.ref.outputs.repo }}:sha-${{ github.sha }}-${{ matrix.arch.slug }}
-          cache-from: type=gha,scope=${{ matrix.image.name }}-${{ matrix.arch.slug }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}-${{ matrix.arch.slug }}
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch.slug }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch.slug }}
 
   manifest:
     if: github.event_name != 'pull_request'
@@ -59,8 +55,8 @@ jobs:
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       - run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          for img in evader-ros evader-ros-headless evader-gazebo evader-py; do
-            repo="ghcr.io/${owner}/${img}"
+          for img in companion gazebo analysis; do
+            repo="ghcr.io/${owner}/evadersim/${img}"
             args=(-t "${repo}:sha-${GITHUB_SHA::12}")
             [[ "${GITHUB_REF}" == "refs/heads/main" ]] && args+=(-t "${repo}:latest")
             [[ "${GITHUB_REF}" == refs/tags/v* ]] && args+=(-t "${repo}:${GITHUB_REF_NAME#v}")
