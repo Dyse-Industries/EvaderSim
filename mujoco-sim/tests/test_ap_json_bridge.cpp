@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <string>
 
 using evader::sim::ApJsonBridge;
 using evader::sim::ApServoPacket;
