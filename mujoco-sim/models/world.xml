@@ -31,6 +31,7 @@
 
       <!-- Front-Left -->
       <body name="fl_hub" pos="0.164 0.13 -0.06">
+        <inertial pos="0 0 0" mass="0.05" diaginertia="1e-4 1e-4 1e-4"/>
         <joint name="fl_susp" type="slide" axis="0 0 1" stiffness="800" damping="45" range="-0.06 0.06"/>
         <joint name="fl_steer" type="hinge" axis="0 0 1" damping="1.0" range="-0.45 0.45"/>
         <body name="fl_wheel">
@@ -41,6 +42,7 @@
 
       <!-- Front-Right -->
       <body name="fr_hub" pos="0.164 -0.13 -0.06">
+        <inertial pos="0 0 0" mass="0.05" diaginertia="1e-4 1e-4 1e-4"/>
         <joint name="fr_susp" type="slide" axis="0 0 1" stiffness="800" damping="45" range="-0.06 0.06"/>
         <joint name="fr_steer" type="hinge" axis="0 0 1" damping="1.0" range="-0.45 0.45"/>
         <body name="fr_wheel">
@@ -51,6 +53,7 @@
 
       <!-- Rear-Right -->
       <body name="rr_hub" pos="-0.164 -0.13 -0.06">
+        <inertial pos="0 0 0" mass="0.05" diaginertia="1e-4 1e-4 1e-4"/>
         <joint name="rr_susp" type="slide" axis="0 0 1" stiffness="800" damping="45" range="-0.06 0.06"/>
         <body name="rr_wheel">
           <joint name="rr_spin" type="hinge" axis="0 1 0" damping="0.08"/>
@@ -60,6 +63,7 @@
 
       <!-- Rear-Left -->
       <body name="rl_hub" pos="-0.164 0.13 -0.06">
+        <inertial pos="0 0 0" mass="0.05" diaginertia="1e-4 1e-4 1e-4"/>
         <joint name="rl_susp" type="slide" axis="0 0 1" stiffness="800" damping="45" range="-0.06 0.06"/>
         <body name="rl_wheel">
           <joint name="rl_spin" type="hinge" axis="0 1 0" damping="0.08"/>
