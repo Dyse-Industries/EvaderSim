@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -13,7 +13,6 @@ from pydantic import Field, NonNegativeFloat, PositiveFloat
 from evader_py.evader_model import EvaderModel
 
 TERRAINS_DIR = Path(__file__).resolve().parent / "assets" / "params" / "terrains"
-DEFAULT_TERRAIN = "flat"
 
 HeightFn = Callable[[np.ndarray, np.ndarray], np.ndarray]
 
@@ -21,23 +20,24 @@ HeightFn = Callable[[np.ndarray, np.ndarray], np.ndarray]
 class TerramechanicParams(EvaderModel):
     """Terramechanic surface heightfield, normal-foundation, and Pacejka traction parameters."""
 
-    name: str = "flat"
-    heightfield_kind: Literal["flat", "sinusoid"] = "flat"
-    amplitude_m: float = 0.0
-    freq_x: float = 1.0
-    freq_y: float = 1.0
-    grad_eps: PositiveFloat = 1e-4
+    name: str
+    heightfield_kind: Literal["flat", "sinusoid", "slope"]
+    slope_deg: float = Field(gt=-90.0, lt=90.0)  # uphill along +x, for kind "slope"
+    amplitude_m: float
+    freq_x: float
+    freq_y: float
+    grad_eps: PositiveFloat
 
-    k_n: PositiveFloat = 1.8e6  # elastic-foundation normal stiffness (N/m^3)
-    c_n: NonNegativeFloat = 4.5e4  # elastic-foundation normal damping (N*s/m^3)
-    mu: PositiveFloat = 0.85  # tire-ground friction coefficient
-    c_kappa_bar: PositiveFloat = 12.0  # normalized longitudinal stiffness C_kappa / F_z
-    c_alpha_bar: PositiveFloat = 10.0  # normalized cornering stiffness C_alpha / F_z (rad^-1)
-    pacejka_C: float = Field(1.5, gt=0.0, le=2.0)  # Magic Formula shape factor C (with B = 1/C)
-    pacejka_E: float = Field(0.0, le=1.0)  # Magic Formula curvature factor (0 for baseline)
-    gamma: float = Field(1.0, gt=0.0, le=1.0)  # load-sensitivity exponent (1.0 = linear baseline)
-    fz0: PositiveFloat = 11.0  # nominal static wheel load (N) for sublinear mode
-    slip_eps: PositiveFloat = 1e-6  # small-slip guard for Phi(sigma)/sigma
+    k_n: PositiveFloat  # elastic-foundation normal stiffness (N/m^3)
+    c_n: NonNegativeFloat  # elastic-foundation normal damping (N*s/m^3)
+    mu: PositiveFloat  # tire-ground friction coefficient
+    c_kappa_bar: PositiveFloat  # normalized longitudinal stiffness C_kappa / F_z
+    c_alpha_bar: PositiveFloat  # normalized cornering stiffness C_alpha / F_z (rad^-1)
+    pacejka_C: float = Field(gt=0.0, le=2.0)  # Magic Formula shape factor C (with B = 1/C)
+    pacejka_E: float = Field(le=1.0)  # Magic Formula curvature factor (0 for baseline)
+    gamma: float = Field(gt=0.0, le=1.0)  # load-sensitivity exponent (1.0 = linear baseline)
+    fz0: PositiveFloat  # nominal static wheel load (N) for sublinear mode
+    slip_eps: PositiveFloat  # small-slip guard for Phi(sigma)/sigma
 
 
 def _build_height_fn(params: TerramechanicParams) -> HeightFn:
@@ -48,6 +48,9 @@ def _build_height_fn(params: TerramechanicParams) -> HeightFn:
         fx = params.freq_x
         fy = params.freq_y
         return lambda x, y: amp * np.sin(fx * x) * np.cos(fy * y)
+    if params.heightfield_kind == "slope":
+        grade = np.tan(np.radians(params.slope_deg))
+        return lambda x, y: np.broadcast_to(grade * np.asarray(x), np.broadcast(x, y).shape)
     raise ValueError(f"unsupported heightfield_kind: {params.heightfield_kind!r}")
 
 
@@ -77,9 +80,8 @@ class TerramechanicSurface(Protocol):
 class ParameterizedTerramechanicSurface:
     """Differentiable heightfield + Winkler foundation + normal-scaled Pacejka surface."""
 
-    height_fn: HeightFn = lambda x, y: np.zeros_like(np.asarray(x, dtype=float), dtype=float)
-    params: TerramechanicParams = field(default_factory=TerramechanicParams)
-    grad_eps: float = 1e-4
+    height_fn: HeightFn
+    params: TerramechanicParams
 
     @classmethod
     def from_params(cls, params: TerramechanicParams) -> ParameterizedTerramechanicSurface:
@@ -87,7 +89,6 @@ class ParameterizedTerramechanicSurface:
         return cls(
             height_fn=_build_height_fn(params),
             params=params,
-            grad_eps=params.grad_eps,
         )
 
     @classmethod
@@ -99,7 +100,7 @@ class ParameterizedTerramechanicSurface:
         """Return terrain height and unit surface normal at ``xy``."""
         x = xy[..., 0]
         y = xy[..., 1]
-        d = self.grad_eps
+        d = self.params.grad_eps
         z = self.height_fn(x, y)
         dz_dx = (self.height_fn(x + d, y) - self.height_fn(x - d, y)) / (2.0 * d)
         dz_dy = (self.height_fn(x, y + d) - self.height_fn(x, y - d)) / (2.0 * d)
@@ -146,12 +147,12 @@ class ParameterizedTerramechanicSurface:
         return fx, fy
 
 
-def terrain_param_path(terrain: str = DEFAULT_TERRAIN) -> Path:
+def terrain_param_path(terrain: str) -> Path:
     """Return ``assets/params/terrains/<terrain>.json``."""
     return TERRAINS_DIR / f"{terrain}.json"
 
 
-def load_terrain_params(terrain: str = DEFAULT_TERRAIN) -> TerramechanicParams:
+def load_terrain_params(terrain: str) -> TerramechanicParams:
     """Load ``TerramechanicParams`` by terrain name from the package assets."""
     path = terrain_param_path(terrain)
     if not path.is_file():
@@ -159,10 +160,6 @@ def load_terrain_params(terrain: str = DEFAULT_TERRAIN) -> TerramechanicParams:
     return TerramechanicParams.load(path)
 
 
-def load_terrain(terrain: str = DEFAULT_TERRAIN) -> ParameterizedTerramechanicSurface:
+def load_terrain(terrain: str) -> ParameterizedTerramechanicSurface:
     """Load a ``ParameterizedTerramechanicSurface`` by terrain name."""
     return ParameterizedTerramechanicSurface.from_params(load_terrain_params(terrain))
-
-
-FLAT_SURFACE = load_terrain("flat")
-HILLS_SURFACE = load_terrain("hills")

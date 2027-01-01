@@ -1,6 +1,6 @@
 # evader_description
 
-Each goal server holds its vehicle's `robot` parameter and publishes that robot's URDF latched on `robot_description`. In a replay `DescriptionNode` does this in place of `/ugv/goal_server`. A node that needs the rover reads `robot` from `/ugv/goal_server` once at startup and passes it to `RoverParams.from_robot` or `BeaconParams.from_robot`.
+Each goal server holds its vehicle's `robot` parameter and publishes that robot's URDF latched on `robot_description`. In a replay `DescriptionNode` does this in place of `/ugv/goal_server`. A node that needs the rover reads `robot` (and `terrain`, for the planning model) from `/ugv/goal_server` once at startup and passes it to `RoverPlanningModel.load` or `BeaconParams.from_robot`.
 
 All vehicle URDFs, xacro macros, and JSON model parameter files live in [`../../../evader-py/src/evader_py/assets/`](../../../evader-py/src/evader_py/assets/):
 

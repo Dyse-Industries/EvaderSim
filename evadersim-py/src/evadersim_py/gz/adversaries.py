@@ -147,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
     """Subscribe to ``/world/<world>/pose/info`` and update Gazebo adversary poses."""
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--world", default="air_ground")
+    ap.add_argument("--world", required=True)
     ap.add_argument("--scenario", required=True)
     ap.add_argument("--rover", default="rover")
     ap.add_argument("--period", type=float, default=0.05)

@@ -84,7 +84,7 @@ flowchart LR
     RUNS["scenario: scenario_runner"] -- "HoverAt, FollowRover, land" --> GS
     RUNS -- "DriveTrajectory" --> UGS
     UI -- "HoverAt, FollowRover, land" --> GS
-    UGS -- "/ugv/drive_ff" --> UI
+    UGS -- "mode, arm, manual sticks" --> MG
     UI -- "/operator/uav_control_latch" --> GS
     UI -- "/operator/ugv_control_latch" --> UGS
     UI -- "muxed rover RC / UDP 5511" --> GZ
@@ -124,11 +124,11 @@ Node behavior is [`../ros/ARCHITECTURE.md`](../ros/ARCHITECTURE.md). A run passe
 | :--- | :--- |
 | `--rover-north`, `--rover-east`, `--rover-heading` | 3 m north, 0 east, heading 0 |
 | `--rover-model NAME` / `--heavy` | `rover` (`--heavy` sets `rover_heavy`) |
-| `--world FILE` / `--off-road` | Installed `air_ground` (`--off-road` sets `offroad_drive`) |
+| `--terrain NAME` | `flat` |
 | `--lighting {cave,normal,ultra-bright}` | world SDF default (applied by world controls in every sim) |
 | `--adversaries N` | Number of pure-pursuit lead adversaries to spawn |
 
-`--world` is an installed world under `evadersim-py/src/evadersim_py/assets/worlds/` whose file stem matches `<world name>`.
+`--terrain` selects the ground on both sides: Gazebo loads `assets/worlds/<name>.sdf`, and the companion gets the same name for `evader-py/src/evader_py/assets/params/terrains/<name>.json`. A name is accepted only when both files exist (`flat`, `offroad`).
 
 ## What each run does
 

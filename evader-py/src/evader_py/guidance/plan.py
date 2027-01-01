@@ -8,13 +8,12 @@ from dataclasses import dataclass, fields
 
 import numpy as np
 
-from evader_py.vehicles.rover import ISTEER, IV, IX, IY, MAX_TAN_STEER_RAD, Rover, RoverParams
-from evader_py.vehicles.rover_dynamics import _rk4_step
+from evader_py.guidance.planning_model import PX, PY, PlanningModel
 
 
 @dataclass(frozen=True)
 class IlqrConfig:
-    """Cost weights, solver limits, and tracker thresholds for ``RoverPlanner`` / ``PlanTracker``."""
+    """Cost weights, solver limits, and tracker thresholds for the global planner, the iLQR and ``PathTracker``."""
 
     # Planner discretization & stall timeout
     dt: float = 0.1
@@ -37,8 +36,6 @@ class IlqrConfig:
     horizon_steps: int = 20
     replan_stride: int = 5
     local_max_iterations: int = 8
-    local_replan_pos_m: float = 0.35
-    local_replan_yaw_rad: float = 0.3
     global_replan_pos_m: float = 1.5
     global_replan_cooldown_steps: int = 15
     replan_max_pos_std_m: float = 0.5
@@ -61,8 +58,6 @@ class IlqrConfig:
             "track_q_term_pos",
             "track_q_term_yaw",
             "track_q_term_v",
-            "local_replan_pos_m",
-            "local_replan_yaw_rad",
             "global_replan_pos_m",
             "replan_max_pos_std_m",
             "replan_max_yaw_std_rad",
@@ -92,32 +87,6 @@ class IlqrConfig:
         return {f.name: getattr(self, f.name) for f in fields(self)}
 
 
-@dataclass(frozen=True)
-class TrajectoryPlan:
-    """Optimized rover trajectory, stick controls, local TVLQR gains, and segment metadata."""
-
-    dt: float
-    states: np.ndarray
-    controls: np.ndarray
-    gains: np.ndarray
-    params: RoverParams
-    cost: float
-    iterations: int
-    waypoints: tuple[tuple[int, float, float], ...] = ()
-    segments: tuple[tuple[int, int, float], ...] = ()
-
-    @property
-    def times(self) -> np.ndarray:
-        """Time vector ``[0, dt, ..., N*dt]``."""
-        return np.arange(len(self.states), dtype=float) * self.dt
-
-    def cmd_vel_schedule(self) -> np.ndarray:
-        """Body-frame ``[vx_mps, yaw_rate_rad_s]`` along the trajectory."""
-        vx = self.states[:, IV]
-        steer = np.clip(self.states[:, ISTEER], -MAX_TAN_STEER_RAD, MAX_TAN_STEER_RAD)
-        return np.column_stack((vx, vx * np.tan(steer) / self.params.wheelbase_m))
-
-
 def validate_waypoints(xs: Sequence[float], ys: Sequence[float]) -> tuple[tuple[float, float], ...]:
     """Validate non-empty equal-length finite ``(x, y)`` waypoints, collapsing adjacent duplicates."""
     if len(xs) != len(ys) or len(xs) < 1:
@@ -132,80 +101,16 @@ def validate_waypoints(xs: Sequence[float], ys: Sequence[float]) -> tuple[tuple[
     return tuple(out)
 
 
-def resolve_cruise_speed(speed_mps: float | None, params: RoverParams) -> float:
-    """Validate optional cruise speed cap (None or 0 -> ``params.top_speed_mps``)."""
+def resolve_cruise_speed(speed_mps: float | None, model: PlanningModel) -> float:
+    """Validate optional cruise speed cap (None or 0 -> ``model.top_speed_mps``)."""
     if speed_mps is None:
-        return float(params.top_speed_mps)
+        return float(model.top_speed_mps)
     spd = float(speed_mps)
     if not math.isfinite(spd) or spd < 0.0:
         raise ValueError("speed_mps must be finite and non-negative")
     if spd == 0.0:
-        return float(params.top_speed_mps)
-    return min(spd, float(params.top_speed_mps))
-
-
-def _direction_segments(states: np.ndarray) -> list[tuple[int, int, float]]:
-    """Fallback segmentation splitting ``states`` into forward (+1) / reverse (-1) intervals."""
-    n = len(states)
-    if n < 2:
-        return [(0, max(0, n - 1), 1.0)]
-    vels = states[:, IV]
-    signs = np.where(vels < -0.05, -1.0, np.where(vels > 0.05, 1.0, 0.0))
-    nz = np.flatnonzero(signs != 0.0)
-    last = float(signs[nz[0]]) if len(nz) > 0 else 1.0
-    for i in range(n):
-        if signs[i] != 0.0:
-            last = float(signs[i])
-        else:
-            signs[i] = last
-    segs: list[tuple[int, int, float]] = []
-    start = 0
-    for i in range(1, n):
-        if signs[i] != signs[start]:
-            segs.append((start, i - 1, float(signs[start])))
-            start = i
-    segs.append((start, n - 1, float(signs[start])))
-    return segs
-
-
-def _plan_segments(plan: TrajectoryPlan) -> list[tuple[int, int, float]]:
-    """Return explicit gear segments from ``plan`` if present, else velocity-inferred segments."""
-    if plan.segments:
-        return [(int(s[0]), int(s[1]), float(s[2])) for s in plan.segments]
-    return _direction_segments(plan.states)
-
-
-def _sample_plan_state(
-    rover: Rover,
-    plan: TrajectoryPlan,
-    cursor: float,
-    *,
-    seg_end: int | None = None,
-) -> np.ndarray:
-    """Sample ``plan`` at fractional step ``cursor`` along the exact ZOH RK4 trajectory."""
-    n_ctrl = len(plan.controls)
-    last_st = len(plan.states) - 1 if seg_end is None else min(int(seg_end), len(plan.states) - 1)
-    c = max(0.0, min(float(cursor), float(last_st)))
-    k = int(c)
-    frac = c - k
-    if k >= n_ctrl or k >= last_st or frac <= 1e-9:
-        return plan.states[min(k, last_st)].copy()
-    return _rk4_step(rover, plan.states[k], plan.controls[k], frac * plan.dt)
-
-
-def _sample_plan_gain(
-    plan: TrajectoryPlan,
-    cursor: float,
-    *,
-    seg_start: int = 0,
-    seg_end: int | None = None,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return ``(ref_u, K)`` from ``plan`` clamped within the active segment's control indices."""
-    m = len(plan.controls)
-    hi = m - 1 if seg_end is None else max(int(seg_start), min(int(seg_end) - 1, m - 1))
-    lo = max(0, min(int(seg_start), hi))
-    j = int(max(float(lo), min(float(cursor), float(hi))))
-    return plan.controls[j].copy(), plan.gains[j].copy()
+        return float(model.top_speed_mps)
+    return min(spd, float(model.top_speed_mps))
 
 
 def _project_cursor(
@@ -217,24 +122,24 @@ def _project_cursor(
     min_cursor: float,
 ) -> float:
     """Project ``(px, py)`` onto the polyline ``states[i0 : i1 + 1]`` returning fractional cursor."""
-    dists = np.hypot(states[i0 : i1 + 1, IX] - px, states[i0 : i1 + 1, IY] - py)
+    dists = np.hypot(states[i0 : i1 + 1, PX] - px, states[i0 : i1 + 1, PY] - py)
     best_i = i0 + int(np.argmin(dists))
     best_c = float(best_i)
     best_d2 = float(dists[best_i - i0] ** 2)
     for m in (best_i - 1, best_i):
         if m < i0 or m >= i1:
             continue
-        vx = float(states[m + 1, IX] - states[m, IX])
-        vy = float(states[m + 1, IY] - states[m, IY])
+        vx = float(states[m + 1, PX] - states[m, PX])
+        vy = float(states[m + 1, PY] - states[m, PY])
         len2 = vx * vx + vy * vy
         if len2 <= 1e-12:
             continue
         t = max(
             0.0,
-            min(1.0, ((px - float(states[m, IX])) * vx + (py - float(states[m, IY])) * vy) / len2),
+            min(1.0, ((px - float(states[m, PX])) * vx + (py - float(states[m, PY])) * vy) / len2),
         )
-        qx = float(states[m, IX]) + t * vx
-        qy = float(states[m, IY]) + t * vy
+        qx = float(states[m, PX]) + t * vx
+        qy = float(states[m, PY]) + t * vy
         d2 = (px - qx) ** 2 + (py - qy) ** 2
         if d2 < best_d2:
             best_d2 = d2

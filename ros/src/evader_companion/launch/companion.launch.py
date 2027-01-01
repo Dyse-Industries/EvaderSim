@@ -34,6 +34,10 @@ def companion(context: LaunchContext) -> list:
     if not quad:
         raise RuntimeError("config:=field needs quad_model:=<name>; its URDF has the camera mounts")
 
+    terrain = cfg["terrain"]
+    if not terrain:
+        raise RuntimeError("terrain:=<name> is required; it names the terrain parameter file")
+
     # sim.conf has no autopilot link; the two SITL ports are added here because the host varies.
     router = ["mavlink-routerd", "-c", str(CONFIG / "mavlink-router" / f"{cfg['config']}.conf")]
     if sim:
@@ -67,7 +71,7 @@ def companion(context: LaunchContext) -> list:
 
     # Detector, estimator, goal servers and health, in one process.
     evasion_sw = [ExecutableInPackage("evasion_sw", "evader_companion"), "--params-file", params]
-    evasion_sw += ["--quad-model", quad, "--rover-model", rover]
+    evasion_sw += ["--quad-model", quad, "--rover-model", rover, "--terrain", terrain]
     if sim:
         evasion_sw.append("--use-sim-time")
     actions.append(
@@ -136,6 +140,7 @@ def generate_launch_description() -> LaunchDescription:
                 "rover_model", default_value=env("EVADER_ROVER_MODEL") or "rover"
             ),
             DeclareLaunchArgument("quad_model", default_value=env("EVADER_QUAD_MODEL") or ""),
+            DeclareLaunchArgument("terrain", default_value=env("EVADER_TERRAIN") or ""),
             DeclareLaunchArgument(
                 "debug", default_value=env("EVADER_DEBUG") or "false", choices=flag
             ),

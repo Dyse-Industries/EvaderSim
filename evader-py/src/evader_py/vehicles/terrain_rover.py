@@ -10,9 +10,9 @@ from pydantic import Field, NonNegativeFloat, PositiveFloat, model_validator
 from scipy.spatial.transform import Rotation
 from scipy.special import expit
 
-from evader_py.estimation.description import DEFAULT_ROVER_MODEL, PARAMS_DIR
+from evader_py.estimation.description import PARAMS_DIR
 from evader_py.evader_model import EvaderModel
-from evader_py.terrain import FLAT_SURFACE, TerramechanicSurface
+from evader_py.terrain import TerramechanicSurface, load_terrain
 
 NUM_WHEELS = 4
 G = 9.81
@@ -577,23 +577,21 @@ def rover_step_rk4(
 
 
 class TerrainRover:
-    """Stateful wrapper around the 35-DOF rover_dynamics and an injected TerramechanicSurface."""
+    """The 35-state rover named ``robot`` driving on the terrain named ``terrain``."""
 
     def __init__(
         self,
-        chassis: ChassisParams | None = None,
-        surface: TerramechanicSurface = FLAT_SURFACE,
+        robot: str,
+        terrain: str,
         x0: np.ndarray | None = None,
         dt: float = 0.02,
         n_sub: int = 10,
-        kturn_params: object = None,
     ) -> None:
-        """Initialize the rover simulator state and integration settings."""
-        self.chassis = chassis or ChassisParams.from_robot(DEFAULT_ROVER_MODEL)
-        self.surface = surface
+        """Load both parameter files by name and start at rest, or at ``x0``."""
+        self.chassis = ChassisParams.from_robot(robot)
+        self.surface: TerramechanicSurface = load_terrain(terrain)
         self.dt = dt
         self.n_sub = n_sub
-        self.params = kturn_params
         self.state = self.at_rest() if x0 is None else np.asarray(x0, dtype=float).copy()
 
     def at_rest(

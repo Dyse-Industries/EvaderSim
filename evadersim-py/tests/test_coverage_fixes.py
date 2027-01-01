@@ -32,7 +32,7 @@ class CoverageFixesTests(unittest.TestCase):
         scenarios = list(
             Scenario.sweep_walr(
                 ["rover"],
-                ["air_ground"],
+                ["flat"],
                 [""],
                 shapes=["rectangle"],
                 sizes=["small"],
@@ -63,7 +63,7 @@ class CoverageFixesTests(unittest.TestCase):
             mock.patch.object(world_controls, "apply_lighting", return_value=False),
             self.assertRaises(SystemExit) as ctx,
         ):
-            world_controls.main(["--world", "air_ground", "--lighting", "cave"])
+            world_controls.main(["--world", "flat", "--lighting", "cave"])
         self.assertEqual(ctx.exception.code, 1)
 
 

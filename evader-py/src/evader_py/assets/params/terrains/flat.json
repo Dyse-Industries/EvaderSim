@@ -1,6 +1,7 @@
 {
   "name": "flat",
   "heightfield_kind": "flat",
+  "slope_deg": 0.0,
   "amplitude_m": 0.0,
   "freq_x": 1.0,
   "freq_y": 1.0,

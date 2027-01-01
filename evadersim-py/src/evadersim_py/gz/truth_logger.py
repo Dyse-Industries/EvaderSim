@@ -4,7 +4,7 @@ Also republishes the quad and rover poses on Gazebo topics the clock bridge turn
 into ROS, so Foxglove can draw where each vehicle has been. The world frame is ENU,
 the same frame as the companion map.
 
-python3 -m evadersim_py.gz.truth_logger --world air_ground --out sim/runs/<id>/truth_<id>.jsonl
+python3 -m evadersim_py.gz.truth_logger --world flat --out sim/runs/<id>/truth_<id>.jsonl
 """
 
 import argparse
@@ -96,7 +96,7 @@ def main() -> None:
     """Subscribe to world poses and append local-NED truth for the named models."""
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     ap = argparse.ArgumentParser()
-    ap.add_argument("--world", default="air_ground")
+    ap.add_argument("--world", required=True)
     ap.add_argument("--models", default="rover,quad")
     ap.add_argument("--period", type=float, default=0.02, help="min sim seconds between records")
     ap.add_argument("--out", required=True)

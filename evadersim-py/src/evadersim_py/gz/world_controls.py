@@ -4,7 +4,7 @@ Runs on the Gazebo image (no ROS). The companion operator bridge publishes
 commands over UDP (shared network namespace) and optionally on
 ``/sim/gz_controls/cmd``.
 
-    python3 -m evadersim_py.gz_controls --world air_ground --port 8091
+    python3 -m evadersim_py.gz_controls --world flat --port 8091
 """
 
 from __future__ import annotations
@@ -102,7 +102,7 @@ def main(argv: list[str] | None = None) -> None:
     r"""Listen for UDP JSON ``{"command": "pause|play|step"}`` and drive Gazebo."""
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--world", default="air_ground")
+    ap.add_argument("--world", required=True)
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=8091)
     ap.add_argument("--lighting", choices=("cave", "normal", "ultra-bright"), default=None)

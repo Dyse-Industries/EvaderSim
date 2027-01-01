@@ -14,7 +14,7 @@ from evader_py.estimation.description import (
     HEAVY_ROVER_MODEL,
     PARAMS_DIR,
 )
-from evader_py.terrain import FLAT_SURFACE, TerramechanicParams
+from evader_py.terrain import load_terrain_params
 from evader_py.vehicles.terrain_rover import (
     ChassisParams,
     DrivetrainParams,
@@ -42,8 +42,14 @@ from evader_py.vehicles.terrain_rover import (
         (lambda: DrivetrainParams(torque_split=(0.5, 0.5, 0.5, 0.5)), "sum to 1"),
         (lambda: SteeringParams(delta_min_rad=-0.3), "must equal -delta_max_rad"),
         (lambda: SamplerParams(n_theta=1), "greater than or equal to 2"),
-        (lambda: TerramechanicParams(pacejka_C=2.5), "less than or equal to 2"),
-        (lambda: TerramechanicParams(heightfield_kind="x"), "'flat' or 'sinusoid'"),
+        (
+            lambda: load_terrain_params("flat").model_copy(update={"pacejka_C": 2.5}),
+            "less than or equal to 2",
+        ),
+        (
+            lambda: load_terrain_params("flat").model_copy(update={"heightfield_kind": "x"}),
+            "'flat', 'sinusoid' or 'slope'",
+        ),
     ],
 )
 def test_impossible_parameters_are_rejected(build: Callable[[], object], match: str) -> None:
@@ -71,8 +77,15 @@ def test_robot_file_states_every_parameter(robot: str) -> None:
 @pytest.mark.parametrize("robot", [DEFAULT_ROVER_MODEL, HEAVY_ROVER_MODEL])
 def test_resting_tires_carry_the_vehicle_weight_once(robot: str) -> None:
     """``mass_kg`` already includes the hubs, so they must not load the tires a second time."""
-    chassis = ChassisParams.from_robot(robot)
-    rest = TerrainRover(chassis).at_rest(settle_s=1.0)
-    _, aux = rover_dynamics(rest, np.zeros(2), FLAT_SURFACE, chassis, return_aux=True)
-    weight = chassis.mass_kg * chassis.gravity
+    rover = TerrainRover(robot, "flat")
+    rest = rover.at_rest(settle_s=1.0)
+    _, aux = rover_dynamics(rest, np.zeros(2), rover.surface, rover.chassis, return_aux=True)
+    weight = rover.chassis.mass_kg * rover.chassis.gravity
     assert aux["fz_contact"].sum() == pytest.approx(weight, rel=0.02)
+
+
+def test_terrain_rover_loads_the_named_rover_and_terrain() -> None:
+    """Two names select the rover file and the terrain file."""
+    rover = TerrainRover("rover_heavy", "hills")
+    assert rover.chassis == ChassisParams.from_robot("rover_heavy")
+    assert rover.surface.params == load_terrain_params("hills")

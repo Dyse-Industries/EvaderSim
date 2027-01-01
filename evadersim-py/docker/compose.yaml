@@ -6,6 +6,7 @@ x-gz-env: &gz-env
 x-models-env: &models-env
   EVADER_ROVER_MODEL: ${EVADER_ROVER_MODEL:-rover}
   EVADER_QUAD_MODEL: ${EVADER_QUAD_MODEL:-quad}
+  EVADER_TERRAIN: ${EVADER_TERRAIN:-flat}
 
 x-ros-env: &ros-env
   PYTHONUNBUFFERED: "1"
@@ -53,8 +54,6 @@ services:
       PYTHONUNBUFFERED: "1"
       EVADER_PROC_ID: ${EVADER_PROC_ID:-sim}
       EVADER_RUN_ID: ${EVADER_RUN_ID:-}
-      EVADER_WORLD_FILE: ${EVADER_WORLD_FILE:-/ws/evadersim-py/src/evadersim_py/assets/worlds/air_ground.sdf}
-      EVADER_WORLD_NAME: ${EVADER_WORLD_NAME:-air_ground}
       EVADER_WORLD_LIGHTING: ${EVADER_WORLD_LIGHTING:-}
       EVADER_ROVER_NORTH: ${EVADER_ROVER_NORTH:-3}
       EVADER_ROVER_EAST: ${EVADER_ROVER_EAST:-0}

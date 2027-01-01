@@ -15,12 +15,11 @@ from typing import Any
 
 from evader_py.scenario import (
     SWEEP_ROVER_MODELS,
-    SWEEP_WORLDS,
+    SWEEP_TERRAINS,
     Scenario,
 )
 from evadersim_py.paths import (
     BAG_DIR,
-    CONTAINER_ASSETS,
     PROC_ID,
     QUAD_MODEL,
     RECORD,
@@ -30,32 +29,17 @@ from evadersim_py.paths import (
     ROVER_MODEL,
     ROVER_NORTH,
     RUN_ID,
-    WORLD_FILE,
+    TERRAIN,
     WORLD_LIGHTING,
-    WORLD_NAME,
     SimPaths,
     run_directory,
 )
-
-DEFAULT_WORLDS_DIR = f"{CONTAINER_ASSETS}/worlds"
 
 
 def _compose_env(results_dir: Path) -> dict[str, str]:
     env = os.environ.copy()
     env[RESULTS_DIR_ENV] = str(results_dir.resolve())
     return env
-
-
-def _world_file(world: str) -> str:
-    if not world:
-        return ""
-    if "/" in world or world.endswith(".sdf"):
-        return world
-    return f"{DEFAULT_WORLDS_DIR}/{world}.sdf"
-
-
-def _world_name(world: str) -> str:
-    return Path(world).stem if world else ""
 
 
 def _drive_path(scenario: Scenario) -> dict[str, Any]:
@@ -93,15 +77,12 @@ def prepare_scenario(results_dir: Path, scenario: Scenario) -> dict[str, str]:
     east = f"{float(scenario.pose.get('e', 0.0)):g}"
     heading = f"{float(scenario.pose.get('yaw_deg', 0.0)):g}"
 
-    world_name = _world_name(scenario.world)
-    world_file = _world_file(scenario.world)
     run_id = uuid.uuid4().hex
 
     env = {
         RUN_ID: run_id,
         PROC_ID: scenario.name,
-        WORLD_FILE: world_file,
-        WORLD_NAME: world_name,
+        TERRAIN: scenario.terrain,
         ROVER_NORTH: north,
         ROVER_EAST: east,
         ROVER_HEADING: heading,
@@ -263,18 +244,17 @@ def refuse_inadmissible_drive(
     *,
     on_verdict: Callable[[dict[str, Any]], None] | None = None,
 ) -> int | None:
-    """Write ``drive_check.json``. Return 3 and skip compose when a drive cannot be played.
+    """Write ``drive_check.json``. Return 3 and skip compose when a drive cannot be planned.
 
     None means every ``drive_path`` is a scenario path and compose may start.
     """
-    from evadersim_py.drive_check import scenario_drive_faults, schedule_basis
+    from evadersim_py.drive_check import scenario_drive_faults
 
     faults = scenario_drive_faults(scenario)
-    basis = schedule_basis(scenario.rover)
     run_dir = run_directory(results_dir, env[RUN_ID])
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "drive_check.json").write_text(
-        json.dumps({"faults": faults, **basis}, indent=2) + "\n", encoding="utf-8"
+        json.dumps({"faults": faults}, indent=2) + "\n", encoding="utf-8"
     )
     if not faults:
         return None
@@ -284,7 +264,6 @@ def refuse_inadmissible_drive(
         "status_code": 3,
         "error": faults[0],
         "admissibility": faults,
-        **basis,
     }
     run_path = run_dir / "run.json"
     run_path.write_text(json.dumps(run, indent=2) + "\n", encoding="utf-8")
@@ -316,7 +295,7 @@ def build_run_header(results_dir: Path, scenario: Scenario, env: dict[str, str])
     header: dict[str, Any] = {
         "test": env[PROC_ID],
         "run_id": env[RUN_ID],
-        "world": env[WORLD_NAME],
+        "terrain": env[TERRAIN],
         "rover": {
             "north": env[ROVER_NORTH],
             "east": env[ROVER_EAST],
@@ -445,14 +424,10 @@ def build_sweep_scenarios(ns: argparse.Namespace) -> list[Scenario]:
             else (list(SWEEP_ROVER_MODELS) if ns.overnight else list(ns.rover_models))
         )
     )
-    worlds = (
-        ["offroad_drive"]
-        if ns.off_road
-        else (
-            [Path(ns.world).stem]
-            if ns.world
-            else (list(SWEEP_WORLDS) if ns.overnight else list(ns.worlds))
-        )
+    terrains = (
+        [ns.terrain]
+        if ns.terrain
+        else (list(SWEEP_TERRAINS) if ns.overnight else list(ns.terrains))
     )
     lights = (
         [ns.lighting] if ns.lighting is not None else (list(ns.lightings) if ns.lightings else [""])
@@ -464,7 +439,7 @@ def build_sweep_scenarios(ns: argparse.Namespace) -> list[Scenario]:
     scenarios = list(
         Scenario.sweep_walr(
             rovers,
-            worlds,
+            terrains,
             lights,
             shapes=ns.shapes,
             sizes=ns.sizes,
@@ -492,12 +467,13 @@ def run_sweep(
     log = logging.getLogger(__name__)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     rovers = list(dict.fromkeys(s.rover for s in scenarios))
-    worlds = list(dict.fromkeys(_world_name(s.world) for s in scenarios))
+    terrains = list(dict.fromkeys(s.terrain for s in scenarios))
     n = len(scenarios)
     status_path = paths.results_dir / "sweep.status"
     status_path.parent.mkdir(parents=True, exist_ok=True)
     status_path.write_text(
-        f"0/{n} start rover_models={','.join(rovers)} worlds={','.join(worlds)}\n", encoding="utf-8"
+        f"0/{n} start rover_models={','.join(rovers)} terrains={','.join(terrains)}\n",
+        encoding="utf-8",
     )
 
     def append(line: str) -> None:

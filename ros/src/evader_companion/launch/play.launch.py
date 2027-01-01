@@ -22,10 +22,10 @@ def play(context: LaunchContext) -> list:
         Node(
             package="evader_description",
             executable="description_node",
-            name="goal_server",  # the live nodes read ``robot`` from /ugv/goal_server
+            name="goal_server",  # the live nodes read both names from /ugv/goal_server
             namespace="ugv",
             output="screen",
-            parameters=[*params, {"robot": cfg["rover_model"]}],
+            parameters=[*params, {"robot": cfg["rover_model"], "terrain": cfg["terrain"]}],
         ),
         Node(
             package="evader_description",
@@ -131,6 +131,7 @@ def generate_launch_description() -> LaunchDescription:
             ),
             DeclareLaunchArgument("params", default_value=""),
             DeclareLaunchArgument("rover_model", default_value="rover"),
+            DeclareLaunchArgument("terrain"),
             OpaqueFunction(function=play),
         ]
     )

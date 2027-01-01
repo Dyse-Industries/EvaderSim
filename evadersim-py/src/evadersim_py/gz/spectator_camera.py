@@ -8,7 +8,7 @@ CLI, which floods Gazebo with ``Host unreachable`` replies).
 Transport callbacks only enqueue. One owner loop drains the mailbox and owns
 all mutable state (no locks).
 
-    python3 -m evadersim_py.gz_follow_camera --world air_ground
+    python3 -m evadersim_py.gz_follow_camera --world flat
 """
 
 from __future__ import annotations
@@ -139,7 +139,7 @@ def main() -> None:
     """Follow quad and rover poses and keep simcam framed on them."""
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--world", default="air_ground")
+    ap.add_argument("--world", required=True)
     ap.add_argument("--model", default="simcam")
     ap.add_argument("--quad", default="quad")
     ap.add_argument("--rover", default="rover")

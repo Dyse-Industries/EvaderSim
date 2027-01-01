@@ -12,7 +12,7 @@ from evader_py.goals import SWEEP_SHAPES, SWEEP_SIZES, SWEEP_SPEEDS, GoalBuilder
 
 LIGHTING_PRESETS = ("cave", "normal", "ultra-bright")
 SWEEP_ROVER_MODELS = ("rover", "rover_heavy")
-SWEEP_WORLDS = ("air_ground", "offroad_drive")
+SWEEP_TERRAINS = ("flat", "offroad")
 
 
 def _normalize_goal(item: Any) -> dict[str, Any]:
@@ -36,11 +36,11 @@ def _normalize_adversary(item: Any, idx: int) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class Scenario:
-    """name, rover, world, lighting, pose, goals, and optional adversaries for one run."""
+    """name, rover, terrain, lighting, pose, goals, and optional adversaries for one run."""
 
     name: str = ""
     rover: str = ""
-    world: str = ""
+    terrain: str = ""
     lighting: str = ""
     pose: dict[str, float] = field(default_factory=dict)
     goals: tuple[dict[str, Any], ...] = ()
@@ -54,11 +54,6 @@ class Scenario:
     def from_json(cls, data: dict[str, Any]) -> Scenario:
         """Load from a scenario JSON dict."""
         raw_pose = data.get("pose") or {}
-        raw_world = str(data.get("world") or data.get("world_name") or data.get("world_file") or "")
-        if "/" in raw_world or raw_world.endswith(".sdf"):
-            from pathlib import Path
-
-            raw_world = Path(raw_world).stem
         raw_goals = data.get("goals")
         if raw_goals is None and "steps" in data:
             raw_goals = [
@@ -70,7 +65,7 @@ class Scenario:
         return cls(
             name=str(data.get("name") or data.get("case") or ""),
             rover=str(data.get("rover") or data.get("rover_model") or ""),
-            world=raw_world,
+            terrain=str(data.get("terrain") or ""),
             lighting=str(data.get("lighting") or ""),
             pose={str(k): float(v) for k, v in raw_pose.items()},
             goals=tuple(_normalize_goal(g) for g in (raw_goals or ())),
@@ -92,11 +87,11 @@ class Scenario:
 
     def labels(self) -> tuple[str, ...]:
         """Non-empty values, in field order, for the tag symlinks."""
-        return tuple(part for part in (self.name, self.rover, self.world, self.lighting) if part)
+        return tuple(part for part in (self.name, self.rover, self.terrain, self.lighting) if part)
 
     def case_name(self) -> str:
-        """Build a descriptive case identifier from rover, world, lighting, and goals."""
-        parts = [p for p in (self.rover, self.world, self.lighting) if p]
+        """Build a descriptive case identifier from rover, terrain, lighting, and goals."""
+        parts = [p for p in (self.rover, self.terrain, self.lighting) if p]
         for g in self.goals:
             name = g.get("name", "")
             content = g.get("content") or {}
@@ -118,7 +113,7 @@ class Scenario:
     def sweep_walr(
         cls,
         rovers: list[str],
-        worlds: list[str],
+        terrains: list[str],
         lighting: list[str],
         shapes: Sequence[str] | None = None,
         sizes: Sequence[str] | None = None,
@@ -127,7 +122,7 @@ class Scenario:
         *,
         adversaries: Sequence[dict[str, Any]] = (),
     ) -> Iterator[Scenario]:
-        """Worlds, lighting, rovers, then closed paths.
+        """Terrains, lighting, rovers, then closed paths.
 
         Each case is ``track`` (or ``evade`` when ``adversaries`` is non-empty),
         spawned at the sweep pose, with that path's goals.
@@ -139,7 +134,7 @@ class Scenario:
         path_speeds = tuple(SWEEP_SPEEDS) if speeds is None else tuple(speeds)
         adv_tuple = tuple(_normalize_adversary(a, idx) for idx, a in enumerate(adversaries))
         proc_name = "evade" if adv_tuple else "track"
-        for world in worlds:
+        for terrain in terrains:
             for light in lighting:
                 for rover in rovers:
                     for shape, size, speed, seed in product(
@@ -148,7 +143,7 @@ class Scenario:
                         yield cls(
                             name=proc_name,
                             rover=rover,
-                            world=world,
+                            terrain=terrain,
                             lighting=light,
                             pose=pose,
                             goals=GoalBuilder.guidance(shape, size, speed, pose=pose, seed=seed),

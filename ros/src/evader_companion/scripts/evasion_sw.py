@@ -74,6 +74,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--rover-model", default="", help="Rover description name for /ugv/goal_server."
     )
+    parser.add_argument("--terrain", default="", help="Terrain name for /ugv/goal_server.")
     parser.add_argument(
         "--threads", type=int, default=4, help="Worker threads for goal-server executor."
     )
@@ -110,7 +111,10 @@ def main(argv: Sequence[str] | None = None) -> None:
             namespace="/ugv",
             node_name="goal_server",
             use_sim_time=sim_time,
-            extra_params=[Parameter("robot", value=ns.rover_model)],
+            extra_params=[
+                Parameter("robot", value=ns.rover_model),
+                Parameter("terrain", value=ns.terrain),
+            ],
         )
     )
 

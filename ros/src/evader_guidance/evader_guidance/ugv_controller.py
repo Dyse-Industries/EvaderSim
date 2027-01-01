@@ -18,10 +18,11 @@ from visualization_msgs.msg import Marker, MarkerArray
 from evader_guidance.goal_server_base import ActionStep
 from evader_interfaces.action import UgvAuto, UgvGuided, UgvManual
 from evader_interfaces.msg import TrackStatus
-from evader_py.guidance.ilqr import RoverPlanner
+from evader_py.guidance.global_planner import GlobalPlanner
+from evader_py.guidance.local_solver import IlqrSolver, RoverControlModel
+from evader_py.guidance.path_tracker import PathTracker, TrackStep
 from evader_py.guidance.plan import IlqrConfig, resolve_cruise_speed, validate_waypoints
-from evader_py.guidance.plan_tracker import PlanStepCommand, PlanTracker
-from evader_py.vehicles.rover import IV, IX, IY, IYAW, NX
+from evader_py.guidance.planning_model import PV, PX, PY, PYAW, RoverPlanningModel
 from evader_ros.mavros import UgvMavrosClient
 from evader_ros.msg_io import yaw_of
 
@@ -82,13 +83,10 @@ class RoverInputs:
         return None
 
     def initial_state(self) -> np.ndarray | None:
-        """Current 8-state ``Rover`` vector built from the EKF3 odometry, or None before first odom."""
+        """``[x, y, yaw, speed, steer]`` from the EKF3 odometry, or None before first odom."""
         if self.pose is None:
             return None
-        state = np.zeros(NX, dtype=float)
-        state[IX], state[IY], state[IYAW] = self.pose
-        state[IV] = self.speed
-        return state
+        return np.array([*self.pose, self.speed, 0.0])
 
     def _on_track_status(self, msg: TrackStatus) -> None:
         """Track the beacon estimator state and whether it holds a locked visual fix."""
@@ -185,8 +183,8 @@ class Ros2UgvController:
 
     def publish_debug(
         self,
-        tracker: PlanTracker,
-        cmd: PlanStepCommand,
+        tracker: PathTracker,
+        cmd: TrackStep,
     ) -> None:
         """Publish the global window, active local trajectory, and target point."""
         if self._debug_pub.get_subscription_count() == 0:
@@ -205,7 +203,7 @@ class Ros2UgvController:
             line.action = Marker.ADD
             line.scale.x = 0.03
             line.color = _rgba(0.2, 0.8, 1.0, 0.70)
-            line.points = [_point(float(s[IX]), float(s[IY])) for s in states]
+            line.points = [_point(float(s[PX]), float(s[PY])) for s in states]
             markers.append(line)
 
         local = tracker.local_plan
@@ -219,15 +217,9 @@ class Ros2UgvController:
             loc_line.action = Marker.ADD
             loc_line.scale.x = 0.04
             loc_line.color = _rgba(0.2, 1.0, 0.45, 0.95)
-            loc_line.points = [_point(float(s[IX]), float(s[IY])) for s in local.states]
+            loc_line.points = [_point(float(s[PX]), float(s[PY])) for s in local.states]
             markers.append(loc_line)
 
-        dbg = tracker.last_debug
-        tx, ty = (
-            (float(dbg.ref_x[IX]), float(dbg.ref_x[IY]))
-            if dbg is not None
-            else (float(states[cmd.index, IX]), float(states[cmd.index, IY]))
-        )
         target = Marker()
         target.header.stamp = stamp
         target.header.frame_id = _MAP_FRAME
@@ -235,7 +227,7 @@ class Ros2UgvController:
         target.id = 0
         target.type = Marker.SPHERE
         target.action = Marker.ADD
-        target.pose.position = _point(tx, ty)
+        target.pose.position = _point(float(cmd.ref_x[PX]), float(cmd.ref_x[PY]))
         target.pose.orientation.w = 1.0
         target.scale.x = target.scale.y = target.scale.z = 0.10
         target.color = _rgba(1.0, 0.85, 0.1, 1.0)
@@ -300,70 +292,57 @@ class UgvManualController(Ros2UgvControllerBase):
     def __init__(
         self,
         *args: Any,
-        planner: RoverPlanner,
+        planning_model: RoverPlanningModel,
+        control_model: RoverControlModel,
         get_config: Callable[[], IlqrConfig],
         **kwargs: Any,
     ) -> None:
-        """Hold the shared iLQR planner and dynamic config accessor."""
+        """Hold the rover models and the config accessor, read at the start of each goal."""
         super().__init__(*args, **kwargs)
-        self._planner = planner
+        self._planning_model = planning_model
+        self._control_model = control_model
         self._get_config = get_config
-        self._tracker: PlanTracker | None = None
-        self._last_cmd: PlanStepCommand | None = None
-        self._last_step_s: float | None = None
+        self._tracker: PathTracker | None = None
+        self._last_cmd: TrackStep | None = None
 
     def validate(self, request: UgvManual.Goal) -> str | None:
         """Validate waypoint inputs without blocking on iLQR solves."""
-        params = self._planner.params
         try:
             validate_waypoints(request.x, request.y)
-            resolve_cruise_speed(float(request.speed_mps), params)
+            resolve_cruise_speed(float(request.speed_mps), self._planning_model)
         except ValueError as exc:
             return str(exc)
         return None
 
     def prepare(self, request: UgvManual.Goal) -> str | None:
-        """Seed the bounded global/local plans and start the async ``PlanTracker`` worker."""
+        """Plan the route and start a ``PathTracker`` that solves in the background."""
         if self._tracker is not None:
             self._tracker.close()
             self._tracker = None
         x0 = self._inputs.initial_state()
         if x0 is None:
             return self._inputs.not_ready()
-        params = self._planner.params
+        cfg = self._get_config()
         try:
-            self._tracker = PlanTracker.from_waypoints(
+            self._tracker = PathTracker(
+                GlobalPlanner(self._planning_model, cfg),
+                IlqrSolver(self._control_model, cfg),
                 x0,
-                request.x,
-                request.y,
-                params,
-                speed_mps=float(request.speed_mps),
-                config=self._get_config(),
-                async_solve=True,
+                list(zip(request.x, request.y, strict=True)),
+                float(request.speed_mps),
+                background=True,
             )
         except ValueError as exc:
             return str(exc)
         self._last_cmd = None
-        self._last_step_s = None
         self._debug.publish_waypoints(request.x, request.y)
         return None
-
-    def update_config(self, cfg: IlqrConfig) -> None:
-        """Apply updated iLQR config to the active tracker if running."""
-        if self._tracker is not None:
-            self._tracker.update_config(cfg)
 
     def step(self) -> ActionStep:
         """Step the 20 Hz LQR tracker and publish ``MANUAL_CONTROL`` without blocking."""
         if self._tracker is None:
             return ActionStep(done=True, phase="MANUAL")
         now_s = self._now_s()
-        dt_s = (
-            self._step_period_s()
-            if self._last_step_s is None
-            else max(0.0, now_s - self._last_step_s)
-        )
-        self._last_step_s = now_s
         pose = self._inputs.pose
         odom_stamp = self._inputs.odom_stamp_s
         raw_age_s = 0.0 if odom_stamp is None else max(0.0, now_s - odom_stamp)
@@ -372,9 +351,9 @@ class UgvManualController(Ros2UgvControllerBase):
             and raw_age_s <= _ODOM_STALE_S
             and self._inputs.track_state != TrackStatus.LOST
         )
+        cfg = self._get_config()
         if odom_fresh and pose is not None:
             lead_s = min(_ODOM_STALE_S, raw_age_s + _STICK_DELAY_S)
-            cfg = self._get_config()
             allow_replan = (
                 self._inputs.track_locked
                 and self._inputs.pos_std_m <= cfg.replan_max_pos_std_m
@@ -383,20 +362,19 @@ class UgvManualController(Ros2UgvControllerBase):
             self._last_cmd = self._tracker.step(
                 *pose,
                 self._inputs.speed,
-                dt_s=dt_s,
+                now_s,
                 lead_s=lead_s,
                 allow_replan=allow_replan,
-                now_s=now_s,
             )
-            if self._last_cmd is not None and self._tracker.stalled(pose[0], pose[1], dt_s):
-                raise RuntimeError(f"no progress for {cfg.progress_timeout_s:g} s")
         else:
-            self._last_cmd = self._tracker.step_open_loop(dt_s, now_s=now_s)
+            self._last_cmd = self._tracker.step_open_loop(now_s)
         if self._last_cmd is None:
             self._tracker.close()
             self._tracker = None
             self._debug.clear_debug()
             return ActionStep(done=True, phase="MANUAL")
+        if self._tracker.stalled(now_s):
+            raise RuntimeError(f"no progress for {cfg.progress_timeout_s:g} s")
         self._ugv.send_manual_control(self._last_cmd.steer, self._last_cmd.throttle)
         self._debug.publish_debug(self._tracker, self._last_cmd)
         return ActionStep(done=False, phase="MANUAL")
@@ -409,8 +387,8 @@ class UgvManualController(Ros2UgvControllerBase):
         goal.publish_feedback(
             UgvManual.Feedback(
                 index=cmd.index,
-                course_rad=cmd.course_rad,
-                speed_mps=cmd.vx_mps,
+                course_rad=float(cmd.ref_x[PYAW]),
+                speed_mps=float(cmd.ref_x[PV]),
                 steer=cmd.steer,
                 throttle=cmd.throttle,
             )
@@ -423,7 +401,6 @@ class UgvManualController(Ros2UgvControllerBase):
             self._tracker = None
         self._debug.clear_debug()
         self._last_cmd = None
-        self._last_step_s = None
 
 
 class UgvGuidedController(Ros2UgvControllerBase):

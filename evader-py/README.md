@@ -20,7 +20,6 @@ Nodes import `estimation` and `guidance`. Everything under `host` stays off the 
 | `estimation.camera_attitude` | FPV | Nadir derotation of bore images for display | [`perception.ipynb`](../analysis/notebooks/perception.ipynb) |
 | `estimation.run_stats` | `run_stats` | Within-run estimand accumulator (companion publishes; host pools) | |
 | `guidance.spectate` | `uav_goal_server` | `SpectatorController`: viewing setpoint and horizontal velocity + altitude + yaw-rate command | [`follow.ipynb`](../analysis/notebooks/follow.ipynb) |
-| `guidance.playback` | `ugv_goal_server` | Open-loop steer/throttle schedule for a map-frame `[x, y, v]` polyline | |
 | `guidance.fpv_zoom_center` | `evader_operator` / host replay | FPV zoom centre | |
 
 `geom.pinhole_frames` and `geom.param_provenance` hold camera geometry and parameter records.
@@ -33,7 +32,6 @@ Analytical vehicle models stepped by the companion filter, planner, and notebook
 | :--- | :--- | :--- |
 | `terrain` | Pluggable `TerramechanicSurface` interface and `FLAT_SURFACE` / `HILLS_SURFACE` presets | [`01_rover.ipynb`](../analysis/notebooks/01_rover.ipynb) |
 | `vehicles.terrain_rover` | 35-DOF rigid-body, suspension, and contact-patch rover with injected surface | [`01_rover.ipynb`](../analysis/notebooks/01_rover.ipynb) |
-| `vehicles.rover` | 3D bicycle: lagged steer and speed, pitch along the terrain | [`01_rover.ipynb`](../analysis/notebooks/01_rover.ipynb) |
 | `vehicles.quad` | Velocity lag, drag, and a tilt cap | [`quad.ipynb`](../analysis/notebooks/quad.ipynb) |
 
 ## Host modules
@@ -77,20 +75,4 @@ From the repository root:
 ```bash
 source .venv/bin/activate
 pytest
-```
-
-## Using the model and filter from Python
-
-`Rover` integrates the 9-state 3D bicycle model (`[px, py, pz, roll, pitch, yaw, v, steer_rad, u_v_lag]`) under normalized `(steer, throttle)` commands in `[-1, 1]`. `RoverEkf` propagates the state and covariance over `Rover` and applies 6DoF pose updates.
-
-```python
-import numpy as np
-
-from evader_py.estimation.rover_ekf import RoverEkf
-from evader_py.vehicles.rover import NX, Rover, RoverParams
-
-rover = Rover(RoverParams())
-ekf = RoverEkf(rover, use_rk4=True)
-ekf.reset(np.zeros(NX))
-ekf.predict(np.array([0.2, 0.5]), dt=0.05)
 ```

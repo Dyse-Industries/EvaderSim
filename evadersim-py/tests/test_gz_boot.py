@@ -72,7 +72,7 @@ def test_boot_connects_both_serial0_before_waiting_for_heartbeats(
         startup, "tcp_up", lambda *_a: pytest.fail("boot must not probe SITL with tcp_up")
     )
 
-    ports = startup.boot("air_ground")
+    ports = startup.boot("flat")
     assert ports is not None
     ports.close()
 

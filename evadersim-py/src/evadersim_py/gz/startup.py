@@ -21,8 +21,7 @@ from evadersim_py.paths import (
     CONTAINER_ASSETS,
     CONTAINER_RESULTS,
     RUN_ID,
-    WORLD_FILE,
-    WORLD_NAME,
+    TERRAIN,
     assets_dir,
     run_directory,
 )
@@ -37,12 +36,11 @@ QUAD_NAME = "quad"
 
 
 def world_from_env() -> tuple[str, str]:
-    """``EVADER_WORLD_NAME`` and ``EVADER_WORLD_FILE``. Compose sets both."""
-    name = os.environ.get(WORLD_NAME, "").strip()
-    path = os.environ.get(WORLD_FILE, "").strip()
-    if not name or not path:
-        raise SystemExit(f"{WORLD_NAME} and {WORLD_FILE} are required")
-    return name, path
+    """World name and SDF path for ``EVADER_TERRAIN``; the world is named after its terrain."""
+    name = os.environ.get(TERRAIN, "").strip()
+    if not name:
+        raise SystemExit(f"{TERRAIN} is required")
+    return name, str(assets_dir() / "worlds" / f"{name}.sdf")
 
 
 def gz_world_up(world: str) -> bool:
@@ -180,7 +178,7 @@ def create(world: str, req: str) -> str:
 
 
 def spawn(vehicle: str) -> str:
-    """Create the named vehicle from ``EVADER_WORLD_NAME`` and ``<ENV>_{MODEL,NORTH,EAST,HEADING}``."""
+    """Create the named vehicle from ``EVADER_TERRAIN`` and ``<ENV>_{MODEL,NORTH,EAST,HEADING}``."""
     spec = VEHICLES[vehicle]
     model = os.environ.get(f"{spec.env}_MODEL", spec.default_model)
     pose = {
@@ -380,19 +378,19 @@ def main(argv: list[str] | None = None) -> int:
     w = sub.add_parser("wait")
     w.set_defaults(func=_cmd_wait)
     w.add_argument("kind", choices=["gz", "gz-ready", "stack", "tcp", "udp"])
-    w.add_argument("--world", default=os.environ.get(WORLD_NAME, ""))
+    w.add_argument("--world", default=os.environ.get(TERRAIN, ""))
     w.add_argument("--host", default="127.0.0.1")
     w.add_argument("--port", type=int)
     w.add_argument("--timeout", type=float, default=300)
 
     s = sub.add_parser("serve")
     s.set_defaults(func=_cmd_serve)
-    s.add_argument("--world", default=os.environ.get(WORLD_NAME, ""))
-    s.add_argument("--world-file", default=os.environ.get(WORLD_FILE, ""))
+    s.add_argument("--world", default=os.environ.get(TERRAIN, ""))
+    s.add_argument("--world-file", default="")
 
     h = sub.add_parser("hold-serial0")
     h.set_defaults(func=_cmd_hold_serial0)
-    h.add_argument("--world", default=os.environ.get(WORLD_NAME, ""))
+    h.add_argument("--world", default=os.environ.get(TERRAIN, ""))
     h.add_argument("--quad", default="tcp:127.0.0.1:5760")
     h.add_argument("--rover", default="tcp:127.0.0.1:5770")
 

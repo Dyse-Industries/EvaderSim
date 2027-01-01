@@ -1,0 +1,19 @@
+{
+  "name": "slope",
+  "heightfield_kind": "slope",
+  "slope_deg": 18.0,
+  "amplitude_m": 0.0,
+  "freq_x": 1.0,
+  "freq_y": 1.0,
+  "grad_eps": 0.0001,
+  "k_n": 1800000.0,
+  "c_n": 45000.0,
+  "mu": 0.85,
+  "c_kappa_bar": 12.0,
+  "c_alpha_bar": 10.0,
+  "pacejka_C": 1.5,
+  "pacejka_E": 0.0,
+  "gamma": 1.0,
+  "fz0": 11.0,
+  "slip_eps": 1e-06
+}

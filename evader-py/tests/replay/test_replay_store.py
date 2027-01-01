@@ -30,7 +30,7 @@ def test_write_and_load_roundtrip(tmp_path: Path) -> None:
     tags = Scenario(
         name="case_a",
         rover="rover",
-        world="offroad",
+        terrain="offroad",
         lighting="day",
         goals=({"name": "g1", "timestamp": 0.0, "content": {}},),
     )
@@ -57,7 +57,7 @@ def test_relative_symlinks_and_list_runs(tmp_path: Path) -> None:
             name="r1",
             recorded_at=ts1,
             time_source="sim",
-            tags=Scenario(name="c1", rover="rover", world="offroad"),
+            tags=Scenario(name="c1", rover="rover", terrain="offroad"),
         ),
     )
     _write(
@@ -67,7 +67,7 @@ def test_relative_symlinks_and_list_runs(tmp_path: Path) -> None:
             name="r2",
             recorded_at=ts2,
             time_source="field",
-            tags=Scenario(name="c2", rover="rover_heavy", world="offroad"),
+            tags=Scenario(name="c2", rover="rover_heavy", terrain="offroad"),
         ),
     )
 
@@ -103,7 +103,7 @@ def test_reindex_rebuilds_deleted_tag_dir(tmp_path: Path) -> None:
             name="r1",
             recorded_at=ts,
             time_source="sim",
-            tags=Scenario(name="c1", rover="rover", world="offroad"),
+            tags=Scenario(name="c1", rover="rover", terrain="offroad"),
         ),
     )
 

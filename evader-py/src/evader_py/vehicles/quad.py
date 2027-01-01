@@ -13,12 +13,17 @@ from scipy.spatial.transform import Rotation
 
 from evader_py.estimation.description import bore_camera
 
-from .rover import G, wrap_pi
+G = 9.80665
 
 # State indices: [px, py, pz, vx, vy, vz, roll, pitch, yaw]
 QPX, QPY, QPZ, QVX, QVY, QVZ, QROLL, QPITCH, QYAW = range(9)
 QNX = 9
 QNU = 4  # [vx_cmd, vy_cmd, vz_cmd, yaw_rate_cmd]
+
+
+def wrap_pi(angle: float | np.ndarray) -> float | np.ndarray:
+    """Wrap angle(s) to [-pi, pi)."""
+    return (angle + np.pi) % (2.0 * np.pi) - np.pi
 
 
 @dataclass(frozen=True)

@@ -16,7 +16,7 @@ Recorded-run cells use `evader_py.replay`: `ReplayStore` and `load_truth` read e
 | `02_rover_sysid_decoupled.ipynb` | `evader_py.vehicles.rover` (`ugv_cmd_vel -> rc -> joint_states -> world` polarity & delay audit, decoupled channel fit) |
 | `03_rover_sysid_trajopt.ipynb` | `evader_py.vehicles.rover` (windowed multi-run forward-sensitivity `L-BFGS-B` trajectory fit) |
 | `04_global_planner.ipynb` | `evader_py.guidance.global_planner`, `evader_py.guidance.plan`, `evader_py.vehicles.rover`, `evader_py.goals`, `evader_py.replay` (Reeds-Shepp / Dubins primitive gallery, corridor DAG sweep shapes, `RoverParams` longitudinal speed profiling, matched feedforward & global TVLQR gains, recorded-run replan latency) |
-| `05_ilqr_controller.ipynb` | `evader_py.guidance.ilqr`, `evader_py.guidance.plan_tracker`, `evader_py.guidance.solve_worker`, `evader_py.vehicles.rover`, `evader_py.replay` (2D Box-DDP active-set KKT solver, world-velocity drift-compatible cost, 20 Hz closed-loop plant-mismatch & latency-buffer debugger, recorded-run saturation scanner & per-state LQR gain attribution) |
+| `05_ilqr_controller.ipynb` | `evader_py.guidance.local_solver`, `evader_py.guidance.path_tracker`, `evader_py.vehicles.terrain_rover`, `evader_py.replay` (2D Box-DDP active-set KKT solver, world-velocity drift-compatible cost, 20 Hz closed-loop plant-mismatch & latency-buffer debugger, recorded-run saturation scanner & per-state LQR gain attribution) |
 | `06_detector.ipynb` | `evader_py.perception.solvers` (IR blob detection, pixel noise & dropout) |
 | `07_beacon_camera.ipynb` | `evader_py.estimation.evader_estimator`, `evader_py.perception`, `evader_py.perception.solvers`, `evader_py.replay` (tightly coupled `BeaconPixelMeasurement` model, analytical Jacobian check, Mahalanobis/Hungarian association, recorded-run pixel residuals & effective noise floor) |
 | `08_estimator.ipynb` | `evader_py.vehicles.rover`, `evader_py.perception` (8-state EKF, NEES & NIS) |
@@ -26,4 +26,3 @@ Recorded-run cells use `evader_py.replay`: `ReplayStore` and `load_truth` read e
 | `quad.ipynb` | `evader_py.vehicles.quad` |
 | `camera.ipynb` | `evader_py.perception.model` (forward image projection & IR intensity) |
 | `ground.ipynb` | `evader_py.estimation.ground` |
-| `k-turn-controller.ipynb` | `evader_py.guidance.playback`, `evader_py.vehicles.rover`, `evader_py.goals` (legacy open-loop chord playback & pose-feedback `KTurnController`) |

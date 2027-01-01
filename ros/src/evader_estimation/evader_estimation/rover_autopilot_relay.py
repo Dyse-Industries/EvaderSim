@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import numpy as np
 import rclpy
 from geometry_msgs.msg import TwistStamped
 from mavros_msgs.msg import RCOut
@@ -20,7 +19,7 @@ from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
 
 from evader_interfaces.msg import RoverDriveCommand
-from evader_py.vehicles.rover import Rover, RoverParams
+from evader_py.guidance.planning_model import RoverPlanningModel
 from evader_py.vehicles.rover_rc_mapping import RcChannel, manual_command
 
 if TYPE_CHECKING:
@@ -36,7 +35,7 @@ class RoverCmdAdapter(Node):
 
     Subscribes with ``qos_profile_sensor_data`` and executes non-blocking in the callback.
     All channel index (1-based) and ``*_rc`` (5-element ``RcChannel`` calibration) parameters are
-    required. The rover comes from ``/ugv/goal_server``.
+    required. The rover and terrain names come from ``/ugv/goal_server``.
 
     Special cases & errors:
         * ``RcChannel`` raises ``TypeError`` on wrong array length and ``ValueError`` if
@@ -52,11 +51,13 @@ class RoverCmdAdapter(Node):
         super().__init__("rover_autopilot_relay", **node_kwargs)
         client = self.create_client(GetParameters, "/ugv/goal_server/get_parameters")
         client.wait_for_service(timeout_sec=10.0)
-        reply = client.call_async(GetParameters.Request(names=["robot"]))
+        reply = client.call_async(GetParameters.Request(names=["robot", "terrain"]))
         rclpy.spin_until_future_complete(self, reply, timeout_sec=10.0)
         if not reply.done():
-            raise RuntimeError("/ugv/goal_server did not answer, so the rover name is unknown")
-        robot = reply.result().values[0].string_value
+            raise RuntimeError(
+                "/ugv/goal_server did not answer, so the rover and terrain are unknown"
+            )
+        robot, terrain = (value.string_value for value in reply.result().values)
         self.declare_parameter("rc_out_topic", "/ugv/mavros/rc/out")
         self.declare_parameter("cmd_vel_topic", "/ugv/cmd_vel")
         self.declare_parameter("drive_topic", "/ugv/drive")
@@ -72,7 +73,8 @@ class RoverCmdAdapter(Node):
         self._throttle_ch = int(p("throttle_channel"))
         self._steer_rc = RcChannel(*p("steer_rc"))
         self._throttle_rc = RcChannel(*p("throttle_rc"))
-        self._rover = Rover(RoverParams.from_robot(robot))
+        # The grip fraction limits planned speeds. The body velocity does not use it.
+        self._rover = RoverPlanningModel.load(robot, terrain, grip_fraction=1.0)
         self._last_stamp_ns: int | None = None
 
         self._pub = self.create_publisher(TwistStamped, str(p("cmd_vel_topic")), 10)
@@ -108,7 +110,7 @@ class RoverCmdAdapter(Node):
         drive.header.frame_id = self._frame_id
         self._drive_pub.publish(drive)
 
-        vx, vy, wz = self._rover.body_command(np.array([steer_stick, throttle_stick]))
+        vx, vy, wz = self._rover.body_velocity(steer_stick, throttle_stick)
 
         out = TwistStamped()
         out.header.stamp = msg.header.stamp

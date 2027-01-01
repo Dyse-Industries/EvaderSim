@@ -7,31 +7,22 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.linalg import expm
 
-from evader_py.guidance.ilqr import _backward_pass, _tracking_costs
 from evader_py.guidance.plan import (
     IlqrConfig,
-    TrajectoryPlan,
     resolve_cruise_speed,
     validate_waypoints,
 )
-from evader_py.vehicles.rover import (
-    ISTEER,
-    IV,
-    IV_LAG,
-    IX,
-    IY,
-    IYAW,
-    MAX_TAN_STEER_RAD,
-    NU,
-    NX,
-    Rover,
-    RoverParams,
-    wrap_pi,
+from evader_py.guidance.planning_model import (
+    PSTEER,
+    PV,
+    PX,
+    PY,
+    PYAW,
+    PlanningModel,
 )
 
-_STEER_HEADROOM = 0.85  # Reserve 15% steering authority for closed-loop TVLQR feedback
-_THROTTLE_HEADROOM = 0.90  # Reserve 10% forward throttle authority for closed-loop feedback
 _TWO_PI = 2.0 * math.pi
 
 
@@ -318,15 +309,6 @@ def _candidate_se2_paths(
     return _prune_pareto_paths(raw, v_cruise, cusp_penalty_s)
 
 
-def _planning_radii(params: RoverParams) -> tuple[float, float]:
-    """Conservative forward and reverse turning radii derived from ``RoverParams``."""
-    g_fwd = params.steer_gain_fwd
-    g_rev = params.steer_gain_rev
-    d_fwd = _STEER_HEADROOM * min(MAX_TAN_STEER_RAD, max(1e-3, params.max_steer_rad * g_fwd))
-    d_rev = _STEER_HEADROOM * min(MAX_TAN_STEER_RAD, max(1e-3, params.max_steer_rad * g_rev))
-    return params.wheelbase_m / math.tan(d_fwd), params.wheelbase_m / math.tan(d_rev)
-
-
 def _intrinsic_cost(
     prims: list[_EvaderPathPrimitive], v_cruise: float, cusp_penalty_s: float
 ) -> tuple[float, float]:
@@ -542,79 +524,6 @@ def _relax_span_transitions(  # noqa: PLR0913
                         best_at_node[key] = (cyaw, egear, tot, j, p_idx, prims, wp_arcs)
 
 
-def _solve_primitive_route(
-    x0: np.ndarray,
-    waypoints: Sequence[tuple[float, float]],
-    params: RoverParams,
-    v_cruise: float,
-    corridor_m: float,
-) -> list[tuple[list[_EvaderPathPrimitive], list[tuple[float, float, float]]]]:
-    """Select minimum-time Reeds-Shepp/Dubins route visiting all ``waypoints`` in order."""
-    p0 = (float(x0[IX]), float(x0[IY]))
-    yaw0, v0 = float(x0[IYAW]), float(x0[IV])
-    wps = list(waypoints)
-    if len(wps) > 1 and math.hypot(wps[0][0] - p0[0], wps[0][1] - p0[1]) <= 1e-2:
-        wps = wps[1:]
-
-    pts = [p0, *wps]
-    r_fwd, r_rev = _planning_radii(params)
-    r_max = max(r_fwd, r_rev)
-    cusp_s = 2.0 * params.speed_time_constant_s
-    init_gear: float | None = (1.0 if v0 >= 0.0 else -1.0) if abs(v0) > 0.1 else None
-    layers: list[list[_NodeTuple]] = [[(yaw0, init_gear, 0.0, -1, -1, [], [])]]
-
-    chord_cum = [0.0]
-    for k in range(1, len(pts)):
-        chord_cum.append(
-            chord_cum[-1] + math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1])
-        )
-
-    for i in range(1, len(pts)):
-        cand_yaws, n_fwd_yaws = _waypoint_heading_candidates(
-            pts, i, yaw0, allow_reverse=params.reverse
-        )
-        best_at_node: dict[tuple[int, int], _NodeTuple] = {}
-
-        for j in range(i - 1, max(0, i - 5) - 1, -1):
-            poly_len = chord_cum[i] - chord_cum[j]
-            if j < i - 1:
-                direct_d = math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1])
-                if poly_len > 3.2 * r_max or poly_len > direct_d + 1.5 * r_max:
-                    break
-            _relax_span_transitions(
-                j=j,
-                i=i,
-                pts=pts,
-                poly_len_m=poly_len,
-                prev_layer=layers[j],
-                cand_yaws=cand_yaws,
-                n_fwd_yaws=n_fwd_yaws,
-                r_fwd=r_fwd,
-                r_rev=r_rev,
-                v_cruise=v_cruise,
-                cusp_s=cusp_s,
-                corridor_m=corridor_m,
-                allow_reverse=params.reverse,
-                best_at_node=best_at_node,
-            )
-
-        if not best_at_node:
-            pyaw, pgear, pcost, *_ = layers[i - 1][0]
-            layers.append([(pyaw, pgear, pcost, i - 1, 0, [], [(0.0, pts[i][0], pts[i][1])])])
-        else:
-            layers.append(list(best_at_node.values()))
-
-    route_spans: list[tuple[list[_EvaderPathPrimitive], list[tuple[float, float, float]]]] = []
-    cur_layer = len(layers) - 1
-    cur_idx = int(np.argmin([node[2] for node in layers[cur_layer]]))
-    while cur_layer > 0:
-        _yaw, _gear, _cost, parent_layer, parent_idx, prims, wp_arcs = layers[cur_layer][cur_idx]
-        route_spans.append((prims, wp_arcs))
-        cur_layer, cur_idx = parent_layer, parent_idx
-    route_spans.reverse()
-    return route_spans
-
-
 def _evaluate_spatial_geometry(
     q_start: tuple[float, float, float],
     prims: list[_EvaderPathPrimitive],
@@ -650,98 +559,6 @@ def _evaluate_spatial_geometry(
         xs_s[j], ys_s[j], yaws_s[j], kappas_s[j] = px, py, pyaw, prim.curvature
     xs_s[-1], ys_s[-1], yaws_s[-1] = q_end
     return xs_s, ys_s, yaws_s, kappas_s, q_end
-
-
-def _longitudinal_speed_profile(
-    n_spatial: int,
-    ds: float,
-    v_start_mag: float,
-    v_cruise: float,
-    params: RoverParams,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Forward-backward longitudinal speed ``v_prof`` and timestamp ``t_grid`` arrays."""
-    tau_v = params.speed_time_constant_s
-    v_top = params.top_speed_mps
-    a_max = params.max_accel_mps2
-
-    def _cap_acc(raw_a: float) -> float:
-        return a_max * math.tanh(raw_a / a_max) if a_max > 0.0 else raw_a
-
-    v_prof = np.empty(n_spatial + 1, dtype=float)
-    v_prof[0] = min(v_cruise, max(0.0, v_start_mag))
-    for j in range(n_spatial):
-        a_drv = max(0.08, _cap_acc((_THROTTLE_HEADROOM * v_top - v_prof[j]) / tau_v))
-        v_prof[j + 1] = min(v_cruise, math.sqrt(v_prof[j] * v_prof[j] + 2.0 * a_drv * ds))
-
-    v_prof[-1] = 0.0
-    brake_stick = 0.45 if params.reverse else 0.0
-    for j in range(n_spatial - 1, -1, -1):
-        a_dec = max(0.10, _cap_acc((v_prof[j + 1] + brake_stick * v_top) / tau_v))
-        v_bwd = math.sqrt(v_prof[j + 1] * v_prof[j + 1] + 2.0 * a_dec * ds)
-        if v_bwd < v_prof[j]:
-            v_prof[j] = v_bwd
-
-    t_grid = np.zeros(n_spatial + 1, dtype=float)
-    for j in range(n_spatial):
-        t_grid[j + 1] = t_grid[j] + ds / max(0.08, 0.5 * (v_prof[j] + v_prof[j + 1]))
-    return v_prof, t_grid
-
-
-def _sample_gear_segment(
-    q_start: tuple[float, float, float],
-    prims: list[_EvaderPathPrimitive],
-    gear: float,
-    v_start_mag: float,
-    v_cruise: float,
-    dt: float,
-    params: RoverParams,
-    wp_arcs: list[tuple[float, float, float]],
-) -> tuple[np.ndarray, np.ndarray, tuple[float, float, float], list[tuple[int, float, float]]]:
-    """Build smooth time-indexed ``(states, controls, q_end, wp_marks)`` for one gear segment."""
-    total_arc = sum(p.arc_m for p in prims)
-    if total_arc <= 1e-5:
-        st = np.zeros((2, NX), dtype=float)
-        st[:, IX], st[:, IY], st[:, IYAW] = q_start[0], q_start[1], q_start[2]
-        return st, np.zeros((1, NU), dtype=float), q_start, [(1, wx, wy) for _, wx, wy in wp_arcs]
-
-    ds_nom = min(0.05, max(0.01, 0.25 * v_cruise * dt))
-    n_spatial = max(4, math.ceil(total_arc / ds_nom))
-    s_grid = np.linspace(0.0, total_arc, n_spatial + 1)
-    xs_s, ys_s, yaws_s, kappas_s, q_end = _evaluate_spatial_geometry(q_start, prims, gear, s_grid)
-    v_prof, t_grid = _longitudinal_speed_profile(
-        n_spatial, total_arc / n_spatial, v_start_mag, v_cruise, params
-    )
-
-    total_t = float(t_grid[-1])
-    n_steps = max(1, round(total_t / dt))
-    s_samples = np.interp(np.linspace(0.0, total_t, n_steps + 1), t_grid, s_grid)
-    s_samples[-1] = total_arc
-
-    v_mag_t = np.interp(s_samples, s_grid, v_prof)
-    v_mag_t[-1] = 0.0
-    states = np.zeros((n_steps + 1, NX), dtype=float)
-    states[:, IX] = np.interp(s_samples, s_grid, xs_s)
-    states[:, IY] = np.interp(s_samples, s_grid, ys_s)
-    states[:, IYAW] = wrap_pi(np.interp(s_samples, s_grid, np.unwrap(yaws_s)))
-    states[:, IV] = gear * v_mag_t
-    states[:, ISTEER] = np.arctan(params.wheelbase_m * np.interp(s_samples, s_grid, kappas_s))
-
-    controls = np.zeros((n_steps, NU), dtype=float)
-    u_v_min = -1.0 if params.reverse else 0.0
-    v_top = params.top_speed_mps
-    for k in range(n_steps):
-        vk = float(states[k, IV])
-        dv_dt = float(states[k + 1, IV] - vk) / dt
-        controls[k, 1] = max(u_v_min, min(1.0, (vk + params.speed_time_constant_s * dv_dt) / v_top))
-
-        sk = float(states[k, ISTEER])
-        s_target = sk + params.steer_time_constant_s * float(states[k + 1, ISTEER] - sk) / dt
-        g_st = params.steer_gain_fwd if gear >= 0.0 else params.steer_gain_rev
-        controls[k, 0] = max(-1.0, min(1.0, s_target / max(1e-4, params.max_steer_rad * g_st)))
-        states[k, IV_LAG] = controls[k, 1]
-
-    marks = [(int(np.argmin(np.abs(s_samples - w_s))), wx, wy) for w_s, wx, wy in wp_arcs]
-    return states, controls, q_end, marks
 
 
 def _group_gear_segments(
@@ -790,64 +607,232 @@ def _group_gear_segments(
     return seg_groups
 
 
-def plan_global(
-    x0: np.ndarray,
-    waypoints: Sequence[tuple[float, float]],
-    params: RoverParams,
-    config: IlqrConfig | None = None,
-    *,
-    speed_mps: float | None = None,
-) -> TrajectoryPlan:
-    """Plan a curvature-bounded global trajectory with smooth cusp stops and TVLQR feedback gains."""
-    cfg = config or IlqrConfig()
-    dt = float(cfg.dt)
-    wps = validate_waypoints([w[0] for w in waypoints], [w[1] for w in waypoints])
-    v_cruise = resolve_cruise_speed(speed_mps, params)
+@dataclass(frozen=True)
+class GlobalPlan:
+    """Time-indexed plan: states ``(N+1, 5)``, sticks ``(N, 2)``, gains ``(N, 2, 5)``."""
 
-    route_spans = _solve_primitive_route(
-        x0, wps, params, v_cruise, corridor_m=0.45 * float(cfg.arrival_radius_m)
-    )
-    seg_groups = _group_gear_segments(route_spans)
-    rover = Rover(params)
+    dt: float
+    states: np.ndarray
+    controls: np.ndarray
+    gains: np.ndarray
+    waypoints: tuple[tuple[int, float, float], ...]
+    segments: tuple[tuple[int, int, float], ...]
 
-    all_states: list[np.ndarray] = []
-    all_controls: list[np.ndarray] = []
-    all_gains: list[np.ndarray] = []
-    segments: list[tuple[int, int, float]] = []
-    marks: list[tuple[int, float, float]] = []
+    def sample(self, at: np.ndarray, segment: int) -> tuple[np.ndarray, np.ndarray]:
+        """States at steps ``at`` and sticks between them, holding still at the segment's end."""
+        _, end, _ = self.segments[segment]
+        at = np.minimum(at, end)
+        k = np.minimum(at.astype(int), end - 1)
+        states = self.states[k] + (at - k)[:, None] * (self.states[k + 1] - self.states[k])
+        return states, np.where((at[:-1] < end)[:, None], self.controls[k[:-1]], 0.0)
 
-    q_cur = (float(x0[IX]), float(x0[IY]), float(x0[IYAW]))
-    v0 = float(x0[IV])
-    n_ctrl_total = 0
 
-    for seg_i, (gear, prims, wp_arcs) in enumerate(seg_groups):
-        v_start = max(0.0, gear * v0) if seg_i == 0 else 0.0
-        st_seg, u_seg, q_cur, seg_marks = _sample_gear_segment(
-            q_cur, prims, gear, v_start, v_cruise, dt, params, wp_arcs
+class GlobalPlanner:
+    """Plans through a ``PlanningModel`` and knows nothing else about the vehicle."""
+
+    def __init__(
+        self, model: PlanningModel, config: IlqrConfig, *, allow_reverse: bool = True
+    ) -> None:
+        """Keep the process model and the cost weights."""
+        self.model = model
+        self.cfg = config
+        self.allow_reverse = allow_reverse
+
+    def plan(
+        self,
+        x0: np.ndarray,
+        waypoints: Sequence[tuple[float, float]],
+        speed_mps: float | None = None,
+    ) -> GlobalPlan:
+        """Plan from the COG state ``x0`` through ``waypoints`` in order, stopping at the last one."""
+        wps = validate_waypoints([w[0] for w in waypoints], [w[1] for w in waypoints])
+        v_cruise = resolve_cruise_speed(speed_mps, self.model)
+        yaw, v0 = float(x0[PYAW]), float(x0[PV])
+        d = self.model.cog_offset(v0)
+        q = (float(x0[PX]) - d * math.cos(yaw), float(x0[PY]) - d * math.sin(yaw), yaw)
+
+        states, controls, gains, segments, marks = [], [], [], [], []
+        start = 0
+        for gear, prims, wp_arcs in _group_gear_segments(self._route(q, v0, wps, v_cruise)):
+            v_start = max(0.0, gear * v0) if start == 0 else 0.0
+            xs, us, q, seg_marks = self._segment(q, prims, gear, v_start, v_cruise, wp_arcs)
+            if start == 0:
+                xs[0, PSTEER] = x0[PSTEER]
+            states.append(xs if start == 0 else xs[1:])
+            controls.append(us)
+            gains.append(self._lqr(xs, us))
+            segments.append((start, start + len(us), gear))
+            marks.extend((start + k, wx, wy) for k, wx, wy in seg_marks)
+            start += len(us)
+        return GlobalPlan(
+            self.cfg.dt,
+            np.vstack(states),
+            np.vstack(controls),
+            np.vstack(gains),
+            tuple(marks),
+            tuple(segments),
         )
-        if seg_i == 0:
-            st_seg[0, ISTEER] = float(x0[ISTEER])
 
-        stage_fn, term_fn = _tracking_costs(st_seg, u_seg, cfg)
-        bp = _backward_pass(rover, st_seg, u_seg, dt, 1e-4, stage_fn, term_fn)
-        g_seg = bp[1] if bp is not None else np.zeros((len(u_seg), NU, NX), dtype=float)
+    def _route(
+        self,
+        q0: tuple[float, float, float],
+        v0: float,
+        wps: Sequence[tuple[float, float]],
+        v_cruise: float,
+    ) -> list:
+        """Lowest-cost primitive sequence through every waypoint."""
+        x, y, yaw = q0
+        pts = [(x, y), *wps]
+        radius = self.model.turn_radius(v_cruise)
+        cusp_s = self.model.cusp_time(v_cruise)
+        gear0 = math.copysign(1.0, v0) if abs(v0) > 0.1 else None
+        layers = [[(yaw, gear0, 0.0, -1, -1, [], [])]]
+        chord = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(np.array(pts), axis=0).T))])
 
-        seg_start = n_ctrl_total
-        all_states.append(st_seg if seg_i == 0 else st_seg[1:])
-        all_controls.append(u_seg)
-        all_gains.append(g_seg)
-        n_ctrl_total += len(u_seg)
-        segments.append((seg_start, n_ctrl_total, gear))
-        marks.extend((seg_start + local_step, wx, wy) for local_step, wx, wy in seg_marks)
+        for i in range(1, len(pts)):
+            yaws, n_fwd = _waypoint_heading_candidates(
+                pts, i, yaw, allow_reverse=self.allow_reverse
+            )
+            best: dict = {}
+            for j in range(i - 1, max(0, i - 5) - 1, -1):
+                poly = float(chord[i] - chord[j])
+                direct = math.dist(pts[i], pts[j])
+                if j < i - 1 and (poly > 3.2 * radius or poly > direct + 1.5 * radius):
+                    break
+                _relax_span_transitions(
+                    j=j,
+                    i=i,
+                    pts=pts,
+                    poly_len_m=poly,
+                    prev_layer=layers[j],
+                    cand_yaws=yaws,
+                    n_fwd_yaws=n_fwd,
+                    r_fwd=radius,
+                    r_rev=radius,
+                    v_cruise=v_cruise,
+                    cusp_s=cusp_s,
+                    corridor_m=0.45 * self.cfg.arrival_radius_m,
+                    allow_reverse=self.allow_reverse,
+                    best_at_node=best,
+                )
+            if not best:
+                raise ValueError(f"no path reaches waypoint {i} at {pts[i]}")
+            layers.append(list(best.values()))
 
-    return TrajectoryPlan(
-        dt=dt,
-        states=np.vstack(all_states),
-        controls=np.vstack(all_controls),
-        gains=np.vstack(all_gains),
-        params=params,
-        cost=0.0,
-        iterations=1,
-        waypoints=tuple(marks),
-        segments=tuple(segments),
-    )
+        spans = []
+        layer, idx = len(layers) - 1, int(np.argmin([node[2] for node in layers[-1]]))
+        while layer > 0:
+            *_, parent_layer, parent_idx, prims, wp_arcs = layers[layer][idx]
+            spans.append((prims, wp_arcs))
+            layer, idx = parent_layer, parent_idx
+        return spans[::-1]
+
+    def _speed_profile(
+        self, rho: np.ndarray, ds: float, gear: float, v_start: float, v_cruise: float
+    ) -> np.ndarray:
+        """Fastest speed magnitude along the arc that the model allows, ending at rest."""
+        caps = {r: min(v_cruise, self.model.corner_speed(r)) for r in set(np.abs(rho).tolist())}
+        v = np.array([caps[r] for r in np.abs(rho).tolist()])
+        v[0], v[-1] = min(v[0], v_start), 0.0
+
+        def gain(speed: float, r: float, *, braking: bool) -> float:
+            back, fwd = self.model.accel_limits(gear * speed, r)
+            return abs(back if braking == (gear > 0.0) else fwd)
+
+        for j in range(len(v) - 1):
+            v[j + 1] = min(
+                v[j + 1], math.sqrt(v[j] ** 2 + 2 * ds * gain(v[j], rho[j], braking=False))
+            )
+        for j in range(len(v) - 2, -1, -1):
+            v[j] = min(
+                v[j], math.sqrt(v[j + 1] ** 2 + 2 * ds * gain(v[j + 1], rho[j], braking=True))
+            )
+        return v
+
+    def _segment(
+        self, q0: tuple, prims: list, gear: float, v_start: float, v_cruise: float, wp_arcs: list
+    ) -> tuple:
+        """Sample one direction segment at ``dt``: ``(states, controls, end pose, waypoint marks)``."""
+        dt, length = self.cfg.dt, sum(p.arc_m for p in prims)
+        if length <= 1e-5:
+            d = self.model.cog_offset(0.0)
+            still = np.array(
+                [q0[0] + d * math.cos(q0[2]), q0[1] + d * math.sin(q0[2]), q0[2], 0.0, 0.0]
+            )
+            return (
+                np.vstack([still, still]),
+                np.zeros((1, 2)),
+                q0,
+                [(1, wx, wy) for _, wx, wy in wp_arcs],
+            )
+
+        n_s = max(4, math.ceil(length / 0.02))
+        s_grid = np.linspace(0.0, length, n_s + 1)
+        ds = length / n_s
+        px, py, yaw, rho, q_end = _evaluate_spatial_geometry(q0, prims, gear, s_grid)
+        yaw = np.unwrap(yaw)
+        v_grid = self._speed_profile(rho, ds, gear, v_start, v_cruise)
+        t_grid = np.concatenate([[0.0], np.cumsum(2 * ds / (v_grid[:-1] + v_grid[1:]))])
+
+        # Stretch time to a whole number of steps. Slowing down never breaks a limit.
+        n = max(1, math.ceil(t_grid[-1] / dt - 1e-9))
+        t_grid, v_grid = t_grid * (n * dt / t_grid[-1]), v_grid * (t_grid[-1] / (n * dt))
+
+        def at(t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+            """Arc length and speed at times ``t``, with constant acceleration between grid points."""
+            t = np.clip(t, 0.0, n * dt)
+            j = np.clip(np.searchsorted(t_grid, t, side="right") - 1, 0, n_s - 1)
+            speed = np.interp(t, t_grid, v_grid)
+            return s_grid[j] + 0.5 * (t - t_grid[j]) * (v_grid[j] + speed), speed
+
+        t = np.arange(n + 1) * dt
+        s, speed = at(t)
+        s[-1], speed[-1] = length, 0.0
+        v = gear * speed
+        xs = np.zeros((n + 1, self.model.nx))
+        xs[:, PYAW] = np.interp(s, s_grid, yaw)
+        d = np.array([self.model.cog_offset(vk) for vk in v])
+        xs[:, PX] = np.interp(s, s_grid, px) + d * np.cos(xs[:, PYAW])
+        xs[:, PY] = np.interp(s, s_grid, py) + d * np.sin(xs[:, PYAW])
+        xs[:, PV] = v
+        rho_at = np.interp(s, s_grid, rho)
+        xs[:, PSTEER] = [self.model.steer_for(vk, rk) for vk, rk in zip(v, rho_at, strict=True)]
+
+        # Mean curvature over each step, taken one steering delay ahead.
+        lead = np.array([self.model.steer_delay(vk) for vk in v[:-1]])
+        s0, s1 = at(t[:-1] + lead)[0], at(t[1:] + lead)[0]
+        turned = gear * (np.interp(s1, s_grid, yaw) - np.interp(s0, s_grid, yaw))
+        moved = s1 - s0
+        rho_mean = np.where(moved > 1e-6, turned / np.maximum(moved, 1e-6), rho[-1])
+        us = np.array(
+            [
+                self.model.controls_for(
+                    0.5 * (v[k] + v[k + 1]), (v[k + 1] - v[k]) / dt, float(rho_mean[k])
+                )
+                for k in range(n)
+            ]
+        )
+        marks = [(int(np.argmin(np.abs(s - ws))), wx, wy) for ws, wx, wy in wp_arcs]
+        return xs, us, q_end, marks
+
+    def _lqr(self, xs: np.ndarray, us: np.ndarray) -> np.ndarray:
+        """Time-varying gains for one segment. Apply as ``u = u_plan - K (x - x_plan)``."""
+        c, nx, nu = self.cfg, self.model.nx, self.model.nu
+
+        def weight(q_pos: float, q_yaw: float, q_v: float, v: float) -> np.ndarray:
+            return np.diag([q_pos, q_pos, q_yaw + q_v * v * v, q_v, 0.0])
+
+        Ru = np.diag([c.track_r_steer, c.track_r_throttle])
+        P = weight(c.track_q_term_pos, c.track_q_term_yaw, c.track_q_term_v, xs[-1, PV])
+        K = np.zeros((len(us), nu, nx))
+        block = np.zeros((nx + nu, nx + nu))
+        for k in range(len(us) - 1, -1, -1):
+            block[:nx, :nx], block[:nx, nx:] = self.model.jacobian(xs[k], us[k])
+            FG = expm(block * c.dt)
+            F, G = FG[:nx, :nx], FG[:nx, nx:]
+            K[k] = np.linalg.solve(Ru + G.T @ P @ G, G.T @ P @ F)
+            P = weight(c.track_q_pos, c.track_q_yaw, c.track_q_v, xs[k, PV]) + F.T @ P @ (
+                F - G @ K[k]
+            )
+            P = 0.5 * (P + P.T)
+        return K

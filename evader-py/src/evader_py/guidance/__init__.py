@@ -1,1 +1,1 @@
-"""Guidance laws: viewing follow and open-loop rover playback."""
+"""Guidance laws: viewing follow, rover path planning and tracking."""

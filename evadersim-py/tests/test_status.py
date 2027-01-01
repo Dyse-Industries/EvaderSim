@@ -35,7 +35,7 @@ def test_brief_status_shows_latest_sweep_counts_and_failures(
     _write_sweep(
         tmp_path,
         [
-            "0/4 start rover_models=rover worlds=air_ground",
+            "0/4 start rover_models=rover terrains=flat",
             "1/4 running case_a (3 left)",
             "1/4 ok case_a",
             "2/4 running case_b (2 left)",

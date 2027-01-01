@@ -49,9 +49,10 @@ from evader_py.guidance.goal_core import (
     UgvPhase,
     UgvSnapshot,
 )
-from evader_py.guidance.ilqr import RoverPlanner
+from evader_py.guidance.local_solver import RoverControlModel
 from evader_py.guidance.plan import IlqrConfig
-from evader_py.vehicles.rover import RoverParams
+from evader_py.guidance.planning_model import RoverPlanningModel
+from evader_py.vehicles.terrain_rover import ChassisParams
 from evader_ros.mavros import DelayedDisarm, UgvMavrosClient
 from evader_ros.models import ModelRecord
 from evader_ros.qos import LATCHED
@@ -61,7 +62,7 @@ class UgvGoalServer(_Base):
     """MAVROS server exposing ArduRover mode actions (MANUAL, GUIDED, AUTO)."""
 
     def __init__(self, **node_kwargs: object) -> None:
-        """Create the MAVROS client, shared rover planner, inputs, and mode action servers."""
+        """Create the MAVROS client, rover models, inputs, and mode action servers."""
         super().__init__(
             "ugv_goal_server",
             "/operator/ugv_control_latch",
@@ -79,11 +80,15 @@ class UgvGoalServer(_Base):
         self._ilqr_config = self._build_ilqr_config()
         self.declare_parameter("robot", Parameter.Type.STRING)
         robot = self.get_parameter("robot").value
+        self.declare_parameter("terrain", Parameter.Type.STRING)
+        terrain = self.get_parameter("terrain").value
+        # Share of tire grip that plans may use, in (0, 1].
+        self.declare_parameter("grip_fraction", Parameter.Type.DOUBLE)
+        grip = self.get_parameter("grip_fraction").value
         self._urdf_pub = self.create_publisher(String, "robot_description", LATCHED)
         self._urdf_pub.publish(String(data=model_urdf_text(robot)))
-        rover = RoverParams.from_robot(robot)
         self.record = ModelRecord(self)
-        self.record.record("rover", rover)
+        self.record.record("rover", ChassisParams.from_robot(robot))
         cb = self.callback_group
         self.ugv = UgvMavrosClient(
             self,
@@ -93,7 +98,6 @@ class UgvGoalServer(_Base):
             callback_group=cb,
         )
         self.battery = self.ugv.battery
-        self.planner = RoverPlanner(rover, config=self._ilqr_config)
         self.inputs = RoverInputs(self, cb)
         self.controller = Ros2UgvController(self)
         self.disarm = DelayedDisarm(
@@ -108,7 +112,8 @@ class UgvGoalServer(_Base):
             self.ugv,
             self.inputs,
             self.controller,
-            planner=self.planner,
+            planning_model=RoverPlanningModel.load(robot, terrain, grip),
+            control_model=RoverControlModel.load(robot, terrain, grip),
             get_config=self._get_ilqr_config,
             **common,
         )
@@ -153,7 +158,7 @@ class UgvGoalServer(_Base):
         return IlqrConfig(**kwargs)  # type: ignore[arg-type]
 
     def _on_parameters(self, params: list[Any]) -> SetParametersResult:
-        """Validate and atomically apply ``ilqr.*`` ROS parameter updates."""
+        """Validate ``ilqr.*`` updates. The next ``UgvManual`` goal uses them."""
         overrides: dict[str, object] = {}
         for p in params:
             if p.name.startswith("ilqr."):
@@ -168,8 +173,6 @@ class UgvGoalServer(_Base):
             return SetParametersResult(successful=False, reason=str(exc))
         with self._lock:
             self._ilqr_config = cfg
-            self.planner.update_config(cfg)
-            self.manual.update_config(cfg)
         return SetParametersResult(successful=True)
 
     # Slot, latch, and health. The core owns the state; effects run outside the lock.

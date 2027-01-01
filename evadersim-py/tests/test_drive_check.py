@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import pytest
 
 from evader_py.goals import SWEEP_SIZES, SWEEP_SPEEDS, GoalBuilder
 from evader_py.scenario import Scenario
-from evadersim_py.drive_check import (
-    drive_fault,
-    rover_playback_params,
-    schedule_basis,
-)
+from evadersim_py.drive_check import drive_fault
 from evadersim_py.paths import SimPaths
 from evadersim_py.scenario_orchestrator import run_test
 
@@ -24,7 +21,7 @@ def _fault(shape: str, size: str, speed: str, seed: int, yaw: float) -> str | No
     pose = {"n": 3.0, "e": 0.0, "yaw_deg": yaw}
     goals = GoalBuilder.guidance(shape, size, speed, pose=pose, seed=seed)
     content = next(goal["content"] for goal in goals if goal["name"] == "drive_path")
-    return drive_fault(pose, content, rover_playback_params("rover"))
+    return drive_fault(pose, content)
 
 
 def test_track_and_default_sweep_drives_are_admissible() -> None:
@@ -39,17 +36,19 @@ def test_track_and_default_sweep_drives_are_admissible() -> None:
     assert faults == []
 
 
-def test_schedule_limits_follow_the_rover_urdf() -> None:
-    """Each rover schedules with the speed and steer its URDF actuator mapping gives."""
-    nominal = schedule_basis("rover")
-    heavy = schedule_basis("rover_heavy")
-    # 0.5 * 148 rad/s * 0.0575 m and 0.5 * 1.04 rad (under the 0.6 rad joint limit).
-    assert nominal == pytest.approx(
-        {"schedule_top_speed_mps": 4.255, "schedule_max_steer_rad": 0.52}
-    )
-    # 0.5 * 50 rad/s * 0.09 m and 0.5 * 0.7 rad.
-    assert heavy == pytest.approx({"schedule_top_speed_mps": 2.25, "schedule_max_steer_rad": 0.35})
-    assert schedule_basis("") == nominal
+@pytest.mark.parametrize(
+    ("trajectory", "reason"),
+    [
+        ([[7.0, 0.0, -1.0]], "positive"),
+        ([[7.0, 0.0, math.nan]], "finite"),
+        ([[math.inf, 0.0, 1.0]], "finite"),
+        ([[3.0, 0.0, 1.0]], "away from the spawn"),
+    ],
+)
+def test_bad_samples_are_refused(trajectory: list[list[float]], reason: str) -> None:
+    """A bad speed, a bad position, or a path that stays at the spawn is refused."""
+    fault = drive_fault(POSE, {"trajectory": trajectory})
+    assert fault is not None and reason in fault
 
 
 def test_bad_speed_skips_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -65,7 +64,7 @@ def test_bad_speed_skips_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         monkeypatch.delenv(key, raising=False)
     scenario = Scenario(
         name="track",
-        world="air_ground",
+        terrain="flat",
         pose=POSE,
         rover="rover",
         goals=(
@@ -81,4 +80,3 @@ def test_bad_speed_skips_compose(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert "positive" in run["error"]
     check = json.loads(runs[0].with_name("drive_check.json").read_text(encoding="utf-8"))
     assert check["faults"]
-    assert check["schedule_top_speed_mps"] == pytest.approx(4.255)

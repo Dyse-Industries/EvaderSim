@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import datetime
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -18,12 +17,12 @@ from evader_py.goals import SWEEP_SHAPES, SWEEP_SIZES, SWEEP_SPEEDS, GoalBuilder
 from evader_py.scenario import (
     LIGHTING_PRESETS,
     SWEEP_ROVER_MODELS,
-    SWEEP_WORLDS,
+    SWEEP_TERRAINS,
     Scenario,
 )
+from evader_py.terrain import terrain_param_path
 from evadersim_py.gz.adversaries import default_adversaries
 from evadersim_py.paths import (
-    CONTAINER_ASSETS,
     DEBUG,
     RESULTS_DIR_ENV,
     RUN_ID,
@@ -41,7 +40,6 @@ from evadersim_py.scenario_orchestrator import (
     run_test,
 )
 
-_WORLD_NAME_RE = re.compile(r'<world name="([^"]*)"')
 _VALIDATE_PROCEDURES = ("smoke", "launch", "latch", "track", "evade")
 _VALIDATE_CHOICES = (*_VALIDATE_PROCEDURES, "all")
 _FOXGLOVE = Path("/Applications/Foxglove.app/Contents/MacOS/Foxglove")
@@ -82,23 +80,13 @@ def _exec(argv: Sequence[str]) -> None:
     os.execvp(argv[0], list(argv))
 
 
-def _resolve_world(raw: str) -> tuple[str, str]:
-    host_path = assets_dir() / raw.removeprefix("assets/")
-
-    if not host_path.is_file():
-        _err(f"world file not found: {host_path}")
-        raise SystemExit(2)
-    match = _WORLD_NAME_RE.search(host_path.read_text(encoding="utf-8", errors="replace"))
-    name = match.group(1) if match else ""
-    if name != host_path.stem:
-        _err(f'world name "{name}" does not match the file stem "{host_path.stem}"')
-        raise SystemExit(2)
-    return f"{CONTAINER_ASSETS}/worlds/{host_path.stem}.sdf", host_path.stem
+def terrain_names() -> list[str]:
+    """Terrains that have both a Gazebo world and a parameter file in ``evader_py``."""
+    worlds = (assets_dir() / "worlds").glob("*.sdf")
+    return sorted(w.stem for w in worlds if terrain_param_path(w.stem).is_file())
 
 
 def _scenario_from_args(ns: argparse.Namespace, name: str) -> Scenario:
-    world_arg = "assets/worlds/offroad_drive.sdf" if ns.off_road and ns.world is None else ns.world
-    _world_file, world_name = _resolve_world(world_arg or "assets/worlds/air_ground.sdf")
     pose = {
         "n": float(ns.rover_north),
         "e": float(ns.rover_east),
@@ -110,7 +98,7 @@ def _scenario_from_args(ns: argparse.Namespace, name: str) -> Scenario:
 
     return Scenario(
         name=name,
-        world=world_name,
+        terrain=ns.terrain or SWEEP_TERRAINS[0],
         pose=pose,
         rover="rover_heavy" if ns.heavy else (ns.rover_model or "rover"),
         lighting=ns.lighting or "",
@@ -334,6 +322,7 @@ def _cmd_play(paths: SimPaths, ns: argparse.Namespace) -> None:
     for arg in ("nodes", "rover_model"):
         if getattr(ns, arg):
             launch.append(f"{arg}:={getattr(ns, arg)}")
+    launch.append(f"terrain:={ns.terrain or SWEEP_TERRAINS[0]}")
     # rosbag2 unzips a .mcap.zstd beside itself, so play a copy and never write the source run.
     # The copy sits under results_dir because Docker Desktop shares it (not the macOS temp folder).
     out_dir = paths.results_dir / "play" / datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
@@ -461,12 +450,11 @@ def _add_pin_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--rover-model", default=None, metavar="NAME", help="Rover URDF/model name.")
     p.add_argument("--heavy", action="store_true", help="Use rover_heavy.")
     p.add_argument(
-        "--world",
+        "--terrain",
+        choices=terrain_names(),
         default=None,
-        metavar="FILE",
-        help="Installed world SDF, e.g. assets/worlds/air_ground.sdf (or name in sweep).",
+        help="Ground for both sides: the Gazebo world and the companion's terrain file.",
     )
-    p.add_argument("--off-road", action="store_true", help="Use offroad_drive world.")
     p.add_argument(
         "--lighting", choices=LIGHTING_PRESETS, default=None, help="World lighting preset."
     )
@@ -495,7 +483,7 @@ def _add_sweep_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--rover-models", nargs="+", default=[SWEEP_ROVER_MODELS[0]], choices=SWEEP_ROVER_MODELS
     )
-    p.add_argument("--worlds", nargs="+", default=[SWEEP_WORLDS[0]], choices=SWEEP_WORLDS)
+    p.add_argument("--terrains", nargs="+", default=[SWEEP_TERRAINS[0]], choices=terrain_names())
     p.add_argument("--lightings", nargs="+", choices=LIGHTING_PRESETS, default=None)
     p.add_argument("--overnight", action="store_true")
     p.add_argument("--shuffle", action="store_true")
@@ -523,6 +511,7 @@ def _add_play_flags(p: argparse.ArgumentParser) -> None:
         help="YAML overlay under the repository, appended to each live node.",
     )
     p.add_argument("--rover-model", default=None)
+    p.add_argument("--terrain", choices=terrain_names(), default=None)
 
 
 def _add_analysis_subcommands(nb: argparse.ArgumentParser) -> None:

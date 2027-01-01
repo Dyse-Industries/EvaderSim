@@ -8,9 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from evader_py.scenario import Scenario
+from evader_py.scenario import SWEEP_TERRAINS, Scenario
+from evader_py.terrain import load_terrain_params
 from evadersim_py import cli
-from evadersim_py.paths import SimPaths
+from evadersim_py.paths import SimPaths, assets_dir
 from evadersim_py.scenario_orchestrator import (
     build_sweep_scenarios,
     format_verdict,
@@ -26,17 +27,19 @@ def _drive_points(scenario: Scenario) -> int:
     return len(drive["content"]["trajectory"])
 
 
-def test_resolve_world_rejects_mismatched_stem(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """World SDF name must match its file stem."""
-    worlds = tmp_path / "worlds"
-    worlds.mkdir(parents=True)
-    (worlds / "bad_name.sdf").write_text('<sdf><world name="other"/></sdf>', encoding="utf-8")
-    monkeypatch.setattr(cli, "assets_dir", lambda: tmp_path)
-    with pytest.raises(SystemExit) as exc:
-        cli._resolve_world("assets/worlds/bad_name.sdf")
-    assert exc.value.code == 2
+def test_terrain_names_select_a_world_and_a_parameter_file() -> None:
+    """Every sweep terrain is offered, its world is named after it, and its file loads."""
+    assert set(SWEEP_TERRAINS) <= set(cli.terrain_names())
+    for name in cli.terrain_names():
+        sdf = (assets_dir() / "worlds" / f"{name}.sdf").read_text(encoding="utf-8")
+        assert f'<world name="{name}">' in sdf
+        assert load_terrain_params(name).name == name
+
+
+def test_terrain_without_a_world_is_refused() -> None:
+    """``slope`` has a parameter file and no world, so the CLI does not accept it."""
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["sim", "--terrain", "slope"])
 
 
 def test_prepare_scenario_takes_any_named_scenario(
@@ -44,40 +47,40 @@ def test_prepare_scenario_takes_any_named_scenario(
 ) -> None:
     """A scenario name outside the built-in procedures runs. An empty name is refused."""
     monkeypatch.setattr(os, "environ", os.environ.copy())
-    env = prepare_scenario(tmp_path, Scenario(name="custom_bt", world="air_ground"))
+    env = prepare_scenario(tmp_path, Scenario(name="custom_bt", terrain="flat"))
     assert env["EVADER_PROC_ID"] == "custom_bt"
     with pytest.raises(ValueError):
-        prepare_scenario(tmp_path, Scenario(name=" ", world="air_ground"))
+        prepare_scenario(tmp_path, Scenario(name=" ", terrain="flat"))
 
 
 def test_sim_presets_export_env_and_default_clears_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Heavy, off-road, and lighting land in the scenario. Altitude is not an input."""
+    """Heavy, terrain, and lighting land in the scenario. Altitude is not an input."""
     for key in (
         "EVADER_RUN_ID",
         "EVADER_QUAD_MODEL",
         "EVADER_WORLD_LIGHTING",
         "EVADER_ROVER_MODEL",
-        "EVADER_WORLD_NAME",
+        "EVADER_TERRAIN",
     ):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("EVADER_QUAD_MODEL", "other_quad")
     parser = cli.build_parser()
     preset = cli._scenario_from_args(
-        parser.parse_args(["sim", "--heavy", "--off-road", "--lighting", "cave"]),
+        parser.parse_args(["sim", "--heavy", "--terrain", "offroad", "--lighting", "cave"]),
         "sim",
     )
     env = prepare_scenario(tmp_path, preset)
     assert env["EVADER_ROVER_MODEL"] == "rover_heavy"
-    assert env["EVADER_WORLD_NAME"] == "offroad_drive"
+    assert env["EVADER_TERRAIN"] == "offroad"
     assert env["EVADER_QUAD_MODEL"] == "quad"
     assert env["EVADER_WORLD_LIGHTING"] == "cave"
     saved = json.loads(
         (tmp_path / "runs" / env["EVADER_RUN_ID"] / "scenario.json").read_text(encoding="utf-8")
     )
     assert saved["rover"] == "rover_heavy"
-    assert saved["world"] == "offroad_drive"
+    assert saved["terrain"] == "offroad"
     assert saved["lighting"] == "cave"
     assert "quad_alt_setpoint_track" not in saved
     assert "quad_alt_setpoint_coast" not in saved
@@ -154,7 +157,7 @@ _NARROWED_OVERNIGHT = [
 
 
 def test_sweep_builder_counts() -> None:
-    """The builder returns one scenario per rover, world, shape, size, speed, and seed."""
+    """The builder returns one scenario per rover, terrain, shape, size, speed, and seed."""
     parser = cli.build_parser()
     default = build_sweep_scenarios(parser.parse_args(["sweep"]))
     assert len(default) == 1 * 1 * 4 * 3 * 3 * 1
@@ -165,10 +168,10 @@ def test_sweep_builder_counts() -> None:
     narrowed = build_sweep_scenarios(parser.parse_args(_NARROWED_OVERNIGHT))
     assert len(narrowed) == 2 * 2 * 2 * 1 * 1
     assert {case.name for case in narrowed} == {"track"}
-    # Worlds, then rovers, then paths. Rectangle has 4 points; asterisk has 12.
-    assert [(case.rover, case.world, _drive_points(case)) for case in narrowed] == [
-        (rover, world, points)
-        for world in ("air_ground", "offroad_drive")
+    # Terrains, then rovers, then paths. Rectangle has 4 points; asterisk has 12.
+    assert [(case.rover, case.terrain, _drive_points(case)) for case in narrowed] == [
+        (rover, terrain, points)
+        for terrain in ("flat", "offroad")
         for rover in ("rover", "rover_heavy")
         for points in (4, 12)
     ]
@@ -202,7 +205,7 @@ def test_prepare_scenario_writes_a_run_directory(
 
     base = Scenario(
         name="track",
-        world="air_ground",
+        terrain="flat",
         pose={"n": 5.0, "e": 2.0, "yaw_deg": 90.0},
         rover="rover",
         goals=(
@@ -224,7 +227,7 @@ def test_prepare_scenario_writes_a_run_directory(
 
     heavy = Scenario(
         name="track",
-        world="offroad_drive",
+        terrain="offroad",
         pose={"n": 4.0, "e": -1.5, "yaw_deg": 45.0},
         rover="rover_heavy",
         goals=(
