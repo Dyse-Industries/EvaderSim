@@ -5,8 +5,25 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# MuJoCo: pass -DMUJOCO_DIR=/path/to/mujoco if not on default prefix path
-find_package(mujoco REQUIRED)
+# MuJoCo: use CMake config if installed, otherwise locate headers/lib from release tarball
+find_package(mujoco QUIET)
+if(NOT TARGET mujoco::mujoco)
+    find_path(MUJOCO_INCLUDE_DIR NAMES mujoco/mujoco.h
+        HINTS "${MUJOCO_DIR}" ENV MUJOCO_DIR
+        PATH_SUFFIXES include
+        REQUIRED
+    )
+    find_library(MUJOCO_LIBRARY NAMES mujoco
+        HINTS "${MUJOCO_DIR}" ENV MUJOCO_DIR
+        PATH_SUFFIXES lib lib64
+        REQUIRED
+    )
+    add_library(mujoco::mujoco UNKNOWN IMPORTED)
+    set_target_properties(mujoco::mujoco PROPERTIES
+        IMPORTED_LOCATION "${MUJOCO_LIBRARY}"
+        INTERFACE_INCLUDE_DIRECTORIES "${MUJOCO_INCLUDE_DIR}"
+    )
+endif()
 
 add_library(ap_json_bridge STATIC
     src/ap_json_bridge.cpp
