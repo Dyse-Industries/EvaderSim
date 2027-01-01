@@ -10,6 +10,7 @@ from pydantic import Field, NonNegativeFloat, PositiveFloat, model_validator
 from scipy.spatial.transform import Rotation
 from scipy.special import expit
 
+from evader_py.estimation.description import DEFAULT_ROVER_MODEL, PARAMS_DIR
 from evader_py.evader_model import EvaderModel
 from evader_py.terrain import FLAT_SURFACE, TerramechanicSurface
 
@@ -109,7 +110,7 @@ class DrivetrainParams(EvaderModel):
 class ChassisParams(EvaderModel):
     """6-DOF rigid-body chassis with per-corner suspension/tire configs [fl, fr, rr, rl]."""
 
-    mass_kg: PositiveFloat = 4.5
+    mass_kg: PositiveFloat = 4.5  # whole vehicle, hubs included (kg)
     inertia_diag: tuple[PositiveFloat, PositiveFloat, PositiveFloat] = (
         0.045,
         0.085,
@@ -134,6 +135,11 @@ class ChassisParams(EvaderModel):
     steering: SteeringParams = Field(default_factory=SteeringParams)
     drivetrain: DrivetrainParams = Field(default_factory=DrivetrainParams)
 
+    @classmethod
+    def from_robot(cls, robot: str) -> Self:
+        """The 35-state parameters in ``assets/params/<robot>.json``."""
+        return cls.load(PARAMS_DIR / f"{robot}.json")
+
     @model_validator(mode="after")
     def _is_physical(self) -> Self:
         if 2.0 * max(self.inertia_diag) > sum(self.inertia_diag):
@@ -146,7 +152,9 @@ class ChassisParams(EvaderModel):
                 f"steering reaches {steer:.3f} rad; the inner wheel passes 90 deg at {limit:.3f}"
             )
 
-        axle_n = 0.5 * self.mass_kg * self.gravity / self.wheelbase
+        if self.sprung_mass_kg <= 0.0:
+            raise ValueError(f"the hubs outweigh the vehicle: mass_kg {self.mass_kg}")
+        axle_n = 0.5 * self.sprung_mass_kg * self.gravity / self.wheelbase
         loads = axle_n * np.array([self.l_r, self.l_r, self.l_f, self.l_f])
         if np.any(loads / self.k_s >= self.delta_0):
             raise ValueError("a strut is fully compressed by the static load")
@@ -156,6 +164,11 @@ class ChassisParams(EvaderModel):
     def wheelbase(self) -> float:
         """Total wheelbase ``l_f + l_r`` (m)."""
         return self.l_f + self.l_r
+
+    @property
+    def sprung_mass_kg(self) -> float:
+        """Mass the struts carry: the vehicle less its four hubs (kg)."""
+        return self.mass_kg - sum(s.m_u for s in self.suspensions)
 
     @functools.cached_property
     def inertia_matrix(self) -> np.ndarray:
@@ -502,7 +515,9 @@ def rover_dynamics(  # noqa: PLR0915
     F_veh_b = np.sum(f_w_b, axis=0) + F_ext_b
     M_veh_b = np.sum(np.cross(slips["c_bar_b"], f_w_b), axis=0)
 
-    v_dot = (F_veh_b / chassis.mass_kg) + g_b - np.cross(omega, v)
+    # The hubs move with the chassis in x and y, but ride on their own strut state in z.
+    mass_b = np.array([chassis.mass_kg, chassis.mass_kg, chassis.sprung_mass_kg], dtype=float)
+    v_dot = (F_veh_b / mass_b) + g_b - np.cross(omega, v)
     J = chassis.inertia_matrix
     omega_dot = chassis.inertia_inv @ (M_veh_b - np.cross(omega, J @ omega))
     p_dot = R_wb @ v
@@ -574,7 +589,7 @@ class TerrainRover:
         kturn_params: object = None,
     ) -> None:
         """Initialize the rover simulator state and integration settings."""
-        self.chassis = chassis or ChassisParams()
+        self.chassis = chassis or ChassisParams.from_robot(DEFAULT_ROVER_MODEL)
         self.surface = surface
         self.dt = dt
         self.n_sub = n_sub
@@ -593,8 +608,8 @@ class TerrainRover:
         z_g, _ = self.surface.height_and_normal(np.array([x, y], dtype=float))
 
         c = self.chassis
-        fz_f = 0.5 * c.mass_kg * c.gravity * (c.l_r / c.wheelbase)
-        fz_r = 0.5 * c.mass_kg * c.gravity * (c.l_f / c.wheelbase)
+        fz_f = 0.5 * c.sprung_mass_kg * c.gravity * (c.l_r / c.wheelbase)
+        fz_r = 0.5 * c.sprung_mass_kg * c.gravity * (c.l_f / c.wheelbase)
         fz_static = np.array([fz_f, fz_f, fz_r, fz_r], dtype=float)
         delta_s0 = fz_static / c.k_s
 

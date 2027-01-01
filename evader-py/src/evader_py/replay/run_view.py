@@ -9,12 +9,17 @@ from typing import Any
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from evader_py.estimation.description import DEFAULT_ROVER_MODEL, bore_camera
+from evader_py.estimation.description import (
+    DEFAULT_ROVER_MODEL,
+    bore_camera,
+    model_urdf_text,
+    rover_geometry_from_urdf,
+)
 from evader_py.goals import enu_drive
 from evader_py.perception import BeaconParams, CameraParams
 from evader_py.replay.store import FLIGHT_PHASES, ReplayStore, RunMeta
 from evader_py.replay.truth import load_truth
-from evader_py.vehicles.rover import RoverParams
+from evader_py.vehicles.terrain_rover import ChassisParams
 
 _BORE = bore_camera()
 
@@ -47,8 +52,9 @@ class RunView:
     meta: RunMeta
     signals: dict[str, np.ndarray]
     truth: dict[str, np.ndarray]
-    rover_params: RoverParams
+    chassis: ChassisParams
     beacon: BeaconParams
+    beacon_height_m: float
 
     @property
     def title(self) -> str:
@@ -179,9 +185,9 @@ def load_run(
     signals, meta = ReplayStore.load(resolved)
     tp = Path(runs_root) / run_id / "truth.jsonl"
     truth = load_truth(tp) if tp.is_file() else {"t": np.empty(0, dtype=float)}
-    rover = _recorded_model(meta, "/ugv/goal_server", "rover")
     beacon = _recorded_model(meta, "/uav/beacon_detector", "beacon")
     robot = meta.tags.rover or DEFAULT_ROVER_MODEL
-    rp = RoverParams.model_validate(rover) if rover else RoverParams.from_robot(robot)
+    chassis = ChassisParams.from_robot(robot)
+    _, beacon_height = rover_geometry_from_urdf(model_urdf_text(robot))
     bp = BeaconParams.model_validate(beacon) if beacon else BeaconParams.from_robot(robot)
-    return RunView(run_id, resolved, meta, signals, truth, rp, bp)
+    return RunView(run_id, resolved, meta, signals, truth, chassis, bp, beacon_height)

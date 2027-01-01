@@ -2,15 +2,10 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-from typing import Any
-
 import numpy as np
 from scipy.integrate import solve_ivp
 from scipy.linalg import expm
 
-from evader_py.estimation.description import DEFAULT_ROVER_MODEL, PARAMS_DIR
 from evader_py.evader_model import EvaderModel
 
 G = 9.80665
@@ -21,8 +16,6 @@ STEER_BLEND_SPEED_MPS = 0.1  # smooth transition width around v = 0 for forward/
 IX, IY, IZ, IROLL, IPITCH, IYAW, IV, ISTEER, IV_LAG = range(9)
 NX = 9
 NU = 2  # [steer_stick, throttle_stick] in [-1, 1]
-
-_DEFAULTS = json.loads((PARAMS_DIR / f"{DEFAULT_ROVER_MODEL}.json").read_text(encoding="utf-8"))
 
 
 def wrap_pi(angle: float | np.ndarray) -> float | np.ndarray:
@@ -72,51 +65,22 @@ class RoverParams(EvaderModel):
     .. deprecated::
         Retained for existing guidance, replay, and ROS callers. New 35-state
         rover parameters live in ``evader_py.vehicles.terrain_rover.ChassisParams``.
-
-    The defaults are the values in ``assets/params/rover.json``.
     """
 
-    wheelbase_m: float = _DEFAULTS["wheelbase_m"]
-    track_m: float = _DEFAULTS["track_m"]
-    beacon_height_m: float = _DEFAULTS["beacon_height_m"]
-    max_steer_rad: float = _DEFAULTS["max_steer_rad"]
-    steer_gain_fwd: float = _DEFAULTS["steer_gain_fwd"]
-    steer_gain_rev: float = _DEFAULTS["steer_gain_rev"]
-    steer_time_constant_s: float = _DEFAULTS["steer_time_constant_s"]
-    top_speed_mps: float = _DEFAULTS["top_speed_mps"]
-    speed_time_constant_s: float = _DEFAULTS["speed_time_constant_s"]
-    reverse: bool = _DEFAULTS["reverse"]
-    speed_delay_s: float = _DEFAULTS["speed_delay_s"]
-    max_accel_mps2: float = _DEFAULTS["max_accel_mps2"]
-    steer_rate_max_rad_s: float = _DEFAULTS["steer_rate_max_rad_s"]
-    steer_deadzone: float = _DEFAULTS["steer_deadzone"]
-
-    @classmethod
-    def from_robot(cls, robot: str) -> RoverParams:
-        """The fit in ``assets/params/<robot>.json``."""
-        return cls.load(PARAMS_DIR / f"{robot}.json")
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> RoverParams:
-        """Load known fields from a dict, ignoring extra keys (e.g. from a shared vehicle YAML)."""
-        valid = set(cls.model_fields)
-        kw = {k: v for k, v in data.items() if k in valid}
-        if "steer_gain" in data:
-            kw.setdefault("steer_gain_fwd", data["steer_gain"])
-        if "reverse_steer_gain" in data:
-            kw.setdefault("steer_gain_rev", data["reverse_steer_gain"])
-        return cls(**kw)
-
-    @classmethod
-    def from_yaml(cls, path: str | Path, section: str | None = None) -> RoverParams:
-        """Load params from a YAML file, optionally under a nested top-level key."""
-        import yaml
-
-        with Path.open(path, encoding="utf-8") as f:
-            raw = yaml.safe_load(f) or {}
-        if section is not None:
-            raw = raw[section]
-        return cls.from_dict(raw)
+    wheelbase_m: float
+    track_m: float
+    beacon_height_m: float
+    max_steer_rad: float
+    steer_gain_fwd: float
+    steer_gain_rev: float
+    steer_time_constant_s: float
+    top_speed_mps: float
+    speed_time_constant_s: float
+    reverse: bool
+    speed_delay_s: float
+    max_accel_mps2: float
+    steer_rate_max_rad_s: float
+    steer_deadzone: float
 
 
 class Rover:

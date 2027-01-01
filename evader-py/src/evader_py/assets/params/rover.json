@@ -1,16 +1,99 @@
 {
-  "wheelbase_m": 0.328,
-  "track_m": 0.26,
-  "beacon_height_m": 0.13,
-  "max_steer_rad": 0.1801,
-  "steer_gain_fwd": 1.9875,
-  "steer_gain_rev": 0.6167,
-  "top_speed_mps": 4.1732,
-  "speed_time_constant_s": 0.2307,
-  "steer_time_constant_s": 0.0506,
-  "reverse": true,
-  "speed_delay_s": 0.0,
-  "max_accel_mps2": 0.0,
-  "steer_rate_max_rad_s": 0.0,
-  "steer_deadzone": 0.0
+  "mass_kg": 4.2,
+  "inertia_diag": [
+    0.045,
+    0.085,
+    0.11
+  ],
+  "l_f": 0.164,
+  "l_r": 0.164,
+  "t_f": 0.26,
+  "t_r": 0.26,
+  "h_f": -0.015,
+  "h_r": -0.015,
+  "drag_coeff": 0.15,
+  "gravity": 9.80665,
+  "suspensions": [
+    {
+      "k_s": 800.0,
+      "c_s": 45.0,
+      "delta_0": 0.03,
+      "m_u": 0.2
+    },
+    {
+      "k_s": 800.0,
+      "c_s": 45.0,
+      "delta_0": 0.03,
+      "m_u": 0.2
+    },
+    {
+      "k_s": 800.0,
+      "c_s": 45.0,
+      "delta_0": 0.03,
+      "m_u": 0.2
+    },
+    {
+      "k_s": 800.0,
+      "c_s": 45.0,
+      "delta_0": 0.03,
+      "m_u": 0.2
+    }
+  ],
+  "tires": [
+    {
+      "radius_m": 0.0575,
+      "width_m": 0.045,
+      "wheel_inertia": 0.0008,
+      "sigma_l": 0.08,
+      "v_eps": 0.1
+    },
+    {
+      "radius_m": 0.0575,
+      "width_m": 0.045,
+      "wheel_inertia": 0.0008,
+      "sigma_l": 0.08,
+      "v_eps": 0.1
+    },
+    {
+      "radius_m": 0.0575,
+      "width_m": 0.045,
+      "wheel_inertia": 0.0008,
+      "sigma_l": 0.08,
+      "v_eps": 0.1
+    },
+    {
+      "radius_m": 0.0575,
+      "width_m": 0.045,
+      "wheel_inertia": 0.0008,
+      "sigma_l": 0.08,
+      "v_eps": 0.1
+    }
+  ],
+  "tire_sampler": {
+    "n_theta": 5,
+    "n_y": 3,
+    "theta_max_rad": 0.45,
+    "eps_r": 0.02,
+    "eps_c": 0.001
+  },
+  "steering": {
+    "gain": 0.66235,
+    "tau_s": 0.028192,
+    "delta_min_rad": -0.6,
+    "delta_max_rad": 0.6
+  },
+  "drivetrain": {
+    "gain": 1.0,
+    "tau_s": 0.01,
+    "u_max": 1.0,
+    "k_torque": 6.4204,
+    "b_emf": 0.085565,
+    "t_max": 6.4204,
+    "torque_split": [
+      0.0,
+      0.0,
+      0.5,
+      0.5
+    ]
+  }
 }

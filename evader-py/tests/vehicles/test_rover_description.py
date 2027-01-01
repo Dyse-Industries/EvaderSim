@@ -17,7 +17,6 @@ from evader_py.estimation.description import (
     rover_geometry_from_urdf,
 )
 from evader_py.perception import BeaconParams
-from evader_py.vehicles.rover import RoverParams
 
 
 @pytest.mark.parametrize("model", (DEFAULT_ROVER_MODEL, HEAVY_ROVER_MODEL, DEFAULT_QUAD_MODEL))
@@ -39,9 +38,8 @@ def test_model_urdf_is_the_xacro_output(model: str) -> None:
 
 @pytest.mark.parametrize("robot", [DEFAULT_ROVER_MODEL, HEAVY_ROVER_MODEL])
 def test_params_match_the_robots_urdf(robot: str) -> None:
-    """Each robot's rover file and beacon agree with its own URDF."""
-    layout, height = rover_geometry_from_urdf(model_urdf_text(robot))
-    assert RoverParams.from_robot(robot).beacon_height_m == pytest.approx(height, abs=1e-12)
+    """Each robot's beacon agrees with its own URDF."""
+    layout, _ = rover_geometry_from_urdf(model_urdf_text(robot))
     np.testing.assert_allclose(BeaconParams.from_robot(robot).points, layout, atol=1e-9)
 
 

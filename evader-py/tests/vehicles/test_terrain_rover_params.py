@@ -2,20 +2,28 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 
 import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from evader_py.terrain import TerramechanicParams
+from evader_py.estimation.description import (
+    DEFAULT_ROVER_MODEL,
+    HEAVY_ROVER_MODEL,
+    PARAMS_DIR,
+)
+from evader_py.terrain import FLAT_SURFACE, TerramechanicParams
 from evader_py.vehicles.terrain_rover import (
     ChassisParams,
     DrivetrainParams,
     SamplerParams,
     SteeringParams,
     SuspensionParams,
+    TerrainRover,
     TireParams,
+    rover_dynamics,
 )
 
 
@@ -29,6 +37,7 @@ from evader_py.vehicles.terrain_rover import (
         (lambda: ChassisParams(inertia_diag=(0.01, 0.01, 0.11)), "no rigid body"),
         (lambda: ChassisParams(steering=SteeringParams(gain=4.0)), "inner wheel"),
         (lambda: ChassisParams(mass_kg=40.0), "fully compressed"),
+        (lambda: ChassisParams(mass_kg=0.5), "hubs outweigh"),
         (lambda: ChassisParams(tires=(TireParams(),) * 3), "Field required"),
         (lambda: DrivetrainParams(torque_split=(0.5, 0.5, 0.5, 0.5)), "sum to 1"),
         (lambda: SteeringParams(delta_min_rad=-0.3), "must equal -delta_max_rad"),
@@ -49,3 +58,21 @@ def test_model_copy_rebuilds_cached_arrays() -> None:
     np.testing.assert_allclose(chassis.k_s, 800.0)
     stiff = chassis.model_copy(update={"suspensions": (SuspensionParams(k_s=1600.0),) * 4})
     np.testing.assert_allclose(stiff.k_s, 1600.0)
+
+
+@pytest.mark.parametrize("robot", [DEFAULT_ROVER_MODEL, HEAVY_ROVER_MODEL])
+def test_robot_file_states_every_parameter(robot: str) -> None:
+    """A field missing from a robot's file would silently take the Python default."""
+    chassis = ChassisParams.from_robot(robot)
+    text = (PARAMS_DIR / f"{robot}.json").read_text(encoding="utf-8")
+    assert json.loads(text) == chassis.model_dump(mode="json")
+
+
+@pytest.mark.parametrize("robot", [DEFAULT_ROVER_MODEL, HEAVY_ROVER_MODEL])
+def test_resting_tires_carry_the_vehicle_weight_once(robot: str) -> None:
+    """``mass_kg`` already includes the hubs, so they must not load the tires a second time."""
+    chassis = ChassisParams.from_robot(robot)
+    rest = TerrainRover(chassis).at_rest(settle_s=1.0)
+    _, aux = rover_dynamics(rest, np.zeros(2), FLAT_SURFACE, chassis, return_aux=True)
+    weight = chassis.mass_kg * chassis.gravity
+    assert aux["fz_contact"].sum() == pytest.approx(weight, rel=0.02)

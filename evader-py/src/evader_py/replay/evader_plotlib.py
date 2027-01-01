@@ -18,9 +18,10 @@ from PIL import Image
 from scipy.spatial.transform import Rotation
 
 from evader_py.estimation.debug_views import Sample, Trail
+from evader_py.estimation.description import DEFAULT_ROVER_MODEL
 from evader_py.estimation.reprojection import led_color
 from evader_py.perception.beacon_detector import body_in_map, quat_to_matrix
-from evader_py.vehicles.rover import RoverParams
+from evader_py.vehicles.terrain_rover import ChassisParams
 
 if TYPE_CHECKING:
     from evader_py.replay.run_view import RunView
@@ -78,7 +79,7 @@ class RoverTrace:
     fz: np.ndarray | None = None
     alpha_deg: np.ndarray | None = None
     kappa_hat: np.ndarray | None = None
-    params: RoverParams | None = None
+    params: ChassisParams | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """Convert populated fields into a plain dict matching dashboard keys."""
@@ -214,11 +215,11 @@ def _keyframes(x: np.ndarray, y: np.ndarray, t: np.ndarray | None, every_s: floa
 
 
 def rover_footprint(
-    x: float, y: float, yaw: float, *, steer: float = 0.0, params: RoverParams | None = None
+    x: float, y: float, yaw: float, *, steer: float = 0.0, params: ChassisParams | None = None
 ) -> tuple[np.ndarray, list[np.ndarray]]:
     """Return top-down chassis polygon ``(5, 2)`` and four wheel segments (front steered)."""
-    p = params or RoverParams()
-    sc, c, s = p.wheelbase_m / 0.32, float(np.cos(yaw)), float(np.sin(yaw))
+    p = params or ChassisParams.from_robot(DEFAULT_ROVER_MODEL)
+    sc, c, s = p.wheelbase / 0.32, float(np.cos(yaw)), float(np.sin(yaw))
     hl, hw, wh = 0.25 * sc, 0.11 * sc, 0.05 * sc
 
     def _tf(pts: Sequence[tuple[float, float]]) -> np.ndarray:
@@ -229,8 +230,8 @@ def rover_footprint(
         _tf(
             [(fx - wh * np.cos(a), fy - wh * np.sin(a)), (fx + wh * np.cos(a), fy + wh * np.sin(a))]
         )
-        for fx, a in ((p.wheelbase_m / 2, steer), (-p.wheelbase_m / 2, 0.0))
-        for fy in (p.track_m / 2, -p.track_m / 2)
+        for fx, a in ((p.wheelbase / 2, steer), (-p.wheelbase / 2, 0.0))
+        for fy in (p.t_f / 2, -p.t_f / 2)
     ]
     return body, wheels
 
@@ -241,7 +242,7 @@ def paint_rovers(
     *,
     t: np.ndarray | None = None,
     steer: np.ndarray | None = None,
-    params: RoverParams | None = None,
+    params: ChassisParams | None = None,
     color: str = PALETTE["ugv_model"],
     label: str = "",
     every_s: float = 1.5,
@@ -256,7 +257,7 @@ def paint_rovers(
         yaw = np.asarray(seq[2], dtype=float)
     else:
         yaw = np.arctan2(np.gradient(y), np.gradient(x)) if len(x) > 1 else np.zeros_like(x)
-    p = params or RoverParams()
+    p = params or ChassisParams.from_robot(DEFAULT_ROVER_MODEL)
     ax.plot(x, y, color=color, lw=1.6, label=label or None)
     idx = _keyframes(x, y, t, every_s)
     for k in idx:
@@ -266,8 +267,8 @@ def paint_rovers(
         for wl in wheels:
             ax.plot(wl[:, 0], wl[:, 1], color="#222222", lw=1.6, zorder=4)
     if idx:
-        ux = 0.50 * (p.wheelbase_m / 0.32) * np.cos(yaw[idx])
-        uy = 0.50 * (p.wheelbase_m / 0.32) * np.sin(yaw[idx])
+        ux = 0.50 * (p.wheelbase / 0.32) * np.cos(yaw[idx])
+        uy = 0.50 * (p.wheelbase / 0.32) * np.sin(yaw[idx])
         ax.quiver(
             x[idx], y[idx], ux, uy, angles="xy", scale_units="xy", scale=1, color=color, zorder=4
         )
@@ -479,12 +480,12 @@ def plot_scene_3d(
         ax.plot(*trt.T, color=PALETTE["ugv_truth"], lw=1.8, label="UGV truth")
         clouds.append(trt)
         kt = int(np.clip(np.searchsorted(tt, t_snap), 0, len(tt) - 1))
-        off = np.array([0.0, 0.0, run.rover_params.beacon_height_m])
+        off = np.array([0.0, 0.0, run.beacon_height_m])
         r_pose = r_pose or (run.truth["rover_pos"][kt] - off, float(run.truth["rover_rpy"][kt, 2]))
     if r_pose is not None:
         rp, ry = r_pose
-        bh = run.rover_params.beacon_height_m
-        body2d, _ = rover_footprint(float(rp[0]), float(rp[1]), ry, params=run.rover_params)
+        bh = run.beacon_height_m
+        body2d, _ = rover_footprint(float(rp[0]), float(rp[1]), ry, params=run.chassis)
         for z in (float(rp[2]), float(rp[2] + bh)):
             ax.plot(body2d[:, 0], body2d[:, 1], np.full(len(body2d), z), color="#222222", lw=1.1)
         leds = run.beacon.points @ Rotation.from_euler("z", ry).as_matrix().T + (
@@ -576,7 +577,7 @@ def plot_rover_dashboard(  # noqa: C901, PLR0912, PLR0915
     title: str = "rover dashboard",
     spans: Any = None,
     terrain_xyz: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
-    params: RoverParams | None = None,
+    params: ChassisParams | None = None,
 ) -> mpl.figure.Figure:
     """Render a 3x2 diagnostic dashboard for a single rover simulation or replay trace."""
     d = _as_dict(out)

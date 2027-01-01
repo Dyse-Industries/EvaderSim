@@ -1,4 +1,4 @@
-"""Tests for loading RoverParams from RunMeta.models in run_view.load_run."""
+"""Tests for the vehicle and beacon parameters that run_view.load_run resolves."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ pytest.importorskip("matplotlib", exc_type=ImportError)
 from evader_py.replay import ReplayStore, RunMeta
 from evader_py.replay.run_view import load_run
 from evader_py.scenario import Scenario
+from evader_py.vehicles.terrain_rover import ChassisParams
 
 
 def _write_run(tmp_path: Path, models: dict) -> Path:
@@ -30,19 +31,17 @@ def _write_run(tmp_path: Path, models: dict) -> Path:
 
 
 def test_load_run_uses_last_recorded_models(tmp_path: Path) -> None:
-    """Rover and beacon params are the last ones their nodes recorded."""
+    """Beacon params are the last ones their node recorded."""
     h5 = _write_run(
         tmp_path,
         {
-            "/ugv/goal_server": [
-                [1.0, {"rover": {"top_speed_mps": 3.0}}],
-                [2.0, {"rover": {"top_speed_mps": 4.255}}],
+            "/uav/beacon_detector": [
+                [1.0, {"beacon": {"led_radius_m": 0.01}}],
+                [2.0, {"beacon": {"led_radius_m": 0.02}}],
             ],
-            "/uav/beacon_detector": [[1.0, {"beacon": {"led_radius_m": 0.02}}]],
         },
     )
     run = load_run(tmp_path / "replay", runs_root=tmp_path / "runs", h5_path=h5)
-    assert run.rover_params.top_speed_mps == 4.255
     assert run.beacon.led_radius_m == 0.02
 
 
@@ -57,8 +56,8 @@ def test_camera_params_come_from_recorded_camera_info(tmp_path: Path) -> None:
     assert (cam.cx, cam.cy) == (320.0, 240.0)
 
 
-def test_load_run_falls_back_when_no_rover_model_in_meta(tmp_path: Path) -> None:
-    """Fall back to default rover params when run metadata omits a rover model."""
+def test_load_run_takes_the_chassis_of_the_tagged_rover(tmp_path: Path) -> None:
+    """The chassis is the tagged robot's 35-state file."""
     h5 = _write_run(tmp_path, {})
     run = load_run(tmp_path / "replay", runs_root=tmp_path / "runs", h5_path=h5)
-    assert run.rover_params.wheelbase_m > 0.0
+    assert run.chassis.model_dump() == ChassisParams.from_robot("rover").model_dump()
