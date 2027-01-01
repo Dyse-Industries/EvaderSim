@@ -1,10 +1,10 @@
-# Build, unit-test, and live ArduPilot JSON SITL smoke test for sim/mujoco.
+# Build, unit-test, and live ArduPilot JSON SITL smoke test for mujoco-sim.
 name: mujoco-sim-ci
 
 on:
   pull_request:
     paths:
-      - "sim/mujoco/**"
+      - "mujoco-sim/**"
       - ".github/workflows/mujoco-sim-ci.yml"
   workflow_dispatch:
 
@@ -30,13 +30,13 @@ jobs:
           curl -fsSL "https://github.com/google-deepmind/mujoco/releases/download/${MUJOCO_VERSION}/mujoco-${MUJOCO_VERSION}-linux-x86_64.tar.gz" \
             | tar -xz -C /tmp/mujoco --strip-components=1
 
-      - name: Configure & build sim/mujoco
+      - name: Configure & build mujoco-sim
         run: |
-          cmake -S sim/mujoco -B sim/mujoco/build -DCMAKE_PREFIX_PATH=/tmp/mujoco
-          cmake --build sim/mujoco/build -j
+          cmake -S mujoco-sim -B mujoco-sim/build -DCMAKE_PREFIX_PATH=/tmp/mujoco
+          cmake --build mujoco-sim/build -j
 
       - name: Unit tests (ctest)
-        run: ctest --test-dir sim/mujoco/build --output-on-failure
+        run: ctest --test-dir mujoco-sim/build --output-on-failure
 
       - name: Download prebuilt ArduPilot SITL binaries (Copter + Rover)
         run: |
@@ -58,8 +58,8 @@ jobs:
 
           trap 'kill $PID_COPTER $PID_ROVER 2>/dev/null || true' EXIT
 
-          timeout 30s ./sim/mujoco/build/mujoco_sim \
-            --model sim/mujoco/models/world.xml \
+          timeout 30s ./mujoco-sim/build/mujoco_sim \
+            --model mujoco-sim/models/world.xml \
             --quad-port 9002 \
             --rover-port 9003 \
             --max-steps 500
