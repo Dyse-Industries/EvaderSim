@@ -12,30 +12,15 @@
   ros__parameters:
     uav_path_source: autopilot
 
-# The rover estimator's RC input: the sim rover's channel map (evader_operator maps/rover.toml,
-# PWM 1000-2000) and the RCn_MIN/TRIM/MAX/DZ that SITL loads from ArduPilot's autotest
-# default_params/rover.parm (1000/1500/2000; ugv.parm does not change them). The firmware's
-# own defaults (1100/1900) do not apply in SITL.
-/uav/quad_autopilot_relay:
-  ros__parameters:
-    roll_channel: 1
-    pitch_channel: 2
-    throttle_channel: 3
-    yaw_channel: 4
-    roll_rc: [1000, 1500, 2000, 30]
-    pitch_rc: [1000, 1500, 2000, 30]
-    throttle_rc: [1000, 1500, 2000, 30]
-    yaw_rc: [1000, 1500, 2000, 30]
-    max_xy_speed_mps: 10.0
-    max_z_speed_mps: 1.0
-    max_yaw_rate_rps: 1.0
-
+# The rover's servo output: the sim rover's channel map (evader_operator maps/rover.toml) and
+# [SERVOn_MIN, TRIM, MAX, dead zone] from ugv_sim.parm and ArduPilot's autotest
+# default_params/rover.parm. The dead zone is 0: ArduRover applies RCn_DZ before rc/out.
 /ugv/rover_autopilot_relay:
   ros__parameters:
     steer_channel: 1
     throttle_channel: 3
-    steer_rc: [1000, 1500, 2000, 30]
-    throttle_rc: [1000, 1500, 2000, 30]
+    steer_rc: [1000, 1500, 2000, 0]
+    throttle_rc: [1000, 1500, 2000, 0]
 
 /ugv/evader_estimator:
   ros__parameters:

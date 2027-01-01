@@ -141,6 +141,15 @@ class Rover:
         throttle = np.clip(u[1], -1.0 if p.reverse else 0.0, 1.0)
         return np.array([steer, throttle], dtype=float)
 
+    def body_command(self, u: np.ndarray) -> np.ndarray:
+        """Body velocity command ``[vx, vy, wz]`` (m/s, rad/s) for sticks ``[steer, throttle]``."""
+        p = self.params
+        steer, throttle = self.clip_input(u)
+        vx = p.top_speed_mps * throttle
+        gain = p.steer_gain_fwd if vx >= 0.0 else p.steer_gain_rev
+        wz = vx * np.tan(p.max_steer_rad * gain * steer) / p.wheelbase_m
+        return np.array([vx, 0.0, wz], dtype=float)
+
     def dynamics(self, x: np.ndarray, u: np.ndarray) -> np.ndarray:
         """Continuous-time dynamics dx/dt = f(x, u)."""
         p = self.params

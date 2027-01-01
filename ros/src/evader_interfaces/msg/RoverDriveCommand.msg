@@ -1,4 +1,3 @@
-std_msgs/Header header  # stamp is the publisher clock
-bool active
-float64 steer      # -1..1, channel 1
-float64 throttle   # 0..1 forward, channel 3
+std_msgs/Header header  # stamp of the source rc/out
+float64 steer      # -1..1, positive left
+float64 throttle   # -1..1, positive forward

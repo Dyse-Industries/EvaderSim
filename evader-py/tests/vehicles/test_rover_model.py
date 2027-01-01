@@ -19,6 +19,20 @@ from evader_py.vehicles.rover import (
 )
 
 
+def test_body_command_signs_and_scale() -> None:
+    """Steer is positive left, and the yaw rate flips sign in reverse."""
+    p = RoverParams()
+    rover = Rover(p)
+    vx, vy, wz = rover.body_command(np.array([0.5, 0.4]))
+    assert vx == pytest.approx(0.4 * p.top_speed_mps)
+    assert vy == 0.0
+    steer_rad = 0.5 * p.max_steer_rad * p.steer_gain_fwd
+    assert wz == pytest.approx(vx * np.tan(steer_rad) / p.wheelbase_m)
+    vx_rev, _, wz_rev = rover.body_command(np.array([0.5, -0.4]))
+    assert vx_rev == pytest.approx(-vx)
+    assert wz_rev < 0.0 < wz
+
+
 @pytest.mark.parametrize(
     "x,u",
     [

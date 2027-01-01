@@ -103,6 +103,8 @@ def play(context: LaunchContext) -> list:
             ]
         )
         exclude += [
+            "/ugv/cmd_vel",
+            "/ugv/drive",
             "/ugv/odom",
             "/ugv/evader_estimator/odom",
             "/ugv/ugv_estimator/odom",

@@ -37,6 +37,12 @@ def test_ugv_rc_in_and_out_rows() -> None:
     )
 
 
+def test_ugv_drive_row() -> None:
+    """Extract timestamp and normalized sticks from the rover relay's drive topic."""
+    msg = SimpleNamespace(header=_header(4), steer=-0.25, throttle=0.5)
+    assert signal_row("/ugv/drive", msg, 0) == ("ugv_drive", [4.0, -0.25, 0.5])
+
+
 def test_ugv_joint_states_row() -> None:
     """Extract steering angles and wheel speeds with NaN for missing joints."""
     msg = SimpleNamespace(

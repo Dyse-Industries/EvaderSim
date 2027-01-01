@@ -29,7 +29,6 @@ from tf2_ros import Buffer, TransformListener
 
 from evader_estimation.companion_health import CompanionHealth
 from evader_estimation.evader_estimator import EvaderEstimatorNode
-from evader_estimation.quad_autopilot_relay import QuadCmdAdapter
 from evader_estimation.rover_autopilot_relay import RoverCmdAdapter
 from evader_guidance.uav_goal_server import UavGoalServer
 from evader_guidance.ugv_goal_server import UgvGoalServer
@@ -135,11 +134,6 @@ def main(argv: Sequence[str] | None = None) -> None:
             remappings=_BEACON_REMAPS,
         )
     )
-    quad_cmd_adapter = QuadCmdAdapter(
-        **_node_kwargs(
-            params, namespace="/uav", node_name="quad_autopilot_relay", use_sim_time=sim_time
-        ),
-    )
     cmd_adapter = RoverCmdAdapter(
         **_node_kwargs(
             params, namespace="/ugv", node_name="rover_autopilot_relay", use_sim_time=sim_time
@@ -153,7 +147,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     _tf_listener = TransformListener(tf_buffer, estimator, spin_thread=False)
 
-    fast_nodes: list[Node] = [detector, quad_cmd_adapter, cmd_adapter, estimator]
+    fast_nodes: list[Node] = [detector, cmd_adapter, estimator]
     goal_nodes: list[Node] = [uav_goal, ugv_goal]
 
     health_ex = SingleThreadedExecutor()

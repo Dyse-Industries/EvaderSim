@@ -17,7 +17,6 @@ setup(
         "console_scripts": [
             "evader_estimator = evader_estimation.evader_estimator:main",
             "rover_autopilot_relay = evader_estimation.rover_autopilot_relay:main",
-            "quad_autopilot_relay = evader_estimation.quad_autopilot_relay:main",
             "companion_health = evader_estimation.companion_health:main",
             "foxglove_debug = evader_estimation.foxglove_debug:main",
         ]

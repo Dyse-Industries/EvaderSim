@@ -66,7 +66,7 @@ In: `/uav/bore_ir/image_raw`, `/uav/bore_ir/camera_info`. Out: `/uav/beacon/obse
 
 ## evader_estimator & rover_autopilot_relay
 
-- `rover_autopilot_relay` subscribes to `/ugv/mavros/rc/out`, maps manual RC sticks via `evader_py.vehicles.rover_rc_mapping` to body-frame `[vx, 0, wz]`, and publishes `geometry_msgs/TwistStamped` on `/ugv/cmd_vel` with `rc_out.header.stamp` preserved verbatim.
+- `rover_autopilot_relay` subscribes to `/ugv/mavros/rc/out`, decodes sticks via `evader_py.vehicles.rover_rc_mapping`, and publishes them as `RoverDriveCommand` on `/ugv/drive` and as body-frame `[vx, 0, wz]` (`Rover.body_command`) in `geometry_msgs/TwistStamped` on `/ugv/cmd_vel`, both with `rc_out.header.stamp` preserved verbatim.
 - `evader_estimator` wraps `evader_py.estimation.evader_tracker.EvaderTracker` over `EvaderEstimator(VelocityBody)`. It buffers `TwistStamped` commands ordered by source stamp, pairs `BeaconObservation` with TF into `Pose6Measurement`, and publishes `~/odom` and `/ugv/track_status`.
 
 ## run_stats
@@ -113,7 +113,7 @@ A finished or canceled goal leaves the quad hovering when it is airborne and lan
 | `msg/BeaconObservation` | detector → estimator |
 | `msg/TrackStatus` | estimator → goal server |
 | `msg/FlightPhase` | goal server → operator console (status) |
-| `msg/RoverDriveCommand` | rover goal server → operator bridge rover RC mux |
+| `msg/RoverDriveCommand` | `rover_autopilot_relay` → bag, on `/ugv/drive` |
 | `msg/ModelParam` | `/companion/run_stats` (within-run estimands). Also defined for filter calibration on `/ugv/model_param` (not published yet) |
 | `action/HoverAt` | goal server; sent by the runner and the operator console |
 | `action/FollowRover` | goal server; sent by the runner and the operator console |

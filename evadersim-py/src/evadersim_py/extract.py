@@ -101,12 +101,7 @@ def _track(msg: object, t: float) -> list[float]:
 
 
 def _drive(msg: object, t: float) -> list[float]:
-    return [
-        t,
-        1.0 if msg.active else 0.0,  # type: ignore[attr-defined]
-        float(msg.steer),  # type: ignore[attr-defined]
-        float(msg.throttle),  # type: ignore[attr-defined]
-    ]
+    return [t, float(msg.steer), float(msg.throttle)]  # type: ignore[attr-defined]
 
 
 def _flight_phase(msg: object, t: float) -> list[float]:
@@ -170,7 +165,7 @@ _ROWS: dict[str, tuple[str, _Row]] = {
     "/ugv/mavros/rc/out": ("ugv_rc_out", _rc_channels),
     "/ugv/joint_states": ("ugv_joint_states", _joint_states),
     "/ugv/track_status": ("ugv_track", _track),
-    "/ugv/drive_ff": ("ugv_drive", _drive),
+    "/ugv/drive": ("ugv_drive", _drive),
     "/uav/flight_phase": ("uav_flight_phase", _flight_phase),
     "/uav/beacon/observation": ("beacon_obs", _beacon_obs),
 }
