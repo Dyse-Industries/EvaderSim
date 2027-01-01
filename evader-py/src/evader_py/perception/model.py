@@ -52,7 +52,7 @@ class BeaconParams(EvaderModel):
 
 
 class CameraParams(EvaderModel):
-    """Pinhole camera intrinsics (covers both BoreCamera and ForwardIrCamera)."""
+    """Pinhole camera intrinsics."""
 
     width_px: int = 640
     height_px: int = 480

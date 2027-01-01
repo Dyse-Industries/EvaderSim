@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import functools
-from typing import Any
+from typing import Self
 
 import numpy as np
-from pydantic import Field
+from pydantic import Field, NonNegativeFloat, PositiveFloat, model_validator
 from scipy.spatial.transform import Rotation
 from scipy.special import expit
 
@@ -37,30 +37,30 @@ NU = 2  # [delta_cmd, u_cmd]
 class SuspensionParams(EvaderModel):
     """Quarter-car 2-DOF suspension parameters."""
 
-    k_s: float = 800.0  # spring stiffness (N/m)
-    c_s: float = 45.0  # damping (N*s/m)
-    delta_0: float = 0.08  # nominal strut length (m)
-    m_u: float = 0.25  # unsprung hub mass (kg)
+    k_s: PositiveFloat = 800.0  # spring stiffness (N/m)
+    c_s: NonNegativeFloat = 45.0  # damping (N*s/m)
+    delta_0: PositiveFloat = 0.08  # nominal strut length (m)
+    m_u: PositiveFloat = 0.25  # unsprung hub mass (kg)
 
 
 class TireParams(EvaderModel):
     """Quarter-car physical tire parameters."""
 
-    radius_m: float = 0.065  # unloaded R_{0,i} (m)
-    width_m: float = 0.055  # tire width b_w (m)
-    wheel_inertia: float = 0.0012  # effective spin inertia I_w (kg*m^2)
-    sigma_l: float = 0.08  # tire relaxation length (m)
-    v_eps: float = 0.10  # standstill slip regularization speed (m/s)
+    radius_m: PositiveFloat = 0.065  # unloaded R_{0,i} (m)
+    width_m: PositiveFloat = 0.055  # tire width b_w (m)
+    wheel_inertia: PositiveFloat = 0.0012  # effective spin inertia I_w (kg*m^2)
+    sigma_l: PositiveFloat = 0.08  # tire relaxation length (m)
+    v_eps: PositiveFloat = 0.10  # standstill slip regularization speed (m/s)
 
 
 class SamplerParams(EvaderModel):
     """Shared contact-patch quadrature and numerical regularization parameters."""
 
-    n_theta: int = 5  # arc samples per wheel
-    n_y: int = 3  # lateral samples per wheel
-    theta_max_rad: float = 0.45  # half-arc span around -z_T (rad)
-    eps_r: float = 0.02  # dimensionless softplus sharpness fraction
-    eps_c: float = 1e-3  # liftoff center-of-pressure regularization (N)
+    n_theta: int = Field(5, ge=2)  # arc samples per wheel
+    n_y: int = Field(3, ge=2)  # lateral samples per wheel
+    theta_max_rad: float = Field(0.45, gt=0.0, lt=0.5 * np.pi)  # half-arc span around -z_T (rad)
+    eps_r: PositiveFloat = 0.02  # dimensionless softplus sharpness fraction
+    eps_c: PositiveFloat = 1e-3  # liftoff center-of-pressure regularization (N)
 
     @property
     def num_samples(self) -> int:
@@ -71,37 +71,58 @@ class SamplerParams(EvaderModel):
 class SteeringParams(EvaderModel):
     """First-order steering actuator lag and limits."""
 
-    gain: float = 1.0  # K_delta
-    tau_s: float = 0.08  # T_delta (s)
+    gain: PositiveFloat = 1.0  # K_delta
+    tau_s: PositiveFloat = 0.08  # T_delta (s)
     delta_min_rad: float = -0.45
-    delta_max_rad: float = 0.45
+    delta_max_rad: PositiveFloat = 0.45
+
+    @model_validator(mode="after")
+    def _limits_are_symmetric(self) -> Self:
+        if self.delta_min_rad != -self.delta_max_rad:
+            raise ValueError("delta_min_rad must equal -delta_max_rad: one stick scale serves both")
+        return self
 
 
 class DrivetrainParams(EvaderModel):
     """First-order drivetrain lag and linear motor-torque parameters."""
 
-    gain: float = 1.0  # K_u
-    tau_s: float = 0.12  # T_u (s)
-    u_max: float = 1.0  # symmetric throttle saturation
-    k_torque: float = 4.5  # lumped wheel-side torque gain K_T (N*m)
-    b_emf: float = 0.08  # lumped back-EMF damping b_omega (N*m*s/rad)
-    t_max: float = 4.0  # ESC drive torque limit T_max (N*m)
-    torque_split: tuple[float, float, float, float] = (0.25, 0.25, 0.25, 0.25)  # AWD split
+    gain: PositiveFloat = 1.0  # K_u
+    tau_s: PositiveFloat = 0.12  # T_u (s)
+    u_max: float = Field(1.0, gt=0.0, le=1.0)  # symmetric throttle saturation
+    k_torque: PositiveFloat = 4.5  # lumped wheel-side torque gain K_T (N*m)
+    b_emf: NonNegativeFloat = 0.08  # lumped back-EMF damping b_omega (N*m*s/rad)
+    t_max: PositiveFloat = 4.0  # ESC drive torque limit T_max (N*m)
+    torque_split: tuple[NonNegativeFloat, NonNegativeFloat, NonNegativeFloat, NonNegativeFloat] = (
+        0.25,
+        0.25,
+        0.25,
+        0.25,
+    )  # AWD split
+
+    @model_validator(mode="after")
+    def _split_sums_to_one(self) -> Self:
+        if not np.isclose(sum(self.torque_split), 1.0):
+            raise ValueError(f"torque_split must sum to 1, got {sum(self.torque_split)}")
+        return self
 
 
 class ChassisParams(EvaderModel):
     """6-DOF rigid-body chassis with per-corner suspension/tire configs [fl, fr, rr, rl]."""
 
-    mass_kg: float = 4.5
-    inertia_diag: tuple[float, float, float] = (0.045, 0.085, 0.110)  # (Ixx, Iyy, Izz) kg*m^2
-    l_f: float = 0.164  # COG to front axle (m)
-    l_r: float = 0.164  # COG to rear axle (m)
-    t_f: float = 0.260  # front track width (m)
-    t_r: float = 0.260  # rear track width (m)
+    mass_kg: PositiveFloat = 4.5
+    inertia_diag: tuple[PositiveFloat, PositiveFloat, PositiveFloat] = (
+        0.045,
+        0.085,
+        0.110,
+    )  # (Ixx, Iyy, Izz) kg*m^2
+    l_f: PositiveFloat = 0.164  # COG to front axle (m)
+    l_r: PositiveFloat = 0.164  # COG to rear axle (m)
+    t_f: PositiveFloat = 0.260  # front track width (m)
+    t_r: PositiveFloat = 0.260  # rear track width (m)
     h_f: float = -0.020  # front strut mount z in B (m)
     h_r: float = -0.020  # rear strut mount z in B (m)
-    drag_coeff: float = 0.15  # lumped aerodynamic/viscous drag (N/(m/s)^2)
-    gravity: float = G
+    drag_coeff: NonNegativeFloat = 0.15  # lumped aerodynamic/viscous drag (N/(m/s)^2)
+    gravity: PositiveFloat = G
 
     suspensions: tuple[SuspensionParams, SuspensionParams, SuspensionParams, SuspensionParams] = (
         Field(default_factory=lambda: (SuspensionParams(),) * NUM_WHEELS)
@@ -113,12 +134,23 @@ class ChassisParams(EvaderModel):
     steering: SteeringParams = Field(default_factory=SteeringParams)
     drivetrain: DrivetrainParams = Field(default_factory=DrivetrainParams)
 
-    def model_post_init(self, __context: Any) -> None:
-        """Validate per-wheel suspension and tire tuple lengths."""
-        if len(self.suspensions) != NUM_WHEELS:
-            raise ValueError(f"Expected {NUM_WHEELS} SuspensionParams, got {len(self.suspensions)}")
-        if len(self.tires) != NUM_WHEELS:
-            raise ValueError(f"Expected {NUM_WHEELS} TireParams, got {len(self.tires)}")
+    @model_validator(mode="after")
+    def _is_physical(self) -> Self:
+        if 2.0 * max(self.inertia_diag) > sum(self.inertia_diag):
+            raise ValueError(f"no rigid body has inertia_diag {self.inertia_diag}")
+
+        steer = self.steering.gain * self.steering.delta_max_rad
+        limit = float(np.arctan(2.0 * self.wheelbase / self.t_f))
+        if steer >= limit:
+            raise ValueError(
+                f"steering reaches {steer:.3f} rad; the inner wheel passes 90 deg at {limit:.3f}"
+            )
+
+        axle_n = 0.5 * self.mass_kg * self.gravity / self.wheelbase
+        loads = axle_n * np.array([self.l_r, self.l_r, self.l_f, self.l_f])
+        if np.any(loads / self.k_s >= self.delta_0):
+            raise ValueError("a strut is fully compressed by the static load")
+        return self
 
     @property
     def wheelbase(self) -> float:

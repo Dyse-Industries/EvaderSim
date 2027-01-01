@@ -1,0 +1,51 @@
+"""Tests that terrain rover and terrain parameters reject impossible values."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import numpy as np
+import pytest
+from pydantic import ValidationError
+
+from evader_py.terrain import TerramechanicParams
+from evader_py.vehicles.terrain_rover import (
+    ChassisParams,
+    DrivetrainParams,
+    SamplerParams,
+    SteeringParams,
+    SuspensionParams,
+    TireParams,
+)
+
+
+@pytest.mark.parametrize(
+    ("build", "match"),
+    [
+        (lambda: ChassisParams(mass_kg=float("nan")), "finite number"),
+        (lambda: ChassisParams(mass=9.0), "Extra inputs"),
+        (lambda: ChassisParams().model_copy(update={"mass": 9.0}), "Extra inputs"),
+        (lambda: ChassisParams().model_copy(update={"mass_kg": -1.0}), "greater than 0"),
+        (lambda: ChassisParams(inertia_diag=(0.01, 0.01, 0.11)), "no rigid body"),
+        (lambda: ChassisParams(steering=SteeringParams(gain=4.0)), "inner wheel"),
+        (lambda: ChassisParams(mass_kg=40.0), "fully compressed"),
+        (lambda: ChassisParams(tires=(TireParams(),) * 3), "Field required"),
+        (lambda: DrivetrainParams(torque_split=(0.5, 0.5, 0.5, 0.5)), "sum to 1"),
+        (lambda: SteeringParams(delta_min_rad=-0.3), "must equal -delta_max_rad"),
+        (lambda: SamplerParams(n_theta=1), "greater than or equal to 2"),
+        (lambda: TerramechanicParams(pacejka_C=2.5), "less than or equal to 2"),
+        (lambda: TerramechanicParams(heightfield_kind="x"), "'flat' or 'sinusoid'"),
+    ],
+)
+def test_impossible_parameters_are_rejected(build: Callable[[], object], match: str) -> None:
+    """Each impossible value, unknown field or inconsistent set fails for its own reason."""
+    with pytest.raises(ValidationError, match=match):
+        build()
+
+
+def test_model_copy_rebuilds_cached_arrays() -> None:
+    """A copy uses its updated springs after the original has cached its array."""
+    chassis = ChassisParams()
+    np.testing.assert_allclose(chassis.k_s, 800.0)
+    stiff = chassis.model_copy(update={"suspensions": (SuspensionParams(k_s=1600.0),) * 4})
+    np.testing.assert_allclose(stiff.k_s, 1600.0)

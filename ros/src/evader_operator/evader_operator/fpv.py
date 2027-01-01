@@ -1,9 +1,8 @@
-"""Bore and mux FPV on ``/uav/fpv/*``.
+"""Bore FPV on ``/uav/fpv/bore_rgb``.
 
 Downward frames are attitude-derotated, cropped on the detector's beacon crop region
-(``/uav/beacon/crop``), and blurred. Mux stacks forward RGB above that view. The zoom
-lead filter is ``evader_py.guidance.fpv_zoom_center``. Estimation stays on the raw
-camera topics.
+(``/uav/beacon/crop``), and blurred. The zoom lead filter is
+``evader_py.guidance.fpv_zoom_center``. Estimation stays on the raw camera topics.
 
     ros2 run evader_operator fpv
 """
@@ -40,11 +39,8 @@ _STATE_BGR = {"LOCKED": _LIME, "LOST": (0, 0, 255), "COASTING": _YELLOW, "ACQUIR
 _PARAMS: dict[str, Any] = {
     "camera_transport": "gz",
     "gz_down_topic": "/borecam_rgb/image",
-    "gz_forward_topic": "/fwdcam_rgb/image",
     "down_topic": "/uav/bore_rgb/image_raw",
-    "forward_topic": "/uav/fwd_rgb/image_raw",
     "out_bore_topic": "/uav/fpv/bore_rgb",
-    "out_mux_topic": "/uav/fpv/mux_rgb",
     "quad_odom_topic": "/uav/mavros/local_position/odom",
     "rover_odom_topic": "/ugv/odom",
     "crop_topic": "/uav/beacon/crop",
@@ -54,7 +50,6 @@ _PARAMS: dict[str, Any] = {
     "hfov_deg": 60.0,
     "status_url": "http://127.0.0.1:8090/status.json",
     "status_period": 0.5,
-    "forward_trim_bottom_frac": 0.0,
     "sigma": 0.8,
     "attitude_stabilize": True,
     "attitude_ref": "nadir",
@@ -133,15 +128,11 @@ def annotate(
     label: str | None = None,
     points: Iterable[Sequence[float]] | None = None,
     boxes: Iterable[Sequence[float]] | None = None,
-    seam_y: int | None = None,
 ) -> np.ndarray:
-    """Copy of an HxWx3 RGB frame with an optional track word, marks, and seam."""
+    """Copy of an HxWx3 RGB frame with an optional track word and marks."""
     if img.ndim != 3 or img.shape[2] != 3:
         raise ValueError("annotate expects an HxWx3 RGB image")
     bgr = cv2.cvtColor(np.ascontiguousarray(img), cv2.COLOR_RGB2BGR)
-    if seam_y is not None:
-        y = int(np.clip(seam_y, 0, max(0, bgr.shape[0] - 1)))
-        cv2.line(bgr, (0, y), (bgr.shape[1] - 1, y), _YELLOW, 1, cv2.LINE_8)
     for box in boxes or ():
         x0, y0, x1, y1 = (round(v) for v in box[:4])
         cv2.rectangle(bgr, (x0, y0), (x1, y1), _LIME, 1, cv2.LINE_8)
@@ -245,16 +236,6 @@ def _blur(img: np.ndarray, sigma: float) -> np.ndarray:
     return cv2.GaussianBlur(img, (0, 0), sigma)
 
 
-def _stack(
-    down_img: np.ndarray, fwd_img: np.ndarray, trim_bottom_frac: float
-) -> tuple[np.ndarray, int]:
-    height, width = down_img.shape[:2]
-    forward = cv2.resize(fwd_img, (width, height), interpolation=cv2.INTER_LINEAR)
-    trim = max(0.0, min(trim_bottom_frac, 0.9))
-    keep = max(1, round((1.0 - trim) * height))
-    return np.vstack([forward[:keep], down_img]), keep
-
-
 def _decode(msg: Any) -> np.ndarray:
     encoding = (msg.encoding or "").lower()
     buf = np.frombuffer(bytes(msg.data), dtype=np.uint8)
@@ -278,7 +259,7 @@ def _encode(src: Any, frame: np.ndarray, *, out_cls: type[Any] | None = None) ->
 
 
 class Fpv:
-    """Bore and mux publishers on one ROS node."""
+    """Bore FPV publisher on one ROS node."""
 
     def __init__(self, node: Any) -> None:
         """Declare parameters and the camera and odometry subscriptions."""
@@ -294,7 +275,6 @@ class Fpv:
         self.hfov_deg = float(get("hfov_deg").value)
         self.status_url = str(get("status_url").value)
         self.status_period = float(get("status_period").value)
-        self.forward_trim = float(get("forward_trim_bottom_frac").value)
         self.sigma = float(get("sigma").value)
         self.attitude_stabilize = bool(get("attitude_stabilize").value)
         self.attitude_ref = str(get("attitude_ref").value)
@@ -310,7 +290,6 @@ class Fpv:
             hold_s=float(get("zoom_hold_s").value),
         )
         self.rates = OdomRates()
-        self._fwd: Any = None
         self._crop: tuple[float, float, float, float] | None = None
         self._crop_lock = threading.Lock()
         self._crop_frac = 1.0  # size of the last region, held with the zoom centre
@@ -330,22 +309,17 @@ class Fpv:
         )
         self._image_cls = Image
         self.pub_bore = node.create_publisher(Image, str(get("out_bore_topic").value), 10)
-        self.pub_mux = node.create_publisher(Image, str(get("out_mux_topic").value), 10)
         self.camera_transport = str(get("camera_transport").value)
         self._gz_cam: Any = None
         if self.camera_transport == "gz":
             from .gz_camera_feed import GzCameraSubscriber
 
             down_src = str(get("gz_down_topic").value)
-            fwd_src = str(get("gz_forward_topic").value)
             self._gz_cam = GzCameraSubscriber()
             self._gz_cam.subscribe(down_src, self._on_down)
-            self._gz_cam.subscribe(fwd_src, self._on_fwd)
         else:
             down_src = str(get("down_topic").value)
-            fwd_src = str(get("forward_topic").value)
             node.create_subscription(Image, down_src, self._on_down, down_qos)
-            node.create_subscription(Image, fwd_src, self._on_fwd, sensor_qos)
         node.create_subscription(
             Odometry,
             str(get("quad_odom_topic").value),
@@ -362,8 +336,7 @@ class Fpv:
 
         node.create_subscription(CropRegion, str(get("crop_topic").value), self._on_crop, 10)
         node.get_logger().info(
-            f"[{self.camera_transport}] {down_src} + {fwd_src} -> "
-            f"{get('out_bore_topic').value}, {get('out_mux_topic').value} "
+            f"[{self.camera_transport}] {down_src} -> {get('out_bore_topic').value} "
             f"attitude_stabilize={self.attitude_stabilize} ref={self.attitude_ref} "
             f"crop={get('crop_topic').value} zoom_hold_s={get('zoom_hold_s').value}"
         )
@@ -378,9 +351,6 @@ class Fpv:
         with self._crop_lock:
             crop, self._crop = self._crop, None
         return crop
-
-    def _on_fwd(self, msg: Any) -> None:
-        self._fwd = msg
 
     def _poll_status(self) -> None:
         while True:
@@ -443,20 +413,6 @@ class Fpv:
         label = self._track or None
         bore = annotate(_blur(cropped, self.sigma), label=label, points=mark)
         self.pub_bore.publish(_encode(down, bore, out_cls=self._image_cls))
-        if self.pub_mux.get_subscription_count() == 0:
-            return
-        forward = self._fwd
-        if forward is None:
-            mux, seam_y = cropped, None
-        else:
-            mux, seam_y = _stack(cropped, _decode(forward), self.forward_trim)
-        self.pub_mux.publish(
-            _encode(
-                down,
-                annotate(_blur(mux, self.sigma), label=label, seam_y=seam_y),
-                out_cls=self._image_cls,
-            )
-        )
 
 
 def main(argv: list[str] | None = None) -> None:

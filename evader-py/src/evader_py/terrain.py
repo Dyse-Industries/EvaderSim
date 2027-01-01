@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 import numpy as np
+from pydantic import Field, NonNegativeFloat, PositiveFloat
 
 from evader_py.evader_model import EvaderModel
 
@@ -21,22 +22,22 @@ class TerramechanicParams(EvaderModel):
     """Terramechanic surface heightfield, normal-foundation, and Pacejka traction parameters."""
 
     name: str = "flat"
-    heightfield_kind: str = "flat"  # "flat" or "sinusoid"
+    heightfield_kind: Literal["flat", "sinusoid"] = "flat"
     amplitude_m: float = 0.0
     freq_x: float = 1.0
     freq_y: float = 1.0
-    grad_eps: float = 1e-4
+    grad_eps: PositiveFloat = 1e-4
 
-    k_n: float = 1.8e6  # elastic-foundation normal stiffness (N/m^3)
-    c_n: float = 4.5e4  # elastic-foundation normal damping (N*s/m^3)
-    mu: float = 0.85  # tire-ground friction coefficient
-    c_kappa_bar: float = 12.0  # normalized longitudinal stiffness C_kappa / F_z
-    c_alpha_bar: float = 10.0  # normalized cornering stiffness C_alpha / F_z (rad^-1)
-    pacejka_C: float = 1.5  # Magic Formula shape factor C (with B = 1/C)
-    pacejka_E: float = 0.0  # Magic Formula curvature factor (0 for baseline)
-    gamma: float = 1.0  # load-sensitivity exponent (1.0 = linear baseline)
-    fz0: float = 11.0  # nominal static wheel load (N) for sublinear mode
-    slip_eps: float = 1e-6  # small-slip guard for Phi(sigma)/sigma
+    k_n: PositiveFloat = 1.8e6  # elastic-foundation normal stiffness (N/m^3)
+    c_n: NonNegativeFloat = 4.5e4  # elastic-foundation normal damping (N*s/m^3)
+    mu: PositiveFloat = 0.85  # tire-ground friction coefficient
+    c_kappa_bar: PositiveFloat = 12.0  # normalized longitudinal stiffness C_kappa / F_z
+    c_alpha_bar: PositiveFloat = 10.0  # normalized cornering stiffness C_alpha / F_z (rad^-1)
+    pacejka_C: float = Field(1.5, gt=0.0, le=2.0)  # Magic Formula shape factor C (with B = 1/C)
+    pacejka_E: float = Field(0.0, le=1.0)  # Magic Formula curvature factor (0 for baseline)
+    gamma: float = Field(1.0, gt=0.0, le=1.0)  # load-sensitivity exponent (1.0 = linear baseline)
+    fz0: PositiveFloat = 11.0  # nominal static wheel load (N) for sublinear mode
+    slip_eps: PositiveFloat = 1e-6  # small-slip guard for Phi(sigma)/sigma
 
 
 def _build_height_fn(params: TerramechanicParams) -> HeightFn:

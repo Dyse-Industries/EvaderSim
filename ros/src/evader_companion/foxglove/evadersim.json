@@ -101,18 +101,6 @@
         "frame:uav/downcam_link": {
           "visible": false
         },
-        "frame:uav/fwdcam_ir_link": {
-          "visible": false
-        },
-        "frame:uav/fwd_ir_optical": {
-          "visible": false
-        },
-        "frame:uav/fwdcam_rgb_link": {
-          "visible": false
-        },
-        "frame:uav/fwd_rgb_optical": {
-          "visible": false
-        },
         "frame:uav/imu_link": {
           "visible": false
         },
@@ -457,18 +445,6 @@
         "frame:uav/downcam_link": {
           "visible": false
         },
-        "frame:uav/fwdcam_ir_link": {
-          "visible": false
-        },
-        "frame:uav/fwd_ir_optical": {
-          "visible": false
-        },
-        "frame:uav/fwdcam_rgb_link": {
-          "visible": false
-        },
-        "frame:uav/fwd_rgb_optical": {
-          "visible": false
-        },
         "frame:uav/rotor_0": {
           "visible": false
         },
@@ -624,19 +600,6 @@
         "/uav/bore_rgb/image_raw": {
           "visible": false,
           "distance": 4.9
-        },
-        "/uav/fwd_ir/image_raw": {
-          "visible": true,
-          "frameLocked": true,
-          "cameraInfoTopic": "/uav/fwd_ir/camera_info",
-          "distance": 1,
-          "planarProjectionFactor": 0,
-          "renderMode": "default",
-          "projectionFrameId": "map",
-          "color": "#ffffff",
-          "rectifyImage": true,
-          "pointSize": 1.5,
-          "syncModeEnabled": false
         },
         "/ugv/odom": {
           "visible": true,
@@ -827,18 +790,6 @@
           "visible": false
         },
         "frame:map_ned": {
-          "visible": false
-        },
-        "frame:uav/fwdcam_ir_link": {
-          "visible": false
-        },
-        "frame:uav/fwd_ir_optical": {
-          "visible": false
-        },
-        "frame:uav/fwdcam_rgb_link": {
-          "visible": false
-        },
-        "frame:uav/fwd_rgb_optical": {
           "visible": false
         },
         "frame:uav/imu_link": {

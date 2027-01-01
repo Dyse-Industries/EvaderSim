@@ -156,6 +156,7 @@ class PlanTracker:
         self._next_wp = 0
         self._progress = (-1, math.inf)
         self._no_progress_s = 0.0
+        self._index_still_s = 0.0
         self._gen = 0
         self._clock_s = 0.0
         self._local: TrajectoryPlan | None = None
@@ -384,11 +385,15 @@ class PlanTracker:
         return True
 
     def _check_global_replan(self, g_pos_err: float) -> str:
-        """Return the global replan trigger (``pos_err`` or ``""``)."""
+        """Return the global replan trigger (``pos_err``, ``stuck`` or ``""``)."""
         if not self._mission_waypoints or self._next_wp >= len(self._mission_waypoints):
             return ""
-        if self._global_cooldown_ready() and g_pos_err > self._global_replan_pos_m:
+        if not self._global_cooldown_ready():
+            return ""
+        if g_pos_err > self._global_replan_pos_m:
             return "pos_err"
+        if self._index_still_s >= self._global_replan_cooldown * self._config.dt:
+            return "stuck"
         return ""
 
     def _check_local_replan(self, px: float, py: float, pyaw: float) -> str:
@@ -429,8 +434,8 @@ class PlanTracker:
             seg_start, seg_end, _ = self._segments[0]
             self._cursor = min(float(seg_end), float(seg_start) + lag_s / self.plan.dt)
             self._idx = int(self._cursor)
-            if res.global_reason == "pos_err":
-                self._steps_since_global = lag_s / self.plan.dt
+            self._steps_since_global = lag_s / self.plan.dt
+            self._index_still_s = 0.0
             self.global_replans += 1
             g_rep = True
         self._local = res.local_plan
@@ -629,8 +634,10 @@ class PlanTracker:
         x_curr = self._predict_lead(x_meas, t_now, max(0.0, float(lead_s)))
         px, py, pyaw = float(x_curr[IX]), float(x_curr[IY]), float(x_curr[IYAW])
 
+        idx_before = self._idx
         if not self._advance_segment(px, py):
             return None
+        self._index_still_s = 0.0 if self._idx != idx_before else self._index_still_s + step_dt
 
         seg_end = self._segments[self._seg][1]
         self._steps_since_global += step_dt / self.plan.dt

@@ -261,7 +261,7 @@ def _backward_pass(
     reg: float,
     stage: StageCostFn,
     terminal: TerminalCostFn,
-) -> tuple[np.ndarray, np.ndarray] | None:
+) -> tuple[np.ndarray, np.ndarray, float, float] | None:
     """Control-limited (Box-DDP) Riccati backward pass over ``(xs, us)``."""
     n = len(us)
     k_ff = np.zeros((n, NU), dtype=float)
@@ -271,6 +271,7 @@ def _backward_pass(
 
     f_all, g_all = _batch_linearize(rover, xs, us, dt)
     _, vx, vxx = terminal(xs[-1])
+    dv_lin = dv_quad = 0.0
     for k in range(n - 1, -1, -1):
         fx, fu = f_all[k], g_all[k]
         _, lx, lu, lxx, luu, lux = stage(k, xs[k], us[k])
@@ -288,23 +289,28 @@ def _backward_pass(
             return None
         kk, kk_fb = qp
         k_ff[k], k_fb[k] = kk, kk_fb
+        dv_lin += float(qu @ kk)
+        dv_quad += 0.5 * float(kk @ quu @ kk)
         vx = qx + kk_fb.T @ quu @ kk + kk_fb.T @ qu + qux.T @ kk
         vxx = qxx + kk_fb.T @ quu @ kk_fb + kk_fb.T @ qux + qux.T @ kk_fb
         vxx = 0.5 * (vxx + vxx.T)
-    return k_ff, k_fb
+    return k_ff, k_fb, dv_lin, dv_quad
+
+
+ARMIJO_C1 = 1e-4  # minimum accepted fraction of the predicted decrease
 
 
 def _line_search(
     rover: Rover,
     xs: np.ndarray,
     us: np.ndarray,
-    gains: tuple[np.ndarray, np.ndarray],
+    bp: tuple[np.ndarray, np.ndarray, float, float],
     dt: float,
     cost: float,
     stage: StageCostFn,
     terminal: TerminalCostFn,
 ) -> tuple[np.ndarray, np.ndarray, float] | None:
-    k_ff, k_fb = gains
+    k_ff, k_fb, dv_lin, dv_quad = bp
     for alpha in (1.0, 0.5, 0.25, 0.1, 0.05):
         c_xs = np.zeros_like(xs)
         c_us = np.zeros_like(us)
@@ -317,7 +323,9 @@ def _line_search(
             c_us[k] = rover.clip_input(us[k] + alpha * k_ff[k] + k_fb[k] @ dx)
             c_xs[k + 1] = _rk4_step(rover, c_xs[k], c_us[k], dt)
         c_cost = _total_cost(c_xs, c_us, stage, terminal)
-        if math.isfinite(c_cost) and c_cost < cost:
+        predicted = -(alpha * dv_lin + alpha * alpha * dv_quad)
+        decrease = cost - c_cost
+        if math.isfinite(c_cost) and decrease > 0.0 and decrease >= ARMIJO_C1 * predicted:
             return c_xs, c_us, c_cost
     return None
 

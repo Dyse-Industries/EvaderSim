@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import getpass
 import os
 import re
 import shutil
@@ -48,99 +47,33 @@ _VALIDATE_CHOICES = (*_VALIDATE_PROCEDURES, "all")
 _FOXGLOVE = Path("/Applications/Foxglove.app/Contents/MacOS/Foxglove")
 _FOXGLOVE_URL = "foxglove://open?ds=foxglove-websocket&ds.url=ws://localhost:8765"
 _ROS_SOURCE = "source /opt/evader/setup.bash"
+_COMPOSE_ALL = ("docker", "compose", "--profile", "*")
 
 
 def _err(msg: str) -> None:
     sys.stderr.write(f"{msg}\n")
 
 
-def _compose_lines(compose_dir: Path, *args: str) -> tuple[str, ...]:
-    compose = compose_dir / "compose.yaml"
-    try:
-        res = subprocess.run(
-            ["docker", "compose", "-f", str(compose), *args],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except OSError:
-        return ()
-    if res.returncode != 0:
-        return ()
-    return tuple(line.strip() for line in res.stdout.splitlines() if line.strip())
-
-
-def _compose_profile_args(compose_dir: Path) -> tuple[str, ...]:
-    profiles = _compose_lines(compose_dir, "config", "--profiles")
-    return tuple(arg for p in profiles for arg in ("--profile", p))
-
-
-def _compose_services(compose_dir: Path) -> tuple[str, ...]:
-    return _compose_lines(compose_dir, *_compose_profile_args(compose_dir), "config", "--services")
-
-
 def _require_docker(cmd: str) -> None:
-    if not Path("/.dockerenv").exists():
-        return
-    docker = shutil.which("docker")
-    ok = (
-        docker is not None
-        and subprocess.run(
-            [docker, "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
-        ).returncode
-        == 0
-    )
-    if not ok:
-        _err(
-            f"evadersim: '{cmd}' cannot run inside a container without Docker access; run it on the host."
-        )
+    if shutil.which("docker") is None:
+        _err(f"evadersim: '{cmd}' needs Docker; run it on the host.")
         raise SystemExit(1)
 
 
-_foxglove_proc: subprocess.Popen[bytes] | None = None
-
-
-def _foxglove_running() -> bool:
-    return (
-        subprocess.run(
-            ["pgrep", "-x", "Foxglove"],
+def _open_foxglove() -> None:
+    """Open Foxglove on the live bridge unless it is already running."""
+    running = subprocess.run(["pgrep", "-x", "Foxglove"], capture_output=True, check=False)
+    if _FOXGLOVE.exists() and running.returncode != 0:
+        subprocess.Popen(
+            [_FOXGLOVE, _FOXGLOVE_URL],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            check=False,
-        ).returncode
-        == 0
-    )
-
-
-def _open_foxglove() -> None:
-    """Open Foxglove on the live bridge and track its process handle."""
-    global _foxglove_proc
-    if not _FOXGLOVE.exists():
-        return
-    if _foxglove_proc is not None and _foxglove_proc.poll() is None:
-        return
-    if _foxglove_running():
-        return
-    _foxglove_proc = subprocess.Popen(
-        [_FOXGLOVE, _FOXGLOVE_URL],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+            start_new_session=True,
+        )
 
 
 def _close_foxglove() -> None:
-    """Close the tracked Foxglove process, or fall back to pkill for detached runs."""
-    global _foxglove_proc
-    proc = _foxglove_proc
-    _foxglove_proc = None
-    if proc is not None and proc.poll() is None:
-        proc.terminate()
-        try:
-            proc.wait(timeout=3.0)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        return
+    """Close the Foxglove started by ``_open_foxglove``; its URL argument identifies it."""
     if _FOXGLOVE.exists():
         subprocess.run(["pkill", "-f", "MacOS/Foxglove foxglove://"], check=False)
 
@@ -161,14 +94,6 @@ def _resolve_world(raw: str) -> tuple[str, str]:
         _err(f'world name "{name}" does not match the file stem "{host_path.stem}"')
         raise SystemExit(2)
     return f"{CONTAINER_ASSETS}/worlds/{host_path.stem}.sdf", host_path.stem
-
-
-def _docker_ps(*filters: str) -> list[tuple[str, str]]:
-    argv = ["docker", "ps", "--format", "{{.ID}}\t{{.Names}}"]
-    for flt in filters:
-        argv.extend(["--filter", flt])
-    out = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
-    return [tuple(line.split("\t", 1)) for line in out.splitlines() if "\t" in line]  # type: ignore[misc]
 
 
 def _scenario_from_args(ns: argparse.Namespace, name: str) -> Scenario:
@@ -194,28 +119,23 @@ def _scenario_from_args(ns: argparse.Namespace, name: str) -> Scenario:
     )
 
 
-def _cmd_build(paths: SimPaths, ns: argparse.Namespace) -> None:
-    services = [] if list(ns.services) == ["all"] else list(ns.services)
-    profiles = _compose_profile_args(paths.compose_dir)
-    _exec(["docker", "compose", *profiles, "build", *services])
+def _cmd_build(_paths: SimPaths, ns: argparse.Namespace) -> None:
+    services = [] if ns.services == ["all"] else ns.services
+    _exec([*_COMPOSE_ALL, "build", *services])
 
 
 def _cmd_sim(paths: SimPaths, ns: argparse.Namespace) -> None:
     os.environ[DEBUG] = "true" if ns.debug else "false"
     prepare_scenario(paths.results_dir, _scenario_from_args(ns, "sim"))
-    compose = ["docker", "compose"]
-
     if ns.debug:
         _open_foxglove()
-
-    subprocess.run([*compose, "up", "-d", *ns.compose_args], check=True)
+    up = ["docker", "compose", "up", "-d", "--wait", *ns.compose_args]
+    status = subprocess.run(up, check=False).returncode
     if ns.detach:
-        wait = [*compose, "up", "-d", "--wait"]
-        raise SystemExit(subprocess.run(wait, check=False).returncode)
-    ready = subprocess.run([*compose, "up", "-d", "--wait", "companion"])
-    if ready.returncode == 0:
+        raise SystemExit(status)
+    if status == 0:
         webbrowser.open("http://localhost:8090/")
-    _exec([*compose, "logs", "-f"])
+    _exec(["docker", "compose", "logs", "-f"])
 
 
 def _cmd_log(_paths: SimPaths, ns: argparse.Namespace) -> None:
@@ -435,45 +355,10 @@ def _cmd_play(paths: SimPaths, ns: argparse.Namespace) -> None:
 
 
 def _cmd_attach(_paths: SimPaths, ns: argparse.Namespace) -> None:
-    entries = _docker_ps(
-        "label=com.docker.compose.service=companion",
-        "label=com.docker.compose.project=evadersim",
-        "label=com.docker.compose.oneoff=False",
-    )
-    rest = list(ns.rest)
-    if rest:
-        matched = [e for e in entries if rest[0] in (e[0], e[0][:12], e[1])]
-        if matched:
-            entries, rest = matched, rest[1:]
-    if len(entries) != 1:
-        _err(
-            "no companion is running. Start one with: evadersim sim"
-            if not entries
-            else "more than one companion is running; pass a name."
-        )
-        raise SystemExit(1)
-    is_tty = sys.stdin.isatty()
-    if not rest:
-        if not is_tty:
-            _err("companion shell needs a terminal")
-            raise SystemExit(1)
-        _exec(
-            ["docker", "exec", "-it", entries[0][0], "bash", "-c", f"{_ROS_SOURCE} && exec bash -i"]
-        )
-        return
-    _exec(
-        [
-            "docker",
-            "exec",
-            "-it" if is_tty else "-i",
-            entries[0][0],
-            "bash",
-            "-c",
-            f'{_ROS_SOURCE} && exec "$@"',
-            "bash",
-            *rest,
-        ]
-    )
+    tty = [] if sys.stdin.isatty() else ["-T"]
+    script = f'{_ROS_SOURCE} && exec "$@"'
+    command = ns.rest or ["bash", "-i"]
+    _exec(["docker", "compose", "exec", *tty, "companion", "bash", "-c", script, "bash", *command])
 
 
 def _run_quiet(argv: Sequence[str]) -> str:
@@ -540,35 +425,16 @@ def _cmd_analysis(paths: SimPaths, ns: argparse.Namespace) -> None:
     )
 
 
-def _cmd_stop(paths: SimPaths, ns: argparse.Namespace) -> None:
+def _cmd_stop(_paths: SimPaths, ns: argparse.Namespace) -> None:
     """Remove the sim stack. ``down`` also removes the analysis stack and a running replay."""
     _close_foxglove()
-    subprocess.run(
-        ["docker", "compose", "stop", "companion"],
-        cwd=paths.compose_dir,
-        check=False,
-    )
     projects = ["evadersim"]
     if ns.command == "down":
         projects.append("evadersim-analysis")
         # The replay container was started with --rm, so stopping it removes it.
         subprocess.run(["docker", "stop", "evadersim-play"], capture_output=True, check=False)
-    profiles = _compose_profile_args(paths.compose_dir)
-    left: list[str] = []
     for project in projects:
-        compose = ["-p", project, *profiles]
-        subprocess.run(
-            ["docker", "compose", *compose, "down", "--remove-orphans"],
-            cwd=paths.compose_dir,
-            check=True,
-        )
-        left += _compose_lines(paths.compose_dir, *compose, "ps", "-a", "--format", "{{.Name}}")
-        label = f"label=com.docker.compose.project={project}"
-        nets = ["docker", "network", "ls", "--filter", label, "--format", "{{.Name}}"]
-        left += subprocess.run(nets, capture_output=True, text=True, check=True).stdout.split()
-    if left:
-        _err(f"{ns.command}: left behind: {', '.join(left)}")
-        raise SystemExit(1)
+        subprocess.run([*_COMPOSE_ALL, "-p", project, "down", "--remove-orphans"], check=True)
 
 
 def _cmd_ardupilot(_paths: SimPaths, ns: argparse.Namespace) -> None:
@@ -700,7 +566,7 @@ def _add_ardupilot_subcommands(ap: argparse.ArgumentParser) -> None:
     )
 
 
-def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
+def build_parser() -> argparse.ArgumentParser:
     """Build the ``evadersim`` argument parser."""
     parser = argparse.ArgumentParser(
         prog="evadersim", description="Drive the Gazebo SITL simulation stack."
@@ -708,21 +574,7 @@ def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("build", help="Build compose images.")
-    if build_services:
-        p.add_argument(
-            "services",
-            nargs="*",
-            choices=(*build_services, "all"),
-            metavar="SERVICE",
-            help=f"Services to build: {', '.join(build_services)}, or 'all' (default: all).",
-        )
-    else:
-        p.add_argument(
-            "services",
-            nargs="*",
-            metavar="SERVICE",
-            help="Services to build (default or 'all': all).",
-        )
+    p.add_argument("services", nargs="*", help="Services to build (default or 'all': all).")
     p.set_defaults(func=_cmd_build)
 
     p = sub.add_parser("sim", help="Start the browser session in the background.")
@@ -798,7 +650,7 @@ def build_parser(build_services: Sequence[str] = ()) -> argparse.ArgumentParser:
     p = sub.add_parser(
         "attach", help="Open a ROS 2 shell or run a command in the running companion."
     )
-    p.add_argument("rest", nargs=argparse.REMAINDER, help="[name] [command...]")
+    p.add_argument("rest", nargs=argparse.REMAINDER, help="[command...]")
     p.set_defaults(func=_cmd_attach)
 
     p = sub.add_parser("play", help="Replay a MCAP bag in a one-off companion container.")
@@ -865,10 +717,7 @@ def _cmd_clean(paths: SimPaths, args: argparse.Namespace) -> int:
 def main(argv: Sequence[str] | None = None) -> None:
     """Run the ``evadersim`` CLI."""
     args = sys.argv[1:] if argv is None else list(argv)
-    build_services: tuple[str, ...] = ()
-    if args and args[0] == "build":
-        build_services = _compose_services(sim_paths().compose_dir)
-    ns = build_parser(build_services=build_services).parse_args(args)
+    ns = build_parser().parse_args(args)
     if ns.command == "completion":
         if ns.completion_action == "install":
             _install_completion(ns.shell)
@@ -878,7 +727,6 @@ def main(argv: Sequence[str] | None = None) -> None:
     paths = sim_paths()
     os.environ[RESULTS_DIR_ENV] = str(paths.results_dir.resolve())
     os.chdir(paths.compose_dir)
-    os.environ.setdefault("USERNAME", getpass.getuser())
     os.environ.setdefault("USER_UID", str(os.getuid()))
     os.environ.setdefault("USER_GID", str(os.getgid()))
     if ns.command != "evaluate":

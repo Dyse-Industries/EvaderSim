@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
 
 from pydantic import BaseModel, ConfigDict
 
@@ -11,7 +12,15 @@ from pydantic import BaseModel, ConfigDict
 class EvaderModel(BaseModel):
     """Frozen Pydantic model with ``save``/``load`` path wrappers."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(
+        frozen=True, extra="forbid", allow_inf_nan=False, validate_default=True
+    )
+
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
+        """Copy through the validators. Pydantic's own copy skips them and keeps cached arrays."""
+        base = super().model_copy(deep=deep)
+        fields = {name: getattr(base, name) for name in type(self).model_fields}
+        return type(self).model_validate({**fields, **(update or {})})
 
     def save(self, path: str | Path) -> None:
         """Write JSON to ``path``."""

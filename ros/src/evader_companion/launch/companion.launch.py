@@ -82,6 +82,7 @@ def companion(context: LaunchContext) -> list:
     actions.append(
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(foxglove_launch)),
+            launch_arguments=[("config", cfg["config"])],
             condition=IfCondition(
                 AndSubstitution(
                     LaunchConfiguration("debug"),
@@ -97,10 +98,10 @@ def companion(context: LaunchContext) -> list:
         record += ["--output", str(Path(cfg["bag_dir"]) / cfg["bag_stamp"])]
         if sim:
             record.append("--use-sim-time")
-        # RGB streams, sim truth poses, and IR views that replay draws again.
+        # FPV and overview streams, sim truth poses, and IR views that replay draws again.
         record += ["--all-topics", "--exclude-topics"]
-        record += ["/uav/bore_rgb/image_raw", "/uav/fwd_rgb/image_raw", "/sim/overview/image_raw"]
-        record += ["/uav/fpv/bore_rgb", "/uav/fpv/mux_rgb", "/sim/ugv/pose", "/sim/uav/pose"]
+        record += ["/sim/overview/image_raw"]
+        record += ["/uav/fpv/bore_rgb", "/sim/ugv/pose", "/sim/uav/pose"]
         record += ["/sim/adversaries/poses", "/ugv/robot_description", "/uav/robot_description"]
         record += ["/uav/bore_ir/reproduction", "/uav/bore_ir/semantic_image"]
         # Outlives the goal servers' 50 s window so the bag closes with its footer.
