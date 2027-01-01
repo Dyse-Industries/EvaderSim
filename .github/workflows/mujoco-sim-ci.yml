@@ -51,9 +51,9 @@ jobs:
           export LD_LIBRARY_PATH="/tmp/mujoco/lib:${LD_LIBRARY_PATH:-}"
 
           mkdir -p /tmp/ap_copter_run /tmp/ap_rover_run
-          (cd /tmp/ap_copter_run && /tmp/ap_sitl/arducopter --model JSON --sim-address 127.0.0.1 --sim-port-out 9002 --sim-port-in 9012 --instance 0 --speedup 1 > /tmp/ap_copter.log 2>&1) &
+          (cd /tmp/ap_copter_run && /tmp/ap_sitl/arducopter --model JSON --serial0=udpclient:127.0.0.1:14550 --sim-address 127.0.0.1 --sim-port-out 9002 --sim-port-in 9012 --instance 0 --speedup 1 > /tmp/ap_copter.log 2>&1) &
           PID_COPTER=$!
-          (cd /tmp/ap_rover_run && /tmp/ap_sitl/ardurover --model JSON --sim-address 127.0.0.1 --sim-port-out 9003 --sim-port-in 9013 --instance 1 --speedup 1 > /tmp/ap_rover.log 2>&1) &
+          (cd /tmp/ap_rover_run && /tmp/ap_sitl/ardurover --model JSON --serial0=udpclient:127.0.0.1:14551 --sim-address 127.0.0.1 --sim-port-out 9003 --sim-port-in 9013 --instance 1 --speedup 1 > /tmp/ap_rover.log 2>&1) &
           PID_ROVER=$!
 
           trap 'kill $PID_COPTER $PID_ROVER 2>/dev/null || true; echo "=== ap_copter.log ==="; cat /tmp/ap_copter.log || true; echo "=== ap_rover.log ==="; cat /tmp/ap_rover.log || true' EXIT

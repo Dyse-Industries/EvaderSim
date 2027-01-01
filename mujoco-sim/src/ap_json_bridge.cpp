@@ -48,18 +48,20 @@ ApJsonBridge::~ApJsonBridge() {
 }
 
 bool ApJsonBridge::recv_pwm(ApServoPacket& out) {
-    uint8_t buf[sizeof(ApServoPacket)]{};
+    // Support both SIM_JSON servo_packet_16 (40 B, magic 18458) and servo_packet_32 (72 B, magic 29569).
+    constexpr uint16_t kMagic32 = 29569;
+    uint8_t buf[72]{};
     sockaddr_storage src{};
     socklen_t src_len = sizeof(src);
 
     const ssize_t n = ::recvfrom(
         sock_fd_, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&src), &src_len);
-    if (n != static_cast<ssize_t>(sizeof(ApServoPacket))) {
+    if (n != static_cast<ssize_t>(sizeof(ApServoPacket)) && n != 72) {
         return false;
     }
 
     std::memcpy(&out, buf, sizeof(ApServoPacket));
-    if (out.magic != ApServoPacket::kMagic) {
+    if (out.magic != ApServoPacket::kMagic && out.magic != kMagic32) {
         return false;
     }
 
