@@ -1,0 +1,65 @@
+# Build, unit-test, and live ArduPilot JSON SITL smoke test for sim/mujoco.
+name: mujoco-sim-ci
+
+on:
+  pull_request:
+    paths:
+      - "sim/mujoco/**"
+      - ".github/workflows/mujoco-sim-ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: mujoco-sim-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MUJOCO_VERSION: "3.2.7"
+
+jobs:
+  build-and-smoke:
+    name: Build & ArduPilot JSON SITL smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download MuJoCo ${{ env.MUJOCO_VERSION }}
+        run: |
+          mkdir -p /tmp/mujoco
+          curl -fsSL "https://github.com/google-deepmind/mujoco/releases/download/${MUJOCO_VERSION}/mujoco-${MUJOCO_VERSION}-linux-x86_64.tar.gz" \
+            | tar -xz -C /tmp/mujoco --strip-components=1
+
+      - name: Configure & build sim/mujoco
+        run: |
+          cmake -S sim/mujoco -B sim/mujoco/build -DCMAKE_PREFIX_PATH=/tmp/mujoco
+          cmake --build sim/mujoco/build -j
+
+      - name: Unit tests (ctest)
+        run: ctest --test-dir sim/mujoco/build --output-on-failure
+
+      - name: Download prebuilt ArduPilot SITL binaries (Copter + Rover)
+        run: |
+          mkdir -p /tmp/ap_sitl
+          curl -fsSL https://firmware.ardupilot.org/Copter/stable/SITL_x86_64_linux_gnu/arducopter -o /tmp/ap_sitl/arducopter
+          curl -fsSL https://firmware.ardupilot.org/Rover/stable/SITL_x86_64_linux_gnu/ardurover -o /tmp/ap_sitl/ardurover
+          chmod +x /tmp/ap_sitl/arducopter /tmp/ap_sitl/ardurover
+
+      - name: Live ArduCopter + ArduRover JSON lockstep smoke test
+        run: |
+          set -euo pipefail
+          export LD_LIBRARY_PATH="/tmp/mujoco/lib:${LD_LIBRARY_PATH:-}"
+
+          mkdir -p /tmp/ap_copter_run /tmp/ap_rover_run
+          (cd /tmp/ap_copter_run && /tmp/ap_sitl/arducopter --model JSON --sim-address 127.0.0.1 --sim-port-in 9002 --instance 0 --speedup 1 > /tmp/ap_copter.log 2>&1) &
+          PID_COPTER=$!
+          (cd /tmp/ap_rover_run && /tmp/ap_sitl/ardurover --model JSON --sim-address 127.0.0.1 --sim-port-in 9003 --instance 1 --speedup 1 > /tmp/ap_rover.log 2>&1) &
+          PID_ROVER=$!
+
+          trap 'kill $PID_COPTER $PID_ROVER 2>/dev/null || true' EXIT
+
+          timeout 30s ./sim/mujoco/build/mujoco_sim \
+            --model sim/mujoco/models/world.xml \
+            --quad-port 9002 \
+            --rover-port 9003 \
+            --max-steps 500
