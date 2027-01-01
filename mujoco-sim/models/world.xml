@@ -1,0 +1,98 @@
+<mujoco model="evader_world">
+  <compiler angle="radian" coordinate="local" inertiafromgeom="auto"/>
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="RK4" density="1.225" viscosity="1.8e-5"/>
+
+  <asset>
+    <texture type="2d" name="ground_tex" builtin="checker" rgb1="0.35 0.42 0.32" rgb2="0.48 0.44 0.34" width="512" height="512"/>
+    <material name="ground_mat" texture="ground_tex" texrepeat="20 20" reflectance="0.1"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 15" dir="0 0 -1" diffuse="0.9 0.9 0.9"/>
+    <geom name="terrain" type="plane" size="100 100 0.1" material="ground_mat" friction="0.85 0.005 0.001"/>
+
+    <!-- Quadrotor (6-DOF, FLU body frame) -->
+    <body name="quad" pos="0 0 1.5">
+      <freejoint name="quad_free"/>
+      <geom name="quad_chassis" type="box" size="0.15 0.15 0.04" mass="1.5" rgba="0.2 0.2 0.25 1"/>
+      <site name="quad_imu" pos="0 0 0"/>
+      <camera name="quad_cam" pos="0.12 0 -0.04" xyaxes="0 -1 0 0.5 0 0.866" fovy="60"/>
+      <site name="rotor_1" pos="0.18 -0.18 0.02"/>
+      <site name="rotor_2" pos="-0.18 0.18 0.02"/>
+      <site name="rotor_3" pos="0.18 0.18 0.02"/>
+      <site name="rotor_4" pos="-0.18 -0.18 0.02"/>
+    </body>
+
+    <!-- 4-Wheel Suspended Rover (FLU body frame) -->
+    <body name="rover" pos="2.0 0 0.20">
+      <freejoint name="rover_free"/>
+      <geom name="rover_chassis" type="box" size="0.20 0.11 0.04" mass="4.5" rgba="0.15 0.45 0.8 1"/>
+      <site name="rover_imu" pos="0 0 0"/>
+
+      <!-- Front-Left -->
+      <body name="fl_hub" pos="0.164 0.13 -0.06">
+        <inertial pos="0 0 0" mass="0.05" diaginertia="1e-4 1e-4 1e-4"/>
+        <joint name="fl_susp" type="slide" axis="0 0 1" stiffness="800" damping="45" range="-0.06 0.06"/>
+        <joint name="fl_steer" type="hinge" axis="0 0 1" damping="1.0" range="-0.45 0.45"/>
+        <body name="fl_wheel">
+          <joint name="fl_spin" type="hinge" axis="0 1 0" damping="0.08"/>
+          <geom name="fl_tire" type="cylinder" size="0.065 0.0275" zaxis="0 1 0" mass="0.25" rgba="0.1 0.1 0.1 1"/>
+        </body>
+      </body>
+
+      <!-- Front-Right -->
+      <body name="fr_hub" pos="0.164 -0.13 -0.06">
+        <inertial pos="0 0 0" mass="0.05" diaginertia="1e-4 1e-4 1e-4"/>
+        <joint name="fr_susp" type="slide" axis="0 0 1" stiffness="800" damping="45" range="-0.06 0.06"/>
+        <joint name="fr_steer" type="hinge" axis="0 0 1" damping="1.0" range="-0.45 0.45"/>
+        <body name="fr_wheel">
+          <joint name="fr_spin" type="hinge" axis="0 1 0" damping="0.08"/>
+          <geom name="fr_tire" type="cylinder" size="0.065 0.0275" zaxis="0 1 0" mass="0.25" rgba="0.1 0.1 0.1 1"/>
+        </body>
+      </body>
+
+      <!-- Rear-Right -->
+      <body name="rr_hub" pos="-0.164 -0.13 -0.06">
+        <inertial pos="0 0 0" mass="0.05" diaginertia="1e-4 1e-4 1e-4"/>
+        <joint name="rr_susp" type="slide" axis="0 0 1" stiffness="800" damping="45" range="-0.06 0.06"/>
+        <body name="rr_wheel">
+          <joint name="rr_spin" type="hinge" axis="0 1 0" damping="0.08"/>
+          <geom name="rr_tire" type="cylinder" size="0.065 0.0275" zaxis="0 1 0" mass="0.25" rgba="0.1 0.1 0.1 1"/>
+        </body>
+      </body>
+
+      <!-- Rear-Left -->
+      <body name="rl_hub" pos="-0.164 0.13 -0.06">
+        <inertial pos="0 0 0" mass="0.05" diaginertia="1e-4 1e-4 1e-4"/>
+        <joint name="rl_susp" type="slide" axis="0 0 1" stiffness="800" damping="45" range="-0.06 0.06"/>
+        <body name="rl_wheel">
+          <joint name="rl_spin" type="hinge" axis="0 1 0" damping="0.08"/>
+          <geom name="rl_tire" type="cylinder" size="0.065 0.0275" zaxis="0 1 0" mass="0.25" rgba="0.1 0.1 0.1 1"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <!-- Quadrotor thrust + yaw reaction torque -->
+    <general name="quad_m1" site="rotor_1" gear="0 0 1 0 0  0.016"/>
+    <general name="quad_m2" site="rotor_2" gear="0 0 1 0 0  0.016"/>
+    <general name="quad_m3" site="rotor_3" gear="0 0 1 0 0 -0.016"/>
+    <general name="quad_m4" site="rotor_4" gear="0 0 1 0 0 -0.016"/>
+
+    <!-- Rover steering & 4WD wheel torques -->
+    <position name="rover_steer_fl" joint="fl_steer" kp="40"/>
+    <position name="rover_steer_fr" joint="fr_steer" kp="40"/>
+    <motor name="rover_drive_fl" joint="fl_spin" gear="1"/>
+    <motor name="rover_drive_fr" joint="fr_spin" gear="1"/>
+    <motor name="rover_drive_rr" joint="rr_spin" gear="1"/>
+    <motor name="rover_drive_rl" joint="rl_spin" gear="1"/>
+  </actuator>
+
+  <sensor>
+    <gyro name="quad_gyro" site="quad_imu"/>
+    <accelerometer name="quad_accel" site="quad_imu"/>
+    <gyro name="rover_gyro" site="rover_imu"/>
+    <accelerometer name="rover_accel" site="rover_imu"/>
+  </sensor>
+</mujoco>
